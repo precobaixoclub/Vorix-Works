@@ -277,3 +277,10 @@ test("mesmo template animado em cenas seguidas vira corte; cartão final sem fra
   assert.equal(ensureClosingCta(draft, "Compare antes de comprar", "Preço Baixo Club"), true);
   assert.deepEqual(draft.scenes[2].design, { template: "title_card", lines: ["Preço Baixo Club"], cta: "Compare antes de comprar" });
 });
+
+test("legenda sai das cenas animadas com painel próprio (lupa da função, cartões) — a voz continua", async () => {
+  const { captionsAvoidingDesignText } = await import("../dist/application/video-editing/narration-track.js");
+  const clips = [{ recordStartSeconds: 0, durationSeconds: 3, design: { template: "software_focus", props: { label: "Filtros" } } }, { recordStartSeconds: 3, durationSeconds: 3 }];
+  const { kept } = captionsAvoidingDesignText([{ startSeconds: 0.5, endSeconds: 1.5, text: "É só buscar" }, { startSeconds: 3.5, endSeconds: 4.5, text: "e comparar as lojas" }], clips);
+  assert.deepEqual(kept.map((s) => s.text), ["e comparar as lojas"]);
+});

@@ -13,14 +13,17 @@ import { parseManualEditorialIdea } from "/app/dist/domain/editorial/editorial-i
 const TENANT = "tenant-vorix";
 const WORKSPACE = "workspace-mwmu8kgf-uhe66l";
 const EXTERNAL_ID = "PBC-TESTE-VIDEO-001";
-const OLD = ["asset-mx0klx0p-9f0b2b", "asset-mx0klx7b-f0c524"];
+// Uso: node pbc-results-stills.mjs <res-a.jpg> <res-b.jpg> "<busca>" — arquiva os quadros de resultado anteriores.
 const files = process.argv.slice(2, 4);
+const query = process.argv[4] ?? "air fryer";
 const c = buildApiContainer(loadApiConfig());
 const db = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 try {
   const idea = (await c.editorialIdeaRepository.listByWorkspace(WORKSPACE)).find((item) => item.externalId === EXTERNAL_ID);
   if (!idea) throw new Error("pauta de teste não encontrada");
   const { rows: [library] } = await db.query("select id from asset_libraries where workspace_id=$1", [WORKSPACE]);
+  const { rows: previous } = await db.query(`select id from assets where library_id=$1 and status='active' and (storage_ref->>'objectKey' like $2 or id = any($3))`, [library.id, `assets/${TENANT}/${WORKSPACE}/site-pbc-resultados-%`, ["asset-mx0klx0p-9f0b2b", "asset-mx0klx7b-f0c524"]]);
+  const OLD = previous.map((row) => row.id);
   const urls = [];
   for (const [index, file] of files.entries()) {
     const bytes = await readFile(file);
@@ -30,12 +33,12 @@ try {
     const { rows: [exists] } = await db.query("select id from assets where storage_ref->>'objectKey'=$1", [key]);
     if (!exists) await db.query(`insert into assets (id, library_id, kind, name, status, created_at, updated_at, tags, storage_ref, material_type, ai_instructions, usage_rule, usage_priority)
       values ($1,$2,'mockup',$3,'active',now(),now(),$4,$5,'screenshot_site',$6,$7,null)`,
-      [`asset-${Date.now().toString(36)}-${randomUUID().slice(0, 6)}`, library.id, `Site PBC (celular) — resultados da busca por air fryer (${index + 1}/2)`, ["site", "captura real", "celular", "busca"],
+      [`asset-${Date.now().toString(36)}-${randomUUID().slice(0, 6)}`, library.id, `Site PBC (celular) — resultados da busca por ${query} (${index + 1}/2)`, ["site", "captura real", "celular", "busca"],
         JSON.stringify({ provider: "object_storage", objectKey: key, metadata: { url, contentType: "image/jpeg" } }),
-        "Quadro real da gravação do site no celular (28/11/2026): página de resultados da busca por air fryer, com ofertas das lojas. Use como prova do que a busca entrega.",
+        `Quadro real da gravação do site no celular (28/11/2026): página de resultados da busca por ${query}, com ofertas de lojas diferentes lado a lado (selo da loja em cada card) e o botão Comparar preços. Use como prova de que o site reúne as lojas.`,
         "Não aproximar preços nem percentuais — são da data da gravação. Não redesenhar a interface."]);
   }
-  const archived = await db.query(`update assets set status='archived', archived_at=now(), updated_at=now() where id = any($1) and status='active' returning id`, [OLD]);
+  const archived = await db.query(`update assets set status='archived', archived_at=now(), updated_at=now() where id = any($1) and status='active' and storage_ref->>'objectKey' <> all($2) returning id`, [OLD, urls.map((url) => url.slice(url.indexOf("assets/")))]);
   const first = idea.referenceImages[0];
   const content = parseManualEditorialIdea({
     title: idea.title, format: idea.format, priority: idea.priority, category: idea.category, approach: idea.approach, commercialObjective: idea.commercialObjective,

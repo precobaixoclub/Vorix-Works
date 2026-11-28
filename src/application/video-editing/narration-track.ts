@@ -112,10 +112,13 @@ export function captionsAvoidingDesignText(segments: readonly EditCaptionSegment
     const clip = clips.find((item) => mid >= item.recordStartSeconds && mid < item.recordStartSeconds + item.durationSeconds);
     const props = (clip?.design?.props ?? {}) as Record<string, unknown>;
     const closing = clip?.design?.template === "title_card" && Boolean(props.cta || props.logo);
+    // Cena animada com painel/rótulo próprio na metade de baixo (lupa da função, revelação, cartões): a legenda
+    // cobriria o destaque — a voz continua e a animação já mostra as palavras-chave.
+    const ownPanel = ["software_focus", "detail_reveal", "product_hero", "lineup", "mask_reveal", "counter", "versus"].includes(clip?.design?.template ?? "");
     const designWords = new Set(norm([props.headline, props.kicker, props.label, props.cta, ...((props.lines as string[] | undefined) ?? [])].filter((item): item is string => typeof item === "string").join(" ")));
     const words = norm(segment.text);
     const repeated = words.length > 0 && words.filter((word) => designWords.has(word)).length / words.length >= 0.6;
-    if (closing || repeated) { dropped += 1; continue; }
+    if (closing || repeated || ownPanel) { dropped += 1; continue; }
     kept.push(segment);
   }
   return { kept, dropped };

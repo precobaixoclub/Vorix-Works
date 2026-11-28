@@ -294,6 +294,7 @@ async function brandLibrary() {
   const isReference = (row) => ["video_referencia", "referencia_visual", "campanha"].includes(row.material_type) || /refer[eê]ncia/i.test(guidance(row));
   return {
     references: rows.filter(isReference).slice(0, 8).map((row) => ({ name: `${row.kind === "video" ? "vídeo" : "imagem"} "${String(row.name).slice(0, 60)}"`, guidance: guidance(row) || undefined })),
+    screens: new Map(rows.filter((row) => row.key && ["screenshot_site", "screenshot_app"].includes(row.material_type)).map((row) => [row.key, String(row.name).slice(0, 70)])),
     videos: rows.filter((row) => row.kind === "video" && row.key && !isReference(row) && ["video_produto", "video_institucional", "gravacao_tela", null].includes(row.material_type ?? null))
       .slice(0, 2).map((row) => ({ objectKey: row.key, kind: "video", role: row.material_type === "gravacao_tela" ? "screen_recording" : "footage", label: `${String(row.name).slice(0, 50)} (biblioteca da marca)` })),
   };
@@ -624,6 +625,9 @@ function videoRequestText(idea) {
  */
 async function videoMaterials(idea, creative, modules) {
   const materials = [];
+  // O detector de captura de tela erra em captura de CELULAR cheia de fotos de produto: o que a marca cadastrou
+  // como "Screenshot do site/app" na biblioteca é tela real, com o nome descritivo do material.
+  const libraryScreens = (await brandLibrary().catch(() => ({ screens: new Map() }))).screens ?? new Map();
   const photos = creative.businessKind === "physical_products" ? await catalogPhotos() : [];
   const photosByUrl = new Map(photos.map((photo) => [photo.url, photo]));
   for (const url of idea.referenceImages ?? []) {
@@ -636,9 +640,10 @@ async function videoMaterials(idea, creative, modules) {
     if (video) { materials.push({ objectKey: key, kind: "video", role: "footage", label: "gravação anexada à pauta" }); continue; }
     const bytes = await ownedBytes(url);
     const meta = await sharp(bytes).metadata();
-    const site = photo ? 0 : await siteCaptureScore(bytes);
+    const registeredScreen = libraryScreens.get(key);
+    const site = photo ? 0 : registeredScreen ? 1 : await siteCaptureScore(bytes);
     materials.push({ objectKey: key, kind: "image", role: photo ? "product_photo" : site >= 0.62 ? "screenshot" : "reference",
-      label: photo ? `produto ${photo.code} (${variantName(photo.color)})` : site >= 0.62 ? "captura de tela anexada" : "imagem anexada à pauta",
+      label: photo ? `produto ${photo.code} (${variantName(photo.color)})` : registeredScreen ? `captura real: ${registeredScreen}` : site >= 0.62 ? "captura de tela anexada" : "imagem anexada à pauta",
       width: meta.width, height: meta.height, thumb: await thumbnail(bytes), ...(photo ? { productCode: photo.code } : {}) });
   }
   if (!materials.length && creative.businessKind === "physical_products" && creative.products?.length) {

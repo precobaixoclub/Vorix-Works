@@ -219,3 +219,19 @@ test("compilador: fundo atrás do recorte de detalhe usa a cor de fundo da marca
   assert.ok(!/color=0x141414[`,]/.test(source.replace(/: "0x141414"/g, "")), "o cinza fixo só fica como padrão sem identidade");
   assert.match(source, /padColor\(plan\.look\)/);
 });
+
+test("telas da campanha: recorte largo de qualquer imagem é contido em 2:1 e tela parada ganha avanço lento", async () => {
+  const { tameScreenRegions } = await import("../scripts/editorial/video-director.mjs");
+  const draft = { scenes: [
+    { materialId: "M1", motion: "static", region: { x: 0.02, y: 0.4, width: 0.96, height: 0.15 } },
+    { materialId: "M2", motion: "static", region: { x: 0.1, y: 0.2, width: 0.6, height: 0.4 } },
+    { materialId: "M3", motion: "static", region: { x: 0, y: 0, width: 0.5, height: 0.5 }, design: { template: "software_focus" } },
+  ] };
+  const materials = [{ id: "M1", kind: "image", role: "reference", width: 1080, height: 2340 }, { id: "M2", kind: "image", role: "screenshot", width: 1080, height: 2340 }, { id: "M3", kind: "image", role: "screenshot", width: 1080, height: 2340 }];
+  tameScreenRegions(draft, materials);
+  const [wide, screen, designed] = draft.scenes;
+  assert.ok((wide.region.width * 1080) / (wide.region.height * 2340) <= 2.001, "captura classificada como referência também é contida");
+  assert.equal(wide.motion, "static", "imagem que não é tela mantém o movimento do diretor");
+  assert.equal(screen.motion, "push_in", "tela parada ganha avanço lento");
+  assert.equal(designed.motion, "static", "cena com animação própria não é tocada");
+});

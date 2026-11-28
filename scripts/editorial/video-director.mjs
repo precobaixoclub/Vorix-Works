@@ -131,6 +131,10 @@ export function tameScreenRegions(draft, materials) {
   const notes = [];
   for (const scene of draft.scenes ?? []) {
     const material = materials.find((item) => item.id === scene.materialId);
+    if (material && !scene.design && !scene.region && ["screenshot", "screen_recording"].includes(material.role) && (scene.texts ?? []).length && (!scene.layout || scene.layout === "full")) {
+      scene.layout = "device_phone";
+      notes.push(`cena ${draft.scenes.indexOf(scene) + 1}: título sobre a tela inteira → tela no celular, título em faixa própria`);
+    }
     if (!scene.region || !material || material.kind === "video" || !material.width || !material.height || scene.design) continue;
     // Tela recortada e parada lê como print: avanço lento de câmera (movimento motivado: aproxima do que importa).
     if (["screenshot", "screen_recording"].includes(material.role) && scene.motion === "static") { scene.motion = "push_in"; notes.push(`cena ${draft.scenes.indexOf(scene) + 1}: tela parada ganhou avanço lento`); }
@@ -155,7 +159,8 @@ export function ensureClosingCta(draft, cta, brandName = "") {
     last.design.cta = text;
     return true;
   }
-  if (last.design || draft.logo !== "end") return false;
+  if (last.design) return false;
+  draft.logo = "end";
   // Cartão simples do FFmpeg (o texto saía antes do fim e sobrava só o logo): vira o cartão animado da marca,
   // com as frases dele, o logo oficial e a chamada segura até o último quadro.
   const lines = (last.texts ?? []).filter((item) => item.role !== "cta").map((item) => String(item.text).slice(0, 40)).filter(Boolean).slice(0, 2);

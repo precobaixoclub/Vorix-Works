@@ -251,5 +251,20 @@ test("fecho simples (cartão do FFmpeg) vira o cartão animado da marca com logo
   assert.equal(ensureClosingCta(plain, "Compare antes de comprar", "Preço Baixo Club"), true);
   assert.deepEqual(plain.scenes[1].design, { template: "title_card", lines: ["Preço Baixo Club"], cta: "Compare antes de comprar" });
   assert.deepEqual(plain.scenes[1].texts, []);
-  assert.equal(ensureClosingCta({ logo: "none", scenes: [{ materialId: "CARD", texts: [] }] }, "x", "B"), false, "sem logo no fim: não mexe");
+  const noLogo = { logo: "none", scenes: [{ materialId: "CARD", texts: [] }] };
+  assert.equal(ensureClosingCta(noLogo, "Compare", "Preço Baixo Club"), true, "fecho sem logo também vira o cartão da marca");
+  assert.equal(noLogo.logo, "end");
+});
+
+test("tela inteira com título vai para o celular (o título não cobre a interface)", async () => {
+  const { tameScreenRegions } = await import("../scripts/editorial/video-director.mjs");
+  const draft = { scenes: [
+    { materialId: "R1", layout: "full", texts: [{ role: "headline", text: "Ofertas das principais lojas" }] },
+    { materialId: "R1", texts: [] },
+    { materialId: "P1", texts: [{ role: "headline", text: "x" }] },
+  ] };
+  tameScreenRegions(draft, [{ id: "R1", kind: "video", role: "screen_recording" }, { id: "P1", kind: "image", role: "product_photo", width: 1000, height: 1000 }]);
+  assert.equal(draft.scenes[0].layout, "device_phone");
+  assert.equal(draft.scenes[1].layout, undefined, "sem título: tela inteira fica");
+  assert.equal(draft.scenes[2].layout, undefined, "foto de produto não é tela");
 });

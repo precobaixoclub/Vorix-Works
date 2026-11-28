@@ -332,6 +332,7 @@ async function runWorkspace(workspaceId) {
       review: { verdict: review.verdict, findings: review.findings, ...(review.originalityScore !== undefined ? { originalityScore: review.originalityScore } : {}) }, ...(direction ? { direction: direction.record } : {}), trace: { operations, totalMs: Date.now() - started } });
     return { brand: selection.brand, idea: idea.externalId, versionId: status.versionId, ...(direction ? { direction: direction.record } : {}), durationSeconds: status.plan?.durationSeconds, strategy: status.plan?.strategy, sha256: status.output.sha256, review: review.verdict, operations, totalMs: Date.now() - started, ...result };
   } catch (error) {
+    log({ workspace: workspaceId, idea: idea.externalId, step: "etapas até a parada", operations: operations.map((item) => ({ step: item.step, outcome: item.outcome, detail: item.detail })) });
     const reason = error.message.replace(/^QUALITY_GATE:\s*/, "").slice(0, 600);
     await sendToReview(workspaceId, { ideaId: idea.id, idea: idea.externalId, reason: `vídeo: ${reason}` });
     error.message = `${error.message} [${idea.externalId}]`;

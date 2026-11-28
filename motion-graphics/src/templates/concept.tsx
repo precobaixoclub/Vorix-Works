@@ -186,7 +186,8 @@ export const MaskReveal: React.FC<MaskRevealProps> = ({ brand, photo, photoAspec
   const drift = progress(frame, 0, D, m.inOut);
   const amp = m.intensity;
   const maxR = Math.hypot(width, height) / 2;
-  const radius = interpolate(open, [0, 1], [0, maxR * 1.05]);
+  // A máscara já nasce visível (22% do quadro): começar do zero deixava ~1 s quase preto (reprovado pelo Quality Gate na 1ª campanha do PBC).
+  const radius = interpolate(open, [0, 1], [maxR * 0.22, maxR * 1.05]);
   // Anéis da marca acompanham a borda da máscara (camada da frente, paralaxe mais rápida).
   const ring = (k: number) => radius * (1 + k * 0.08) + drift * 30 * k * amp;
   const imgW = photoAspect >= width / height ? height * photoAspect : width;
@@ -195,9 +196,9 @@ export const MaskReveal: React.FC<MaskRevealProps> = ({ brand, photo, photoAspec
   const textIn = progress(frame, tl.text * D, tl.text * D + 16, m.out);
   return (
     <AbsoluteFill>
-      <Atmosphere color={brand.dark} glow={brand.primary} grain={m.grain} glowStrength={m.glow} />
+      <Atmosphere color={brand.primary} glow={brand.accent} grain={m.grain} glowStrength={m.glow} />
       {/* Fundo: a mesma imagem, desfocada e lenta (camada de trás). */}
-      <Img src={photo} style={{ position: "absolute", left: (width - imgW) / 2, top: (height - imgH) / 2, width: imgW, height: imgH, objectFit: "cover", filter: "blur(40px) brightness(0.45)", opacity: open, transform: `scale(${1.15 + drift * 0.04 * amp})` }} />
+      <Img src={photo} style={{ position: "absolute", left: (width - imgW) / 2, top: (height - imgH) / 2, width: imgW, height: imgH, objectFit: "cover", filter: "blur(40px) brightness(0.55)", opacity: 0.45 + 0.55 * open, transform: `scale(${1.15 + drift * 0.04 * amp})` }} />
       {/* Imagem nítida dentro da máscara circular (camada do meio). */}
       <div style={{ position: "absolute", inset: 0, clipPath: `circle(${radius}px at 50% 46%)` }}>
         <Img src={photo} style={{ position: "absolute", left: (width - imgW) / 2 - drift * 24 * amp, top: (height - imgH) / 2, width: imgW, height: imgH, objectFit: "cover", transform: `scale(${1.12 - open * 0.08 + drift * 0.05 * amp})` }} />
@@ -206,7 +207,7 @@ export const MaskReveal: React.FC<MaskRevealProps> = ({ brand, photo, photoAspec
       <svg style={{ position: "absolute", inset: 0, overflow: "visible", pointerEvents: "none" }} width={width} height={height}>
         {[1, 2].map((k) => <circle key={k} cx={width / 2} cy={height * 0.46} r={ring(k)} fill="none" stroke={brand.accent} strokeOpacity={(1 - open) * 0.9 + 0.1} strokeWidth={k === 1 ? 8 : 3} />)}
       </svg>
-      <AbsoluteFill style={{ background: `linear-gradient(180deg, ${brand.dark}00 52%, ${brand.dark}D9 100%)`, opacity: textIn }} />
+      <AbsoluteFill style={{ background: `linear-gradient(180deg, ${brand.dark}00 42%, ${brand.dark}EB 72%, ${brand.dark}F7 100%)`, opacity: textIn }} />
       <div style={{ position: "absolute", left: box.left, width: box.width, bottom: height - box.bottom + 40, display: "flex", flexDirection: "column", alignItems: "center", gap: 10, opacity: textIn }}>
         {kicker ? <KineticText text={kicker} delay={Math.round(tl.text * D)} size={40} color={brand.accent} font="Barlow Condensed" stagger={2} motion={m} /> : null}
         {headline ? <KineticText text={headline} delay={Math.round(tl.text * D) + 4} size={84} color="#FFFFFF" font={d.font} weight={d.weight} maxWidth={box.width} motion={m} /> : null}

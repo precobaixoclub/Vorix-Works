@@ -235,3 +235,12 @@ test("telas da campanha: recorte largo de qualquer imagem é contido em 2:1 e te
   assert.equal(screen.motion, "push_in", "tela parada ganha avanço lento");
   assert.equal(designed.motion, "static", "cena com animação própria não é tocada");
 });
+
+test("fechamento leva a chamada da pauta; cartão com chamada própria ou cena que não é cartão ficam como estão", async () => {
+  const { ensureClosingCta } = await import("../scripts/editorial/video-director.mjs");
+  const draft = { scenes: [{ materialId: "M1" }, { materialId: "CARD", design: { template: "title_card", lines: ["Preço Baixo Club"] } }] };
+  assert.equal(ensureClosingCta(draft, "Compare antes de comprar"), true);
+  assert.equal(draft.scenes[1].design.cta, "Compare antes de comprar");
+  assert.equal(ensureClosingCta(draft, "Outra chamada"), false, "não sobrescreve");
+  assert.equal(ensureClosingCta({ scenes: [{ materialId: "M2" }] }, "x"), false);
+});

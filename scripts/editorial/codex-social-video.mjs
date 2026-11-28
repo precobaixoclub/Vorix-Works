@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { chown, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { addToReviewQueue, reviewSkipIds } from "./creative-pipeline.mjs";
-import { categoryReviewOutcome, categoryReviewPrompt, conceptImagePrompt, conceptImageSchema, directorPrompt, directorSchema, directorSchemaWith, dropInventedFigures, tameScreenRegions, fidelityReviewOutcome, fidelityReviewPrompt, fidelityReviewSchema, redoPrompt, redoSchema, redoSchemaFor, reviewCategory, reviewSchemaFor, scopedReason, targetSecondsFor, toDraft } from "./video-director.mjs";
+import { categoryReviewOutcome, categoryReviewPrompt, conceptImagePrompt, conceptImageSchema, directorPrompt, directorSchema, directorSchemaWith, dropInventedFigures, ensureClosingCta, tameScreenRegions, fidelityReviewOutcome, fidelityReviewPrompt, fidelityReviewSchema, redoPrompt, redoSchema, redoSchemaFor, reviewCategory, reviewSchemaFor, scopedReason, targetSecondsFor, toDraft } from "./video-director.mjs";
 
 /**
  * Piloto automático — RAMO DE VÍDEO (Reels) a partir das pautas "video" do Bolsão. Não é um segundo piloto:
@@ -250,7 +250,7 @@ async function runWorkspace(workspaceId) {
     }
     if (!selection.resume || status.stage === "awaiting_draft") {
       if (!materials.length) materials = await conceptImages(jobDir, workspaceId, selection, operations);
-      const speech = materials.some((material) => material.kind === "video");
+      const speech = materials.some((material) => material.kind === "video" && material.role === "footage");
       // Sem gravação com fala, a voz conta a história: o diretor escreve a locução e o worker grava (voz local).
       selection.narration = !speech;
       const settings = { targetDurationSeconds: targetSecondsFor(idea, { speech }), editing: "dinamico", transitions: "moderadas", captions: true, music: Boolean(selection.musicAvailable) };
@@ -288,6 +288,7 @@ async function runWorkspace(workspaceId) {
         let draft = toDraft(output);
         const facts = dropInventedFigures(draft, [idea.title, idea.keyMessage, idea.caption, idea.visualDirection, idea.cta].filter(Boolean).join(" "));
         const framed = tameScreenRegions(draft, materials);
+        if (ensureClosingCta(draft, idea.cta)) framed.notes.push("cartão final recebeu a chamada da pauta");
         if (framed.notes.length) operations.push({ step: "enquadramento de tela", outcome: "ajustado", detail: framed.notes.join("; ").slice(0, 300) });
         if (facts.warnings.length) operations.push({ step: "trava de fatos", outcome: "ajustado", detail: facts.warnings.join("; ").slice(0, 300) });
         // Movimento por IA (só se liberado para a marca): cada clipe passa pela fidelidade automática e pela

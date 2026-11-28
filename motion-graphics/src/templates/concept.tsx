@@ -44,7 +44,7 @@ export const Clock: React.FC<ClockProps> = ({ brand, lines, label, motion: motio
       <Atmosphere color={brand.primary} glow={brand.accent} grain={m.grain} glowStrength={m.glow + t * 0.3} />
       <div style={{ position: "absolute", top: box.top, left: box.left, width: box.width, display: "flex", flexDirection: "column", alignItems: "center", gap: 8 }}>
         {lines.slice(0, 2).map((line, index) => (
-          <KineticText key={index} text={line} delay={Math.round(tl.lines * D) + index * 8} size={index === 0 ? 92 : 68} color={index === 0 ? ink : brand.accent} font={d.font} weight={d.weight} maxWidth={box.width} motion={m} />
+          <KineticText key={index} text={line} delay={index * 4} stagger={0} size={index === 0 ? 92 : 68} color={index === 0 ? ink : brand.accent} font={d.font} weight={d.weight} maxWidth={box.width} motion={m} />
         ))}
       </div>
       <svg style={{ position: "absolute", left: cx - R - 20, top: cy - R - 20, overflow: "visible", transform: `translateX(${shake}px) scale(${0.7 + enter * 0.3})` }} width={R * 2 + 40} height={R * 2 + 40}>

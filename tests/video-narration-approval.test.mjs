@@ -182,3 +182,40 @@ test("legenda da locução: palavras sobrepostas, fora de ordem ou além do fim 
   }
   assert.ok(!captions.some((segment) => segment.text.includes("fim")), "nada no último quarto de segundo");
 });
+
+test("1ª campanha do PBC — correções: refação mantém a locução, legenda não cobre o fecho nem repete a cartela, recorte de tela não vira tira", async () => {
+  const { redoSchemaFor, tameScreenRegions } = await import("../scripts/editorial/video-director.mjs");
+  const { captionsAvoidingDesignText } = await import("../dist/application/video-editing/narration-track.js");
+  // Refação (do Codex e do cliente): o schema do rascunho refeito exige a locução quando o vídeo é narrado.
+  assert.ok(redoSchemaFor({ voiceover: true }).properties.draft.required.includes("voiceover"));
+  assert.ok(!redoSchemaFor().properties.draft.required.includes("voiceover"));
+  // Legenda × texto da cena: no fecho (logo/CTA) e em cartela que já diz a fala, a legenda sai.
+  const clips = [
+    { recordStartSeconds: 0, durationSeconds: 3, design: { template: "clock", props: { lines: ["Pesquisa loja por loja?"] } } },
+    { recordStartSeconds: 3, durationSeconds: 4 },
+    { recordStartSeconds: 7, durationSeconds: 3, design: { template: "title_card", props: { lines: ["Preço Baixo Club"], cta: "Compare antes de comprar", logo: "logo.png" } } },
+  ];
+  const segments = [
+    { startSeconds: 0.2, endSeconds: 1.4, text: "Você ainda pesquisa loja" },
+    { startSeconds: 1.5, endSeconds: 2.6, text: "por loja?" },
+    { startSeconds: 3.2, endSeconds: 4.4, text: "No Preço Baixo Club" },
+    { startSeconds: 7.4, endSeconds: 8.6, text: "Compare antes de comprar." },
+  ];
+  const { kept, dropped } = captionsAvoidingDesignText(segments, clips);
+  assert.deepEqual(kept.map((s) => s.text), ["Você ainda pesquisa loja", "No Preço Baixo Club"]);
+  assert.equal(dropped, 2);
+  // Recorte de tela muito largo (faixa fina) é ampliado para no máximo 2:1, dentro da captura.
+  const draft = { scenes: [{ materialId: "M1", region: { x: 0, y: 0.3, width: 1, height: 0.08 } }, { materialId: "M1", region: { x: 0.2, y: 0.2, width: 0.5, height: 0.3 } }] };
+  const { notes } = tameScreenRegions(draft, [{ id: "M1", role: "screenshot", width: 1080, height: 2340 }]);
+  const tamed = draft.scenes[0].region;
+  assert.ok((tamed.width * 1080) / (tamed.height * 2340) <= 2.001 && tamed.y >= 0 && tamed.y + tamed.height <= 1.0001);
+  assert.deepEqual(draft.scenes[1].region, { x: 0.2, y: 0.2, width: 0.5, height: 0.3 }, "recorte proporcional fica igual");
+  assert.equal(notes.length, 1);
+});
+
+test("compilador: fundo atrás do recorte de detalhe usa a cor de fundo da marca", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const source = await readFile(new URL("../src/infrastructure/video-editing/ffmpeg-edit-compiler.ts", import.meta.url), "utf8");
+  assert.ok(!/color=0x141414[`,]/.test(source.replace(/: "0x141414"/g, "")), "o cinza fixo só fica como padrão sem identidade");
+  assert.match(source, /padColor\(plan\.look\)/);
+});

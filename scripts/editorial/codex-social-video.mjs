@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { chown, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { addToReviewQueue, reviewSkipIds } from "./creative-pipeline.mjs";
-import { categoryReviewOutcome, categoryReviewPrompt, conceptImagePrompt, conceptImageSchema, directorPrompt, directorSchema, directorSchemaWith, dropInventedFigures, fidelityReviewOutcome, fidelityReviewPrompt, fidelityReviewSchema, redoPrompt, redoSchema, reviewCategory, reviewSchemaFor, scopedReason, targetSecondsFor, toDraft } from "./video-director.mjs";
+import { categoryReviewOutcome, categoryReviewPrompt, conceptImagePrompt, conceptImageSchema, directorPrompt, directorSchema, directorSchemaWith, dropInventedFigures, tameScreenRegions, fidelityReviewOutcome, fidelityReviewPrompt, fidelityReviewSchema, redoPrompt, redoSchema, redoSchemaFor, reviewCategory, reviewSchemaFor, scopedReason, targetSecondsFor, toDraft } from "./video-director.mjs";
 
 /**
  * Piloto automático — RAMO DE VÍDEO (Reels) a partir das pautas "video" do Bolsão. Não é um segundo piloto:
@@ -284,6 +284,8 @@ async function runWorkspace(workspaceId) {
         }
         let draft = toDraft(output);
         const facts = dropInventedFigures(draft, [idea.title, idea.keyMessage, idea.caption, idea.visualDirection, idea.cta].filter(Boolean).join(" "));
+        const framed = tameScreenRegions(draft, materials);
+        if (framed.notes.length) operations.push({ step: "enquadramento de tela", outcome: "ajustado", detail: framed.notes.join("; ").slice(0, 300) });
         if (facts.warnings.length) operations.push({ step: "trava de fatos", outcome: "ajustado", detail: facts.warnings.join("; ").slice(0, 300) });
         // Movimento por IA (só se liberado para a marca): cada clipe passa pela fidelidade automática e pela
         // revisão visual; reprovado é descartado e a cena volta para a foto original.
@@ -311,7 +313,7 @@ async function runWorkspace(workspaceId) {
       const base = status;
       const sentences = base.sentences ?? [];
       const result = await reviseWithScope(workspaceId, base.versionId, { reason: review.revisionRequest, scope: review.scope, from: "revisao" }, operations, async (correction) => {
-        const { output, ms } = await codex(jobDir, { prompt: `${directorPrompt({ selection: { ...selection, creativeBrief: undefined }, materials, sentences, targetSeconds: targetSecondsFor(idea, { speech: sentences.length > 0 }) })}${direction ? `\n\n${direction.videoLines.join("\n")}` : ""}\n\nRASCUNHO ATUAL (JSON do motor): ${JSON.stringify(base.draft)}\nAJUSTE PEDIDO PELA REVISÃO (${review.scope}): ${review.revisionRequest}\n${review.scope === "abrangente" ? "Ajuste abrangente: pode reorganizar ritmo, ordem e composição." : "Ajuste pontual: mude só o que foi pedido e mantenha o resto IDÊNTICO."}${correction ? `\nCORREÇÃO: ${correction}` : ""}\nDevolva o rascunho completo.`, schema: directorSchema, images: pictures });
+        const { output, ms } = await codex(jobDir, { prompt: `${directorPrompt({ selection: { ...selection, creativeBrief: undefined }, materials, sentences, targetSeconds: targetSecondsFor(idea, { speech: sentences.length > 0 }) })}${direction ? `\n\n${direction.videoLines.join("\n")}` : ""}\n\nRASCUNHO ATUAL (JSON do motor): ${JSON.stringify(base.draft)}\nAJUSTE PEDIDO PELA REVISÃO (${review.scope}): ${review.revisionRequest}\n${review.scope === "abrangente" ? "Ajuste abrangente: pode reorganizar ritmo, ordem e composição." : "Ajuste pontual: mude só o que foi pedido e mantenha o resto IDÊNTICO."}${correction ? `\nCORREÇÃO: ${correction}` : ""}\nDevolva o rascunho completo.`, schema: selection.narration ? directorSchemaWith(undefined, { voiceover: true }) : directorSchema, images: pictures });
         operations.push({ step: "ajuste da revisão", engine: "codex", durationMs: ms });
         return toDraft(output);
       });
@@ -347,13 +349,13 @@ async function redoWorkspace(workspaceId) {
     const sheet = await sheetFile(jobDir, previous, "reprovado.jpg");
     const materials = Object.values(previous.draft?.scenes ?? []).map((scene) => scene.materialId).filter((id, index, all) => id !== "CARD" && all.indexOf(id) === index).map((id) => ({ id, kind: "image", role: "material" }));
     let output;
-    const first = await codex(jobDir, { prompt: redoPrompt({ job, previousDraft: previous.draft, materials }), schema: redoSchema, images: sheet ? [sheet] : [] });
+    const first = await codex(jobDir, { prompt: redoPrompt({ job, previousDraft: previous.draft, materials }), schema: redoSchemaFor({ voiceover: Boolean(previous.draft?.voiceover) }), images: sheet ? [sheet] : [] });
     output = first.output;
     operations.push({ step: "refação (plano)", engine: "codex", durationMs: first.ms });
     let firstDraft = toDraft(output.draft);
     const result = await reviseWithScope(workspaceId, previous.versionId, { reason: job.reason, scope: output.scope, justification: output.scopeJustification, from: "cliente" }, operations, async (correction) => {
       if (!correction) return firstDraft;
-      const again = await codex(jobDir, { prompt: `${redoPrompt({ job, previousDraft: previous.draft, materials })}\nCORREÇÃO: ${correction}`, schema: redoSchema, images: sheet ? [sheet] : [] });
+      const again = await codex(jobDir, { prompt: `${redoPrompt({ job, previousDraft: previous.draft, materials })}\nCORREÇÃO: ${correction}`, schema: redoSchemaFor({ voiceover: Boolean(previous.draft?.voiceover) }), images: sheet ? [sheet] : [] });
       operations.push({ step: "refação (correção do escopo)", engine: "codex", durationMs: again.ms });
       output = again.output;
       return toDraft(again.output.draft);

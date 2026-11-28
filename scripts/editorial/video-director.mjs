@@ -123,6 +123,26 @@ export function dropInventedFigures(draft, ideaText) {
   return { draft, warnings };
 }
 
+/**
+ * Trava de enquadramento de TELA no vertical: region de captura mais de 2× larga que alta (em pixels) vira uma
+ * tira pequena no quadro (achado na 1ª campanha do PBC). Amplia a altura em volta do centro, dentro da imagem.
+ */
+export function tameScreenRegions(draft, materials) {
+  const notes = [];
+  for (const scene of draft.scenes ?? []) {
+    const material = materials.find((item) => item.id === scene.materialId);
+    if (!scene.region || !material || !["screenshot", "screen_recording"].includes(material.role) || !material.width || !material.height || scene.design) continue;
+    const pixelRatio = (scene.region.width * material.width) / (scene.region.height * material.height);
+    if (pixelRatio <= 2) continue;
+    const height = Math.min(1, (scene.region.width * material.width) / (2 * material.height));
+    const center = scene.region.y + scene.region.height / 2;
+    const y = Math.max(0, Math.min(1 - height, center - height / 2));
+    notes.push(`cena ${draft.scenes.indexOf(scene) + 1}: recorte de tela ${pixelRatio.toFixed(1)}:1 ampliado para 2:1`);
+    scene.region = { ...scene.region, y: Math.round(y * 1000) / 1000, height: Math.round(height * 1000) / 1000 };
+  }
+  return { draft, notes };
+}
+
 export function toDraft(output) {
   return {
     schemaVersion: 1,
@@ -231,7 +251,7 @@ Em cena com design, texts = [] (os textos ficam no design). Não use o mesmo tem
     aiMotion?.enabled ? `MOVIMENTO POR IA LIBERADO nesta peça: no máximo ${aiMotion.maxScenes ?? 2} cena(s) ai_motion, só sobre product_photo, ${aiMotion.seconds ?? 4}–8 s cada, ~US$ ${Number(aiMotion.usdPerScene ?? 0).toFixed(2)} por cena. Se o clipe não preservar a estampa, o sistema volta para a foto original.` : `MOVIMENTO POR IA NÃO LIBERADO: nunca use modality ai_motion.`,
     `Quando a pauta pedir contagem, use um único texto "3 2 1" com animation countdown num plano de pelo menos 2 s. O motor separa os dígitos no tempo, mantendo o mesmo plano.`,
     materials.some((m) => m.role === "product_photo") ? `PRODUTO FÍSICO: escolha a construção pela promessa da pauta. Em quiz, abra com um macro isolado do traço exato, sem entregar a resposta no fundo. Mostre opções distinguíveis em enquadramentos diferentes. Se houver contagem, use uma única tomada com region.start em que a câmera abre continuamente sobre a estampa, ou dois cortes com diferença clara de escala. Evite três fotos fixas para contar. Revele o MESMO arquivo e a MESMA cor da pista. Deixe a peça em cena para a chamada comercial, idealmente no mesmo plano da revelação. Em prova de acabamento, mostre detalhe seguido de peça inteira, sem inventar benefício. Nunca use cartela só para contagem.` : undefined,
-    materials.some((m) => m.role === "screenshot" || m.role === "screen_recording") ? `TELA REAL: mostre a dor e a prova da solução (ação, contexto preservado, resultado). Alterne um plano que localiza o fluxo e um region legível do componente real (inclua suas bordas e espaço para texto da interface). Evite repetir a mesma tela em molduras diferentes. Reserve a moldura para contexto. Chamada ligada ao benefício demonstrado. Evite zoom que corte controles ou informação essencial.` : undefined,
+    materials.some((m) => m.role === "screenshot" || m.role === "screen_recording") ? `TELA REAL: mostre a dor e a prova da solução (ação, contexto preservado, resultado). Alterne um plano que localiza o fluxo e um region legível do componente real (inclua suas bordas e espaço para texto da interface). Evite repetir a mesma tela em molduras diferentes. Reserve a moldura para contexto. Chamada ligada ao benefício demonstrado. Evite zoom que corte controles ou informação essencial. No vídeo VERTICAL, region de tela com proporção entre 3:4 e 2:1 (no máximo 2× mais larga que alta): faixa fina e larga vira uma tira pequena perdida no quadro.` : undefined,
     sentences.length ? `FALA: abra com a primeira afirmação que se sustenta sozinha. Faça o plano acompanhar a mudança de assunto e preserve respirações e palavras de ligação. Use blocos completos, na ordem, e escolha o enquadramento para a informação que a fala descreve. Evite título que espelha a legenda. CTA vem da pauta. A fala é o eixo e a trilha fica atrás.` : undefined,
     ``,
     `Devolva: ${selection.creativeBrief ? "direction (os 3 conceitos internos e o escolhido), " : ""}${selection.narration ? "voiceover (a locução, uma fala por cena), " : ""}concept (gancho, arco narrativo, sensação), strategy (rótulo curto), rationale, scenes, captions (legendas da fala: true só se houver fala), music, logo ("end" para fechar com a marca), warnings (o que a pauta pede e os materiais não permitem).`,
@@ -283,6 +303,11 @@ export const redoSchema = {
   properties: { draft: directorSchema, changeSummary: str(240), scope: enumOf(["pontual", "abrangente"]), scopeJustification: str(300) },
 };
 redoSchema.required.push("scope", "scopeJustification");
+
+/** Refação de vídeo NARRADO: o rascunho refeito mantém o campo da locução (sem ele a nova versão sairia muda). */
+export function redoSchemaFor({ voiceover = false } = {}) {
+  return voiceover ? { ...redoSchema, properties: { ...redoSchema.properties, draft: directorSchemaWith(undefined, { voiceover: true }) } } : redoSchema;
+}
 
 // Partes específicas citadas pelo cliente: aí a correção é pontual, mesmo que o diretor ache que caberia mais.
 const SPECIFIC_PARTS = /\b(abertura|inicio|comeco|gancho|final|encerramento|fim|ultima cena|cta|primeira|segunda|terceira|quarta|quinta|sexta|\d+[ªa]? cena|cena \d+|texto|titulo|frase|musica|trilha|legenda|logo)\b/;

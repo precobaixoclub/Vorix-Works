@@ -131,10 +131,15 @@ function motionFilter(motion: Motion, duration: number, cw: number, ch: number):
 }
 
 /** Enquadramento: preencher (corte pelo foco) ou mostrar inteiro sobre fundo desfocado da própria mídia. */
-function framingFilter(clip: EditClip, cw: number, ch: number): string {
+/** Cor do fundo atrás de um recorte de detalhe: o fundo da marca (antes era um cinza fixo, fora da identidade). */
+function padColor(look: { backgroundHex: string } | undefined): string {
+  return look && /^#[0-9a-f]{6}$/i.test(look.backgroundHex) ? `0x${look.backgroundHex.slice(1).toUpperCase()}` : "0x141414";
+}
+
+function framingFilter(clip: EditClip, cw: number, ch: number, background = "0x141414"): string {
   const zoom = clip.framing.zoom ?? 1;
   const zoomTail = zoom > 1.001 ? `,scale=${even(cw * zoom)}:${even(ch * zoom)}:flags=lanczos,crop=${cw}:${ch}:x='(iw-ow)*${n(clip.framing.focusX)}':y='(ih-oh)*${n(clip.framing.focusY)}'` : "";
-  return baseFraming(clip, cw, ch) + zoomTail;
+  return baseFraming(clip, cw, ch, background) + zoomTail;
 }
 
 function regionCrop(region: EditSourceRegion): string {
@@ -142,7 +147,7 @@ function regionCrop(region: EditSourceRegion): string {
   return `crop=w='${dimension("iw", region.width)}':h='${dimension("ih", region.height)}':x='${dimension("iw", region.x)}':y='${dimension("ih", region.y)}'`;
 }
 
-function baseFraming(clip: EditClip, cw: number, ch: number): string {
+function baseFraming(clip: EditClip, cw: number, ch: number, background = "0x141414"): string {
   const region = clip.framing.region;
   if (region) {
     const frameWidth = even(cw * 0.94);
@@ -150,7 +155,7 @@ function baseFraming(clip: EditClip, cw: number, ch: number): string {
     return [
       regionCrop(region),
       `scale=${frameWidth}:${frameHeight}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos`,
-      `pad=${cw}:${ch}:x=(ow-iw)/2:y=(oh-ih)/2:color=0x141414`,
+      `pad=${cw}:${ch}:x=(ow-iw)/2:y=(oh-ih)/2:color=${background}`,
       "setsar=1",
     ].join(",");
   }
@@ -242,7 +247,7 @@ export function compileFfmpegEdit(input: CompileFfmpegInput): CompiledFfmpegEdit
     if (isVideo) {
       if (!asset.fileName) throw new FfmpegPlanError(`asset ${asset.id} sem arquivo`);
       inputArgs = ["-ss", n(clip.sourceInSeconds, 3), "-t", n(duration + 0.5, 3), "-i", asset.fileName];
-      const framing = framingFilter(clip, cw, ch);
+      const framing = framingFilter(clip, cw, ch, padColor(plan.look));
       chain = `[0:v]setpts=PTS-STARTPTS,fps=${fps},${framing}${motion ? `,${motionFilter(motion, duration, cw, ch)}` : ""},${tail}[v]`;
     } else {
       const layoutKind = clip.layout ?? "full";
@@ -251,7 +256,7 @@ export function compileFfmpegEdit(input: CompileFfmpegInput): CompiledFfmpegEdit
       if (asset.kind === "image" && layoutKind !== "full" && !composed) warnings.push(`cena ${clip.id}: composição ${layoutKind} sem dimensões/cores; usada a foto em tela cheia`);
       const baseName = `base-${index + 1}-${hash({ a: asset, f: clip.framing, l: layoutKind, look: plan.look, cw, ch })}.png`;
       const baseInput = asset.kind === "card" ? ["-f", "lavfi", "-i", cardSource(asset, cw, ch)] : ["-i", asset.fileName!];
-      const baseChain = asset.kind === "card" ? `[0:v]format=rgb24,${cardGradient(asset)},setsar=1[b]` : composed ? composed.chain : `[0:v]format=rgb24,${framingFilter(clip, cw, ch)}[b]`;
+      const baseChain = asset.kind === "card" ? `[0:v]format=rgb24,${cardGradient(asset)},setsar=1[b]` : composed ? composed.chain : `[0:v]format=rgb24,${framingFilter(clip, cw, ch, padColor(plan.look))}[b]`;
       const imageTail = [...fades, `fps=${fps}`, "format=yuv420p", "setsar=1"].join(",");
       if (region?.start && ratio > 0) {
         // O quadro de saída tem a proporção do recorte final; só a janela interna abre.
@@ -263,7 +268,7 @@ export function compileFfmpegEdit(input: CompileFfmpegInput): CompiledFfmpegEdit
         inputArgs = ["-i", baseName];
         const progress = `st(0\\,clip(on/${Math.max(1, Math.round(frames * 0.94) - 1)}\\,0\\,1));ld(0)*ld(0)*(3-2*ld(0))`;
         const zoom = `1+${n(1 / region.start.scale - 1)}*(1-(${progress}))`;
-        chain = `[0:v]zoompan=z='${zoom}':x='(iw-iw/zoom)*${n(region.start.x)}':y='(ih-ih/zoom)*${n(region.start.y)}':d=${frames}:s=${w}x${h}:fps=${fps},pad=${W}:${H}:x=(ow-iw)/2:y=(oh-ih)/2:color=0x141414,${imageTail}[v]`;
+        chain = `[0:v]zoompan=z='${zoom}':x='(iw-iw/zoom)*${n(region.start.x)}':y='(ih-ih/zoom)*${n(region.start.y)}':d=${frames}:s=${w}x${h}:fps=${fps},pad=${W}:${H}:x=(ow-iw)/2:y=(oh-ih)/2:color=${padColor(plan.look)},${imageTail}[v]`;
       } else if (composed?.parallaxForeground) {
         // Parallax: fundo e primeiro plano em arquivos separados; o fundo aproxima devagar e o produto
         // desliza na frente — profundidade real, não um zoom único.

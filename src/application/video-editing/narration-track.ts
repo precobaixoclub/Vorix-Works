@@ -99,6 +99,28 @@ export function captionsFromWords(raw: ReadonlyArray<{ word: string; start: numb
   return out.filter((segment) => segment.endSeconds - segment.startSeconds >= 0.25);
 }
 
+/**
+ * Legenda da locução × texto das cenas animadas: no cartão de fechamento (logo/CTA) e em cena cujo texto já
+ * diz as mesmas palavras, a legenda sai (a voz continua) — evita texto duplicado e colisão com o botão do CTA.
+ */
+export function captionsAvoidingDesignText(segments: readonly EditCaptionSegment[], clips: ReadonlyArray<Pick<EditClip, "recordStartSeconds" | "durationSeconds" | "design">>): { kept: EditCaptionSegment[]; dropped: number } {
+  const norm = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().split(/[^a-z0-9]+/).filter((word) => word.length > 2);
+  const kept: EditCaptionSegment[] = [];
+  let dropped = 0;
+  for (const segment of segments) {
+    const mid = (segment.startSeconds + segment.endSeconds) / 2;
+    const clip = clips.find((item) => mid >= item.recordStartSeconds && mid < item.recordStartSeconds + item.durationSeconds);
+    const props = (clip?.design?.props ?? {}) as Record<string, unknown>;
+    const closing = clip?.design?.template === "title_card" && Boolean(props.cta || props.logo);
+    const designWords = new Set(norm([props.headline, props.kicker, props.label, props.cta, ...((props.lines as string[] | undefined) ?? [])].filter((item): item is string => typeof item === "string").join(" ")));
+    const words = norm(segment.text);
+    const repeated = words.length > 0 && words.filter((word) => designWords.has(word)).length / words.length >= 0.6;
+    if (closing || repeated) { dropped += 1; continue; }
+    kept.push(segment);
+  }
+  return { kept, dropped };
+}
+
 /** Resumo para o Quality Gate e o relatório: falas dentro da própria cena e inteligibilidade medida. */
 export function narrationQuality(input: { placements: readonly NarrationPlacement[]; issues: readonly string[]; coverage: number; lines: number }): { status: "ok" | "falha"; findings: string[] } {
   const findings = [...input.issues];

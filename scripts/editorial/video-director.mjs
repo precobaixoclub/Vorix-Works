@@ -127,13 +127,15 @@ export function dropInventedFigures(draft, ideaText) {
  * Trava de enquadramento de TELA no vertical: region de captura mais de 2× larga que alta (em pixels) vira uma
  * tira pequena no quadro (achado na 1ª campanha do PBC). Amplia a altura em volta do centro, dentro da imagem.
  */
-export function tameScreenRegions(draft, materials) {
+export function tameScreenRegions(draft, materials, { narrated = false } = {}) {
   const notes = [];
   for (const scene of draft.scenes ?? []) {
     const material = materials.find((item) => item.id === scene.materialId);
-    if (material && !scene.design && !scene.region && ["screenshot", "screen_recording"].includes(material.role) && (scene.texts ?? []).length && (!scene.layout || scene.layout === "full")) {
+    const screen = material && !scene.design && !scene.region && ["screenshot", "screen_recording"].includes(material.role) && (!scene.layout || scene.layout === "full");
+    if (screen && (narrated || (scene.texts ?? []).length)) {
       scene.layout = "device_phone";
-      notes.push(`cena ${draft.scenes.indexOf(scene) + 1}: título sobre a tela inteira → tela no celular, título em faixa própria`);
+      if (narrated && (scene.texts ?? []).length) scene.texts = [];
+      notes.push(`cena ${draft.scenes.indexOf(scene) + 1}: tela no celular${narrated ? " (legenda da locução embaixo, sem título sobre a interface)" : ", título em faixa própria"}`);
     }
     if (!scene.region || !material || material.kind === "video" || !material.width || !material.height || scene.design) continue;
     // Tela recortada e parada lê como print: avanço lento de câmera (movimento motivado: aproxima do que importa).

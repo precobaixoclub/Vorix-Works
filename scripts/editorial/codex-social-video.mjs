@@ -287,7 +287,7 @@ async function runWorkspace(workspaceId) {
         }
         let draft = toDraft(output);
         const facts = dropInventedFigures(draft, [idea.title, idea.keyMessage, idea.caption, idea.visualDirection, idea.cta].filter(Boolean).join(" "));
-        const framed = tameScreenRegions(draft, materials);
+        const framed = tameScreenRegions(draft, materials, { narrated: Boolean(selection.narration) });
         if (ensureClosingCta(draft, idea.cta, selection.brand)) framed.notes.push("cartão final recebeu a chamada da pauta");
         framed.notes.push(...avoidRepeatedTemplates(draft));
         if (framed.notes.length) operations.push({ step: "enquadramento de tela", outcome: "ajustado", detail: framed.notes.join("; ").slice(0, 300) });

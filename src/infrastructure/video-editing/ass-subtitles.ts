@@ -80,7 +80,7 @@ export type TextWindow = {
 
 /** Centro vertical do bloco de texto (fração da altura, origem no topo). */
 export const POSITION_Y: Record<"vertical" | "other", Record<EditTextPosition, number>> = {
-  vertical: { top: 0.2, center: 0.47, lower_third: 0.64, bottom: 0.72 },
+  vertical: { top: 0.2, center: 0.47, lower_third: 0.64, bottom: 0.76 },
   other: { top: 0.14, center: 0.5, lower_third: 0.72, bottom: 0.85 },
 };
 

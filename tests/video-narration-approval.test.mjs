@@ -284,3 +284,10 @@ test("legenda sai das cenas animadas com painel próprio (lupa da função, cart
   const { kept } = captionsAvoidingDesignText([{ startSeconds: 0.5, endSeconds: 1.5, text: "É só buscar" }, { startSeconds: 3.5, endSeconds: 4.5, text: "e comparar as lojas" }], clips);
   assert.deepEqual(kept.map((s) => s.text), ["e comparar as lojas"]);
 });
+
+test("vídeo narrado: tela vai para o celular sem título por cima (a legenda fica embaixo do aparelho)", async () => {
+  const { tameScreenRegions } = await import("../scripts/editorial/video-director.mjs");
+  const draft = { scenes: [{ materialId: "R1", texts: [{ role: "headline", text: "e da Shopee" }] }, { materialId: "R1", texts: [] }] };
+  tameScreenRegions(draft, [{ id: "R1", kind: "video", role: "screen_recording" }], { narrated: true });
+  assert.deepEqual(draft.scenes.map((s) => [s.layout, s.texts.length]), [["device_phone", 0], ["device_phone", 0]]);
+});

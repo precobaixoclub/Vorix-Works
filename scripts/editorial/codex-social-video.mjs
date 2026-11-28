@@ -161,6 +161,9 @@ async function editorialReview(jobDir, selection, status, operations) {
     const { output, ms } = await codex(jobDir, { prompt: categoryReviewPrompt({ selection, plan: status.plan, gate: status.gate, category, aiMotion, direction: selection.direction }), schema: reviewSchemaFor(category, { aiMotion, concept }), images: [sheet], timeout: 180000 });
     const outcome = categoryReviewOutcome(output, { category, aiMotion, concept });
     operations.push({ step: `revisão editorial v${status.number}`, engine: "codex", durationMs: ms, outcome: outcome.verdict });
+    // Registro completo (critérios reprovados, nota e mínimo da categoria): a mensagem de erro corta em 600 caracteres.
+    log({ idea: selection.idea?.externalId, step: `revisão editorial v${status.number}`, verdict: outcome.verdict, category, commercialScore: outcome.commercialScore, minScore: outcome.minScore,
+      originalityScore: outcome.originalityScore, failed: Object.entries(output ?? {}).filter(([, value]) => value === false).map(([key]) => key), scope: outcome.scope, revisionRequest: outcome.revisionRequest, findings: outcome.findings });
     return outcome;
   } catch (error) {
     operations.push({ step: `revisão editorial v${status.number}`, engine: "codex", outcome: "failed", detail: error.message.slice(0, 200) });

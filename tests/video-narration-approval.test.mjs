@@ -244,3 +244,12 @@ test("fechamento leva a chamada da pauta; cartão com chamada própria ou cena q
   assert.equal(ensureClosingCta(draft, "Outra chamada"), false, "não sobrescreve");
   assert.equal(ensureClosingCta({ scenes: [{ materialId: "M2" }] }, "x"), false);
 });
+
+test("fecho simples (cartão do FFmpeg) vira o cartão animado da marca com logo e chamada até o fim", async () => {
+  const { ensureClosingCta } = await import("../scripts/editorial/video-director.mjs");
+  const plain = { logo: "end", scenes: [{ materialId: "M1" }, { materialId: "CARD", texts: [{ role: "cta", text: "Compare" }] }] };
+  assert.equal(ensureClosingCta(plain, "Compare antes de comprar", "Preço Baixo Club"), true);
+  assert.deepEqual(plain.scenes[1].design, { template: "title_card", lines: ["Preço Baixo Club"], cta: "Compare antes de comprar" });
+  assert.deepEqual(plain.scenes[1].texts, []);
+  assert.equal(ensureClosingCta({ logo: "none", scenes: [{ materialId: "CARD", texts: [] }] }, "x", "B"), false, "sem logo no fim: não mexe");
+});

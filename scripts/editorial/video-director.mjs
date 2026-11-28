@@ -146,11 +146,23 @@ export function tameScreenRegions(draft, materials) {
 }
 
 /** O cartão de fechamento com a marca carrega a chamada da pauta até o fim (a revisão cobra a ação no último quadro). */
-export function ensureClosingCta(draft, cta) {
+export function ensureClosingCta(draft, cta, brandName = "") {
   const last = draft.scenes?.at(-1);
   const text = String(cta ?? "").trim().slice(0, 36);
-  if (!text || !last || last.materialId !== "CARD" || last.design?.template !== "title_card" || last.design.cta) return false;
-  last.design.cta = text;
+  if (!text || !last || last.materialId !== "CARD") return false;
+  if (last.design?.template === "title_card") {
+    if (last.design.cta) return false;
+    last.design.cta = text;
+    return true;
+  }
+  if (last.design || draft.logo !== "end") return false;
+  // Cartão simples do FFmpeg (o texto saía antes do fim e sobrava só o logo): vira o cartão animado da marca,
+  // com as frases dele, o logo oficial e a chamada segura até o último quadro.
+  const lines = (last.texts ?? []).filter((item) => item.role !== "cta").map((item) => String(item.text).slice(0, 40)).filter(Boolean).slice(0, 2);
+  const finalLines = lines.length ? lines : [String(brandName).trim().slice(0, 40)].filter(Boolean);
+  if (!finalLines.length) return false;
+  last.design = { template: "title_card", lines: finalLines, cta: text };
+  last.texts = [];
   return true;
 }
 

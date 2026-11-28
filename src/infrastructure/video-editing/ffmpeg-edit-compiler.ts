@@ -155,7 +155,7 @@ function baseFraming(clip: EditClip, cw: number, ch: number, background = "0x141
     return [
       regionCrop(region),
       `scale=${frameWidth}:${frameHeight}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos`,
-      `pad=${cw}:${ch}:x=(ow-iw)/2:y=(oh-ih)/2:color=${background}`,
+      `pad=${cw}:${ch}:x=(ow-iw)/2:y=(oh-ih)*0.4:color=${background}`,
       "setsar=1",
     ].join(",");
   }
@@ -261,14 +261,14 @@ export function compileFfmpegEdit(input: CompileFfmpegInput): CompiledFfmpegEdit
       if (region?.start && ratio > 0) {
         // O quadro de saída tem a proporção do recorte final; só a janela interna abre.
         const detailRatio = ratio * region.width / region.height;
-        const w = even(Math.min(W * 0.94, H * 0.66 * detailRatio));
+        const w = even(Math.min(W * 0.94, H * 0.56 * detailRatio));
         const h = even(w / detailRatio);
         const base = `[0:v]format=rgb24,${regionCrop(region)},scale=${w * ss}:${h * ss}:flags=lanczos,setsar=1[b]`;
         steps.push({ kind: "base", id: clip.id, output: baseName, args: ["-hide_banner", "-y", ...limitInputs(baseInput), "-filter_complex", base, "-map", "[b]", "-frames:v", "1", "-update", "1", baseName], timeoutMs: 90_000, cacheKey: "cacheable" });
         inputArgs = ["-i", baseName];
         const progress = `st(0\\,clip(on/${Math.max(1, Math.round(frames * 0.94) - 1)}\\,0\\,1));ld(0)*ld(0)*(3-2*ld(0))`;
         const zoom = `1+${n(1 / region.start.scale - 1)}*(1-(${progress}))`;
-        chain = `[0:v]zoompan=z='${zoom}':x='(iw-iw/zoom)*${n(region.start.x)}':y='(ih-ih/zoom)*${n(region.start.y)}':d=${frames}:s=${w}x${h}:fps=${fps},pad=${W}:${H}:x=(ow-iw)/2:y=(oh-ih)/2:color=${padColor(plan.look)},${imageTail}[v]`;
+        chain = `[0:v]zoompan=z='${zoom}':x='(iw-iw/zoom)*${n(region.start.x)}':y='(ih-ih/zoom)*${n(region.start.y)}':d=${frames}:s=${w}x${h}:fps=${fps},pad=${W}:${H}:x=(ow-iw)/2:y=(oh-ih)*0.4:color=${padColor(plan.look)},${imageTail}[v]`;
       } else if (composed?.parallaxForeground) {
         // Parallax: fundo e primeiro plano em arquivos separados; o fundo aproxima devagar e o produto
         // desliza na frente — profundidade real, não um zoom único.

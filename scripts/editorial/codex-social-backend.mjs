@@ -296,7 +296,7 @@ async function brandLibrary() {
     references: rows.filter(isReference).slice(0, 8).map((row) => ({ name: `${row.kind === "video" ? "vídeo" : "imagem"} "${String(row.name).slice(0, 60)}"`, guidance: guidance(row) || undefined })),
     screens: new Map(rows.filter((row) => row.key && ["screenshot_site", "screenshot_app"].includes(row.material_type)).map((row) => [row.key, String(row.name).slice(0, 70)])),
     videos: rows.filter((row) => row.kind === "video" && row.key && !isReference(row) && ["video_produto", "video_institucional", "gravacao_tela", null].includes(row.material_type ?? null))
-      .slice(0, 2).map((row) => ({ objectKey: row.key, kind: "video", role: row.material_type === "gravacao_tela" ? "screen_recording" : "footage", label: `${String(row.name).slice(0, 50)} (biblioteca da marca)` })),
+      .slice(0, 2).map((row) => ({ objectKey: row.key, kind: "video", role: row.material_type === "gravacao_tela" ? "screen_recording" : "footage", label: `${String(row.name).slice(0, 60)}${guidance(row) ? ` — ${guidance(row).slice(0, 220)}` : ""}` })),
   };
 }
 
@@ -758,13 +758,13 @@ async function videoAction(workspace, brandConfig) {
       medium: "video", brand: { name: workspace.name, positioning: identity?.positioning, tone: identity?.toneOfVoice ?? identity?.tone, audience: identity?.targetAudience },
       idea: { title: idea.title, objective: fullIdea.commercialObjective, concept: fullIdea.concept, keyMessage: idea.keyMessage, cta: idea.cta, audience: fullIdea.targetAudience },
       instructions: [fullIdea.creativePrompt, fullIdea.visualDirection, fullIdea.approach, fullIdea.narrativeStructure],
-      inventory: materialInventory({ medium: "video", productPhotos: (materials ?? []).filter((m) => m.role === "product_photo").length, footage: (materials ?? []).filter((m) => m.kind === "video" && m.role === "footage").length,
+      inventory: materialInventory({ medium: "video", productPhotos: (materials ?? []).filter((m) => m.role === "product_photo").length, footage: (materials ?? []).filter((m) => m.kind === "video").length,
         screens: (materials ?? []).filter((m) => m.role === "screenshot" || m.role === "screen_recording").length, logo: true, references: library.references.length }),
       recentConcepts, lessons: memory ? modules.memory.memoryGuidance(memory, "video") : [], references: library.references,
     });
     return {
       brand: workspace.name, slot,
-      creativeBrief: { prompt: brief.prompt, schema: brief.schema, requestedLanguages: brief.briefing.requestedLanguages, footage: (materials ?? []).some((m) => m.kind === "video" && m.role === "footage"), recentConcepts },
+      creativeBrief: { prompt: brief.prompt, schema: brief.schema, requestedLanguages: brief.briefing.requestedLanguages, footage: (materials ?? []).some((m) => m.kind === "video"), recentConcepts },
       idea: { id: idea.id, externalId: idea.externalId, title: idea.title, keyMessage: idea.keyMessage, caption: idea.caption, cta: idea.cta, visualDirection: idea.visualDirection, category: idea.category, updatedAt: idea.updatedAt },
       request: videoRequestText(idea),
       ...(resume ? { resume: { projectId: resume.project_id, versionId: resume.version_id, status: resume.status, stage: resume.stage } } : { materials }),

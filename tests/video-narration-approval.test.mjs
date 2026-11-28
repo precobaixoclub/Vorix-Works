@@ -268,3 +268,12 @@ test("tela inteira com título vai para o celular (o título não cobre a interf
   assert.equal(draft.scenes[1].layout, undefined, "sem título: tela inteira fica");
   assert.equal(draft.scenes[2].layout, undefined, "foto de produto não é tela");
 });
+
+test("mesmo template animado em cenas seguidas vira corte; cartão final sem frase recebe o nome da marca", async () => {
+  const { avoidRepeatedTemplates, ensureClosingCta } = await import("../scripts/editorial/video-director.mjs");
+  const draft = { scenes: [{ materialId: "M1", design: { template: "software_focus" } }, { materialId: "M1", design: { template: "software_focus" } }, { materialId: "CARD", design: { template: "title_card" } }] };
+  assert.equal(avoidRepeatedTemplates(draft).length, 1);
+  assert.equal(draft.scenes[1].design, undefined);
+  assert.equal(ensureClosingCta(draft, "Compare antes de comprar", "Preço Baixo Club"), true);
+  assert.deepEqual(draft.scenes[2].design, { template: "title_card", lines: ["Preço Baixo Club"], cta: "Compare antes de comprar" });
+});

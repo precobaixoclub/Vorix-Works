@@ -182,7 +182,8 @@ export function layoutBase(layout: EditSceneLayout, clip: EditClip, look: EditLo
   const phone = layout === "device_phone";
   const body: Rect = phone
     ? (() => {
-        const h = ch * (aspect === "9:16" ? 0.74 : 0.84);
+        // 9:16: 62% da altura entre ~16% e ~78% — títulos em cima, legenda da locução embaixo, sem cobrir a tela.
+        const h = ch * (aspect === "9:16" ? 0.62 : 0.84);
         const w = h * (9 / 19.5);
         return { x: Math.round(cw / 2 - w / 2), y: Math.round(ch * (aspect === "9:16" ? 0.47 : 0.5) - h / 2), w: even(w), h: even(h) };
       })()

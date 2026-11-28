@@ -155,9 +155,10 @@ export function ensureClosingCta(draft, cta, brandName = "") {
   const text = String(cta ?? "").trim().slice(0, 36);
   if (!text || !last || last.materialId !== "CARD") return false;
   if (last.design?.template === "title_card") {
-    if (last.design.cta) return false;
-    last.design.cta = text;
-    return true;
+    let changed = false;
+    if (!(last.design.lines ?? []).length && String(brandName).trim()) { last.design.lines = [String(brandName).trim().slice(0, 40)]; changed = true; }
+    if (!last.design.cta) { last.design.cta = text; changed = true; }
+    return changed;
   }
   if (last.design) return false;
   draft.logo = "end";
@@ -169,6 +170,20 @@ export function ensureClosingCta(draft, cta, brandName = "") {
   last.design = { template: "title_card", lines: finalLines, cta: text };
   last.texts = [];
   return true;
+}
+
+/** O Quality Gate reprova o mesmo template decorativo em cenas seguidas: a segunda cena fica com o material em corte. */
+export function avoidRepeatedTemplates(draft) {
+  const notes = [];
+  (draft.scenes ?? []).forEach((scene, index) => {
+    const previous = draft.scenes[index - 1];
+    const template = scene.design?.template;
+    if (!template || template === "speech_captions" || previous?.design?.template !== template) return;
+    if (scene.materialId === "CARD") return;
+    delete scene.design;
+    notes.push(`cena ${index + 1}: ${template} repetido logo após a cena ${index}; virou corte do material`);
+  });
+  return notes;
 }
 
 export function toDraft(output) {

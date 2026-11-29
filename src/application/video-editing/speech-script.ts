@@ -209,15 +209,16 @@ export type SpeechStrategy = "frase" | "bloco";
  * `bloco`: uma chamada por bloco narrativo — prosódia contínua; o respiro entre frases é o do perfil.
  * Velocidade do bloco = base da campanha × média das intenções (o motor tem UMA velocidade por chamada).
  */
-export function directedSegments(lines: readonly DirectedLine[], kind: CampaignKind, strategy: SpeechStrategy, lexicon: Readonly<Record<string, string>> = {}): (TtsSegment & { sentencePause: number; clausePause: number; scenes: number[] })[] {
+export function directedSegments(lines: readonly DirectedLine[], kind: CampaignKind, strategy: SpeechStrategy, lexicon: Readonly<Record<string, string>> = {}, /** Trechos regravados com cuidado (a checagem de pronúncia não os reconheceu): 1,0×. */ slowDown: ReadonlySet<number> = new Set()): (TtsSegment & { sentencePause: number; clausePause: number; scenes: number[] })[] {
   const base = CAMPAIGN_SPEECH[kind];
   const groups = strategy === "bloco" ? speechBlocks(lines).map((b) => b.lines) : lines.map((l) => [l]);
   return groups.map((group, k) => {
     // Chamada final e fala com termo estrangeiro do léxico ("Club", "app", "site"…) saem a 1,0×: acima disso a
     // voz embola a marca (medido com o Whisper: 1,05× já virava "clave"; 1,1× "com parientes de comprar").
     const foreign = new RegExp(`(?<![\\p{L}\\d])(?:${Object.keys({ ...DEFAULT_LEXICON, ...lexicon }).map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})(?![\\p{L}\\d])`, "u");
-    const careful = group.some((l) => l.intent === "chamada" || foreign.test(l.text));
-    const speed = Math.min(careful ? 1 : Number.POSITIVE_INFINITY, base.speed * (group.reduce((a, l) => a + INTENT[l.intent].speed, 0) / group.length));
+    const careful = slowDown.has(k) || group.some((l) => l.intent === "chamada" || foreign.test(l.text));
+    // Regravação após a checagem: um pouco abaixo do normal (0,95×), mesmo que a fala já estivesse a 1,0×.
+    const speed = Math.min(slowDown.has(k) ? 0.95 : careful ? 1 : Number.POSITIVE_INFINITY, base.speed * (group.reduce((a, l) => a + INTENT[l.intent].speed, 0) / group.length));
     const text = group.map((l) => normalizeForSpeech(shapeEnding(l.text, l.intent), lexicon)).join(" ");
     const last = group[group.length - 1]!;
     return { text, speed: +speed.toFixed(3), expressiveness: Math.max(...group.map((l) => INTENT[l.intent].expressiveness)), pauseAfterMs: INTENT[last.intent].pauseAfterMs, lineIndex: k, emphasis: false, sentencePause: base.sentencePause, clausePause: base.clausePause, scenes: group.map((l) => l.scene) };

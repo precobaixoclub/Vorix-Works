@@ -304,6 +304,14 @@ async function runWorkspace(workspaceId) {
         } catch (error) {
           status = { status: "failed", error: error.message };
         }
+        // Reprovação técnica (tempo de leitura, enquadramento…) na 1ª tentativa: replaneja UMA vez com o motivo em vez
+        // de encerrar a rodada (29/11: a rodada inteira parou por 0,1 s de leitura na abertura).
+        if (status.status === "needs_revision" && round === 0 && (status.gate?.failures ?? []).length) {
+          correction = `O controle técnico reprovou a versão: ${(status.gate.failures).join("; ")}. Corrija isso (ex.: menos texto na cena ou cena mais longa) e mantenha o resto.`.slice(0, 900);
+          operations.push({ step: "controle técnico", outcome: "needs_revision", detail: (status.gate.failures).join("; ").slice(0, 300) });
+          log({ workspace: workspaceId, idea: idea.externalId, step: "plano reprovado no controle técnico", detail: correction });
+          continue;
+        }
         if (status.status !== "failed") break;
         correction = `${status.error ?? ""} ${(status.warnings ?? []).join("; ")}`.trim().slice(0, 900);
         log({ workspace: workspaceId, idea: idea.externalId, step: "plano recusado", detail: correction });

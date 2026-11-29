@@ -321,6 +321,13 @@ export function buildPlanFromDraft(draft: VideoEditDraft, context: BuildPlanCont
     const texts = textsOf(item.clip);
     item.clip.durationSeconds = Math.max(item.clip.durationSeconds * sceneDirection(brandMotion, item.clip.emotion as Emotion | undefined).pace, texts.length ? readingSeconds(texts) + 0.05 : 0);
   }
+  // Cartão/animação com locução (duração fixa pela fala) também respeita o tempo de leitura do texto: o Quality
+  // Gate reprovava a abertura de 2,5 s com 8 palavras (pede 2,6 s) e a rodada inteira parava. Cartões e animações
+  // são renderizados em qualquer duração; mídia real e fala gravada não são esticadas aqui.
+  for (const item of built) if (!item.flexible && !item.speech && (item.clip.design || item.clip.assetId === cardId)) {
+    const texts = textsOf(item.clip);
+    if (texts.length) item.clip.durationSeconds = Math.max(item.clip.durationSeconds, readingSeconds(texts) + 0.05);
+  }
 
   // Transições: duração pela intensidade pedida; fala → fala é sempre corte (vozes não se sobrepõem).
   const transitionSeconds = TRANSITION_SECONDS[context.style.transitions];

@@ -124,3 +124,23 @@ test("locução: chamada e fala com termo estrangeiro saem a 1,0× (a 1,05× a v
   assert.equal(closing.speed, 1);
   assert.match(closing.text, /clâb, compare antes de comprar/);
 });
+
+test("checagem de pronúncia: a fala que a voz embolou é apontada para regravar; a nítida passa", async () => {
+  const { mispronouncedLines } = await import("../dist/application/video-editing/pronunciation-check.js");
+  const { directedSegments } = await import("../dist/application/video-editing/speech-script.js");
+  const words = (text, start, step = 0.3) => text.split(" ").map((word, index) => ({ word, start: start + index * step, end: start + index * step + 0.25 }));
+  const spoken = [{ start: 0, end: 3 }, { start: 3.3, end: 6.5 }];
+  const texts = ["Uma busca reúne ofertas das principais lojas num lugar só.", "No Preço Baixo Club, compare antes de comprar."];
+  // O que o Whisper ouviu na rodada 17 (a 1,2×): marca e chamada emboladas.
+  const heard = [...words("Uma busca reúne ofertas das principais lojas num lugar só.", 0.1, 0.27), ...words("no preço baixo clave com parientes de comprar.", 3.4)];
+  const bad = mispronouncedLines(spoken, texts, heard);
+  assert.deepEqual(bad.map((item) => item.index), [1]);
+  assert.ok(bad[0].coverage < 0.85);
+  // Ouvida como escrita: nada para regravar.
+  assert.deepEqual(mispronouncedLines(spoken, texts, [...words("Uma busca reúne ofertas das principais lojas num lugar só.", 0.1, 0.27), ...words("no preço Baixo Club, compare antes de comprar.", 3.4)]), []);
+  // A regravação sai a 0,95× só na fala apontada.
+  const lines = texts.map((text, scene) => ({ text, scene, intent: scene ? "chamada" : "explicacao" }));
+  const again = directedSegments(lines, "ofertas", "frase", {}, new Set([1]));
+  assert.ok(again[0].speed > 1.1);
+  assert.equal(again[1].speed, 0.95);
+});

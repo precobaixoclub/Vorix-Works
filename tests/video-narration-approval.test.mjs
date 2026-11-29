@@ -307,3 +307,12 @@ test("revisão recebe o que se ouve na trilha final, com tempos, para conferir f
   assert.match(prompt, /0\.2–2\.0 s "Você ainda pesquisa loja por loja\?"/);
   assert.doesNotMatch(categoryReviewPrompt({ selection: { brand: "M", idea: { title: "P" } }, plan: { strategy: "s", durationSeconds: 20, clips: [] }, gate: {}, category: "speech" }), /LOCUÇÃO/);
 });
+
+test("cartão com locução curta e texto longo: a cena respeita o tempo de leitura (a abertura de 2,5 s com 8 palavras parava a rodada)", () => {
+  const d = draft([scene("CARD", "hook", { design: { template: "title_card", lines: ["Ainda abre loja por loja?", "Uma busca só"] } }), scene("CARD", "cta", { design: { template: "title_card", lines: ["Compare"] } })],
+    { voiceover: { kind: "ofertas", lines: [{ scene: 0, text: "Você ainda pesquisa loja por loja?", intent: "curiosidade" }, { scene: 1, text: "Compare antes de comprar.", intent: "chamada" }] } });
+  const built = buildPlanFromDraft(d, ctx({ targetDurationSeconds: 5, narrationMinimums: [2.5, 2.2] }));
+  assert.equal(built.ok, true, built.issues?.join("; "));
+  // 8 palavras = 0,35 + 8 × 0,28 = 2,59 s de leitura.
+  assert.ok(built.plan.clips[0].durationSeconds >= 2.59, `abertura com tempo de leitura (${built.plan.clips[0].durationSeconds})`);
+});

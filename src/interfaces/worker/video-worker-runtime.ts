@@ -34,6 +34,8 @@ import { WhisperVideoTranscriber } from "../../infrastructure/video-editing/whis
 import { isLocalTtsConfigured, synthesizeLocal } from "../../infrastructure/video-editing/local-tts.js";
 import { assembleVoiceTrack } from "../../infrastructure/video-editing/audio-master.js";
 import { directedSegments, SPEECH_INTENTS, type CampaignKind, type SpeechIntent } from "../../application/video-editing/speech-script.js";
+import { transcriptWords } from "../../application/video-editing/transcript-tools.js";
+import { mispronouncedLines } from "../../application/video-editing/pronunciation-check.js";
 
 const env = process.env;
 const int = (value: string | undefined, fallback: number) => (value && Number.isFinite(Number(value)) ? Number(value) : fallback);
@@ -153,8 +155,24 @@ export async function createVideoWorkerRuntime(overrides: Partial<VideoWorkerDep
               // Uma chamada só (o modelo carrega uma vez); cada fala é recortada pelo tempo medido no próprio arquivo.
               if (signal.aborted) throw new Error("cancelado");
               const file = join(dir, "voz-falas.wav");
+              const voice = env.VIDEO_TTS_VOICE?.trim() || "pf_dora";
               const segments = directedSegments(directed, campaign, "frase").map((segment) => ({ ...segment, pauseAfterMs: 300 }));
-              const result = await synthesizeLocal({ engine: "kokoro", voice: env.VIDEO_TTS_VOICE?.trim() || "pf_dora", segments, output: file, env, timeoutMs: 300_000 });
+              let result = await synthesizeLocal({ engine: "kokoro", voice, segments, output: file, env, timeoutMs: 300_000 });
+              // Checagem de pronúncia antes do render: a própria voz é transcrita e cada fala comparada ao roteiro;
+              // a que embolou é regravada mais devagar (uma vez). Falha da checagem não bloqueia a locução.
+              try {
+                const heard = transcriptWords(await transcriber.transcribe(file, dir));
+                const bad = mispronouncedLines(result.segments, directed.map((line) => line.text), heard);
+                if (bad.length) {
+                  log("locução: fala mal pronunciada, regravando mais devagar", { falas: bad });
+                  const again = directedSegments(directed, campaign, "frase", {}, new Set(bad.map((item) => item.index))).map((segment) => ({ ...segment, pauseAfterMs: 300 }));
+                  if (signal.aborted) throw new Error("cancelado");
+                  result = await synthesizeLocal({ engine: "kokoro", voice, segments: again, output: file, env, timeoutMs: 300_000 });
+                }
+              } catch (error) {
+                if (signal.aborted) throw error;
+                log("checagem de pronúncia indisponível", { message: error instanceof Error ? error.message : String(error) });
+              }
               return result.segments.map((segment) => ({ file, from: segment.start, to: segment.end, seconds: Math.max(0.1, segment.end - segment.start) }));
             },
             assemble: (input) => assembleVoiceTrack(input),

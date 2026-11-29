@@ -172,18 +172,19 @@ function cmkvFallbackIdea(slot, products, previous) {
   const uses = previous.filter(item => item.codes?.includes(code)).length;
   const pair = [photos[uses % photos.length], photos[(uses + 1) % photos.length]];
   const colors = pair.map(photo => photo.color.toLocaleLowerCase("pt-BR"));
+  // Vitrine: a peça é divulgada e a chamada leva ao site (29/11: as perguntas de engajamento não vendiam).
   const themes = [
-    ["A cor muda tudo", "Já reparou como a mesma estampa muda de clima quando troca o fundo?", "Qual das duas você pegaria primeiro?"],
-    ["Qual vai com seu jeans?", "Pensa naquele jeans que você usa sem pensar. Agora imagina o desenho nas duas cores.", "Qual entraria no seu rodízio?"],
-    ["Mesma estampa. Outro clima.", "Tem cor que faz o traço aparecer de cara. Tem cor que deixa o detalhe pra quem chega perto.", "Qual dessas é mais a sua cara?"],
+    ["A cor muda tudo", "A mesma estampa ganha outro clima em cada cor.", "Veja todas as cores no site."],
+    ["Uma estampa, várias cores", "Escolha o tom que é a sua cara.", "Escolha a sua no site."],
+    ["Mesma estampa. Outro clima.", "Tem cor que faz o traço aparecer de cara e cor que deixa o detalhe pra quem chega perto.", "Veja as cores no site."],
   ];
-  const [title, hook, question] = themes[uses % themes.length];
+  const [title, hook, cta] = themes[uses % themes.length];
   return parseManualEditorialIdea({
     title, format: "single_image", category: "Vitrine CMKV", approach: "Comparação de cores",
     keyMessage: title,
     visualDirection: "Campanha de moda com as duas fotos reais do mesmo modelo, em luz de recorte. Proporções diferentes, tecido em destaque e uma manchete curta. Dourado discreto nos reflexos, sem rótulos de vitrine.",
-    caption: `${hook}\n\n${colors.join(" ou ")}? ${question} As fotos são do modelo ${code}.`,
-    cta: question, suggestedDate: slot.slice(0, 10),
+    caption: `${hook} Disponível em ${colors.join(", ")}${photos.length > 2 ? " e outras cores" : ""}.\n\n${cta} Veja no site: vorixworks.com/s/cmkv-wears (link na bio).`,
+    cta, suggestedDate: slot.slice(0, 10),
     referenceImages: pair.map(photo => photo.url),
   }, `CMKV-AUTO-${slot.slice(0, 10)}-${slot.slice(11, 13)}`);
 }
@@ -264,6 +265,29 @@ async function catalogPhotos() {
 }
 
 const variantName = color => String(color ?? "").replace(/\s*-\s*Logo.*$/i, "").trim();
+
+/**
+ * Cores que foram destaque (foto principal) nas peças recentes da marca, da mais recente para a mais antiga.
+ * Conta também as canceladas/reprovadas: o cliente viu (29/11: "sempre a camisa azul como destaque").
+ */
+async function recentHeroColors() {
+  const { rows } = await db.query(`select r->>'variantLabel' as color from publication_plans p,
+      jsonb_array_elements(p.source_artifacts->0->'payload'->'creative'->'trace'->'references') r
+    where p.tenant_id=$1 and p.workspace_id=$2 and p.created_at > now() - interval '21 days' and r->>'role'='product_photo'
+    order by p.created_at desc`, [tenantId, workspaceId]);
+  return rows.map(row => String(row.color ?? "")).filter(Boolean);
+}
+
+/**
+ * Ordem das cores de uma peça: o destaque roda entre as cores (a que está há mais tempo sem ser destaque vai
+ * na frente; nunca usada vem antes de todas). Antes era a ordem alfabética — "Azul-Claro" sempre na frente.
+ */
+export function heroColorOrder(colors, recentHeroes, seed = "") {
+  const unique = [...new Set(colors.map(String))];
+  const last = (color) => { const index = recentHeroes.indexOf(color); return index < 0 ? Number.POSITIVE_INFINITY : index; };
+  const spin = (color) => [...`${seed}:${color}`].reduce((hash, char) => (hash * 31 + char.charCodeAt(0)) >>> 0, 7);
+  return unique.sort((a, b) => last(b) - last(a) || spin(a) - spin(b));
+}
 
 /** Capturas reais do software na Biblioteca da marca. Etiquetas: feature:, form:, dpr:, focus:x,y,w,h. */
 async function libraryCaptures() {
@@ -373,7 +397,9 @@ async function planIdea(idea, creative, context) {
     const rotated = [...kept, ...rotation.filter(code => !kept.includes(code))].map(code => ({ code, themes: creative.productThemes?.[code] ?? [] }));
     const ranked = rankProductsForIdea(rotated, idea);
     for (const { code, themes } of ranked.length ? ranked : rotated) {
-      const photos = context.photos.filter(photo => photo.code === code);
+      // Destaque e cores de apoio em rodízio (não mais a ordem alfabética do catálogo).
+      const order = heroColorOrder(context.photos.filter(photo => photo.code === code).map(photo => variantName(photo.color)), context.heroColors ?? [], `${code}:${idea.id}`);
+      const photos = context.photos.filter(photo => photo.code === code).sort((a, b) => order.indexOf(variantName(a.color)) - order.indexOf(variantName(b.color)));
       const seen = new Set();
       const measured = [];
       for (const photo of photos) {
@@ -1075,6 +1101,7 @@ async function run() {
       excludeProducts: Array.isArray(request.excludeProducts) ? request.excludeProducts.map(String) : [],
       // Refação que não criticou o produto: a mesma peça da versão anterior (o rodízio não troca o que estava certo).
       keepProducts: Array.isArray(request.keepProducts) ? request.keepProducts.map(String) : [],
+      heroColors: await recentHeroColors().catch(() => []),
       // Sem a memória (consulta falhou) o piloto segue como antes: ela só orienta, nunca é obrigatória.
       memory: await brandMemory().catch(() => undefined),
     };

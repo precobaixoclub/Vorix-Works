@@ -40,7 +40,8 @@ ROOT=/opt/zuno
 COMPOSE="docker compose --env-file .env.zuno -f docker-compose.zuno.yml"
 STAMP="$(date +%Y%m%d%H%M%S)"
 LOG="/var/log/vorix-deploy-$SHA-$STAMP.log"
-KEEP_ROLLBACK_IMAGES=3
+# Servidor só com produção: 1 imagem de rollback por serviço (a do deploy anterior).
+KEEP_ROLLBACK_IMAGES=1
 exec > "$LOG" 2>&1
 echo "DEPLOY $SHA target=$TARGET stamp=$STAMP"
 cd "$ROOT"
@@ -227,5 +228,10 @@ done
 # Preserve the exact deployed source alongside the database/config recovery chain.
 cp "$TARBALL" "deploy_backups/release-$SHA.tgz"
 chmod 600 "deploy_backups/release-$SHA.tgz"
+# Servidor só com produção: fica o conjunto de backup DESTE deploy (código, banco, sessões) e o pacote da release
+# anterior; os demais saem (antes acumulava um conjunto por deploy — 80 arquivos/16 GB em 29/11). .env: só o último.
+PREV_RELEASE=$(ls -1t deploy_backups/release-*.tgz 2>/dev/null | grep -v "release-$SHA.tgz" | head -1)
+for f in deploy_backups/*; do case "$f" in *"$SHA"*|"$PREV_RELEASE") ;; *) rm -f -- "$f" ;; esac; done
+ls -1t /root/.env.zuno.pre-* 2>/dev/null | tail -n +2 | while read -r f; do rm -f -- "$f"; done
 echo "DEPLOYED $SHA"
 echo DEPLOY_DONE

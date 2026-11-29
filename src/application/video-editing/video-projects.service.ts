@@ -23,8 +23,7 @@ export class VideoProjectError extends Error {
 }
 
 export type VideoLimits = { maxActivePerWorkspace: number; maxVersionsPerDay: number; maxMaterials: number; maxVideos: number; maxRequestChars: number };
-// 40/24h: folga temporária até a prova da campanha do PBC ser aprovada (autorizado pelo cliente). Voltar a 20 depois.
-export const DEFAULT_VIDEO_LIMITS: VideoLimits = { maxActivePerWorkspace: 2, maxVersionsPerDay: 40, maxMaterials: 12, maxVideos: 4, maxRequestChars: 1500 };
+export const DEFAULT_VIDEO_LIMITS: VideoLimits = { maxActivePerWorkspace: 2, maxVersionsPerDay: 20, maxMaterials: 12, maxVideos: 4, maxRequestChars: 1500 };
 
 export type VideoProjectsServiceDeps = {
   repository: VideoProjectRepositoryPort;

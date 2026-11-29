@@ -20,6 +20,7 @@ import { buildSentences, transcriptWords, type Transcript } from "./transcript-t
 import { captionTextStyle } from "./build-plan-from-draft.js";
 import { captionsAvoidingDesignText, captionsFromWords, narrationMinimums, narrationQuality, placeNarration, spokenPhrases, voiceoverLines, type VoiceoverLine } from "./narration-track.js";
 import { alignScriptToAsr } from "./word-alignment.js";
+import { PRONUNCIATION_ALIAS } from "./pronunciation-check.js";
 import { validateVideoEditPlan } from "../../domain/video-editing/video-edit-plan.js";
 import { evaluateVideoQualityGate, type GateAnalysis } from "./video-quality-gate.js";
 
@@ -246,12 +247,12 @@ export async function processNextVideoVersion(deps: VideoWorkerDeps): Promise<{ 
       sources.NARRATION = track;
       const heard = transcriptWords(await deps.transcribe(track, dir));
       const script = narration.lines.flatMap((line) => line.text.split(/\s+/).filter(Boolean));
-      const aligned = alignScriptToAsr(script, heard);
+      const aligned = alignScriptToAsr(script, heard, PRONUNCIATION_ALIAS);
       const quality = narrationQuality({ placements: placed.placements, issues: placed.issues, coverage: aligned.coverage, lines: narration.lines.length });
       narrationReport = { ...quality, coverage: aligned.coverage, placements: placed.placements };
       const plan = outcome.plan;
       plan.assets.push({ id: "NARRATION", kind: "audio", role: "narration", fileName: "narration.wav", sourceDurationSeconds: plan.durationSeconds });
-      plan.narration = { assetId: "NARRATION", startSeconds: 0, gainDb: 0, heard: spokenPhrases(heard, plan.durationSeconds) };
+      plan.narration = { assetId: "NARRATION", startSeconds: 0, gainDb: 0, heard: spokenPhrases(aligned.words.map((word) => ({ ...word, word: word.source === "asr" ? word.word : `(${word.word}?)` })), plan.durationSeconds) };
       if (plan.music) plan.music.duckUnderSpeech = true;
       const captioned = captionsAvoidingDesignText(captionsFromWords(aligned.words, { durationSeconds: plan.durationSeconds }), plan.clips);
       const segments = captioned.kept;

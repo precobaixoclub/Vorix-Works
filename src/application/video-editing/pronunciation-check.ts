@@ -8,6 +8,9 @@ import { alignScriptToAsr, type TimedWord } from "./word-alignment.js";
 /** Abaixo disso a fala não foi entendida como escrita (o Whisper "small" erra pouco em fala nítida). */
 export const PRONUNCIATION_MIN_COVERAGE = 0.85;
 
+/** Como o reconhecimento escreve nomes que a voz fala certo (a grafia do Whisper não é a da marca). */
+export const PRONUNCIATION_ALIAS: Readonly<Record<string, string>> = { kabum: "cabum", shopee: "chopi", club: "clube" };
+
 /**
  * Índices das falas mal pronunciadas: palavras ouvidas dentro do trecho de cada fala (com folga de 0,15 s)
  * alinhadas ao texto da fala; cobertura abaixo do mínimo = embolou.
@@ -24,7 +27,7 @@ export function mispronouncedLines(
     if (!text) return;
     const script = text.split(/\s+/).filter(Boolean);
     const within = heard.filter((word) => word.start >= segment.start - 0.15 && word.end <= segment.end + 0.15);
-    const { coverage } = alignScriptToAsr(script, within);
+    const { coverage } = alignScriptToAsr(script, within, PRONUNCIATION_ALIAS);
     if (coverage < minCoverage) out.push({ index, coverage: Math.round(coverage * 100) / 100, heard: within.map((word) => word.word.trim()).join(" ").slice(0, 160) });
   });
   return out;

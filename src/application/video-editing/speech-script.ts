@@ -67,7 +67,10 @@ export function numberToWords(n: number): string {
 }
 
 /** Léxico padrão (marcas e termos comuns) — a marca pode acrescentar o seu (`lexicon`). */
-export const DEFAULT_LEXICON: Readonly<Record<string, string>> = { Pix: "píks", PIX: "píks", Vorix: "Vórix", Club: "clâb", app: "ép", site: "sáite", online: "onláine" };
+// Lojas e marcas medidas com a voz Kokoro + Whisper (29/11): "KaBuM! e Shopee" saía "caboeme e chope";
+// "Cabúm e Xopí" sai "cabum e chopi". "compare antes" depois da marca embolava em "com parientes": a vírgula dá o respiro.
+export const DEFAULT_LEXICON: Readonly<Record<string, string>> = { Pix: "píks", PIX: "píks", Vorix: "Vórix", Club: "clâb", app: "ép", site: "sáite", online: "onláine",
+  KaBuM: "Cabúm", Kabum: "Cabúm", Shopee: "Xopí", "compare antes": "compare, antes", "Compare antes": "Compare, antes" };
 
 /**
  * Texto para a voz: aplica o léxico da marca, soletra siglas, fala números e letras soltas.

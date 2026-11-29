@@ -122,7 +122,7 @@ test("locução: chamada e fala com termo estrangeiro saem a 1,0× (a 1,05× a v
   assert.ok(plain.speed > 1.1, "fala comum mantém o ritmo de anúncio");
   assert.equal(foreign.speed, 1);
   assert.equal(closing.speed, 1);
-  assert.match(closing.text, /clâb, compare antes de comprar/);
+  assert.match(closing.text, /clâb, compare, antes de comprar/);
 });
 
 test("checagem de pronúncia: a fala que a voz embolou é apontada para regravar; a nítida passa", async () => {
@@ -143,4 +143,14 @@ test("checagem de pronúncia: a fala que a voz embolou é apontada para regravar
   const again = directedSegments(lines, "ofertas", "frase", {}, new Set([1]));
   assert.ok(again[0].speed > 1.1);
   assert.equal(again[1].speed, 0.95);
+});
+
+test("pronúncia das lojas e da chamada (medido com Kokoro + Whisper) e checagem que entende a grafia do reconhecimento", async () => {
+  const { mispronouncedLines } = await import("../dist/application/video-editing/pronunciation-check.js");
+  assert.equal(normalizeForSpeech("Olha, KaBuM! e Shopee na mesma tela."), "Olha, Cabúm! e Xopí na mesma tela.");
+  assert.equal(normalizeForSpeech("Preço Baixo Club. Compare antes de comprar."), "Preço Baixo clâb. Compare, antes de comprar.");
+  const words = (text, start) => text.split(" ").map((word, index) => ({ word, start: start + index * 0.3, end: start + index * 0.3 + 0.25 }));
+  // O Whisper escreve "cabum"/"chopi": é a pronúncia certa, não erro.
+  assert.deepEqual(mispronouncedLines([{ start: 0, end: 3 }], ["Olha, KaBuM! e Shopee na mesma tela."], words("Olhe a cabum e chopi na mesma tela.", 0.1)), []);
+  assert.equal(mispronouncedLines([{ start: 0, end: 3 }], ["Olha, KaBuM! e Shopee na mesma tela."], words("Olhe a cabo M e a Chopina Mesmatela.", 0.1)).length, 1);
 });

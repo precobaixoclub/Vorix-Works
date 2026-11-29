@@ -303,7 +303,7 @@ test("revisão recebe o que se ouve na trilha final, com tempos, para conferir f
   assert.equal(phrases[0].start, 0.2);
   assert.ok(phrases.every((item) => item.end <= 20));
   const prompt = categoryReviewPrompt({ selection: { brand: "Marca", idea: { title: "Pauta", cta: "Compare" } }, plan: { strategy: "s", durationSeconds: 20, clips: [{ recordStartSeconds: 0, purpose: "hook", layout: "full", motion: "static", assetId: "CARD", texts: [] }], speech: phrases }, gate: { status: "ready_for_review" }, category: "speech" });
-  assert.match(prompt, /LOCUÇÃO — transcrição automática do áudio FINAL/);
+  assert.match(prompt, /LOCUÇÃO — o áudio FINAL transcrito e alinhado ao roteiro/);
   assert.match(prompt, /0\.2–2\.0 s "Você ainda pesquisa loja por loja\?"/);
   assert.doesNotMatch(categoryReviewPrompt({ selection: { brand: "M", idea: { title: "P" } }, plan: { strategy: "s", durationSeconds: 20, clips: [] }, gate: {}, category: "speech" }), /LOCUÇÃO/);
 });

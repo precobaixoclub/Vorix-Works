@@ -143,3 +143,20 @@ test("vídeo: o motivo vira permissão por cena — o que não foi criticado no 
   format.aspect = "1:1";
   assert.ok(videoRevisionViolations(original, format, videoRevisionPermissions(original, "refaz tudo")).some((item) => /formato/.test(item)));
 });
+
+test("refação: citar a peça para MANTÊ-LA não troca o produto; pedido explícito de troca continua trocando", () => {
+  const keep = [
+    "Mantenha exatamente a mesma camiseta e a mesma estampa de borboletas da versão anterior (modelo 000039) — o produto está certo. O problema é só uma faixa pixelada na capa.",
+    "Na capa há uma faixa pixelada; a peça está certa.",
+    "A camiseta está ótima, mas a foto ficou borrada.",
+    "Não troque a estampa, só melhore a luz da foto.",
+  ];
+  for (const reason of keep) {
+    const scope = resolveRedoScope({ reason, screenCount: 4 });
+    assert.equal(scope.product, false, reason);
+    assert.ok(scope.image.length > 0, `a imagem ainda é refeita: ${reason}`);
+  }
+  for (const reason of ["Troque a estampa, essa não combina.", "Estampa errada", "Mantenha o texto mas use outra camiseta", "Essa camiseta já foi postada"]) {
+    assert.equal(resolveRedoScope({ reason, screenCount: 4 }).product, true, reason);
+  }
+});

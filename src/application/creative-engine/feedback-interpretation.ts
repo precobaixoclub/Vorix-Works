@@ -129,6 +129,11 @@ const PATTERNS: Array<[FeedbackCategory, RegExp]> = [
   ["imagem", /\b(imagem|imagens|foto|fotos|fotografi\w*|cena\w*|visual|ilustrac\w*|desenho\w*|fundo|cenario|composic\w*|enquadr\w*)\b/],
 ];
 const NO_REDO = /\b(nao (quero|vou|precisa|e para|e pra|da para|da pra) (mais )?(postar|publicar|refazer|usar)|nao (posta|publica|refaz)\b|cancela\w*|deixa (pra|para) la|esquece|desist\w*|nao faz sentido (postar|publicar)|fora de (epoca|contexto)|nao combina com a gente|nao e (nosso|nossa) (publico|marca))/;
+// A peça foi elogiada ou mandada manter ("mantenha a mesma camiseta", "a peça está certa", "não troque a estampa"):
+// citar o produto não é queixa dele — a refação corrige a imagem com a MESMA peça (29/11: a refação trocou a
+// camiseta de borboletas por outra porque o motivo dizia "estampa"). Pedido explícito de troca continua valendo.
+const KEEP_PRODUCT = /\b(?:mant(?:em|enha|enham|er|ive)|nao (?:troque|troca|trocar|troquem|mude|muda|mudar|mudem|altere|altera|alterar))\b[^.;!?]{0,40}\b(?:camis\w*|peca|pecas|estampa\w*|produto\w*|modelo|roupa\w*)\b|\b(?:camis\w*|peca|pecas|estampa\w*|produto\w*|modelo|roupa\w*)\b[^.;!?]{0,30}\b(?:esta|ta|ficou|e) (?:muito )?(?:cert[ao]|bo[ma]|otim[ao]|perfeit[ao]|lind[ao]|corret[ao])\b/;
+const CHANGE_PRODUCT = /(?<!nao )\b(?:troqu\w*|troca|trocar|mude|mudem|mudar|substitu\w*|outr[ao]s?)\b[^.;!?]{0,30}\b(?:camis\w*|peca|pecas|estampa\w*|produto\w*|modelo|roupa\w*)\b/;
 const ONE_OFF = /\b(hoje|so (dessa|desta|nessa|nesta) vez|dessa vez|desta vez|nessa vez|nesta vez|so (hoje|agora)|excepcionalmente|por enquanto|este post|esse post|nesse post|neste post)\b/;
 
 export function interpretRejection(reason: string | undefined, options: { screenCount?: number } = {}): RejectionInterpretation {
@@ -147,7 +152,7 @@ export function interpretRejection(reason: string | undefined, options: { screen
       text: has("texto", "informacao"),
       caption: has("legenda", "informacao"),
       image: has(...IMAGE_CATEGORIES) || has("produto"),
-      product: has("produto"),
+      product: has("produto") && (!KEEP_PRODUCT.test(text) || CHANGE_PRODUCT.test(text)),
       logo: has("logo"),
       audio: has("audio", "voz", "trilha"),
     };

@@ -290,11 +290,12 @@ async function libraryCaptures() {
 async function brandLibrary() {
   const { rows } = await db.query(`select a.name, a.kind, a.material_type, a.ai_instructions, a.usage_rule, a.usage_priority, a.storage_ref->>'objectKey' as key
     from assets a join asset_libraries l on l.id=a.library_id where l.workspace_id=$1 and a.status='active' order by a.created_at desc limit 60`, [workspaceId]);
-  const guidance = (row) => [row.ai_instructions, row.usage_rule].filter(Boolean).join(" ").replace(/\s+/g, " ").trim().slice(0, 280);
+  const guidance = (row, max = 280) => [row.ai_instructions, row.usage_rule].filter(Boolean).join(" ").replace(/\s+/g, " ").trim().slice(0, max);
   const isReference = (row) => ["video_referencia", "referencia_visual", "campanha"].includes(row.material_type) || /refer[eê]ncia/i.test(guidance(row));
   return {
     references: rows.filter(isReference).slice(0, 8).map((row) => ({ name: `${row.kind === "video" ? "vídeo" : "imagem"} "${String(row.name).slice(0, 60)}"`, guidance: guidance(row) || undefined })),
-    screens: new Map(rows.filter((row) => row.key && ["screenshot_site", "screenshot_app"].includes(row.material_type)).map((row) => [row.key, String(row.name).slice(0, 70)])),
+    // Captura cadastrada leva a orientação da marca (ex.: recortes medidos de cada elemento) — o diretor não chuta coordenadas.
+    screens: new Map(rows.filter((row) => row.key && ["screenshot_site", "screenshot_app"].includes(row.material_type)).map((row) => [row.key, `${String(row.name).slice(0, 70)}${guidance(row) ? ` — ${guidance(row, 480)}` : ""}`])),
     videos: rows.filter((row) => row.kind === "video" && row.key && !isReference(row) && ["video_produto", "video_institucional", "gravacao_tela", null].includes(row.material_type ?? null))
       .slice(0, 2).map((row) => ({ objectKey: row.key, kind: "video", role: row.material_type === "gravacao_tela" ? "screen_recording" : "footage", label: `${String(row.name).slice(0, 60)}${guidance(row) ? ` — ${guidance(row).slice(0, 220)}` : ""}` })),
   };

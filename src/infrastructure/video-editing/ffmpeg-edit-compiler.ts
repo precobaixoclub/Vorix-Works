@@ -138,7 +138,7 @@ function padColor(look: { backgroundHex: string } | undefined): string {
 
 function framingFilter(clip: EditClip, cw: number, ch: number, background = "0x141414"): string {
   const zoom = clip.framing.zoom ?? 1;
-  const zoomTail = zoom > 1.001 ? `,scale=${even(cw * zoom)}:${even(ch * zoom)}:flags=lanczos,crop=${cw}:${ch}:x='(iw-ow)*${n(clip.framing.focusX)}':y='(ih-oh)*${n(clip.framing.focusY)}'` : "";
+  const zoomTail = zoom > 1.001 && !clip.framing.band ? `,scale=${even(cw * zoom)}:${even(ch * zoom)}:flags=lanczos,crop=${cw}:${ch}:x='(iw-ow)*${n(clip.framing.focusX)}':y='(ih-oh)*${n(clip.framing.focusY)}'` : "";
   return baseFraming(clip, cw, ch, background) + zoomTail;
 }
 
@@ -168,8 +168,12 @@ function baseFraming(clip: EditClip, cw: number, ch: number, background = "0x141
   return [
     "split=2[fa][fb]",
     `[fa]scale=${cw}:${ch}:force_original_aspect_ratio=increase,crop=${cw}:${ch},scale=${sw}:${sh},gblur=sigma=10,scale=${cw}:${ch}:flags=bicubic,eq=brightness=-0.2:saturation=0.6[fbg]`,
-    `[fb]scale=${cw}:${ch}:force_original_aspect_ratio=decrease:flags=lanczos[ffg]`,
-    `[fbg][ffg]overlay=x=(W-w)/2:y=(H-h)/2,setsar=1`,
+    ...(clip.framing.band
+      ? [`[fb]scale=${even(cw * 0.94)}:${even(ch * clip.framing.band.height)}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos[ffg]`,
+        // A validação garante a faixa dentro do quadro (centro ± metade da altura): sem vírgula na expressão.
+        `[fbg][ffg]overlay=x=(W-w)/2:y=H*${n(clip.framing.band.centerY)}-h/2,setsar=1`]
+      : [`[fb]scale=${cw}:${ch}:force_original_aspect_ratio=decrease:flags=lanczos[ffg]`,
+        `[fbg][ffg]overlay=x=(W-w)/2:y=(H-h)/2,setsar=1`]),
   ].join(";");
 }
 

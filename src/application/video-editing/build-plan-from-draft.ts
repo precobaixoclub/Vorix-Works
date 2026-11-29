@@ -208,9 +208,16 @@ export function buildPlanFromDraft(draft: VideoEditDraft, context: BuildPlanCont
     // Vídeo com composição pedida (framed/split/aparelho): mostrar o quadro inteiro (gravação de tela não
     // pode perder as laterais no vertical), com aproximação para leitura.
     const videoWhole = asset.kind === "video" && scene.layout && scene.layout !== "full" && scene.layout !== "parallax" && scene.layout !== "inset";
+    let band: { height: number; centerY: number } | undefined;
     if (videoWhole) {
       fit = "fit";
       zoom = context.aspect === "9:16" && (asset.width ?? 0) > (asset.height ?? 0) ? 1.3 : undefined;
+      // Gravação de tela no vertical (celular/aparelho pedido): inteira entre ~10% e ~70% da altura, como a
+      // captura no celular — a legenda da locução (76%) não cobre a busca nem os resultados (29/11).
+      if (context.aspect === "9:16" && material?.role === "screen_recording" && ["device_phone", "device_laptop", "framed"].includes(scene.layout ?? "")) {
+        band = { height: 0.6, centerY: 0.4 };
+        zoom = undefined;
+      }
     }
     const region = scene.region;
     if (region) {
@@ -290,7 +297,7 @@ export function buildPlanFromDraft(draft: VideoEditDraft, context: BuildPlanCont
     built.push({
       speech,
       flexible: asset.kind !== "video" && spoken === undefined,
-      clip: { id: `c${index + 1}`, assetId: asset.id, purpose: scene.purpose, sourceInSeconds: round3(sourceIn), durationSeconds: duration, motion: { type: motionType, intensity }, framing: { fit: asset.kind === "card" ? "fill" : fit, focusX, focusY, ...(zoom ? { zoom } : {}), ...(region ? { region } : {}) }, transitionIn: { type: scene.transitionIn, durationSeconds: 0 }, overlays: design ? [] : overlays, keepSourceAudio: speech, ...(scene.emotion ? { emotion: scene.emotion } : {}), ...(layout !== "full" && !design ? { layout } : {}), ...(design ? { design } : {}) },
+      clip: { id: `c${index + 1}`, assetId: asset.id, purpose: scene.purpose, sourceInSeconds: round3(sourceIn), durationSeconds: duration, motion: { type: motionType, intensity }, framing: { fit: asset.kind === "card" ? "fill" : fit, focusX, focusY, ...(zoom ? { zoom } : {}), ...(region ? { region } : {}), ...(band && fit === "fit" ? { band } : {}) }, transitionIn: { type: scene.transitionIn, durationSeconds: 0 }, overlays: design ? [] : overlays, keepSourceAudio: speech, ...(scene.emotion ? { emotion: scene.emotion } : {}), ...(layout !== "full" && !design ? { layout } : {}), ...(design ? { design } : {}) },
     });
   });
   if (issues.length > 0) return { ok: false, issues, warnings };

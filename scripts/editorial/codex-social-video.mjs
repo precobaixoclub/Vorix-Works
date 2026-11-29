@@ -176,6 +176,17 @@ async function editorialReview(jobDir, selection, status, operations) {
  * registrado: pontual (só o citado muda) ou abrangente (ritmo/organização/composição). Recusa por mexer
  * fora do escopo volta UMA vez ao Codex com o motivo exato; o limite de refações do cliente segue o da API.
  */
+/** Travas determinísticas sobre qualquer rascunho do Codex (1ª versão, ajuste da revisão, refação do cliente). */
+function guardDraft(draft, { materials = [], idea = {}, selection = {} }) {
+  const notes = [];
+  const facts = dropInventedFigures(draft, [idea.title, idea.keyMessage, idea.caption, idea.visualDirection, idea.cta].filter(Boolean).join(" "));
+  notes.push(...facts.warnings);
+  if (materials.length) notes.push(...tameScreenRegions(draft, materials, { narrated: Boolean(selection.narration) }).notes);
+  if (ensureClosingCta(draft, idea.cta, selection.brand)) notes.push("cartão final recebeu a chamada da pauta");
+  notes.push(...avoidRepeatedTemplates(draft));
+  return notes;
+}
+
 async function reviseWithScope(workspaceId, fromVersionId, request, operations, makeDraft) {
   const scoped = scopedReason(request);
   operations.push({ step: "escopo do ajuste", ...scoped.trace });
@@ -189,7 +200,13 @@ async function reviseWithScope(workspaceId, fromVersionId, request, operations, 
     }
     const status = await waitVersion(workspaceId, revised.versionId);
     operations.push({ step: `nova versão v${status.number}`, outcome: status.status, detail: String(status.error ?? (status.warnings ?? []).find((item) => item.startsWith("refação")) ?? "").slice(0, 300) });
-    if (status.status === "ready_for_review" || round === 1 || !/não pedia/.test(status.error ?? "")) return { status, scoped };
+    if (status.status === "ready_for_review" || round === 1) return { status, scoped };
+    // Reprovação técnica do ajuste (template repetido, tempo de leitura…): refaz uma vez com o motivo.
+    if (status.status === "needs_revision" && (status.gate?.failures ?? []).length) {
+      correction = `o controle técnico reprovou a nova versão: ${status.gate.failures.join("; ")}. Corrija isso e mantenha o resto.`;
+      continue;
+    }
+    if (!/não pedia/.test(status.error ?? "")) return { status, scoped };
     correction = `a versão anterior foi recusada: ${status.error}. Mantenha IDÊNTICO tudo o que o pedido não citou.`;
   }
   return { scoped };
@@ -328,7 +345,11 @@ async function runWorkspace(workspaceId) {
       const result = await reviseWithScope(workspaceId, base.versionId, { reason: review.revisionRequest, scope: review.scope, from: "revisao" }, operations, async (correction) => {
         const { output, ms } = await codex(jobDir, { prompt: `${directorPrompt({ selection: { ...selection, creativeBrief: undefined }, materials, sentences, targetSeconds: targetSecondsFor(idea, { speech: sentences.length > 0 }) })}${direction ? `\n\n${direction.videoLines.join("\n")}` : ""}\n\nRASCUNHO ATUAL (JSON do motor): ${JSON.stringify(base.draft)}\nAJUSTE PEDIDO PELA REVISÃO (${review.scope}): ${review.revisionRequest}\n${review.scope === "abrangente" ? "Ajuste abrangente: pode reorganizar ritmo, ordem e composição." : "Ajuste pontual: mude só o que foi pedido e mantenha o resto IDÊNTICO."}${correction ? `\nCORREÇÃO: ${correction}` : ""}\nDevolva o rascunho completo.`, schema: selection.narration ? directorSchemaWith(undefined, { voiceover: true }) : directorSchema, images: pictures });
         operations.push({ step: "ajuste da revisão", engine: "codex", durationMs: ms });
-        return toDraft(output);
+        // As mesmas travas da 1ª versão (29/11: o ajuste repetiu a lupa em cenas seguidas e caiu no controle técnico).
+        const revised = toDraft(output);
+        const notes = guardDraft(revised, { materials, idea, selection });
+        if (notes.length) operations.push({ step: "travas do ajuste", outcome: "ajustado", detail: notes.join("; ").slice(0, 300) });
+        return revised;
       });
       if (result.status?.status === "ready_for_review") {
         status = result.status;
@@ -367,12 +388,15 @@ async function redoWorkspace(workspaceId) {
     output = first.output;
     operations.push({ step: "refação (plano)", engine: "codex", durationMs: first.ms });
     let firstDraft = toDraft(output.draft);
+    guardDraft(firstDraft, { idea: job.idea, selection: { brand: job.brand } });
     const result = await reviseWithScope(workspaceId, previous.versionId, { reason: job.reason, scope: output.scope, justification: output.scopeJustification, from: "cliente" }, operations, async (correction) => {
       if (!correction) return firstDraft;
       const again = await codex(jobDir, { prompt: `${redoPrompt({ job, previousDraft: previous.draft, materials })}\nCORREÇÃO: ${correction}`, schema: redoSchemaFor({ voiceover: Boolean(previous.draft?.voiceover) }), images: sheet ? [sheet] : [] });
       operations.push({ step: "refação (correção do escopo)", engine: "codex", durationMs: again.ms });
       output = again.output;
-      return toDraft(again.output.draft);
+      const revised = toDraft(again.output.draft);
+      guardDraft(revised, { idea: job.idea, selection: { brand: job.brand } });
+      return revised;
     });
     const status = result.status;
     if (!status || status.status !== "ready_for_review") throw new Error(status?.error ?? result.error ?? `a nova versão ficou ${status?.status}`);

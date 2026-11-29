@@ -92,7 +92,8 @@ export type EditMotion = { type: EditMotionType; intensity: number };
 /** Enquadramento: `fill` preenche o quadro (pode cortar bordas); `fit` mostra a mídia inteira sobre um fundo desfocado da própria mídia. */
 /** `zoom` (1–2.5) aproxima além do enquadramento base, mantendo o foco — ex.: gravação de tela no 9:16. */
 export type EditSourceRegion = { x: number; y: number; width: number; height: number; start?: { x: number; y: number; scale: number } };
-export type EditFraming = { fit: "fill" | "fit"; focusX: number; focusY: number; zoom?: number; region?: EditSourceRegion };
+/** `band`: mídia inteira numa faixa da altura (fração do quadro, centro vertical) — gravação de tela narrada no 9:16 fica entre ~10% e ~70% e a legenda (76%) não cobre a interface. */
+export type EditFraming = { fit: "fill" | "fit"; focusX: number; focusY: number; zoom?: number; region?: EditSourceRegion; band?: { height: number; centerY: number } };
 
 export function validSourceRegion(region: EditSourceRegion): boolean {
   const { x, y, width, height, start } = region;
@@ -363,6 +364,8 @@ export function validateVideoEditPlan(plan: VideoEditPlan): PlanValidation {
     if (!clip.framing || (clip.framing.fit !== "fill" && clip.framing.fit !== "fit")) issues.push({ path: `${path}.framing`, message: "enquadramento inválido" });
     else {
       if (clip.framing.zoom !== undefined && (!finite(clip.framing.zoom) || clip.framing.zoom < 1 || clip.framing.zoom > 2.5)) issues.push({ path: `${path}.framing.zoom`, message: "zoom de enquadramento fora de 1–2,5" });
+      if (clip.framing.band !== undefined && (clip.framing.fit !== "fit" || !finite(clip.framing.band.height) || !finite(clip.framing.band.centerY) || clip.framing.band.height < 0.3 || clip.framing.band.height > 1
+        || clip.framing.band.centerY - clip.framing.band.height / 2 < -0.001 || clip.framing.band.centerY + clip.framing.band.height / 2 > 1.001)) issues.push({ path: `${path}.framing.band`, message: "faixa de enquadramento inválida" });
       if (asset?.protectedFidelity && (clip.framing.zoom ?? 1) > 1.6) issues.push({ path: `${path}.framing.zoom`, message: "zoom forte demais para produto/tela protegidos" });
       if (clip.framing.region !== undefined && (!clip.framing.region || !validSourceRegion(clip.framing.region) || (clip.layout ?? "full") !== "full"
         || !asset || !["image", "video"].includes(asset.kind) || (clip.framing.region.start && asset.kind !== "image")

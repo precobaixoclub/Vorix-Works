@@ -316,3 +316,22 @@ test("cartão com locução curta e texto longo: a cena respeita o tempo de leit
   // 8 palavras = 0,35 + 8 × 0,28 = 2,59 s de leitura.
   assert.ok(built.plan.clips[0].durationSeconds >= 2.59, `abertura com tempo de leitura (${built.plan.clips[0].durationSeconds})`);
 });
+
+test("gravação de tela no celular (9:16): inteira na faixa de ~10–70% da altura, legenda livre embaixo; filtro do FFmpeg posiciona a faixa", async () => {
+  const { compileFfmpegEdit } = await import("../dist/infrastructure/video-editing/ffmpeg-edit-compiler.js");
+  const recording = { id: "M4", fileName: "m4.mp4", kind: "video", role: "screen_recording", width: 1080, height: 2340, durationSeconds: 9.4, hasSpeech: false };
+  const d = draft([scene("M4", "demo", { layout: "device_phone", durationSeconds: 6, sourceStartSeconds: 0 }), scene("CARD", "cta", { design: { template: "title_card", lines: ["Compare"] } })]);
+  const built = buildPlanFromDraft(d, ctx({ materials: [recording], targetDurationSeconds: 8 }));
+  assert.equal(built.ok, true, built.issues?.join("; "));
+  const clip = built.plan.clips[0];
+  assert.deepEqual(clip.framing.band, { height: 0.6, centerY: 0.4 });
+  assert.equal(clip.framing.zoom, undefined);
+  const plan = { ...built.plan, clips: built.plan.clips.map(({ design, ...rest }) => rest) };
+  const compiled = compileFfmpegEdit({ plan, facts: { M4: { hasAudio: false, width: 1080, height: 2340, durationSeconds: 9.4 } } });
+  const args = compiled.steps.map((step) => step.args.join(" ")).join("\n");
+  assert.match(args, /\[fb\]scale=1016:1152:force_original_aspect_ratio=decrease/);
+  assert.match(args, /overlay=x=\(W-w\)\/2:y=H\*0\.4-h\/2/);
+  // Tela cheia (sem aparelho pedido) continua como antes.
+  const full = buildPlanFromDraft(draft([scene("M4", "demo", { durationSeconds: 6, sourceStartSeconds: 0 }), scene("CARD", "cta", { design: { template: "title_card", lines: ["Compare"] } })]), ctx({ materials: [recording], targetDurationSeconds: 8 }));
+  assert.equal(full.plan.clips[0].framing.band, undefined);
+});

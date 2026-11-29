@@ -26,7 +26,7 @@ test("locução: blocos contínuos, intenção vira pontuação/velocidade, sem 
   assert.equal(bloco.length, 4);
   assert.equal(frase.length, 5);
   assert.equal(bloco[0].text, "Que traço é esse? Viu a borboleta?", "reticências viram entonação de pergunta, não pausa");
-  assert.equal(bloco[2].text, "á resposta é á!", "surpresa termina em exclamação; letras soltas pronunciadas");
+  assert.equal(bloco[2].text, "A resposta é á!", "surpresa termina em exclamação; artigo fica palavra, letra solta é soletrada");
   assert.ok(bloco.every((s) => s.speed >= CAMPAIGN_SPEECH.moda.speed * 0.98), "publicidade: nada abaixo do ritmo-base");
   assert.ok(bloco.every((s) => !/\.\.\.|…/.test(s.text)));
   assert.equal(bloco[0].sentencePause, CAMPAIGN_SPEECH.moda.sentencePause, "respiro entre frases é o do perfil, não o do motor");

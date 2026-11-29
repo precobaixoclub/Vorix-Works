@@ -16,6 +16,9 @@ test("pronúncia pt-BR: letras soltas, siglas, códigos, números e marcas (erro
   assert.equal(normalizeForSpeech("Pix direto no Preço Baixo Club"), "píks direto no Preço Baixo clâb");
   assert.equal(normalizeForSpeech("Na Vorix"), "Na Vórix");
   assert.equal(normalizeForSpeech("PDF"), "pê dê éfe");
+  // "E/A/O" no começo da frase são palavras, não letras (a locução dizia "é você encontra").
+  assert.equal(normalizeForSpeech("E você encontra filtros e categorias logo ali."), "E você encontra filtros e categorias logo ali.");
+  assert.equal(normalizeForSpeech("A busca reúne as lojas. O site é grátis."), "A busca reúne as lojas. O sáite é grátis.");
   assert.deepEqual([numberToWords(0), numberToWords(21), numberToWords(100), numberToWords(101), numberToWords(1250), numberToWords(2026)], ["zero", "vinte e um", "cem", "cento e um", "mil duzentos e cinquenta", "dois mil e vinte e seis"]);
 });
 
@@ -106,4 +109,18 @@ test("diretor: escreve fala para voz humana, papel narrativo e tipo de campanha"
   const prompt = storyboardPrompt({ idea: { title: "Quiz", commercialObjective: "o", targetAudience: "p", concept: "c", visualDirection: "v", narrativeStructure: "n", cta: "Comente" }, brand: { name: "CMKV", tone: "premium", display: "DM Serif Display", palette: { dark: "#000", light: "#fff", accent: "#c90" } }, materials: [], facts: [] });
   for (const needle of ["PRESERVE O MISTÉRIO", "Ritmo VARIÁVEL", "não legendas lidas", "TEXTO CONTÍNUO", "NUNCA leia códigos", "PALAVRAS-CHAVE DA FALA", "Não repita a pergunta do gancho"]) assert.ok(prompt.includes(needle), needle);
   assert.ok(!/até 10 palavras/.test(prompt), "a regra antiga de fala curta saiu");
+});
+
+test("locução: chamada e fala com termo estrangeiro saem a 1,0× (a 1,05× a voz dizia 'clave'; a 1,1× 'com parientes de comprar')", async () => {
+  const { directedSegments } = await import("../dist/application/video-editing/speech-script.js");
+  const lines = [
+    { text: "Uma busca reúne ofertas das principais lojas num lugar só.", scene: 1, intent: "explicacao" },
+    { text: "Baixe o app hoje.", scene: 2, intent: "explicacao" },
+    { text: "No Preço Baixo Club, compare antes de comprar.", scene: 3, intent: "chamada" },
+  ];
+  const [plain, foreign, closing] = directedSegments(lines, "ofertas", "frase");
+  assert.ok(plain.speed > 1.1, "fala comum mantém o ritmo de anúncio");
+  assert.equal(foreign.speed, 1);
+  assert.equal(closing.speed, 1);
+  assert.match(closing.text, /clâb, compare antes de comprar/);
 });

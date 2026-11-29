@@ -83,7 +83,13 @@ export function normalizeForSpeech(text: string, lexicon: Readonly<Record<string
   out = out.replace(/\b\d{1,6}\b/g, (digits) => numberToWords(Number(digits)));
   // Siglas (2–5 maiúsculas) soletradas; letra solta maiúscula vira o nome da letra.
   out = out.replace(/\b[A-Z]{2,5}\b/g, (acronym) => acronym.split("").map((c) => LETTERS[c] ?? c).join(" "));
-  out = out.replace(/(?<![\p{L}])([A-Z])(?![\p{L}])/gu, (_, c: string) => LETTERS[c] ?? c);
+  // "A", "E" e "O" seguidos de uma palavra são palavras em português ("E você encontra…" virava "é você
+  // encontra"); só são letra quando soltos ("Era a A.") ou em opção ("A ou B").
+  out = out.replace(/(?<![\p{L}])([A-Z])(?![\p{L}])/gu, (_, c: string, offset: number, whole: string) => {
+    const rest = whole.slice(offset + 1);
+    if ("AEO".includes(c) && /^\s+\p{L}/u.test(rest) && !/^\s+ou\b/u.test(rest)) return c;
+    return LETTERS[c] ?? c;
+  });
   return out.replace(/\s+/g, " ").trim();
 }
 
@@ -207,7 +213,11 @@ export function directedSegments(lines: readonly DirectedLine[], kind: CampaignK
   const base = CAMPAIGN_SPEECH[kind];
   const groups = strategy === "bloco" ? speechBlocks(lines).map((b) => b.lines) : lines.map((l) => [l]);
   return groups.map((group, k) => {
-    const speed = base.speed * (group.reduce((a, l) => a + INTENT[l.intent].speed, 0) / group.length);
+    // Chamada final e fala com termo estrangeiro do léxico ("Club", "app", "site"…) saem a 1,0×: acima disso a
+    // voz embola a marca (medido com o Whisper: 1,05× já virava "clave"; 1,1× "com parientes de comprar").
+    const foreign = new RegExp(`(?<![\\p{L}\\d])(?:${Object.keys({ ...DEFAULT_LEXICON, ...lexicon }).map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})(?![\\p{L}\\d])`, "u");
+    const careful = group.some((l) => l.intent === "chamada" || foreign.test(l.text));
+    const speed = Math.min(careful ? 1 : Number.POSITIVE_INFINITY, base.speed * (group.reduce((a, l) => a + INTENT[l.intent].speed, 0) / group.length));
     const text = group.map((l) => normalizeForSpeech(shapeEnding(l.text, l.intent), lexicon)).join(" ");
     const last = group[group.length - 1]!;
     return { text, speed: +speed.toFixed(3), expressiveness: Math.max(...group.map((l) => INTENT[l.intent].expressiveness)), pauseAfterMs: INTENT[last.intent].pauseAfterMs, lineIndex: k, emphasis: false, sentencePause: base.sentencePause, clausePause: base.clausePause, scenes: group.map((l) => l.scene) };

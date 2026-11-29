@@ -187,7 +187,8 @@ export type EditMusic = {
 };
 
 /** Narração já gravada/gerada (arquivo de áudio). O executor não sintetiza voz. */
-export type EditNarration = { assetId: string; startSeconds: number; gainDb: number };
+/** `heard`: transcrição automática da trilha final em frases com tempo (registro para a revisão; não muda o render). */
+export type EditNarration = { assetId: string; startSeconds: number; gainDb: number; heard?: { start: number; end: number; text: string }[] };
 
 export type EditLogo = {
   assetId: string;

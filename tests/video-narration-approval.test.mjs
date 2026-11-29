@@ -3,11 +3,11 @@
 // (aprovar não publica, reprovar não refaz sozinho, sem resposta nunca vira aprovação). Tudo simulado.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { captionsFromWords, narrationMinimums, narrationQuality, placeNarration, voiceoverLines } from "../dist/application/video-editing/narration-track.js";
+import { captionsFromWords, spokenPhrases, narrationMinimums, narrationQuality, placeNarration, voiceoverLines } from "../dist/application/video-editing/narration-track.js";
 import { validateVideoEditDraftStructure } from "../dist/application/ai-gateway/schemas/video-edit-draft.v1.js";
 import { buildPlanFromDraft } from "../dist/application/video-editing/build-plan-from-draft.js";
 import { canonicalApprovalPhone, captureApprovalReply, WhatsappApprovalService } from "../dist/application/approvals/whatsapp-approval-service.js";
-import { VOICEOVER_RULES, directorPrompt, directorSchemaWith, toDraft } from "../scripts/editorial/video-director.mjs";
+import { VOICEOVER_RULES, categoryReviewPrompt, directorPrompt, directorSchemaWith, toDraft } from "../scripts/editorial/video-director.mjs";
 
 const scene = (materialId, purpose, extra = {}) => ({ materialId, purpose, durationSeconds: 2, motion: "static", motionIntensity: "medium", focus: "center", transitionIn: "cut", texts: [], ...extra });
 const draft = (scenes, extra = {}) => ({ schemaVersion: 1, strategy: "s", rationale: "", captions: false, music: "none", logo: "none", warnings: [], scenes, ...extra });
@@ -290,4 +290,20 @@ test("vídeo narrado: tela vai para o celular sem título por cima (a legenda fi
   const draft = { scenes: [{ materialId: "R1", texts: [{ role: "headline", text: "e da Shopee" }] }, { materialId: "R1", texts: [] }] };
   tameScreenRegions(draft, [{ id: "R1", kind: "video", role: "screen_recording" }], { narrated: true });
   assert.deepEqual(draft.scenes.map((s) => [s.layout, s.texts.length]), [["device_phone", 0], ["device_phone", 0]]);
+});
+
+test("revisão recebe o que se ouve na trilha final, com tempos, para conferir fala × imagem", () => {
+  const heard = [
+    { word: "Você", start: 0.2, end: 0.4 }, { word: "ainda", start: 0.45, end: 0.7 }, { word: "pesquisa", start: 0.75, end: 1.2 }, { word: "loja", start: 1.25, end: 1.5 }, { word: "por", start: 1.55, end: 1.65 }, { word: "loja?", start: 1.7, end: 2.0 },
+    { word: "Busque", start: 4.4, end: 4.8 }, { word: "uma", start: 4.85, end: 5.0 }, { word: "vez.", start: 5.05, end: 5.4 },
+    { word: "depois", start: 30, end: 31 },
+  ];
+  const phrases = spokenPhrases(heard, 20);
+  assert.deepEqual(phrases.map((item) => item.text), ["Você ainda pesquisa loja por loja?", "Busque uma vez."]);
+  assert.equal(phrases[0].start, 0.2);
+  assert.ok(phrases.every((item) => item.end <= 20));
+  const prompt = categoryReviewPrompt({ selection: { brand: "Marca", idea: { title: "Pauta", cta: "Compare" } }, plan: { strategy: "s", durationSeconds: 20, clips: [{ recordStartSeconds: 0, purpose: "hook", layout: "full", motion: "static", assetId: "CARD", texts: [] }], speech: phrases }, gate: { status: "ready_for_review" }, category: "speech" });
+  assert.match(prompt, /LOCUÇÃO — transcrição automática do áudio FINAL/);
+  assert.match(prompt, /0\.2–2\.0 s "Você ainda pesquisa loja por loja\?"/);
+  assert.doesNotMatch(categoryReviewPrompt({ selection: { brand: "M", idea: { title: "P" } }, plan: { strategy: "s", durationSeconds: 20, clips: [] }, gate: {}, category: "speech" }), /LOCUÇÃO/);
 });

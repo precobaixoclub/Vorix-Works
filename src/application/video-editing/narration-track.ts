@@ -61,6 +61,15 @@ export function placeNarration(clips: ReadonlyArray<Pick<EditClip, "id" | "recor
   return { placements, issues };
 }
 
+/**
+ * O que o reconhecimento de fala OUVIU na trilha final, em frases com tempo (pausa ou pontuação fecha a frase):
+ * a revisão editorial vê só quadros mudos e precisa disso para conferir se a fala casa com a imagem.
+ */
+export function spokenPhrases(heard: ReadonlyArray<{ word: string; start: number; end: number }>, durationSeconds: number): { start: number; end: number; text: string }[] {
+  return captionsFromWords(heard, { maxWords: 16, maxGap: 0.35, durationSeconds }).slice(0, 16)
+    .map((segment) => ({ start: segment.startSeconds, end: segment.endSeconds, text: segment.text.slice(0, 160) }));
+}
+
 /** Palavras ouvidas (já alinhadas ao roteiro) → legenda em blocos curtos com destaque palavra a palavra. */
 export function captionsFromWords(raw: ReadonlyArray<{ word: string; start: number; end: number }>, opts: { maxWords?: number; maxGap?: number; durationSeconds?: number } = {}): EditCaptionSegment[] {
   const maxWords = opts.maxWords ?? 4;

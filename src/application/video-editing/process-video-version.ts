@@ -18,7 +18,7 @@ import type { BrandStyle, PlanningMaterial } from "./build-plan-from-draft.js";
 import { planFromPresetDraft, type PlanningOutcome, type VideoEditPlanningService } from "./plan-video-edit.js";
 import { buildSentences, transcriptWords, type Transcript } from "./transcript-tools.js";
 import { captionTextStyle } from "./build-plan-from-draft.js";
-import { captionsAvoidingDesignText, captionsFromWords, narrationMinimums, narrationQuality, placeNarration, voiceoverLines, type VoiceoverLine } from "./narration-track.js";
+import { captionsAvoidingDesignText, captionsFromWords, narrationMinimums, narrationQuality, placeNarration, spokenPhrases, voiceoverLines, type VoiceoverLine } from "./narration-track.js";
 import { alignScriptToAsr } from "./word-alignment.js";
 import { validateVideoEditPlan } from "../../domain/video-editing/video-edit-plan.js";
 import { evaluateVideoQualityGate, type GateAnalysis } from "./video-quality-gate.js";
@@ -251,7 +251,7 @@ export async function processNextVideoVersion(deps: VideoWorkerDeps): Promise<{ 
       narrationReport = { ...quality, coverage: aligned.coverage, placements: placed.placements };
       const plan = outcome.plan;
       plan.assets.push({ id: "NARRATION", kind: "audio", role: "narration", fileName: "narration.wav", sourceDurationSeconds: plan.durationSeconds });
-      plan.narration = { assetId: "NARRATION", startSeconds: 0, gainDb: 0 };
+      plan.narration = { assetId: "NARRATION", startSeconds: 0, gainDb: 0, heard: spokenPhrases(heard, plan.durationSeconds) };
       if (plan.music) plan.music.duckUnderSpeech = true;
       const captioned = captionsAvoidingDesignText(captionsFromWords(aligned.words, { durationSeconds: plan.durationSeconds }), plan.clips);
       const segments = captioned.kept;

@@ -846,8 +846,11 @@ export function buildApiContainer(config?: ApiConfig): ApiContainer {
   let metaInstagramOAuthServiceRef: MetaInstagramOAuthService | undefined;
   const metaRefresh = (input: { tenantId: string; workspaceId: string; credentialReferenceId: string }) =>
     metaInstagramOAuthServiceRef ? metaInstagramOAuthServiceRef.refresh(input) : Promise.resolve(undefined);
-  const instagramProvider = new MetaContentPostingProvider("instagram", { graphBaseUrl: config?.publication.metaGraphBaseUrl }, fetch, metaRefresh);
-  const facebookProvider = new MetaContentPostingProvider("facebook", { graphBaseUrl: config?.publication.metaGraphBaseUrl }, fetch, metaRefresh);
+  // Carrossel: a Meta baixa cada imagem antes de responder — 15 s por chamada estourou em 28/11 (o Instagram ficou
+  // sem o post e o resultado "desconhecido" não repete). 60 s por chamada e até 30 s de processamento da mídia.
+  const metaTiming = { timeoutMs: 60_000, containerPollAttempts: 15, containerPollIntervalMs: 2_000 };
+  const instagramProvider = new MetaContentPostingProvider("instagram", { graphBaseUrl: config?.publication.metaGraphBaseUrl, ...metaTiming }, fetch, metaRefresh);
+  const facebookProvider = new MetaContentPostingProvider("facebook", { graphBaseUrl: config?.publication.metaGraphBaseUrl, ...metaTiming }, fetch, metaRefresh);
   let kwaiOAuthServiceRef: KwaiOAuthService | undefined;
   const kwaiProvider = new KwaiContentPostingProvider(
     { appId: config?.publication.kwaiAppId, apiBaseUrl: config?.publication.kwaiApiBaseUrl },

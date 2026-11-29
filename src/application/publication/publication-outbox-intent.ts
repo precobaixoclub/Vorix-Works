@@ -29,6 +29,10 @@ export async function ensurePublicationOutboxIntents(deps: PublicationOutboxInte
     const attemptId = deps.idGenerator();
     const outboxMessageId = deps.idGenerator();
     const credentialReferenceId = await resolveCredentialReference(deps.repository, detail, target.provider, candidate.content);
+    // Retry por destino: a mensagem antiga (dead_lettered) continua na outbox com a chave do destino, e a outbox
+    // é única por (publicação, destino, provider, chave) — a nova tentativa precisa de chave própria.
+    const attemptNumber = detail.attempts.filter((attempt) => attempt.targetId === target.id).length + 1;
+    const outboxKey = attemptNumber > 1 ? `${target.idempotencyKey}:retry:${attemptNumber}` : target.idempotencyKey;
     await deps.repository.createAttemptWithOutbox({
       attempt: {
         id: attemptId,
@@ -38,7 +42,7 @@ export async function ensurePublicationOutboxIntents(deps: PublicationOutboxInte
         workspaceId: detail.plan.workspaceId,
         provider: target.provider,
         channel: target.channel,
-        attemptNumber: detail.attempts.filter((attempt) => attempt.targetId === target.id).length + 1,
+        attemptNumber,
         idempotencyKey: `${target.idempotencyKey}:attempt:${detail.attempts.length + 1}`,
       },
       event: {
@@ -71,7 +75,7 @@ export async function ensurePublicationOutboxIntents(deps: PublicationOutboxInte
         tenantId: detail.plan.tenantId,
         workspaceId: detail.plan.workspaceId,
         providerId: target.provider,
-        idempotencyKey: target.idempotencyKey,
+        idempotencyKey: outboxKey,
         payloadReference: payloadReferenceId,
         credentialReferenceId,
         availableAt: (deps.now ?? (() => new Date()))().toISOString(),

@@ -362,6 +362,12 @@ test("MULTI_NETWORK: Instagram e Facebook publicam, TikTok falha → PARTIAL_SUC
   // Causa raiz do teste antigo: o retry imediato cai no intervalo mínimo da conta (a tentativa que
   // falhou também conta como ação na conta) — fica na fila, sem consumir tentativa, e sai depois.
   await h.social.posts.retryDestination({ tenantId: "tenant-a", workspaceId: "ws-a", destinationId: byNetwork.tiktok.id, actor: h.owner });
+  // No Postgres a outbox é única por (publicação, destino, provider, chave): a mensagem antiga fica, a nova tem chave própria.
+  const postOutbox = (await h.publicationRepository.listOutbox()).filter((message) => message.publicationId === post.id);
+  const retried = [...new Set(postOutbox.map((message) => message.targetId))].find((targetId) => postOutbox.filter((message) => message.targetId === targetId).length > 1);
+  const tiktokOutbox = postOutbox.filter((message) => message.targetId === retried);
+  assert.equal(tiktokOutbox.length, 2);
+  assert.equal(new Set(tiktokOutbox.map((message) => `${message.publicationId}|${message.targetId}|${message.providerId}|${message.idempotencyKey}`)).size, 2, "retry com chave própria na outbox");
   await h.drain();
   assert.equal(h.providers.tiktok_official.calls.length, 1, "retry não fura o intervalo mínimo da conta");
   view = await h.get(post.id);

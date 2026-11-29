@@ -1700,7 +1700,8 @@ export function buildApiContainer(config?: ApiConfig): ApiContainer {
         const { rows: [plan] } = await pool.query(`select idempotency_key, source_artifacts->0->'payload'->>'editorialIdeaId' as idea_id from publication_plans
           where id=$1 and tenant_id=$2 and workspace_id=$3`, [publicationId, tenantId, workspaceId]);
         if (!plan?.idea_id) return { queued: false };
-        const { rows: [count] } = await pool.query(`select count(*)::int as total from publication_redo_requests where idea_id=$1 and created_at > now() - interval '2 days'`, [plan.idea_id]);
+        // Refação que falhou por motivo do sistema (ou foi substituída) não gasta tentativa do cliente.
+        const { rows: [count] } = await pool.query(`select count(*)::int as total from publication_redo_requests where idea_id=$1 and created_at > now() - interval '2 days' and status <> 'failed'`, [plan.idea_id]);
         const attempt = (count?.total ?? 0) + 1;
         if (attempt > MAX_REDO_ATTEMPTS) return { queued: false, attempt };
         // 12h/19h: imagens e carrosséis; 20h: vídeos (Reels) do piloto.

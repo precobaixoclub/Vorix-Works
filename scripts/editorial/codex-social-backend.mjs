@@ -183,7 +183,7 @@ function cmkvFallbackIdea(slot, products, previous) {
     title, format: "single_image", category: "Vitrine CMKV", approach: "Comparação de cores",
     keyMessage: title,
     visualDirection: "Campanha de moda com as duas fotos reais do mesmo modelo, em luz de recorte. Proporções diferentes, tecido em destaque e uma manchete curta. Dourado discreto nos reflexos, sem rótulos de vitrine.",
-    caption: `${hook} Disponível em ${colors.join(", ")}${photos.length > 2 ? " e outras cores" : ""}.\n\n${cta} Veja no site: vorixworks.com/s/cmkv-wears (link na bio).`,
+    caption: `${hook} Disponível em ${colors.join(", ")}${photos.length > 2 ? " e outras cores" : ""}.\n\n${cta} Link na bio: vorixworks.com/s/cmkv-wears`,
     cta, suggestedDate: slot.slice(0, 10),
     referenceImages: pair.map(photo => photo.url),
   }, `CMKV-AUTO-${slot.slice(0, 10)}-${slot.slice(11, 13)}`);
@@ -515,14 +515,25 @@ function withTextOverride(idea) {
 async function claimRedo() {
   await db.query(`update publication_redo_requests set status='failed', detail='A refação foi interrompida.', updated_at=now()
     where workspace_id=$1 and status='running' and updated_at < now() - interval '40 minutes'`, [workspaceId]);
+  // Duas reprovações seguidas da mesma ideia: vale a mais recente (o último motivo do cliente); a anterior sai sem
+  // aviso de falha.
+  await db.query(`update publication_redo_requests r set status='failed', detail='Substituída pela reprovação mais recente desta ideia.', notified_at=now(), updated_at=now()
+    where r.tenant_id=$1 and r.workspace_id=$2 and r.status='pending' and exists (select 1 from publication_redo_requests n
+      where n.tenant_id=r.tenant_id and n.workspace_id=r.workspace_id and n.idea_id=r.idea_id and n.status='pending' and n.created_at > r.created_at)`, [tenantId, workspaceId]);
   const { rows: [job] } = await db.query(`update publication_redo_requests set status='running', updated_at=now() where id = (
       select id from publication_redo_requests where tenant_id=$1 and workspace_id=$2 and status='pending' order by created_at limit 1 for update skip locked)
     returning id, publication_id, idea_id, reason, attempt, slot`, [tenantId, workspaceId]);
   if (!job) return { job: null };
   const idea = await c.editorialIdeaRepository.get(workspaceId, job.idea_id);
-  if (!idea || idea.status !== "available") {
-    await db.query("update publication_redo_requests set status='failed', detail=$2, updated_at=now() where id=$1", [job.id, "A pauta não está mais disponível no Bolsão."]);
+  // Reprovada com motivo = refazer a MESMA ideia (29/11: a refação desistia porque a pauta estava "aprovada"/"em
+  // produção" e a ideia voltava ao Bolsão para ser feita do zero). Só não refaz ideia arquivada ou já publicada.
+  if (!idea || ["archived", "published"].includes(idea.status)) {
+    await db.query("update publication_redo_requests set status='failed', detail=$2, updated_at=now() where id=$1", [job.id, idea ? "A ideia foi arquivada ou já publicada." : "A ideia não existe mais no Bolsão."]);
     return { job: null };
+  }
+  if (idea.status !== "available") {
+    await db.query("update editorial_ideas set status='available', status_changed_at=now(), updated_at=now() where id=$1 and tenant_id=$2 and workspace_id=$3", [idea.id, tenantId, workspaceId]);
+    idea.status = "available";
   }
   const { rows: [plan] } = await db.query("select source_artifacts->0->'payload' as payload from publication_plans where id=$1", [job.publication_id]);
   const { rows: history } = await db.query(`select r.reason, p.source_artifacts->0->'payload'->'catalogProductCodes' as codes from publication_redo_requests r

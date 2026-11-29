@@ -13,7 +13,7 @@ import { parseManualEditorialIdea } from "/app/dist/domain/editorial/editorial-i
 const TENANT = "tenant-vorix";
 const WORKSPACE = "workspace-cee-prelaunch-mv47cmfh";
 const SITE = "vorixworks.com/s/cmkv-wears";
-const SITE_LINE = `Veja no site: ${SITE} (link na bio).`;
+const SITE_LINE = `Link na bio: ${SITE}`;
 
 // A arte é de vitrine: a peça real do catálogo vende sozinha. Sem preço, selo ou desconto; a chamada fica na legenda.
 const PROMPT = [

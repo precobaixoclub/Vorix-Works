@@ -261,6 +261,30 @@ async function programmaticEnabled(workspaceId) {
   try { return (JSON.parse(await readFile(new URL("programmatic-workspaces.json", basedir), "utf8")).workspaces ?? []).includes(workspaceId); } catch { return false; }
 }
 
+/** Materiais em resolução real (só desta empresa) → pasta do job. Mesmas fontes = mesmo preparo (refação reaproveita). */
+async function fetchSources(jobDir, workspaceId, sources) {
+  const keys = sources.filter((m) => m.objectKey).slice(0, 8);
+  const bytes = keys.length ? await callContainer({ workspaceId, action: "video_material_bytes", keys: keys.map((m) => m.objectKey) }) : { files: [] };
+  const local = [];
+  await mkdir(join(jobDir, "materiais"), { recursive: true });
+  for (const [i, m] of keys.entries()) {
+    const file = bytes.files.find((f) => f.key === m.objectKey);
+    if (!file) continue;
+    const ext = m.objectKey.match(/\.[a-z0-9]+$/i)?.[0] ?? ".png";
+    const path = join(jobDir, "materiais", `M${i + 1}${ext}`);
+    await writeFile(path, Buffer.from(file.data, "base64"));
+    const kind = m.kind === "video" ? "screen_recording" : m.role === "product_photo" ? "product" : "image";
+    local.push({ id: `M${i + 1}`, path, kind, label: m.label ?? m.role ?? "material", width: m.width, height: m.height });
+  }
+  return { keys, local };
+}
+
+const programmaticAsk = (jobDir, operations, schema) => async (stage, prompt, images) => {
+  const r = await codex(jobDir, { prompt, schema, images, timeout: 900000 });
+  operations.push({ step: `programático: ${stage}`, engine: "codex", durationMs: r.ms, tokens: r.usage ? { input: r.usage.inputTokens, cached: r.usage.cachedInputTokens, output: r.usage.outputTokens } : undefined });
+  return { output: r.output, usage: { inputTokens: r.usage?.inputTokens ?? 0, cachedInputTokens: r.usage?.cachedInputTokens ?? 0, outputTokens: r.usage?.outputTokens ?? 0 } };
+};
+
 async function runProgrammatic({ jobDir, workspaceId, selection, idea, materials, operations, settings }) {
   const host = await import(new URL("programmatic-video-host.mjs", basedir).href);
   const { programmaticSchema } = await import(new URL("lib/programmatic-brief.js", basedir).href);
@@ -276,20 +300,7 @@ async function runProgrammatic({ jobDir, workspaceId, selection, idea, materials
     music = track ? { mode: "upload", objectKey: track.objectKey, license: track.license } : { mode: "auto" };
   }
   const work = join(jobDir, "programatico");
-  // Materiais em resolução real (só desta empresa) → pasta do job.
-  const keys = materials.filter((m) => m.objectKey).slice(0, 8);
-  const bytes = keys.length ? await callContainer({ workspaceId, action: "video_material_bytes", keys: keys.map((m) => m.objectKey) }) : { files: [] };
-  const local = [];
-  await mkdir(join(jobDir, "materiais"), { recursive: true });
-  for (const [i, m] of keys.entries()) {
-    const file = bytes.files.find((f) => f.key === m.objectKey);
-    if (!file) continue;
-    const ext = m.objectKey.match(/\.[a-z0-9]+$/i)?.[0] ?? ".png";
-    const path = join(jobDir, "materiais", `M${i + 1}${ext}`);
-    await writeFile(path, Buffer.from(file.data, "base64"));
-    const kind = m.kind === "video" ? "screen_recording" : m.role === "product_photo" ? "product" : "image";
-    local.push({ id: `M${i + 1}`, path, kind, label: m.label ?? m.role ?? "material", width: m.width, height: m.height });
-  }
+  const { keys, local } = await fetchSources(jobDir, workspaceId, materials);
   const brief = {
     brand: { name: selection.brand, tone: selection.brandStyle?.tone ?? "", palette: Object.fromEntries((selection.brandStyle?.colors ?? []).map((c, i) => [typeof c === "string" ? `cor${i + 1}` : c.name ?? `cor${i + 1}`, typeof c === "string" ? c : c.hex ?? c.value]).filter(([, v]) => typeof v === "string")) },
     idea: { title: idea.title, message: idea.keyMessage, cta: idea.cta, ...(idea.visualDirection ? { approach: idea.visualDirection.slice(0, 400) } : {}) },
@@ -297,16 +308,14 @@ async function runProgrammatic({ jobDir, workspaceId, selection, idea, materials
     materials: [], seconds: Math.max(12, Math.min(20, settings.targetDurationSeconds ?? 15)), narration,
     ...(selection.lessons?.length ? { lessons: selection.lessons.slice(0, 5) } : {}),
   };
-  const ask = async (stage, prompt, images) => {
-    const r = await codex(jobDir, { prompt, schema: programmaticSchema, images, timeout: 900000 });
-    operations.push({ step: `programático: ${stage}`, engine: "codex", durationMs: r.ms, tokens: r.usage ? { input: r.usage.inputTokens, cached: r.usage.cachedInputTokens, output: r.usage.outputTokens } : undefined });
-    return { output: r.output, usage: { inputTokens: r.usage?.inputTokens ?? 0, cachedInputTokens: r.usage?.cachedInputTokens ?? 0, outputTokens: r.usage?.outputTokens ?? 0 } };
-  };
+  const ask = programmaticAsk(jobDir, operations, programmaticSchema);
   const result = await host.produceIdeaVideo({ jobDir: work, brief, materials: local, ask, voice, log: (m, d) => log({ workspace: workspaceId, idea: idea.externalId, step: `programático: ${m}`, detail: d ? JSON.stringify(d).slice(0, 300) : undefined }) });
   if (!result.ok) return { status: "failed", error: `programático bloqueado em ${result.blocked.stage}: ${result.blocked.reason}`.slice(0, 600) };
   const mp4 = await host.packageForQueue(work, result);
   const uploaded = await callContainer({ workspaceId, action: "video_upload_media", ideaId: idea.id, data: (await readFile(mp4)).toString("base64") });
-  const draft = host.programmaticDraft(result, { audio: { ...audioSettings, music }, voice });
+  const sources = keys.map(({ objectKey, kind, role, label, width, height }) => ({ objectKey, kind, role, label, width, height }));
+  const draft = host.programmaticDraft(result, { audio: { ...audioSettings, music }, voice, redo: { brief, sources } });
+  draft.programmatic.sourceKey = uploaded.objectKey;
   const queued = await callContainer({ workspaceId, action: "video_queue", ideaId: idea.id, updatedAt: idea.updatedAt, materials: [{ objectKey: uploaded.objectKey, role: "generated_motion", label: "composição programática (render isolado)" }], settings: { ...settings, targetDurationSeconds: result.seconds, captions: false }, draft });
   return waitVersion(workspaceId, queued.versionId);
 }
@@ -444,6 +453,49 @@ async function runWorkspace(workspaceId) {
   }
 }
 
+/**
+ * Refação PROGRAMÁTICA por motivo do cliente: interpreta o pedido e refaz só a etapa responsável, reaproveitando
+ * materiais, código, locução e render (ver lib/programmatic-redo.js). A nova versão é FILHA da anterior (histórico e
+ * rollback na fila) e passa pelo mesmo fechamento + Quality Gate + revisão; a aprovação continua sendo do cliente.
+ */
+async function finishRedoApproval({ job, workspaceId, status, operations, jobDir }) {
+  const selection = { brand: job.brand ?? "a marca", idea: job.idea };
+  const review = await editorialReview(jobDir, selection, status, operations);
+  if (review.verdict !== "approve") throw new Error(`revisão editorial ${review.verdict} — ${review.findings.join("; ")}`.slice(0, 400));
+  const now = localTime();
+  const scheduleAt = job.slot && job.slot > now && (Date.parse(`${job.slot}:00-03:00`) - Date.now()) / 60000 > 15 ? job.slot : undefined;
+  const ideaState = await callContainer({ workspaceId, action: "video_idea", ideaId: job.idea.id });
+  if (ideaState.status !== "available") throw new Error("A pauta não está mais disponível no Bolsão");
+  return callContainer({ workspaceId, action: "video_schedule", ideaId: job.idea.id, updatedAt: ideaState.updatedAt, versionId: status.versionId, sha256: status.output.sha256,
+    slot: scheduleAt ?? `${now.slice(0, 10)}T${VIDEO_HOUR}:00`, publishNow: !scheduleAt, redoJobId: job.id, changeSummary: String(status.draft?.programmatic?.redo?.steps?.join("; ") ?? "").slice(0, 240),
+    review: { verdict: review.verdict, findings: review.findings }, trace: { operations } });
+}
+
+async function redoProgrammatic({ job, jobDir, workspaceId, previous, operations }) {
+  const prev = previous.draft.programmatic;
+  if (!prev.code?.length || !prev.brief || !prev.sources) throw new Error("versão programática antiga sem o pacote de refação (código/briefing): refação manual");
+  const host = await import(new URL("programmatic-video-host.mjs", basedir).href);
+  const { programmaticSchema } = await import(new URL("lib/programmatic-brief.js", basedir).href);
+  if (!previous.programmaticSource) throw new Error("render da versão anterior indisponível");
+  const { local } = await fetchSources(jobDir, workspaceId, prev.sources);
+  const mp4 = await callContainer({ workspaceId, action: "video_material_bytes", keys: [previous.programmaticSource] });
+  const previousMp4 = join(jobDir, "anterior.mp4");
+  await writeFile(previousMp4, Buffer.from(mp4.files[0].data, "base64"));
+  const work = join(jobDir, "programatico");
+  const result = await host.redoIdeaVideo({ jobDir: work, brief: prev.brief, materials: local, ask: programmaticAsk(jobDir, operations, programmaticSchema), previous: prev, previousMp4, reason: job.reason, log: (m, d) => log({ workspace: workspaceId, step: `refação programática: ${m}`, detail: d ? JSON.stringify(d).slice(0, 300) : undefined }) });
+  operations.push({ step: "refação programática", outcome: result.ok ? result.kind : "blocked", detail: (result.ok ? result.steps.join("; ") : `${result.blocked.stage}: ${result.blocked.reason}`).slice(0, 300) });
+  if (!result.ok) throw new Error(`refação programática bloqueada em ${result.blocked.stage}: ${result.blocked.reason}`);
+  const packaged = await host.packageForQueue(work, result);
+  const uploaded = await callContainer({ workspaceId, action: "video_upload_media", ideaId: job.idea.id, data: (await readFile(packaged)).toString("base64") });
+  const draft = host.redoDraft(previous.draft, result, job.reason);
+  draft.programmatic.sourceKey = uploaded.objectKey;
+  const revised = await callContainer({ workspaceId, action: "video_revise", versionId: previous.versionId, reason: `Refação pedida pelo cliente: ${String(job.reason)}`.slice(0, 600), draft });
+  const status = await waitVersion(workspaceId, revised.versionId);
+  operations.push({ step: `nova versão v${status.number}`, outcome: status.status, detail: String(status.error ?? (status.gate?.failures ?? []).join("; ")).slice(0, 300) });
+  if (status.status !== "ready_for_review") throw new Error(status.error ?? `a nova versão ficou ${status.status}: ${(status.gate?.failures ?? []).join("; ")}`);
+  return finishRedoApproval({ job, workspaceId, status, operations, jobDir });
+}
+
 /** Refação de vídeo reprovado no WhatsApp (chamada por codex-social-redo.mjs, sob a trava do piloto). */
 async function redoWorkspace(workspaceId) {
   const job = JSON.parse(await readFile(process.env.VORIX_REDO_JOB, "utf8"));
@@ -453,6 +505,7 @@ async function redoWorkspace(workspaceId) {
   try {
     const previous = await callContainer({ workspaceId, action: "video_status", versionId: job.video.versionId, withMedia: true });
     if (job.video.sha256 && previous.output?.sha256 && previous.output.sha256 !== job.video.sha256) throw new Error("A versão reprovada não confere com a enviada ao cliente");
+    if (previous.draft?.programmatic) return await redoProgrammatic({ job, jobDir, workspaceId, previous, operations });
     const sheet = await sheetFile(jobDir, previous, "reprovado.jpg");
     const materials = Object.values(previous.draft?.scenes ?? []).map((scene) => scene.materialId).filter((id, index, all) => id !== "CARD" && all.indexOf(id) === index).map((id) => ({ id, kind: "image", role: "material" }));
     let output;

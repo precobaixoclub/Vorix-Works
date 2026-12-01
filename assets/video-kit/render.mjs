@@ -45,19 +45,26 @@ try {
       .jpeg({ quality: 82 }).toFile("/out/sheet.jpg");
     done({ ok: true, mode, durationInFrames: composition.durationInFrames, frames: files.length, bundleMs, renderMs: Date.now() - t1 });
   }
-  await renderMedia({ serveUrl, composition, codec: "h264", outputLocation: "/out/video.mp4", concurrency: 1, chromiumOptions, browserExecutable, crf: 18, muted: true });
+  // Layout MEDIDO no DOM renderizado (registrado pela raiz do kit a cada 0,5 s): caixas de texto, fonte, opacidade.
+  const layout = [];
+  const onBrowserLog = (log) => { const t = String(log?.text ?? ""); if (t.startsWith("VORIX_LAYOUT ") && layout.length < 400) { try { layout.push(JSON.parse(t.slice(13))); } catch { /* amostra ilegível: ignora */ } } };
+  await renderMedia({ serveUrl, composition, codec: "h264", outputLocation: "/out/video.mp4", concurrency: 1, chromiumOptions, browserExecutable, crf: 18, muted: true, onBrowserLog });
+  const byT = new Map(layout.map((s) => [s.t, s]));
+  writeFileSync("/out/layout.json", JSON.stringify([...byT.values()].sort((a, b) => a.t - b.t)));
   const renderMs = Date.now() - t1;
   // Por quadro, miniatura 16×16 cinza: brilho médio (quedas nas transições) e mudança em relação ao anterior (trecho parado).
   const probe = spawnSync(FFMPEG, ["-hide_banner", "-nostdin", "-i", "/out/video.mp4", "-vf", "scale=16:16:flags=area,format=gray", "-f", "rawvideo", "-"], { maxBuffer: 256 * 1024 * 1024 });
   const raw = probe.status === 0 ? probe.stdout : Buffer.alloc(0);
-  const N = 256, luma = [], motion = [];
+  const N = 256, luma = [], motion = [], change1s = [];
+  const lag = composition.fps;
   for (let f = 0; (f + 1) * N <= raw.length; f += 1) {
-    let sum = 0, diff = 0;
-    for (let k = 0; k < N; k += 1) { const v = raw[f * N + k]; sum += v; if (f > 0) diff += Math.abs(v - raw[(f - 1) * N + k]); }
-    luma.push(+(sum / N).toFixed(2)); motion.push(f > 0 ? +(diff / N).toFixed(3) : 99);
+    let sum = 0, diff = 0, far = 0;
+    for (let k = 0; k < N; k += 1) { const v = raw[f * N + k]; sum += v; if (f > 0) diff += Math.abs(v - raw[(f - 1) * N + k]); if (f >= lag) far += Math.abs(v - raw[(f - lag) * N + k]); }
+    luma.push(+(sum / N).toFixed(2)); motion.push(f > 0 ? +(diff / N).toFixed(3) : 99); change1s.push(f >= lag ? +(far / N).toFixed(2) : 0);
   }
-  writeFileSync("/out/luma.json", JSON.stringify({ fps: composition.fps, values: luma, motion }));
-  done({ ok: true, mode, durationInFrames: composition.durationInFrames, fps: composition.fps, lumaFrames: luma.length, bundleMs, renderMs });
+  // change1s: mudança contra 1 s antes (novidade de conteúdo × movimento contínuo) — progressão narrativa.
+  writeFileSync("/out/luma.json", JSON.stringify({ fps: composition.fps, values: luma, motion, change1s }));
+  done({ ok: true, mode, durationInFrames: composition.durationInFrames, fps: composition.fps, lumaFrames: luma.length, layoutSamples: byT.size, bundleMs, renderMs });
 } catch (error) {
   const message = String(error?.stack ?? error).slice(0, 6000);
   done({ ok: false, kind: INFRA.test(message) ? "infra" : "code", error: message }, 2);

@@ -126,6 +126,7 @@ test("fechamento: 4 combinações de áudio, música do cliente pela empresa don
   const { finishProgrammatic, programmaticChecks } = await import("../dist/application/video-editing/programmatic/programmatic-finish.js");
   const narration = { script: "um dois tres", seconds: 3, words: [{ word: "um", start: 0.1, end: 0.3 }, { word: "dois", start: 0.4, end: 0.6 }, { word: "tres", start: 2, end: 2.3 }], coverage: 1, voice: "pf_dora" };
   const base = { v: 1, seconds: 8, transitions: { dips: [], measured: true }, narration };
+  let tracks = 1;
   const mk = () => {
     const calls = [];
     const deps = {
@@ -133,6 +134,7 @@ test("fechamento: 4 combinações de áudio, música do cliente pela empresa don
       composeScore: async (i) => calls.push(`compõe:${i.speech.length}`), resolveMusic: async (c, owner) => { calls.push(`resolve:${owner.workspaceId}`); return c.trackId === "x" ? null : { file: "m.mp3", license: "original Vorix" }; },
       musicBed: async (i) => calls.push(`base:${i.speech.length}:${i.offsetDb}`), master: async (i) => { calls.push(`master:${Boolean(i.music)}:${Boolean(i.voice)}`); return i.music || i.voice ? { integratedLufs: -14.2, truePeakDb: -1.6 } : undefined; },
       hear: async () => narration.words, coverage: () => 0.9, speechIntervals: (w) => [{ from: w[0].start, to: w.at(-1).end }],
+      stripAudio: async () => calls.push("remove-audio"), audioTracks: async (f) => (f === "v.mp4" ? 1 : tracks), leak: async () => { calls.push("vazamento"); return 0.05; },
     };
     return { calls, deps };
   };
@@ -144,10 +146,16 @@ test("fechamento: 4 combinações de áudio, música do cliente pela empresa don
   const b = await run({ narration: true, music: { mode: "none" } });
   assert.deepEqual(b.calls, ["extrai", "trata", "master:false:true"]);
   const c = await run({ narration: false, music: { mode: "library", trackId: "t1" } });
-  assert.deepEqual(c.calls, ["resolve:ws-a", "base:0:0", "master:true:false"], "sem voz: trilha sem ducking e sem redução");
+  assert.deepEqual(c.calls, ["resolve:ws-a", "base:0:0", "master:true:false", "vazamento"], "sem voz: trilha sem ducking e sem redução; vazamento da locução crua medido");
+  assert.equal(c.r.checks.find((x) => x.id === "narration-absent").status, "pass");
+  tracks = 0;
   const d = await run({ narration: false, music: { mode: "none" } });
-  assert.deepEqual(d.calls, ["master:false:false"]);
-  assert.equal(d.r.checks.find((x) => x.id === "loudness").status, "manual", "mudo por escolha não é aprovado nem reprovado como medido");
+  assert.deepEqual(d.calls, ["remove-audio"], "sem áudio: remove as faixas (nunca copia o render com a locução crua)");
+  assert.equal(d.r.checks.find((x) => x.id === "audio-absent").status, "pass", "ausência MEDIDA no arquivo final");
+  assert.equal(d.r.checks.find((x) => x.id === "loudness").status, "manual");
+  tracks = 1;
+  const d2 = await run({ narration: false, music: { mode: "none" } });
+  assert.equal(d2.r.checks.find((x) => x.id === "audio-absent").status, "fail", "se sobrar faixa, o QG reprova (não confia na configuração)");
   const e = await run({ narration: true, music: { mode: "upload", objectKey: "k" } });
   assert.ok(e.calls.includes("base:1:-4"), "música sob voz: ducking + redução");
   await assert.rejects(() => finishProgrammatic({ ...base, audio: { narration: false, music: { mode: "library", trackId: "x" } } }, "v.mp4", (n) => n, mk().deps, owner), /não encontrada/);
@@ -191,7 +199,7 @@ test("trecho parado: final congelado é medido; cena com deriva lenta não", asy
   assert.equal(longestStill([99, ...Array(300).fill(0.3)], 30).seconds, 0, "deriva lenta contínua conta como movimento");
 });
 
-test("correção dirigida: trecho parado medido vai para a IA com os segundos exatos; fica a versão melhor; máx. 4 chamadas", async () => {
+test("correção dirigida: problema MEDIDO e classificado vai para a IA com os segundos exatos; fica a versão melhor; máx. 4 chamadas", async () => {
   const { produceProgrammaticVideo } = await import("../dist/application/video-editing/programmatic/programmatic-production.js");
   const brief = { brand: { name: "X", tone: "t", palette: {} }, idea: { title: "a", message: "b", cta: "c" }, facts: [], materials: [], seconds: 8, narration: false };
   const code = `import React from "react";\nexport const SCENES = 3;\nexport const DURATION_IN_FRAMES = 240;\nexport const Video: React.FC = () => null;`;
@@ -207,7 +215,8 @@ test("correção dirigida: trecho parado medido vai para a IA com os segundos ex
   });
   assert.equal(r.ok, true);
   assert.deepEqual(seen.map((s) => s.stage), ["storyboard", "critica", "animacao", "animacao-ajuste"]);
-  assert.match(seen[3].prompt, /PARADA de 4\.0 s a 8\.0 s/);
+  assert.match(seen[3].prompt, /tela estática de 4\.03s a 8s \(3\.97s/);
+  assert.match(seen[3].prompt, /NÃO adicione movimento decorativo/);
   assert.equal(r.video, "v2.mp4"); assert.equal(r.transitions.longestStill.seconds, 0);
   assert.equal(r.usage.calls, 4); assert.equal(r.usage.withinBudget, true);
 });

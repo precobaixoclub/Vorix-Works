@@ -44,6 +44,9 @@ await writeFile(join(work, "codigo-final.json"), JSON.stringify(result.code, nul
 for (const [i, s] of result.storyboards.entries()) await cp(s, join(work, `storyboard-${i + 1}.jpg`));
 const mp4 = await host.packageForQueue(join(work, "job"), result);
 const produceMs = Date.now() - t0;
+// Para a REFAÇÃO por motivo (redo-proof.mjs): o MP4 da fila (render mudo + locução crua) e o pacote reaproveitável.
+await cp(mp4, join(work, "programatico.mp4"));
+await writeFile(join(work, "anterior.json"), JSON.stringify(host.programmaticDraft(result, { audio: { music: (kase.combos?.[0] ?? { music: { mode: "auto" } }).music }, voice: kase.voice ?? "pf_dora", redo: { brief: kase.brief, sources: [] } }), null, 1));
 // Combinações de áudio sobre o MESMO render (sem nova IA e sem novo render).
 const finals = [];
 for (const combo of kase.combos ?? [{ name: "padrao", narration: true, music: { mode: "auto" } }]) {
@@ -61,10 +64,10 @@ for (const combo of kase.combos ?? [{ name: "padrao", narration: true, music: { 
   if (r.result?.ok !== true) { finals.push({ name: combo.name, error: r.result?.error ?? r.stderr.slice(-400) }); log(`fechamento ${combo.name} falhou`, r.result ?? r.stderr.slice(-300)); continue; }
   const report = JSON.parse(await readFile(join(out, "finish.json"), "utf8"));
   await cp(join(out, report.file), join(work, `video-${combo.name}.mp4`));
-  finals.push({ name: combo.name, ms: r.ms, status: report.status, failures: report.failures, master: report.master, music: report.music, heardCoverage: report.heardCoverage, checks: report.checks });
+  finals.push({ name: combo.name, ms: r.ms, status: report.status, failures: report.failures, master: report.master, finalAudio: report.finalAudio, music: report.music, heardCoverage: report.heardCoverage, checks: report.checks });
   log(`fechamento ${combo.name}`, { status: report.status, falhas: report.failures.length, ms: r.ms });
 }
-const metrics = { caso: kase.name, produceMs, ops: result.ops, usage: result.usage, calls: result.calls, transitions: result.transitions, seconds: result.seconds, sceneTimes: result.sceneTimes, copy: result.copy, notes: result.notes, prepared: result.prepared, finals };
+const metrics = { caso: kase.name, produceMs, ops: result.ops, usage: result.usage, calls: result.calls, transitions: result.transitions, review: result.review, copyCheck: result.copyCheck, seconds: result.seconds, sceneTimes: result.sceneTimes, copy: result.copy, notes: result.notes, prepared: result.prepared, finals };
 await writeFile(join(work, "metricas.json"), JSON.stringify(metrics, null, 1));
 await rm(join(work, "job"), { recursive: true, force: true });
 await rm(join(work, "fechamento"), { recursive: true, force: true });

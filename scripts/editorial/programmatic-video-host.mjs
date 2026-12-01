@@ -15,6 +15,7 @@ import { fileURLToPath } from "node:url";
 const here = dirname(fileURLToPath(import.meta.url));
 const lib = (name) => import(new URL(`lib/${name}`, import.meta.url).href).catch(() => import(new URL(`../../dist/application/video-editing/programmatic/${name}`, import.meta.url).href));
 const { produceProgrammaticVideo } = await lib("programmatic-production.js");
+const { redoProgrammaticVideo } = await lib("programmatic-redo.js");
 const { compositionPath } = await lib("composition-check.js");
 
 export const IMAGE = process.env.VORIX_VIDEO_IMAGE || "zuno-video-worker:latest";
@@ -73,7 +74,7 @@ async function whisperVolume() {
  * materials: [{ id, path (arquivo local), kind: image|product|logo|screen_recording, label, width?, height?, capture? }]
  * ask(stage, prompt, imagePaths) → { output, usage } (Codex do piloto, schema programmaticSchema).
  */
-export async function produceIdeaVideo({ jobDir, brief, materials, ask, voice = "pf_dora", log = () => undefined }) {
+async function setupJob({ jobDir, brief, materials, ask, voice = "pf_dora", log = () => undefined }) {
   await rm(jobDir, { recursive: true, force: true });
   const dirs = { in: join(jobDir, "in"), prep: join(jobDir, "prep"), kit: join(jobDir, "kit"), out: join(jobDir, "out"), speak: join(jobDir, "speak"), boards: join(jobDir, "storyboards") };
   for (const d of Object.values(dirs)) await mkdir(d, { recursive: true, mode: 0o755 });
@@ -85,7 +86,7 @@ export async function produceIdeaVideo({ jobDir, brief, materials, ask, voice = 
   await own(dirs.prep);
   const prep = await isolatedRun({ name: "prep", mounts: [{ host: dirs.in, at: "/job" }, { host: dirs.prep, at: "/out", rw: true }], args: ["dist/interfaces/worker/programmatic-tools.js", "prepare", "/job/in.json", "/out"], timeoutMs: 300_000 });
   ops.push({ step: "materiais", ms: prep.ms, ok: prep.result?.ok === true });
-  if (prep.result?.ok !== true) return { ok: false, blocked: { stage: "materiais", reason: prep.result?.error ?? prep.stderr.slice(-300) }, ops };
+  if (prep.result?.ok !== true) return { blocked: { ok: false, blocked: { stage: "materiais", reason: prep.result?.error ?? prep.stderr.slice(-300) }, ops } };
   const prepared = JSON.parse(await readFile(join(dirs.prep, "prepared.json"), "utf8"));
   // 2) kit do job: biblioteca permitida + fontes + materiais preparados (montado SÓ LEITURA no render)
   await cp(join(KIT_DIR, "src"), join(dirs.kit, "src"), { recursive: true });
@@ -127,10 +128,13 @@ export async function produceIdeaVideo({ jobDir, brief, materials, ask, voice = 
       const video = join(jobDir, "video-mudo.mp4");
       await cp(join(dirs.out, "video.mp4"), video);
       const luma = JSON.parse(await readFile(join(dirs.out, "luma.json"), "utf8"));
-      return { ok: true, video, luma };
+      // Layout MEDIDO no DOM renderizado (raiz do kit). Ausente = revisão de layout "não medida" (nunca inventada).
+      const layout = existsSync(join(dirs.out, "layout.json")) ? JSON.parse(await readFile(join(dirs.out, "layout.json"), "utf8")) : undefined;
+      return { ok: true, video, luma, ...(layout ? { layout } : {}) };
     },
-    narrate: async (voices) => {
-      await writeFile(join(dirs.speak, "in.json"), JSON.stringify({ voices, voice }));
+    narrate: async (voices) => ports.narrateWith(voices, voice),
+    narrateWith: async (voices, chosen) => {
+      await writeFile(join(dirs.speak, "in.json"), JSON.stringify({ voices, voice: chosen }));
       const out = join(dirs.speak, "out"); await mkdir(out, { recursive: true }); await own(out);
       const volume = await whisperVolume();
       if (!volume) throw new Error("cache do Whisper não encontrado (alinhamento da locução)");
@@ -141,10 +145,46 @@ export async function produceIdeaVideo({ jobDir, brief, materials, ask, voice = 
       return { audio: join(out, "voice.wav"), seconds: speech.seconds, words: speech.words, coverage: speech.coverage };
     },
   };
-  const result = await produceProgrammaticVideo(fullBrief, ports);
   // Limpeza: só ficam o vídeo, a voz, as pranchas e o relatório (o kit e as saídas intermediárias saem).
-  await rm(dirs.kit, { recursive: true, force: true }); await rm(dirs.out, { recursive: true, force: true }); await rm(dirs.in, { recursive: true, force: true });
-  return { ...result, ops, prepared: { materials: prepared.materials, notes: prepared.notes } };
+  const cleanup = async () => { await rm(dirs.kit, { recursive: true, force: true }); await rm(dirs.out, { recursive: true, force: true }); await rm(dirs.in, { recursive: true, force: true }); };
+  return { dirs, ops, ports, fullBrief, prepared, cleanup };
+}
+
+/**
+ * Produz o vídeo de UMA ideia: materiais → orquestrador (storyboard, crítica, locução, animação) → MP4 mudo + voz.
+ * materials: [{ id, path (arquivo local), kind: image|product|logo|screen_recording, label, width?, height?, capture? }]
+ * ask(stage, prompt, imagePaths) → { output, usage } (Codex do piloto, schema programmaticSchema).
+ */
+export async function produceIdeaVideo(input) {
+  const job = await setupJob(input);
+  if (job.blocked) return job.blocked;
+  const result = await produceProgrammaticVideo(job.fullBrief, job.ports);
+  await job.cleanup();
+  return { ...result, ops: job.ops, prepared: { materials: job.prepared.materials, notes: job.prepared.notes } };
+}
+
+/**
+ * REFAÇÃO por motivo (programático): reaproveita materiais (mesmas fontes → mesmo preparo), código, locução e render
+ * da versão anterior; refaz só a etapa responsável (ver programmatic-redo.ts). previousMp4 = MP4 da fila (render mudo +
+ * locução crua), separado num contêiner isolado. Não publica nada: a nova versão segue para a aprovação como sempre.
+ */
+export async function redoIdeaVideo({ jobDir, brief, materials, ask, previous, previousMp4, reason, log = () => undefined }) {
+  const voice = previous.audio?.voice ?? previous.narration?.voice ?? "pf_dora";
+  const job = await setupJob({ jobDir, brief, materials, ask, voice, log });
+  if (job.blocked) return job.blocked;
+  const split = join(jobDir, "anterior"), out = join(split, "out");
+  await mkdir(out, { recursive: true }); await own(out);
+  await cp(previousMp4, join(split, "anterior.mp4"));
+  await writeFile(join(split, "in.json"), JSON.stringify({ video: "anterior.mp4" }));
+  const r = await isolatedRun({ name: "separa", mounts: [{ host: join(split, "in.json"), at: "/job/in.json" }, { host: join(split, "anterior.mp4"), at: "/job/anterior.mp4" }, { host: out, at: "/out", rw: true }], args: ["dist/interfaces/worker/programmatic-tools.js", "split", "/job/in.json", "/out"], timeoutMs: 180_000 });
+  if (r.result?.ok !== true) return { ok: false, blocked: { stage: "anterior", reason: `não foi possível separar a versão anterior: ${r.result?.error ?? r.stderr.slice(-300)}` }, ops: job.ops };
+  const prevNarration = previous.narration && r.result.voice ? { audio: join(out, "voice.wav"), seconds: previous.narration.seconds, words: previous.narration.words, coverage: previous.narration.coverage, script: previous.narration.script } : undefined;
+  const result = await redoProgrammaticVideo({
+    brief: job.fullBrief, reason,
+    prev: { files: previous.code, copy: previous.fullCopy ?? previous.copy, ...(prevNarration ? { narration: prevNarration } : {}), ...(previous.sceneTimes ? { sceneTimes: previous.sceneTimes } : {}), seconds: previous.seconds, video: join(out, "video.mp4"), voice },
+  }, job.ports);
+  await job.cleanup();
+  return { ...result, ops: job.ops, prepared: { materials: job.prepared.materials, notes: job.prepared.notes } };
 }
 
 export async function listFiles(dir) { return existsSync(dir) ? readdir(dir) : []; }
@@ -162,7 +202,7 @@ export async function packageForQueue(jobDir, result) {
 }
 
 /** Pacote `draft.programmatic` que o worker fecha (áudio + Quality Gate). Só dados medidos/declarados. */
-export function programmaticDraft(result, { audio, voice }) {
+export function programmaticDraft(result, { audio, voice, redo }) {
   const critique = /CRÍTICA:([\s\S]{0,600})/.exec(result.rationale ?? "")?.[1]?.trim();
   return {
     schemaVersion: 1, strategy: "programmatic", rationale: String(result.copy?.benefit ?? "composição programática").slice(0, 900), scenes: [], captions: false,
@@ -172,8 +212,50 @@ export function programmaticDraft(result, { audio, voice }) {
       v: 1, seconds: result.seconds, audio: { narration: Boolean(result.narration), voice, music: audio.music, ...(audio.musicGainDb !== undefined ? { musicGainDb: audio.musicGainDb } : {}) },
       ...(result.narration ? { narration: { script: result.narration.script, seconds: result.narration.seconds, words: result.narration.words, coverage: result.narration.coverage ?? 0, voice } } : {}),
       sceneTimes: result.sceneTimes, transitions: { dips: result.transitions.dips, measured: result.transitions.measured, ...(result.transitions.longestStill ? { longestStill: result.transitions.longestStill } : {}) },
+      ...(result.review ? { review: result.review } : {}),
+      ...(result.copyCheck ? { copyCheck: result.copyCheck } : {}),
       copy: { hook: result.copy.hook, cta: result.copy.cta, scenes: result.copy.scenes }, ...(critique ? { critique } : {}),
       notes: result.notes, usage: result.usage, materials: (result.prepared?.materials ?? []).map((m) => ({ file: m.file, kind: m.kind, ...(m.evidence ? { evidence: m.evidence } : {}) })),
+      // Para a REFAÇÃO reaproveitar (sem refazer storyboard/crítica): código, copy completa e o briefing com as FONTES.
+      code: result.code, fullCopy: result.copy,
+      ...(redo ? { brief: redo.brief, sources: redo.sources } : {}),
+    },
+  };
+}
+
+/** Aplica a mudança de música interpretada sobre a escolha anterior (puro, testado). */
+export function applyMusicChange(prevAudio, change) {
+  const music = { ...(prevAudio.music ?? { mode: "auto" }) };
+  let musicGainDb = prevAudio.musicGainDb;
+  if (change?.mode === "none") return { ...prevAudio, music: { mode: "none" } };
+  if (change?.mode) { for (const k of Object.keys(music)) delete music[k]; music.mode = change.mode; if (change.mood) music.mood = change.mood; }
+  if (change?.gainDeltaDb !== undefined) musicGainDb = Math.max(-12, Math.min(6, (musicGainDb ?? (prevAudio.narration ? -4 : 0)) + change.gainDeltaDb));
+  return { ...prevAudio, music, ...(musicGainDb !== undefined ? { musicGainDb } : {}) };
+}
+
+/**
+ * Rascunho da NOVA versão na refação: parte do pacote anterior (histórico preservado na fila: a versão anterior fica)
+ * e troca só o que a refação mudou. Puro (testado).
+ */
+export function redoDraft(previousDraft, redo, reason) {
+  const prev = previousDraft.programmatic;
+  let audio = applyMusicChange(prev.audio, redo.music);
+  if (redo.narrationOff) audio = { ...audio, narration: false };
+  if (redo.voice) audio = { ...audio, voice: redo.voice };
+  const narration = redo.narrationOff ? undefined : redo.narration ? { script: redo.narration.script, seconds: redo.narration.seconds, words: redo.narration.words, coverage: redo.narration.coverage ?? prev.narration?.coverage ?? 0, voice: redo.voice ?? prev.narration?.voice } : prev.narration;
+  const { narration: _n, ...rest } = prev;
+  return {
+    ...previousDraft,
+    warnings: (redo.notes ?? []).map((n) => String(n).slice(0, 240)).slice(0, 10),
+    usage: { calls: redo.usage.calls, inputTokens: redo.usage.inputTokens, cachedInputTokens: redo.usage.cachedInputTokens, outputTokens: redo.usage.outputTokens, aiMs: redo.usage.aiMs, model: "gpt-6.2-sol" },
+    music: audio.music.mode === "none" ? "none" : "present",
+    programmatic: {
+      ...rest, audio, ...(narration ? { narration } : {}),
+      seconds: redo.seconds, sceneTimes: redo.sceneTimes ?? prev.sceneTimes, code: redo.code, fullCopy: redo.copy,
+      copy: { hook: redo.copy.hook, cta: redo.copy.cta, scenes: redo.copy.scenes },
+      ...(redo.kind === "rerender" ? { transitions: { dips: redo.transitions?.dips ?? [], measured: redo.transitions?.measured ?? false }, ...(redo.review ? { review: redo.review } : {}), ...(redo.copyCheck ? { copyCheck: redo.copyCheck } : {}) } : {}),
+      usage: redo.usage, notes: redo.notes,
+      redo: { reason: String(reason).slice(0, 600), kind: redo.kind, targets: redo.classification.targets, scenes: redo.classification.scenes, steps: redo.steps, reused: redo.plan.reuse },
     },
   };
 }

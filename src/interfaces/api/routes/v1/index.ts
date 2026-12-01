@@ -903,6 +903,7 @@ export async function registerV1Routes(app: FastifyInstance): Promise<void> {
     editorialIdeaRepository: app.zunoContainer.editorialIdeaRepository,
     workspaceRepository: app.zunoContainer.workspaceRepository,
     objectStorage: app.zunoContainer.objectStorage,
+    isEnabled: (workspaceId) => app.zunoConfig.videoEngine.allWorkspaces || app.zunoConfig.videoEngine.enabledWorkspaces.includes(workspaceId),
   });
   await registerEditorialIdeasRoutes(app, {
     editorialIdeaRepository: app.zunoContainer.editorialIdeaRepository,

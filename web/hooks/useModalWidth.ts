@@ -74,7 +74,8 @@ export function useModalWidth({
     hasZoom: true,
     percent,
     /** Largura a aplicar no style do modal (vence o max-w das classes). */
-    widthStyle: { width: `${percent}vw`, maxWidth: `${percent}vw` } as React.CSSProperties,
+    // No celular a % da viewport deixava o modal com ~240 px (62% de 390): piso de 28rem limitado à tela.
+    widthStyle: { width: `max(${percent}vw, min(calc(100vw - 1rem), 28rem))`, maxWidth: "calc(100vw - 1rem)" } as React.CSSProperties,
     canZoomOut: percent > min,
     canZoomIn: percent < max,
     zoomOut: () => change(percent - step),

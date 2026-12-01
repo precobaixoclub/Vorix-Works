@@ -14,6 +14,8 @@ const BANNED: [RegExp, string][] = [
   [/new\s+Worker\s*\(|SharedWorker|importScripts|serviceWorker/, "workers"], [/dangerouslySetInnerHTML/, "HTML bruto"],
   [/https?:\/\/|\/\/[a-z0-9-]+\.[a-z]{2,}\//i, "URL externa (materiais só por staticFile)"],
   [/<Audio\b|<Html5Audio\b/, "áudio na composição (voz e trilha são mixadas depois)"],
+  [/\bconsole\s*\.|VORIX_LAYOUT/, "console (o registro de layout é exclusivo da raiz do kit)"],
+  [/\bdocument\.|createTreeWalker|getComputedStyle/, "acesso direto ao DOM (use React/Remotion)"],
 ];
 export const MAX_COMPOSITION_BYTES = 120_000;
 

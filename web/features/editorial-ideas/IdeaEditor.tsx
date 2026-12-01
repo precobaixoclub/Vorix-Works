@@ -12,6 +12,7 @@ import { uploadPublicationMedia } from "@/features/media-upload/api";
 import { cn } from "@/lib/utils";
 import { referenceThumb } from "./reference-images";
 import { ReferenceVideosField } from "./ReferenceVideosField";
+import { DEFAULT_VIDEO_AUDIO, VideoAudioSection, type VideoAudioSettings } from "./VideoAudioPanel";
 import type { EditorialIdea, EditorialIdeaFormat, EditorialIdeaInput } from "./api";
 
 export const MAX_REFERENCE_IMAGES = 6;
@@ -40,8 +41,10 @@ export function IdeaEditor({ workspaceId, idea, categories, onClose, onSave }: {
   idea?: EditorialIdea;
   categories: string[];
   onClose: () => void;
-  onSave: (input: EditorialIdeaInput) => Promise<void>;
+  onSave: (input: EditorialIdeaInput, extras?: { audio?: VideoAudioSettings }) => Promise<void>;
 }) {
+  // Áudio do vídeo no CADASTRO: automático por padrão; salvo junto com a ideia (no detalhe continua editável).
+  const [audio, setAudio] = useState<VideoAudioSettings>(DEFAULT_VIDEO_AUDIO);
   const [title, setTitle] = useState(idea?.title ?? "");
   const [format, setFormat] = useState<EditorialIdeaFormat>(idea?.format ?? "single_image");
   const [category, setCategory] = useState(idea && idea.category !== "Geral" ? idea.category : "");
@@ -111,7 +114,7 @@ export function IdeaEditor({ workspaceId, idea, categories, onClose, onSave }: {
         ...(format === "carousel" ? { carouselScript: filledSlides.map((slide) => ({ headline: slide.headline.trim(), body: slide.body.trim() || slide.headline.trim() })) } : {}),
         referenceImages: references,
         ...(format === "video" ? { referenceVideos: referenceVideos.map(({ note, ...video }) => ({ ...video, ...(note?.trim() ? { note: note.trim() } : {}) })) } : {}),
-      });
+      }, format === "video" && !idea ? { audio } : undefined);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Não foi possível salvar a ideia.");
     } finally {
@@ -212,6 +215,8 @@ export function IdeaEditor({ workspaceId, idea, categories, onClose, onSave }: {
           </section>
 
           {format === "video" ? <ReferenceVideosField workspaceId={workspaceId} value={referenceVideos} onChange={setReferenceVideos} onUploading={setUploadingVideo} /> : null}
+          {format === "video" && !idea ? <VideoAudioSection workspaceId={workspaceId} value={audio} onChange={setAudio} /> : null}
+          {format === "video" && idea ? <p className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">O áudio (narração, voz e música) é ajustado em “Áudio do vídeo”, no detalhe da ideia.</p> : null}
 
           <section className="rounded-xl border border-primary/40 bg-primary/5 p-4">
             <div className="mb-1.5 flex items-center justify-between gap-2">

@@ -200,13 +200,23 @@ export async function processNextVideoVersion(deps: VideoWorkerDeps): Promise<{ 
     const programmatic = (version.draft as { programmatic?: ProgrammaticPayload } | undefined)?.programmatic;
     if (programmatic) {
       if (!deps.programmatic) throw new Error("o rascunho é uma composição programática, mas o fechamento não está disponível neste worker");
-      const source = materials.find((m) => m.kind === "video" && m.role === "generated_motion");
-      if (!source) return await finish({ status: "failed", stage: "rendering", error: "Composição programática sem o vídeo renderizado." });
+      // Refação: a versão traz o PRÓPRIO render (sourceKey) — só aceito se for desta empresa e do formato do piloto.
+      const own = `${project.tenantId}/${project.workspaceId}/programmatic-`;
+      let sourcePath: string | undefined;
+      if (typeof programmatic.sourceKey === "string") {
+        if (!programmatic.sourceKey.startsWith(own) || !/^[^/]+\/[^/]+\/programmatic-[a-f0-9]{12,}\.mp4$/.test(programmatic.sourceKey)) return await finish({ status: "failed", stage: "rendering", error: "Render da composição fora desta empresa." });
+        sourcePath = join(dir, "sources", "programatico-versao.mp4");
+        await deps.downloadObject(programmatic.sourceKey, sourcePath);
+      } else {
+        const source = materials.find((m) => m.kind === "video" && m.role === "generated_motion");
+        if (source) sourcePath = join(dir, "sources", source.fileName);
+      }
+      if (!sourcePath) return await finish({ status: "failed", stage: "rendering", error: "Composição programática sem o vídeo renderizado." });
       progress("rendering", 40, "Mixando voz e trilha");
       const started = Date.now();
       const usage = { calls: programmatic.usage?.calls ?? 0, inputTokens: programmatic.usage?.inputTokens ?? 0, outputTokens: programmatic.usage?.outputTokens ?? 0, costUsd: 0, ...(programmatic.usage?.model ? { model: programmatic.usage.model } : {}) };
       let done;
-      try { done = await finishProgrammatic(programmatic, join(dir, "sources", source.fileName), (name) => join(dir, name), deps.programmatic, { tenantId: project.tenantId, workspaceId: project.workspaceId }); }
+      try { done = await finishProgrammatic(programmatic, sourcePath, (name) => join(dir, name), deps.programmatic, { tenantId: project.tenantId, workspaceId: project.workspaceId }); }
       catch (error) { return await finish({ status: "failed", stage: "rendering", usage, error: `Fechamento da composição bloqueado: ${error instanceof Error ? error.message : String(error)}`.slice(0, 600) }); }
       const output = done.output;
       const renderMs = Date.now() - started;
@@ -229,10 +239,10 @@ export async function processNextVideoVersion(deps: VideoWorkerDeps): Promise<{ 
         const sheetPath = join(dir, "sheet.jpg");
         await deps.contactSheet(output, sheetPath, summary).then(() => deps.uploadFile(videoSheetKey(project.tenantId, project.workspaceId, version.id), sheetPath, "image/jpeg")).catch((error) => log("prancha não gerada", { versionId: version.id, message: error instanceof Error ? error.message : String(error) }));
       }
-      const draft = { ...version.draft!, programmatic: { ...programmatic, finish: { master: done.master, music: done.music, heardCoverage: done.heardCoverage, notes: done.notes } } } as unknown as NonNullable<typeof version.draft>;
+      const draft = { ...version.draft!, programmatic: { ...programmatic, finish: { master: done.master, finalAudio: done.finalAudio, music: done.music, heardCoverage: done.heardCoverage, notes: done.notes } } } as unknown as NonNullable<typeof version.draft>;
       const ready = gate.status === "ready_for_review";
       log("versão pronta (programática)", { versionId: version.id, gate: gate.status, renderMs });
-      return await finish({ status: ready ? "ready_for_review" : "needs_revision", stage: "done", progress: 100, message: ready ? "Pronto para revisão (aprovação técnica; a comercial é da pessoa)" : `O controle de qualidade encontrou problemas: ${failures.join("; ").slice(0, 300)}`, gate, draft, usage, warnings: [...(programmatic.notes ?? []), ...done.notes].slice(0, 20), outputKey, posterKey, renderMs });
+      return await finish({ status: ready ? "ready_for_review" : "needs_revision", stage: "done", progress: 100, message: ready ? "Pronto para revisão (aprovação técnica; a comercial é da pessoa)" : `O controle de qualidade encontrou problemas: ${failures.join("; ").slice(0, 300)}`, gate, draft, plan: summary, usage, warnings: [...(programmatic.notes ?? []), ...done.notes].slice(0, 20), outputKey, posterKey, renderMs });
     }
 
     const stageDraft = (version.draft as { stage?: StageDraftPayload } | undefined)?.stage;

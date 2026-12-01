@@ -1,6 +1,6 @@
 "use client";
 import { CreativePlanPanel } from "./CreativePlanPanel";
-import { VideoAudioPanel } from "./VideoAudioPanel";
+import { isDefaultAudio, saveVideoAudio, VideoAudioPanel, type VideoAudioSettings } from "./VideoAudioPanel";
 
 import {
   CalendarDays,
@@ -287,7 +287,7 @@ export function EditorialIdeasBoard({ workspaceId, openNew = false }: { workspac
     }
   }
 
-  async function onSave(input: EditorialIdeaInput) {
+  async function onSave(input: EditorialIdeaInput, extras?: { audio?: VideoAudioSettings }) {
     if (editing && editing !== "new") {
       replace(await saveEditorialIdea(workspaceId, editing.id, input));
       toast.success("Ideia atualizada.");
@@ -296,6 +296,12 @@ export function EditorialIdeasBoard({ workspaceId, openNew = false }: { workspac
       setIdeas((current) => [created, ...(current ?? [])]);
       setBucket("pending");
       toast.success(`Ideia ${created.externalId} cadastrada.`);
+      // Áudio escolhido no cadastro: salvo logo após criar (automático não precisa gravar nada).
+      if (created.format === "video" && extras?.audio && !isDefaultAudio(extras.audio)) {
+        await saveVideoAudio(workspaceId, created.id, extras.audio).catch(() => toast.error("A ideia foi salva, mas o áudio não. Ajuste em “Áudio do vídeo”."));
+      }
+      // Vídeo: abre o detalhe já com "Áudio do vídeo" (tudo automático; ouvir e ajustar é opcional).
+      if (created.format === "video") setSelectedId(created.id);
     }
     setEditing(null);
   }
@@ -746,9 +752,7 @@ function EditorialIdeaDetail({ workspaceId, idea, busy, onClose, onEdit, onDelet
           )}
         </DetailBlock>
         {idea.format === "video" && idea.status !== "archived" ? (
-          <DetailBlock label="Áudio do vídeo">
-            <VideoAudioPanel workspaceId={workspaceId} ideaId={idea.id} />
-          </DetailBlock>
+          <VideoAudioPanel workspaceId={workspaceId} ideaId={idea.id} frame={(children) => <DetailBlock label="Áudio do vídeo">{children}</DetailBlock>} />
         ) : null}
         {idea.format === "video" ? null : (
           <DetailBlock label="Como a arte será produzida">

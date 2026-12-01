@@ -81,6 +81,21 @@ export async function speakScript(input: SpeakInput, outDir: string, env: NodeJS
   return result;
 }
 
+/**
+ * Refação: separa o MP4 da versão anterior (render mudo + locução crua) para REAPROVEITAR o render e/ou a locução.
+ * O vídeo é copiado sem recodificar (mesmos quadros, mesmo hash da faixa de vídeo).
+ */
+export async function splitVoice(input: { video: string }, inDir: string, outDir: string) {
+  const { runFfmpegCapture } = await import("../../infrastructure/video-editing/ffmpeg-media-analysis.js");
+  const video = resolve(inDir, input.video);
+  if (!video.startsWith(resolve(inDir))) throw new Error("vídeo fora da pasta do job");
+  await mkdir(outDir, { recursive: true });
+  const v = await runFfmpegCapture(["-y", "-i", video, "-map", "0:v:0", "-c:v", "copy", "-an", "-movflags", "+faststart", join(outDir, "video.mp4")], { timeoutMs: 120_000 });
+  if (v.exitCode !== 0) throw new Error(`falha ao separar o vídeo: ${v.stderr.slice(-300)}`);
+  const a = await runFfmpegCapture(["-y", "-i", video, "-map", "0:a:0", "-ac", "1", "-ar", "48000", "-c:a", "pcm_s16le", join(outDir, "voice.wav")], { timeoutMs: 120_000 });
+  return { ok: true, video: "video.mp4", ...(a.exitCode === 0 ? { voice: "voice.wav" } : {}) };
+}
+
 /** Junta a locução crua (faixa única) ao MP4 mudo, sem recodificar o vídeo. O worker trata e mixa depois. */
 export async function muxVoice(input: { video: string; voice?: string }, inDir: string, outDir: string) {
   const { runFfmpegCapture } = await import("../../infrastructure/video-editing/ffmpeg-media-analysis.js");
@@ -116,7 +131,7 @@ export async function finishLocal(input: { payload: import("../../application/vi
   const technical = evaluateVideoQualityGate({ plan: plan as never, probe: { exists: true, sizeBytes: (await stat(done.output)).size, durationSeconds: probe.durationSeconds ?? null, video: probe.video ? { codec: "h264", width: probe.video.width, height: probe.video.height, fps: 30 } : undefined, audio: probe.audio ? { codec: "aac" } : undefined }, analysis, compilerWarnings: [], requestedDurationSeconds: input.payload.seconds, brandHasLogo: false });
   const checks = [...technical.checks.filter((c) => c.id !== "logo"), ...done.checks];
   const failures = [...technical.failures, ...done.failures];
-  const report = { ok: true, status: failures.length ? "needs_revision" : "ready_for_review", checks, failures, master: done.master, music: done.music, heardCoverage: done.heardCoverage, notes: done.notes, file: basename(done.output) };
+  const report = { ok: true, status: failures.length ? "needs_revision" : "ready_for_review", checks, failures, master: done.master, finalAudio: done.finalAudio, music: done.music, heardCoverage: done.heardCoverage, notes: done.notes, file: basename(done.output) };
   await writeFile(join(outDir, "finish.json"), JSON.stringify(report, null, 1));
   return report;
 }
@@ -140,7 +155,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
   try {
     if (!inFile || !outDir) throw new Error("uso: prepare|speak <in.json> <outDir>");
     const input = JSON.parse(await readFile(inFile, "utf8"));
-    const r = cmd === "prepare" ? await prepareMaterials(input, dirname(inFile), outDir) : cmd === "speak" ? await speakScript(input, outDir) : cmd === "mux" ? await muxVoice(input, dirname(inFile), outDir) : cmd === "finish" ? await finishLocal(input, dirname(inFile), outDir) : cmd === "voices" ? await voicePreviews(input, outDir) : (() => { throw new Error(`comando desconhecido: ${cmd}`); })();
+    const r = cmd === "prepare" ? await prepareMaterials(input, dirname(inFile), outDir) : cmd === "speak" ? await speakScript(input, outDir) : cmd === "mux" ? await muxVoice(input, dirname(inFile), outDir) : cmd === "split" ? await splitVoice(input, dirname(inFile), outDir) : cmd === "finish" ? await finishLocal(input, dirname(inFile), outDir) : cmd === "voices" ? await voicePreviews(input, outDir) : (() => { throw new Error(`comando desconhecido: ${cmd}`); })();
     const { materials: _m, words: _w, checks: _c, ...brief } = r as Record<string, unknown>;
     console.log(JSON.stringify(brief));
   } catch (e) {

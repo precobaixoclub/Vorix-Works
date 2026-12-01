@@ -1,5 +1,9 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
+import { localDateIso } from "../dist/domain/shared/company-time.js";
+// "Hoje" no fuso da EMPRESA (padrão America/Sao_Paulo), como o backend. Em UTC, entre 21h e 0h do último dia do mês
+// o teste já estava no mês seguinte e o backend não (3 falhas reproduzidas com relógio fixo em 30/11 22h).
+const companyToday = () => localDateIso(new Date(), "America/Sao_Paulo");
 import { join } from "node:path";
 
 import { applyMigrations } from "../dist/infrastructure/storage/postgres/migration-runner.js";
@@ -87,7 +91,7 @@ async function setup({ messages = [], generator } = {}) {
 
 test("Riscos determinísticos e explicações com números do backend (sem IA)", async () => {
   const { d, workspaceId, seller, manager, deal } = await setup({ messages: [{ direction: "inbound", at: "2026-10-10 10:00", text: "A concorrência ofereceu 20% menos, preciso pensar" }] });
-  await upsertGoal(d, manager, { workspaceId, scopeType: "user", scopeId: seller.userId, metric: "sales_revenue", periodType: "monthly", periodStart: normalizePeriodStart("monthly", new Date().toISOString().slice(0, 10)), targetValue: 10_000_000 });
+  await upsertGoal(d, manager, { workspaceId, scopeType: "user", scopeId: seller.userId, metric: "sales_revenue", periodType: "monthly", periodStart: normalizePeriodStart("monthly", companyToday()), targetValue: 10_000_000 });
   const insights = await getDealInsights(d, seller, { workspaceId, dealId: deal.id });
   const codes = insights.risks.map((risk) => risk.code);
   assert.ok(codes.includes("no_next_action"));

@@ -47,8 +47,38 @@ export function splitHeard(heard: readonly TimedWord[]): TimedWord[] {
   });
 }
 
+/**
+ * Forma FALADA do que o Whisper escreveu, quando o roteiro está por extenso: "49" → "quarenta e nove",
+ * "13%" → "treze por cento", "site.com.br" → "site ponto com ponto br" (01/12: roteiro por extenso e ASR em
+ * algarismos derrubaram a cobertura para 73% com a fala correta). Se o roteiro traz o próprio algarismo, nada muda.
+ */
+export function spokenForms(heard: readonly TimedWord[], script: readonly string[]): TimedWord[] {
+  const scriptDigits = new Set(script.map((w) => plain(w)).filter((w) => /\d/.test(w)));
+  const scriptSaysPonto = script.some((w) => plain(w) === "ponto");
+  const spread = (h: TimedWord, parts: string[]): TimedWord[] => parts.map((word, i) => ({ word, start: h.start + ((h.end - h.start) * i) / parts.length, end: h.start + ((h.end - h.start) * (i + 1)) / parts.length }));
+  return heard.flatMap((h) => {
+    const raw = h.word.trim().replace(/[!?;:]+$/, "");
+    const domain = /^([\p{L}\d-]+)((?:\.[a-z]{2,4})+)\.?$/iu.exec(raw);
+    if (domain && scriptSaysPonto) {
+      // "precobaixoclub" = "Preço Baixo Club" do roteiro (marca falada por palavras, escrita colada no endereço).
+      const head = plain(domain[1]!);
+      let words = [domain[1]!];
+      for (let i = 0; i < script.length && words.length === 1; i += 1) for (let k = 2; k <= 4 && i + k <= script.length; k += 1) if (script.slice(i, i + k).map(plain).join("") === head) { words = script.slice(i, i + k).map((w) => w.replace(/[.,!?]+$/, "")); break; }
+      return spread(h, [...words, ...domain[2]!.split(".").filter(Boolean).flatMap((p) => ["ponto", p])]);
+    }
+    const num = /^(\d{1,4})(?:[.,](\d{1,2}))?(%)?[.,]?$/.exec(raw);
+    if (num && !scriptDigits.has(plain(raw))) {
+      const words = numberToWords(Number(num[1])).split(/\s+/);
+      if (num[2]) words.push("vírgula", ...numberToWords(Number(num[2])).split(/\s+/));
+      if (num[3]) words.push("por", "cento");
+      return spread(h, words);
+    }
+    return [h];
+  });
+}
+
 export function alignScriptToAsr(script: readonly string[], heardRaw: readonly TimedWord[], alias: Readonly<Record<string, string>> = {}): { words: AlignedWord[]; coverage: number } {
-  const heard = splitHeard(heardRaw);
+  const heard = spokenForms(splitHeard(heardRaw), script);
   const n = script.length, m = heard.length;
   const sim = (i: number, j: number) => Math.max(wordSimilarity(script[i]!, heard[j]!.word), alias[normWord(script[i]!)] ? wordSimilarity(alias[normWord(script[i]!)]!, heard[j]!.word) : 0);
   // Subsequência: palavra OUVIDA sem par (a voz diz mais do que a tela mostra) custa quase nada; palavra do

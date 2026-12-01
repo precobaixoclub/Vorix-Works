@@ -1,5 +1,9 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
+import { localDateIso } from "../dist/domain/shared/company-time.js";
+// "Hoje" no fuso da EMPRESA (padrão America/Sao_Paulo), como o backend. Em UTC, entre 21h e 0h do último dia do mês
+// o teste já estava no mês seguinte e o backend não (3 falhas reproduzidas com relógio fixo em 30/11 22h).
+const companyToday = () => localDateIso(new Date(), "America/Sao_Paulo");
 import { join } from "node:path";
 
 import { applyMigrations } from "../dist/infrastructure/storage/postgres/migration-runner.js";
@@ -62,7 +66,7 @@ test("Uma oportunidade reaberta e ganha novamente mantém uma venda nas metas e 
 let db;
 let counter = 0;
 const nextId = (prefix) => `${prefix}-perf-${++counter}`;
-const thisMonth = () => normalizePeriodStart("monthly", new Date().toISOString().slice(0, 10));
+const thisMonth = () => normalizePeriodStart("monthly", companyToday());
 
 before(async () => {
   db = await startTestPostgres();
@@ -124,7 +128,7 @@ test("Realizado só conta GANHAS; impacto da oportunidade na meta (cenário 78/8
   const b = await dealFor(seller, 2_845_000);
   await winDeal(d, seller, { workspaceId, dealId: a.id });
   await winDeal(d, seller, { workspaceId, dealId: b.id });
-  const commit = await dealFor(seller, 1_200_000, { expectedCloseDate: new Date().toISOString().slice(0, 10) });
+  const commit = await dealFor(seller, 1_200_000, { expectedCloseDate: companyToday() });
   await updateDealCommercialTerms(d, seller, { workspaceId, dealId: commit.id, forecastCategory: "commit" });
 
   const performance = await getPerformance(d, seller, { workspaceId });
@@ -183,7 +187,7 @@ test("Meta atingida notifica uma única vez", async () => {
 
 test("Metas mensais: trimestre e ano são a soma dos meses (nunca digitados)", async () => {
   const { d, workspaceId, manager, seller } = await setup();
-  const year = new Date().getUTCFullYear();
+  const year = Number(companyToday().slice(0, 4));
   await upsertGoal(d, manager, { workspaceId, scopeType: "company", metric: "sales_revenue", periodType: "monthly", periodStart: `${year}-01-15`, targetValue: 8_000_000 });
   await upsertGoal(d, manager, { workspaceId, scopeType: "company", metric: "sales_revenue", periodType: "monthly", periodStart: `${year}-03-01`, targetValue: 12_000_000 });
   await assert.rejects(() => upsertGoal(d, manager, { workspaceId, scopeType: "company", metric: "sales_revenue", periodType: "annual", periodStart: `${year}-06-01`, targetValue: 120_000_000 }), /SALES_GOAL_INVALID/);
@@ -197,7 +201,7 @@ test("Metas mensais: trimestre e ano são a soma dos meses (nunca digitados)", a
 
 test("Aplicar a todos os meses define os 12 meses e recalcula trimestres e ano; remover mês atualiza a soma", async () => {
   const { d, workspaceId, manager, seller } = await setup();
-  const year = new Date().getUTCFullYear();
+  const year = Number(companyToday().slice(0, 4));
   await setMonthlyGoals(d, manager, { workspaceId, scopeType: "company", metric: "sales_revenue", year, months: Array(12).fill(5_000_000) });
   let goals = await listGoals(d, manager, { workspaceId, year });
   assert.equal(goals.filter((goal) => goal.periodType === "monthly").length, 12);
@@ -215,7 +219,7 @@ test("Aplicar a todos os meses define os 12 meses e recalcula trimestres e ano; 
 
 test("Forecast trimestral separa ganho, commit, best case e pipeline ponderado", async () => {
   const { d, workspaceId, seller, dealFor } = await setup();
-  const today = new Date().toISOString().slice(0, 10);
+  const today = companyToday();
   const best = await dealFor(seller, 400_000, { expectedCloseDate: today });
   await updateDealCommercialTerms(d, seller, { workspaceId, dealId: best.id, forecastCategory: "best_case", probability: 50 });
   await dealFor(seller, 1_000_000, { expectedCloseDate: today });

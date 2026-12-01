@@ -928,6 +928,10 @@ async function videoAction(workspace, brandConfig) {
       ...(needsSentences ? { sentences: buildSentences(Object.entries(project.transcripts).map(([materialId, transcript]) => ({ materialId, transcript }))).map((s) => ({ id: s.id, materialId: s.materialId, start: s.start, end: s.end, text: s.text })) } : {}),
       ...(sourcePreviews ? { sourcePreviews } : {}),
       ...(output ? { output } : {}),
+      ...(version.draft?.programmatic ? { programmaticSource: (() => {
+        const key = version.draft.programmatic.sourceKey ?? project.materials.find((m) => m.role === "generated_motion")?.objectKey;
+        return typeof key === "string" && classifyObjectKeyOwner(key)?.workspaceId === workspaceId ? key : undefined;
+      })() } : {}),
     };
   }
 

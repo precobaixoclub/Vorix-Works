@@ -2,7 +2,7 @@
  * Dependências REAIS do fechamento programático (voz tratada, trilha composta/biblioteca/cliente com ducking,
  * master −14 LUFS, escuta da mix final). Uma só montagem para o worker e para a ferramenta isolada de prova.
  */
-import { copyFile, mkdir, readFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import type { FinishDeps } from "../../application/video-editing/programmatic/programmatic-finish.js";
 import type { ObjectStoragePort } from "../../application/ports/object-storage.port.js";
@@ -11,7 +11,7 @@ import { alignScriptToAsr } from "../../application/video-editing/word-alignment
 import { SPEECH_ALIAS } from "../../application/video-editing/pronunciation-check.js";
 import { classifyObjectKeyOwner } from "../../shared/utils/object-url-signing.js";
 import { runFfmpegCapture } from "./ffmpeg-media-analysis.js";
-import { masterAudio, processVoice } from "./audio-master.js";
+import { envelopeCorrelation, masterAudio, processVoice, stripAudio } from "./audio-master.js";
 import { composeScoreFile } from "./score-composer.js";
 import { renderMusicBed, speechIntervals } from "./music-bed.js";
 
@@ -55,7 +55,7 @@ export function buildProgrammaticFinishDeps(input: { storage?: Pick<ObjectStorag
     },
     musicBed: async ({ music, seconds, output, speech, offsetDb }) => { await renderMusicBed({ music, seconds, output, duck: { intervals: speech, depthDb: 11 }, offsetDb }); },
     master: async ({ video, music, voice, output }) => {
-      if (!music && !voice) { await copyFile(video, output); return undefined; }
+      if (!music && !voice) throw new Error("master sem trilha e sem voz: use stripAudio");
       if (!music) {
         const silent = `${output}.silencio.wav`;
         await runFfmpegCapture(["-y", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", "120", silent], { timeoutMs: 60_000 });
@@ -63,6 +63,12 @@ export function buildProgrammaticFinishDeps(input: { storage?: Pick<ObjectStorag
       }
       return masterAudio({ video, music, ...(voice ? { voice } : {}), output });
     },
+    stripAudio,
+    audioTracks: async (file) => {
+      const r = await runFfmpegCapture(["-i", file], { timeoutMs: 30_000 });
+      return (r.stderr.match(/Stream #\d+:\d+(?:\[[^\]]*\])?(?:\([^)]*\))?: Audio:/g) ?? []).length;
+    },
+    leak: envelopeCorrelation,
     ...(input.transcriber ? {
       hear: async (video: string) => {
         const wav = `${video}.ouvido.wav`;

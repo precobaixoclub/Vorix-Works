@@ -65,6 +65,8 @@ export type VideoAudioRoutesDeps = {
   /** Pasta com catalog.json + prévias (biblioteca original Vorix) e voice-previews/. */
   assetsDir?: string;
   now?: () => Date;
+  /** Mesma ativação gradual do motor de vídeo (VIDEO_ENGINE_WORKSPACES): fora dela o áudio do vídeo não existe. */
+  isEnabled?: (workspaceId: string) => boolean;
 };
 
 export const RIGHTS_STATEMENT = "Confirmo que a empresa tem os direitos de uso comercial desta música em anúncios e redes sociais (Instagram, Facebook, TikTok e YouTube), e que ela pode ser usada pela Vorix para produzir os vídeos desta empresa.";
@@ -88,6 +90,13 @@ export async function registerVideoAudioRoutes(app: FastifyInstance, deps: Video
     await assertWorkspaceBelongsToTenant(deps.workspaceRepository, { tenantId: principal.tenantId, workspaceId });
     return { principal, tenantId: principal.tenantId, workspaceId };
   };
+  const enabled = (workspaceId: string) => (deps.isEnabled ? deps.isEnabled(workspaceId) : true);
+  /** Escrita e leitura das configurações SÓ onde o motor de vídeo está ativo (empresas de teste até a homologação). */
+  const enabledScope = async (...args: Parameters<typeof scopeOf>) => {
+    const s = await scopeOf(...args);
+    if (!enabled(s.workspaceId)) throw new NotFoundError("Áudio do vídeo indisponível nesta empresa.");
+    return s;
+  };
   let catalogCache: MusicCatalogTrack[] | undefined;
   const catalog = async () => {
     if (!catalogCache) { try { catalogCache = (JSON.parse(await readFile(join(assets, "music-library", "catalog.json"), "utf8")) as { tracks: MusicCatalogTrack[] }).tracks; } catch { catalogCache = []; } }
@@ -97,8 +106,10 @@ export async function registerVideoAudioRoutes(app: FastifyInstance, deps: Video
 
   app.get("/video-audio/catalog", async (request) => {
     const s = await scopeOf(request, "asset:read", (request.query as { workspaceId?: string }).workspaceId);
+    if (!enabled(s.workspaceId)) return successEnvelope({ enabled: false, voices: [], music: [], clientTracks: [], rightsStatement: RIGHTS_STATEMENT });
     const music = await catalog();
     return successEnvelope({
+      enabled: true,
       voices: VOICES.map((v) => ({ ...v, previewUrl: `/v1/video-audio/preview/voice/${v.id}` })),
       music: music.map((t) => ({ id: t.id, title: t.title, mood: t.mood, bpm: t.bpm, seconds: t.seconds, license: t.license, previewUrl: `/v1/video-audio/preview/music/${t.id}` })),
       clientTracks: (await deps.repository.listTracks(s.tenantId, s.workspaceId)).map(trackView),
@@ -118,7 +129,7 @@ export async function registerVideoAudioRoutes(app: FastifyInstance, deps: Video
   });
 
   app.get("/editorial-ideas/:id/video-audio", async (request) => {
-    const s = await scopeOf(request, "asset:read", (request.query as { workspaceId?: string }).workspaceId);
+    const s = await enabledScope(request, "asset:read", (request.query as { workspaceId?: string }).workspaceId);
     const { id } = request.params as { id: string };
     const idea = await deps.editorialIdeaRepository.get(s.workspaceId, id);
     if (!idea) throw new NotFoundError("Pauta não encontrada neste workspace.");
@@ -128,7 +139,7 @@ export async function registerVideoAudioRoutes(app: FastifyInstance, deps: Video
 
   app.put("/editorial-ideas/:id/video-audio", async (request) => {
     const body = (request.body ?? {}) as { workspaceId?: string; settings?: unknown };
-    const s = await scopeOf(request, "asset:update", body.workspaceId);
+    const s = await enabledScope(request, "asset:update", body.workspaceId);
     const { id } = request.params as { id: string };
     const idea = await deps.editorialIdeaRepository.get(s.workspaceId, id);
     if (!idea) throw new NotFoundError("Pauta não encontrada neste workspace.");
@@ -143,7 +154,7 @@ export async function registerVideoAudioRoutes(app: FastifyInstance, deps: Video
 
   app.post("/video-audio/client-music", { bodyLimit: 22 * 1024 * 1024 }, async (request) => {
     const body = (request.body ?? {}) as { workspaceId?: string; title?: string; data?: string; rightsConfirmed?: boolean };
-    const s = await scopeOf(request, "asset:update", body.workspaceId);
+    const s = await enabledScope(request, "asset:update", body.workspaceId);
     if (body.rightsConfirmed !== true) throw new ValidationError("Confirme os direitos de uso comercial da música para enviar.");
     const title = String(body.title ?? "").trim().slice(0, 80);
     if (!title) throw new ValidationError("Dê um nome à música.");
@@ -164,7 +175,7 @@ export async function registerVideoAudioRoutes(app: FastifyInstance, deps: Video
   });
 
   app.delete("/video-audio/client-music/:id", async (request) => {
-    const s = await scopeOf(request, "asset:update", (request.query as { workspaceId?: string }).workspaceId);
+    const s = await enabledScope(request, "asset:update", (request.query as { workspaceId?: string }).workspaceId);
     const { id } = request.params as { id: string };
     if (!(await deps.repository.deleteTrack(s.tenantId, s.workspaceId, id))) throw new NotFoundError("Música não encontrada nesta empresa.");
     return successEnvelope({ deleted: true }, request.id);

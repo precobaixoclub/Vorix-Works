@@ -15,11 +15,11 @@ export const FAMILY_SCENES = {
   ModaColecao: { use: "COLEÇÃO/CORES: fila com profundidade que desliza e pousa na ativa (a da frente grande e nítida; as laterais menores e visíveis); etiqueta com o nome da cor; título no topo", needs: "photos", params: "items (2–5 fotos, ex.: as cores da mesma estampa), active (índice que termina à frente), eyebrow, title, intensity" },
   ModaFechamento: { use: "ENCERRAMENTO COMERCIAL: peça em moldura (as outras cores entram por cortina, uma a uma) + logo oficial na placa clara + chamada forte + faixa de ação (próximo passo)", needs: "logo", params: "logo, material (foto da peça que abre a vitrine), eyebrow, title (= chamada curta, até 2 linhas), action (faixa do próximo passo, até 28 caracteres)" },
   ModaComparar: { use: "COMPARAÇÃO/QUIZ A–B: tela dividida, rótulos A/B, selo 'ou'", needs: "photos", params: "items (2 fotos), title" },
-  CampImpacto: { use: "GANCHO DE CAMPANHA: macro de um detalhe REAL que toma a tela, câmera direcional, luz atravessando; a frase entra palavra a palavra NA BATIDA (entradas diferentes, contorno dourado no destaque)", needs: "photo", params: "material (foto ou close), words (2–4 blocos curtos, na ordem; ex.: ['NÃO VISTA','O COMUM.']), focusX/focusY (0–1 dentro da estampa), zoom 2.5–6, move dolly-in|dolly-out|truck-left|truck-right|rise, intensity" },
-  CampRevelacao: { use: "REVELAÇÃO CONTÍNUA: recua do detalhe à peça inteira mantendo o MESMO ponto focal (corte casado com o macro anterior), recolhe para moldura editorial com fundo fotográfico desfocado (profundidade/paralaxe); título ABAIXO da peça", needs: "photo", params: "material (a MESMA foto do macro anterior), title (≤2 linhas), eyebrow, focusX/focusY (o mesmo foco do macro), zoom (= zoom com que o macro terminou), intensity" },
-  CampRitmo: { use: "MONTAGEM RÍTMICA: várias peças/estampas DIFERENTES cortando nas batidas, corte casado na estampa (mesmo ponto da tela), escala alternada macro/médio, mesma direção de câmera, passagens alternadas (corte com acento, cortina, clarão); uma palavra por peça", needs: "photos", params: "items (2–6 fotos de peças diferentes), words (uma palavra curta por peça, na ordem), intensity" },
-  CampManifesto: { use: "MANIFESTO/POSICIONAMENTO: tipografia gigante ATRÁS da peça (a foto real fica na frente, nunca coberta), camadas com paralaxe em sentidos opostos, luz atravessando — a imagem mais forte da campanha", needs: "photo", params: "material (foto), words (2–3 linhas curtas, ex.: ['SEU ESTILO.','SUAS REGRAS.']), eyebrow, focusX/focusY, intensity" },
-  CampAssinatura: { use: "ASSINATURA DA MARCA (fecho): tom papel claro integrado à campanha — painel fotográfico alternando as peças na batida, logo oficial direto (sem placa), assinatura grande e chamada com filete e seta", needs: "logo", params: "items (2–4 fotos), title (= assinatura, ex.: 'VISTA SUA IDENTIDADE.'), action (= chamada, ex.: 'EXPLORE A COLEÇÃO.'), eyebrow opcional" },
+  CampImpacto: { use: "MACRO: um detalhe REAL toma a tela, câmera direcional, luz atravessando; frase (opcional) em faixa própria, fora do desenho, na batida. Serve para abrir, marcar uma virada ou aproximar um detalhe em qualquer ponto", needs: "photo", params: "material (foto ou close), words (0–4 blocos curtos, na ordem; vazio = só imagem), focusX/focusY (0–1 dentro da estampa), zoom 2.5–6, move dolly-in|dolly-out|truck-left|truck-right|rise, intensity" },
+  CampRevelacao: { use: "RECUO: do detalhe à peça inteira mantendo o ponto focal, recolhe para moldura editorial com fundo fotográfico desfocado (profundidade/paralaxe); título ABAIXO da peça", needs: "photo", params: "material (foto; a mesma do plano anterior dá continuidade), title (≤2 linhas, opcional), eyebrow, focusX/focusY, zoom (zoom inicial; igual ao fim do plano anterior = corte casado), intensity" },
+  CampRitmo: { use: "MONTAGEM RÍTMICA: várias peças/estampas DIFERENTES cortando nas batidas, corte casado na estampa (mesmo ponto da tela), escala alternada macro/médio, mesma direção de câmera, passagens alternadas (corte com acento, cortina, clarão); palavra opcional por peça", needs: "photos", params: "items (2–6 fotos), words (0 a 1 palavra curta por peça, na ordem), intensity" },
+  CampManifesto: { use: "POSTER EM CAMADAS: tipografia gigante atrás da peça (foto real na frente, nunca coberta), fundo fotográfico, paralaxe em sentidos opostos, luz; opcionalmente o desenho recortado flutua como 3ª camada", needs: "photo", params: "material (foto), texture (recorte da estampa da MESMA foto para a 3ª camada, ou null), words (1–3 linhas curtas), eyebrow, focusX/focusY, intensity" },
+  CampAssinatura: { use: "FECHO EDITORIAL em tom claro: painel fotográfico (1 peça fixa ou várias alternando na batida), logo oficial presente desde o 1º quadro, assinatura grande e chamada em faixa de alto contraste", needs: "logo", params: "items (1–4 fotos), title (= assinatura), action (= chamada)" },
 } as const;
 export type FamilyScene = keyof typeof FAMILY_SCENES;
 const TRANSITIONS = ["cut", "zoom-through", "push-up", "push-left", "slide-over", "flash", "mask-up", "mask-left"] as const;
@@ -45,7 +45,7 @@ export const familyPlanSchema = (allowed: readonly string[] = Object.keys(FAMILY
   properties: {
     concept: { type: "string" }, artDirection: { type: "string" }, critique: { type: "string" }, hook: { type: "string" }, cta: { type: "string" },
     music: { type: "object", additionalProperties: false, required: ["choice", "mood", "reason"], properties: { choice: { type: "string" }, mood: { type: "string", enum: ["elegant", "pop", "cinematic"] }, reason: { type: "string" } } },
-    scenes: { type: "array", minItems: 3, maxItems: 6, items: sceneSchema(allowed) },
+    scenes: { type: "array", minItems: 2, maxItems: 8, items: sceneSchema(allowed) },
   },
 });
 export type PlanScene = {
@@ -111,7 +111,7 @@ ${first ? music : ""}${first && b.lessons?.length ? `APRENDIZADO DA MARCA (repro
 ${materialList(b)}
 BIBLIOTECA HOMOLOGADA — você só SELECIONA, COMBINA e PARAMETRIZA estas composições (câmera, luz, profundidade, tipografia e acabamento já profissionais${first ? "; a prancha anexa mostra a família" : ""}):
 ${scenes}
-REGRAS: 3 a 6 cenas, ${Math.max(10, b.seconds - 2)}–${b.seconds + 3} s no total; o 1º segundo já captura (nada de tela vazia/logo estático); produto protagonista; texto nunca sobre a estampa; cada cena com entrada, desenvolvimento e pouso — diga em "motion" o que se move, em que direção e POR QUÊ, e como a saída prepara a entrada da próxima (continuidade de direção, escala, cor, ponto focal); "move" = movimento de câmera quando a composição aceita; transição MOTIVADA ("enter": zoom-through para mergulhar no detalhe, push-up para avançar, push-left/slide-over para a próxima peça, mask-up/mask-left para revelar, flash só numa batida forte; a 1ª cena entra com "cut"). Textos CURTOS; respeite exatamente a capitalização dos textos dados no briefing. ${b.narration ? `Locução curta e natural (pt-BR falado) por cena, ~${Math.round(b.seconds * 2.1)} palavras no total.` : `SEM NARRAÇÃO: "voice" = "" em todas as cenas — a mensagem vem de imagem, tipografia, movimento e música.`} "sfx" = efeito sonoro próprio na ENTRADA da cena (whoosh na passagem, impact na revelação/marca, riser antes de um impacto, reveal/shimmer em destaque) — com parcimônia, no máximo 4 no vídeo; null quando não agrega. A ÚLTIMA cena é o fecho comercial (${closers.join(" ou ")}). Em "why" registre a decisão de cada cena (composição, material, parâmetros). Seconds por cena: o tempo que a cena PRECISA (leitura, câmera, revelação, nº de peças na montagem), 1,8–5 s.`;
+REGRAS: 2 a 8 cenas — quantidade, ordem e repetição são SUAS (nenhuma sequência é obrigatória; a mesma composição pode voltar com outro papel, e não é preciso usar todas); ${Math.max(10, b.seconds - 2)}–${b.seconds + 3} s no total; o 1º segundo já captura (nada de tela vazia/logo estático); produto protagonista; texto nunca sobre a estampa; cada cena com entrada, desenvolvimento e pouso — diga em "motion" o que se move, em que direção e POR QUÊ, e como a saída prepara a entrada da próxima (continuidade de direção, escala, cor, ponto focal); "move" = movimento de câmera quando a composição aceita; transição MOTIVADA ("enter": zoom-through para mergulhar no detalhe, push-up para avançar, push-left/slide-over para a próxima peça, mask-up/mask-left para revelar, flash só numa batida forte; a 1ª cena entra com "cut"). Textos CURTOS; respeite exatamente a capitalização dos textos dados no briefing. ${b.narration ? `Locução curta e natural (pt-BR falado) por cena, ~${Math.round(b.seconds * 2.1)} palavras no total.` : `SEM NARRAÇÃO: "voice" = "" em todas as cenas — a mensagem vem de imagem, tipografia, movimento e música.`} "sfx" = efeito sonoro próprio na ENTRADA da cena (whoosh na passagem, impact na revelação/marca, riser antes de um impacto, reveal/shimmer em destaque) — com parcimônia, no máximo 4 no vídeo; null quando não agrega. A ÚLTIMA cena é o fecho comercial (${closers.join(" ou ")}). Em "why" registre a decisão de cada cena (composição, material, parâmetros). Seconds por cena: o tempo que a cena PRECISA (leitura, câmera, revelação, nº de peças na montagem), 1,8–5 s.`;
   if (first) return `${head}
 
 ETAPA 1 — CONCEITO, DIREÇÃO DE ARTE, MOTION E STORYBOARD: escreva o conceito (uma frase), a direção de arte/motion language (paleta, luz, ritmo, tipografia, relação com a música), o gancho e a chamada; escolha a trilha; depois o storyboard cena a cena. "critique" = "". Responda só o JSON.`;
@@ -139,7 +139,7 @@ export function normalizePlan(plan: FamilyPlan, b: ProgrammaticBrief, o: FamilyO
     adj.push(`${where}: sem material ${kinds.join("/")}`);
     return null;
   };
-  let scenes = plan.scenes.slice(0, 6).map((s, i) => {
+  let scenes = plan.scenes.slice(0, 8).map((s, i) => {
     const where = `cena ${i + 1}`;
     let comp = s.composition;
     if (!allowed.includes(comp)) { adj.push(`${where}: ${comp} fora da biblioteca permitida → ModaHero`); comp = "ModaHero"; }
@@ -150,8 +150,13 @@ export function normalizePlan(plan: FamilyPlan, b: ProgrammaticBrief, o: FamilyO
     if (s.sfx && !(SFX as readonly string[]).includes(s.sfx)) x.sfx = null;
     if (comp === "CampImpacto" || comp === "CampRevelacao" || comp === "CampManifesto") {
       x.material = pick(s.material, comp === "CampImpacto" ? ["photo", "detail"] : ["photo"], photos[i % Math.max(1, photos.length)], where);
-      if (comp !== "CampRevelacao" && !words.length) { x.words = [(s.title ?? plan.hook ?? b.idea.title).slice(0, 18)]; adj.push(`${where}: sem palavras → título`); }
+      if (comp === "CampManifesto" && !words.length) { x.words = [(s.title ?? plan.hook ?? b.idea.title).slice(0, 18)]; adj.push(`${where}: sem palavras → título`); }
       if (comp === "CampRevelacao" && !x.title) x.title = words.join("\n") || null;
+    }
+    if (comp === "CampManifesto") {
+      const cut = s.texture ? by.get(s.texture) as (Mat & { of?: string }) | undefined : undefined;
+      if (s.texture && !(cut?.kind === "print_cutout" && (!cut.of || cut.of === x.material))) adj.push(`${where}: 3ª camada "${s.texture}" não é recorte da estampa de ${x.material ?? "—"} → sem 3ª camada`);
+      x.texture = cut?.kind === "print_cutout" && (!cut.of || cut.of === x.material) ? cut.file : null;
     }
     if (comp === "CampRitmo") {
       const items = (s.items ?? []).filter((f) => by.get(f)?.kind === "photo");
@@ -187,7 +192,7 @@ export function normalizePlan(plan: FamilyPlan, b: ProgrammaticBrief, o: FamilyO
       x.items = [x.material, ...photos.map((m: Mat) => m.file).filter((f) => f !== x.material)].filter((f): f is string => Boolean(f)).slice(0, 4);
     }
     // Textos: curtos e quebrados para caber (a família ajusta o corpo; aqui só o número de linhas).
-    if (x.title) x.title = comp === "ModaFechamento" ? wrapText(x.title.replace(/\n/g, " "), 13, 3) : comp === "CampAssinatura" ? x.title.replace(/\n/g, " ").slice(0, 40) : x.title.includes("\n") ? x.title.split("\n").slice(0, 2).join("\n") : wrapText(x.title, 22, 2);
+    if (x.title) x.title = comp === "ModaFechamento" ? wrapText(x.title.replace(/\n/g, " "), 13, 3) : comp === "CampAssinatura" || comp === "CampRevelacao" ? x.title.replace(/\n/g, " ").slice(0, 48) : x.title.includes("\n") ? x.title.split("\n").slice(0, 2).join("\n") : wrapText(x.title, 22, 2);
     if (x.eyebrow) x.eyebrow = x.eyebrow.slice(0, 24);
     if (x.action && x.action.length > 30) { adj.push(`${where}: ação longa (${x.action.length}) → encurtada`); x.action = x.action.slice(0, 30).replace(/\s+\S*$/, ""); }
     return x;
@@ -207,7 +212,7 @@ export function normalizePlan(plan: FamilyPlan, b: ProgrammaticBrief, o: FamilyO
 
 const q = (v: string) => JSON.stringify(v);
 // Saída que a próxima entrada pede: por baixo de uma máscara a cena anterior continua visível (zoom-through suave).
-const exitFor = (next: Transition | undefined): string => (next === "zoom-through" || next === "mask-up" || next === "mask-left" ? "zoom-through" : next === "push-up" ? "push-up" : next === "push-left" || next === "slide-over" ? "push-left" : "cut");
+const exitFor = (next: Transition | undefined): string => (next === "zoom-through" ? "zoom-through" : next === "mask-up" || next === "mask-left" ? "hold" : next === "push-up" ? "push-up" : next === "push-left" || next === "slide-over" ? "push-left" : "cut");
 
 /** Plano → composição Remotion (só composições da família + Shot; tempos do SCENE_TIMES). */
 export function planToCode(plan: FamilyPlan, materials: readonly { file: string; label?: string }[] = []): string {
@@ -230,7 +235,7 @@ export function planToCode(plan: FamilyPlan, materials: readonly { file: string;
     if (s.composition === "CampImpacto") el = `<CampImpacto src=${q(s.material ?? "")} words={${JSON.stringify(s.words ?? [])}}${fi}${prop("zoom", n(s.zoom))}${prop("move", s.move)}${prop("intensity", it)} />`;
     if (s.composition === "CampRevelacao") el = `<CampRevelacao src=${q(s.material ?? "")} title={${q(s.title ?? "")}}${prop("eyebrow", s.eyebrow)}${fi}${prop("fromZoom", n(s.zoom))}${prop("intensity", it)} />`;
     if (s.composition === "CampRitmo") el = `<CampRitmo items={${JSON.stringify(s.items)}} words={${JSON.stringify(s.words ?? [])}}${prop("intensity", it)} />`;
-    if (s.composition === "CampManifesto") el = `<CampManifesto src=${q(s.material ?? "")} lines={${JSON.stringify(s.words ?? [])}}${prop("eyebrow", s.eyebrow)}${fi}${prop("intensity", it)} />`;
+    if (s.composition === "CampManifesto") el = `<CampManifesto src=${q(s.material ?? "")} lines={${JSON.stringify(s.words ?? [])}}${prop("cutout", s.texture)}${prop("eyebrow", s.eyebrow)}${fi}${prop("intensity", it)} />`;
     if (s.composition === "CampAssinatura") el = `<CampAssinatura logo=${q(s.texture ?? "")} items={${JSON.stringify(s.items)}} tagline={${q(s.title ?? "")}} cta={${q(s.action ?? "")}}${prop("intensity", it)} />`;
     if (s.composition === "ModaFechamento") el = `<ModaFechamento logo=${q(s.texture ?? "")}${prop("product", s.material)}${s.items.length > 1 ? ` products={${JSON.stringify(s.items)}}` : ""}${prop("eyebrow", s.eyebrow)} cta={${q(s.title ?? "")}}${prop("action", s.action)} />`;
     return `    {/* cena ${i + 1} — ${s.composition}: ${s.why.replace(/\*\//g, "").slice(0, 140)} */}\n    ${shot}\n      ${el}\n    </Shot>`;
@@ -262,7 +267,7 @@ export function planToOutput(plan: FamilyPlan, adjustments: readonly string[], m
     files: [{ path: "src/video/Video.tsx", content: planToCode(plan, materials) }],
     rationale: `PLANO DE CENAS — conceito: ${plan.concept}\nDireção de arte/motion: ${plan.artDirection}\n${plan.scenes.map((s, i) => `${i + 1}. ${s.composition} (${s.seconds}s, ${s.enter}): ${s.why}`).join("\n")}${adjustments.length ? `\nAjustes do sistema: ${adjustments.join("; ")}` : ""}`,
     critique: plan.critique,
-    copy: { audience: "", pain: "", benefit: "", hook: plan.hook, cta: plan.scenes.at(-1)?.title?.replace(/\n/g, " ") ?? plan.cta, scenes: plan.scenes.map((s) => ({ voice: s.voice, headline: (s.title ?? "").replace(/\n/g, " ") })) },
+    copy: { audience: "", pain: "", benefit: "", hook: plan.hook, cta: (plan.scenes.at(-1)?.composition === "CampAssinatura" ? plan.scenes.at(-1)?.action : plan.scenes.at(-1)?.title)?.replace(/\n/g, " ") ?? plan.cta, scenes: plan.scenes.map((s) => ({ voice: s.voice, headline: (s.title ?? "").replace(/\n/g, " ") })) },
     direction: { concept: plan.concept, shots },
     components: [...new Set(plan.scenes.map((s) => `${s.composition} (vorix/families/${s.composition.startsWith("Camp") ? "campanha" : "moda"})`))],
     skillsApplied: [],

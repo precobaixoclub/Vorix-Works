@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { chown, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
-import { addToReviewQueue, reviewSkipIds, publicationGuard } from "./creative-pipeline.mjs";
+import { addToReviewQueue, reviewSkipIds } from "./creative-pipeline.mjs";
 import { parseCodexEvents } from "./codex-events.mjs";
 import { categoryReviewOutcome, categoryReviewPrompt, conceptImagePrompt, conceptImageSchema, directorPrompt, directorSchema, avoidRepeatedTemplates, directorSchemaWith, dropInventedFigures, ensureClosingCta, tameScreenRegions, fidelityReviewOutcome, fidelityReviewPrompt, fidelityReviewSchema, redoPrompt, redoSchema, redoSchemaFor, reviewCategory, reviewSchemaFor, scopedReason, targetSecondsFor, toDraft } from "./video-director.mjs";
 
@@ -544,7 +544,7 @@ async function runWorkspace(workspaceId) {
     // JULGAMENTO ABSOLUTO (5 camadas): "publishable: false" nunca segue para agendamento/publicação automática, mesmo com
     // a finalização técnica em ready_for_review e a revisão editorial aprovando. No piloto automático, bloqueia (revisão
     // manual); em "somente aprovação", vai para a PESSOA com o veredito explícito. Sem julgamento = não publicável.
-    const guard = publicationGuard(programmatic, mode);
+    const guard = await publishGuard(status, mode);
     if (guard.action !== "allow") {
       operations.push({ step: "julgamento absoluto", outcome: "não publicável", detail: guard.why });
       if (guard.action === "block") throw new Error(`QUALITY_GATE: ${guard.why}`);
@@ -566,6 +566,15 @@ async function runWorkspace(workspaceId) {
 }
 
 /**
+ * TRAVA ÚNICA de publicação (a mesma regra do backend): lê o veredito gravado no rascunho da versão que vai seguir.
+ * Todo ponto que chama "video_schedule" passa por aqui; o backend confere de novo antes de criar a publicação.
+ */
+async function publishGuard(status, guardMode) {
+  const { publicationGuard } = await import(new URL("lib/publication-guard.js", basedir).href);
+  return publicationGuard(status?.draft?.programmatic, guardMode);
+}
+
+/**
  * Refação PROGRAMÁTICA por motivo do cliente: interpreta o pedido e refaz só a etapa responsável, reaproveitando
  * materiais, código, locução e render (ver lib/programmatic-redo.js). A nova versão é FILHA da anterior (histórico e
  * rollback na fila) e passa pelo mesmo fechamento + Quality Gate + revisão; a aprovação continua sendo do cliente.
@@ -579,10 +588,12 @@ async function finishRedoApproval({ job, workspaceId, status, operations, jobDir
   const ideaState = await callContainer({ workspaceId, action: "video_idea", ideaId: job.idea.id });
   if (ideaState.status !== "available") throw new Error("A pauta não está mais disponível no Bolsão");
   const changeSummary = String(status.draft?.programmatic?.redo?.steps?.join("; ") ?? "").slice(0, 240);
+  const guard = await publishGuard(status, job.approvalOnly ? "approval" : "redo");
+  if (guard.action === "block") throw new Error(`QUALITY_GATE: ${guard.why}`);
   // Operação assistida: a refação de um pedido SOMENTE APROVAÇÃO volta só para aprovação (nunca agenda nem publica).
   if (job.approvalOnly) {
     return callContainer({ workspaceId, action: "video_schedule", ideaId: job.idea.id, updatedAt: ideaState.updatedAt, versionId: status.versionId, sha256: status.output.sha256,
-      slot: job.slot ?? `${now.slice(0, 10)}T${VIDEO_HOUR}:00`, approvalOnly: true, concept: `refação: ${changeSummary}`.slice(0, 400), redoJobId: job.id, changeSummary,
+      slot: job.slot ?? `${now.slice(0, 10)}T${VIDEO_HOUR}:00`, approvalOnly: true, concept: [`refação: ${changeSummary}`, guard.why].filter(Boolean).join(" · ").slice(0, 400), redoJobId: job.id, changeSummary,
       review: { verdict: review.verdict, findings: review.findings }, trace: { operations } });
   }
   return callContainer({ workspaceId, action: "video_schedule", ideaId: job.idea.id, updatedAt: ideaState.updatedAt, versionId: status.versionId, sha256: status.output.sha256,
@@ -653,6 +664,8 @@ async function redoWorkspace(workspaceId) {
     const scheduleAt = job.slot && job.slot > now && (Date.parse(`${job.slot}:00-03:00`) - Date.now()) / 60000 > 15 ? job.slot : undefined;
     const ideaState = await callContainer({ workspaceId, action: "video_idea", ideaId: job.idea.id });
     if (ideaState.status !== "available") throw new Error("A pauta não está mais disponível no Bolsão");
+    const guard = await publishGuard(status, "redo");
+    if (guard.action === "block") throw new Error(`QUALITY_GATE: ${guard.why}`);
     return callContainer({ workspaceId, action: "video_schedule", ideaId: job.idea.id, updatedAt: ideaState.updatedAt, versionId: status.versionId, sha256: status.output.sha256,
       slot: scheduleAt ?? `${now.slice(0, 10)}T${VIDEO_HOUR}:00`, publishNow: !scheduleAt, redoJobId: job.id, changeSummary: String(output.changeSummary ?? "").slice(0, 240),
       review: { verdict: review.verdict, findings: review.findings }, trace: { operations } });

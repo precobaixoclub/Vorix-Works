@@ -16,6 +16,7 @@ import { applyProductMemory, buildCreativeMemory, feedbackEventsFromRows, memory
 import { verifyApprovedArt } from "./dist/application/creative-engine/publication-guard.js";
 import { briefFromIdea, directionImageLines, directionRecord, directionVideoLines, materialInventory, preferredArchetypes, recentConceptsFrom, selectCreativeDirection } from "./dist/application/creative-engine/creative-director.js";
 import { catalogPhotoSignals } from "./dist/infrastructure/media/creative/catalog-photo-signals.js";
+import { publishBlock } from "./dist/application/video-editing/programmatic/publication-guard.js";
 import { dHash, sha256Prefix, siteCaptureScore } from "./dist/infrastructure/media/creative/image-analysis.js";
 
 // Loaded on stdin from the host, in the Vorix API container. The renderer has no DB access.
@@ -983,6 +984,12 @@ async function videoAction(workspace, brandConfig) {
   const { version, project } = await service.pilotVersion(scope, String(request.versionId));
   requireCondition(project.settings.origin?.ideaId === idea.id, "O vídeo não é desta pauta");
   requireCondition(version.status === "ready_for_review" && version.gate?.status === "ready_for_review" && version.outputKey && version.plan, "O vídeo não passou no controle de qualidade");
+  // ÚLTIMA PORTA: vídeo programático sem `publishable: true` para ESTE código nunca é agendado nem publicado (vale para o
+  // piloto, a refação e o "publicar agora"). "Somente aprovação" só cria o pedido à pessoa; "validate" não cria nada.
+  if (mode === "video_schedule" && request.approvalOnly !== true) {
+    const blocked = publishBlock(version.draft?.programmatic);
+    requireCondition(!blocked, blocked ?? "");
+  }
   // Trava: só segue o arquivo EXATO que foi revisado (hash conferido aqui, no backend).
   const bytes = await keyBytes(version.outputKey);
   const sha256 = createHash("sha256").update(bytes).digest("hex");

@@ -255,14 +255,3 @@ export function logoAdjustment(reason, current = {}) {
   if (/\b(caixa|fundo|quadrado|retangulo|tarja)\b/.test(text)) return { ...current, treatment: "none" };
   return { ...current, treatment: "halo" };
 }
-
-/**
- * JULGAMENTO ABSOLUTO do vídeo programático: sem `publishable: true`, nada segue sozinho para agendamento/publicação,
- * mesmo com ready_for_review. Piloto automático bloqueia; "somente aprovação" leva o veredito à pessoa; validate não agenda.
- */
-export function publicationGuard(programmatic, mode) {
-  if (!programmatic || mode === "validate" || programmatic.evaluation?.publishable === true) return { action: "allow" };
-  const ev = programmatic.evaluation;
-  const why = `julgamento absoluto: NÃO publicável (menor camada ${ev?.minLayer ?? "?"}) — ${(ev?.reasons ?? ["julgamento indisponível"]).slice(0, 2).join("; ")}`.slice(0, 300);
-  return { action: mode === "approval" ? "note" : "block", why };
-}

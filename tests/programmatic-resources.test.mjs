@@ -264,17 +264,81 @@ test("régua absoluta: 7,9 em qualquer camada não é publicável", async () => 
   assert.match(timingModule([{ start: 0, end: 2 }], 2, [0, 0.5]), /BEATS: readonly number\[\] = \[0,0\.5\]/);
 });
 
-test("trava de publicação: não publicável (ou sem julgamento) bloqueia o piloto e só leva nota à aprovação humana", async () => {
-  const { publicationGuard } = await import("../scripts/editorial/creative-pipeline.mjs");
-  const no = { evaluation: { publishable: false, minLayer: 6, reasons: ["comercial abaixo de 8"] } };
-  assert.equal(publicationGuard(no, "run").action, "block");
-  assert.equal(publicationGuard({}, "run").action, "block", "sem julgamento = não publicável");
-  assert.equal(publicationGuard(no, "approval").action, "note");
-  assert.match(publicationGuard(no, "approval").why, /NÃO publicável/);
-  assert.equal(publicationGuard({ evaluation: { publishable: true } }, "run").action, "allow");
-  assert.equal(publicationGuard(undefined, "run").action, "allow", "motor clássico não muda");
+test("trava de publicação: só segue com publishable true PARA ESTE código e tempos; todos os caminhos passam por ela", async () => {
+  const { publicationGuard, publishBlock, codeSha } = await import(`${P}/publication-guard.js`);
+  const code = [{ path: "src/video/Video.tsx", content: "a" }], sceneTimes = [{ start: 0, end: 2 }];
+  const ok = { code, sceneTimes, evaluation: { publishable: true, codeSha: codeSha(code, sceneTimes) } };
+  assert.equal(publishBlock(ok), null);
+  assert.equal(publishBlock(undefined), null, "vídeo não programático não muda");
+  for (const bad of [{ code, sceneTimes }, { ...ok, evaluation: { ...ok.evaluation, publishable: false, minLayer: 6, reasons: ["x"] } }, { ...ok, evaluation: { ...ok.evaluation, publishable: "true" } },
+    { ...ok, code: [{ path: "src/video/Video.tsx", content: "b" }] }, { ...ok, sceneTimes: [{ start: 0, end: 3 }] }, { ...ok, evaluation: { publishable: true } }]) {
+    assert.ok(publishBlock(bad));
+    assert.equal(publicationGuard(bad, "run").action, "block", "piloto automático");
+    assert.equal(publicationGuard(bad, "redo").action, "block", "refação (publica agora)");
+    assert.equal(publicationGuard(bad, "approval").action, "note", "a pessoa decide, com o veredito");
+  }
+  // Nenhum ponto do piloto que agenda fica sem a trava antes, e o backend confere de novo ANTES de guardar mídia ou criar o post.
   const src = readFileSync("scripts/editorial/codex-social-video.mjs", "utf8");
-  assert.ok(src.indexOf("publicationGuard(programmatic, mode)") > 0 && src.indexOf("publicationGuard(programmatic, mode)") < src.indexOf('"video_schedule"'), "a trava vem antes do agendamento");
+  const calls = [...src.matchAll(/action: [^,]*"video_schedule"/g)].map((m) => m.index);
+  assert.equal(calls.length, 4, "ponto novo de agendamento precisa entrar neste teste");
+  for (const at of calls) { const fn = src.lastIndexOf("\nasync function ", at); assert.ok(src.slice(fn, at).includes("await publishGuard("), `agendamento sem trava em ${at}`); }
+  const be = readFileSync("scripts/editorial/codex-social-backend.mjs", "utf8");
+  const gate = be.indexOf("publishBlock(version.draft?.programmatic)"), sched = be.indexOf('requireCondition(mode === "video_schedule" || mode === "video_validate"');
+  assert.ok(gate > sched && gate < be.indexOf("c.objectStorage.put", sched) && gate < be.indexOf("c.social.posts.create", sched));
+});
+
+test("rascunho do vídeo: código, tempos, áudio e veredito são os da versão escolhida", async () => {
+  const { programmaticDraft } = await import("../scripts/editorial/programmatic-video-host.mjs");
+  const { publishBlock, codeSha } = await import(`${P}/publication-guard.js`);
+  const code = [{ path: "src/video/Video.tsx", content: "x" }], sceneTimes = [{ scene: 0, start: 0, end: 4, voice: "" }];
+  const result = { seconds: 4, usage: { calls: 1, inputTokens: 1, cachedInputTokens: 0, outputTokens: 1, aiMs: 1 }, notes: [], transitions: { dips: [], measured: true }, copy: { hook: "", cta: "", scenes: [] }, code, sceneTimes, evaluation: { publishable: true, minLayer: 8, reasons: [], codeSha: codeSha(code, sceneTimes) } };
+  const audio = { music: { mode: "library", trackId: "t", startAt: 1.5 }, sfx: [{ at: 1, kind: "whoosh" }] };
+  const d = programmaticDraft(result, { audio, voice: "v" }).programmatic;
+  assert.deepEqual(d.audio.sfx, audio.sfx); assert.equal(d.audio.music.startAt, 1.5);
+  assert.equal(publishBlock(d), null);
+  assert.ok(publishBlock({ ...d, code: [{ ...code[0], content: "y" }] }), "refação com outro código não herda o veredito");
+  assert.ok(publishBlock(programmaticDraft({ ...result, evaluation: undefined }, { audio, voice: "v" }).programmatic));
+});
+
+test("biblioteca: máscara de texto e contorno só na base compartilhada (defeito corrigido não volta por outra família)", () => {
+  const dir = "assets/video-kit/src/lib/vorix/families";
+  for (const f of readdirSync(dir)) {
+    const src = readFileSync(join(dir, f), "utf8");
+    assert.doesNotMatch(src, /overflow: "hidden", padding: "0?\.\d+em/, `${f}: máscara de texto própria`);
+    if (f === "campanha.tsx") assert.doesNotMatch(src, /WebkitTextStroke/, "contorno fino não tem contraste garantido");
+    assert.match(src, /from "\.\.\/layout"/);
+  }
+  const layout = readFileSync("assets/video-kit/src/lib/vorix/layout.tsx", "utf8");
+  assert.ok(Number(/MASK_PAD = ([\d.]+)/.exec(layout)[1]) * 2 + Number(/LINE = ([\d.]+)/.exec(layout)[1]) >= 1.5, "folga para a fonte mais alta do kit");
+});
+
+test("biblioteca genérica: 2 a 8 cenas em qualquer ordem, com repetição; o contrato não traz frase de briefing", async () => {
+  const { normalizePlan, planToCode, FAMILY_SCENES, familyPlanSchema } = await import(`${P}/family-plan.js`);
+  assert.doesNotMatch(JSON.stringify(FAMILY_SCENES), /NÃO VISTA|COMUM|SEU ESTILO|SUAS REGRAS|VISTA SUA|EXPLORE A/i);
+  assert.equal(familyPlanSchema().properties.scenes.maxItems, 8);
+  const materials = [{ file: "M1.png", kind: "photo" }, { file: "M2.png", kind: "photo" }, { file: "C1.png", kind: "print_cutout", of: "M1.png" }, { file: "L.png", kind: "logo" }];
+  const brief = { brand: { name: "X", tone: "", palette: {} }, idea: { title: "t", message: "m", cta: "Ir" }, facts: [], materials, seconds: 15, narration: false };
+  const S = (composition, o = {}) => ({ composition, why: "w", voice: "", seconds: 2.5, enter: "push-up", material: "M1.png", texture: null, items: ["M1.png", "M2.png"], eyebrow: null, title: null, action: "Ir", side: null, scale: null, zoom: null, focusX: null, focusY: null, pullTo: null, intensity: null, active: null, motion: "m", words: [], move: null, sfx: null, ...o });
+  for (const order of [["CampRitmo", "CampAssinatura"], ["ModaHero", "CampImpacto", "ModaFechamento"], ["CampManifesto", "CampImpacto", "CampImpacto", "ModaEstampa", "CampRitmo", "CampRevelacao", "ModaHero", "CampAssinatura"]]) {
+    const n = normalizePlan({ concept: "c", artDirection: "", critique: "", hook: "", cta: "Ir", music: { choice: "x", mood: "pop", reason: "" }, scenes: order.map((c) => S(c, c === "CampManifesto" ? { words: ["UM"], texture: "C1.png" } : c === "ModaEstampa" ? { material: "C1.png" } : {})) }, brief, { family: "campanha" });
+    assert.deepEqual(n.plan.scenes.map((s) => s.composition), order);
+    assert.deepEqual(n.plan.scenes.filter((s) => s.composition === "CampImpacto").flatMap((s) => s.words), [], "texto é opcional");
+    if (order[0] === "CampManifesto") assert.match(planToCode(n.plan, materials), /cutout=\{"C1\.png"\}/, "3ª camada com o recorte da MESMA foto");
+  }
+  const other = normalizePlan({ concept: "c", artDirection: "", critique: "", hook: "", cta: "", music: { choice: "x", mood: "pop", reason: "" }, scenes: [S("CampManifesto", { material: "M2.png", texture: "C1.png", words: ["A"] }), S("CampAssinatura")] }, brief, { family: "campanha" });
+  assert.equal(other.plan.scenes[0].texture, null, "recorte de outra peça nunca entra");
+});
+
+test("medição: fundo desfocado não é produto; texto sobre o desenho e marca atrasada reprovam; persistência por tempo", async () => {
+  const { reviewObstruction, reviewLayout, brandDelay } = await import(`${P}/render-review.js`);
+  const mats = [{ file: "M1.png", kind: "photo", print: { x: 0.25, y: 0.25, w: 0.5, h: 0.5 } }, { file: "L.png", kind: "logo" }];
+  const run = (img, n = 12) => Array.from({ length: n }, (_, k) => ({ t: k * 0.1, items: [{ text: "GANCHO", x: 400, y: 900, w: 300, h: 120, fs: 100, o: 1, vis: 1, z: 9 }], imgs: [{ src: "M1.png", x: 0, y: 0, w: 1080, h: 1920, o: 1, z: 1, ...img }], blocks: [] }));
+  assert.equal(reviewObstruction(run({}), mats)[0]?.kind, "texto", "texto pequeno inteiro sobre o desenho reprova");
+  assert.equal(reviewObstruction(run({ blur: 40 }), mats).length, 0);
+  const base = (n) => Array.from({ length: n }, (_, k) => ({ t: k * 0.1, items: [{ text: "palavra", x: 100, y: 1700, w: 300, h: 90, fs: 80, o: 1, vis: 1 }] }));
+  assert.equal(reviewLayout(base(4)).unsafe.length, 0, "0,3 s = entrada"); assert.equal(reviewLayout(base(7)).unsafe.length, 1);
+  const close = (from) => Array.from({ length: 20 }, (_, k) => ({ t: 10 + k * 0.1, items: [], imgs: k * 0.1 >= from ? [{ src: "L.png", x: 0, y: 0, w: 300, h: 100, o: 1 }] : [] }));
+  assert.equal(brandDelay(close(0), 10, ["L.png"]), 0); assert.ok(brandDelay(close(0.9), 10, ["L.png"]) > 0.8);
 });
 
 test("modo plano: plano vetado/descartado nunca vira base da correção nem efeito sonoro do vídeo escolhido", async () => {
@@ -300,4 +364,24 @@ test("modo plano: plano vetado/descartado nunca vira base da correção nem efei
   assert.match(prompts[corr], /"concept":"whoosh"/, "a correção parte do plano ESCOLHIDO");
   assert.doesNotMatch(prompts[corr], /"concept":"tick"/, "nunca do plano vetado");
   assert.deepEqual([...new Set(r.sfx.map((e) => e.kind))], ["whoosh"], "o áudio é o do vídeo escolhido");
+});
+
+test("estúdio de campanha: clichê, número inventado, material inexistente e voz impossível barram antes do render; júri não é aprovação", async () => {
+  const { checkStudio, studioReady, speechSeconds, syllables, studioPrompt, STUDIO_AXES } = await import(`${P}/campaign-studio.js`);
+  const brief = { brand: { name: "X" }, idea: { title: "t", message: "m" }, facts: ["faz camiseta com a arte do cliente"], materials: [{ id: "M1", what: "foto" }], seconds: { min: 15, max: 20 }, narration: true };
+  assert.match(studioPrompt(brief), /NÃO CADASTRADO/, "perfil vazio fica explícito, não vira invenção");
+  const r = (name, language, idea) => ({ name, insight: "", idea, promise: "", language, hook: "", device: name, only_this_brand: "", risk: "", materials: ["M1"] });
+  const beat = (o) => ({ seconds: 4, show: "a peça", say: "", write: "", hear: "", feel: "", why: "", ...o });
+  const good = { audience: "", tension: "", routes: [r("bilhete", "storytelling", "guardado na gaveta"), r("troca", "motion_design", "estampa muda"), r("conversa", "emocional", "pergunta do vizinho")], chosen: 0, why: "", key_moment: "", cta: "Manda sua arte", missing: [],
+    script: [beat({ say: "Sabe aquele desenho que ficou na gaveta?" }), beat({ write: "ele lembra de você" }), beat({ say: "Tira de lá. Manda pra gente que volta vestindo alguém." }), beat({ write: "Manda sua arte" })],
+    voice: { persona: "", intention: "", blocks: [{ text: "Sabe aquele desenho que ficou na gaveta?", speed: 0.98, pauseAfter: 0.5, stress: "gaveta" }, { text: "Tira de lá. Manda pra gente que volta vestindo alguém.", speed: 1, pauseAfter: 0, stress: "alguém" }] } };
+  assert.deepEqual(checkStudio(good, brief).blocking, []);
+  assert.ok(checkStudio({ ...good, cta: "Seu estilo, suas regras. 50 cores" }, brief).blocking.filter((x) => /clichê|número/.test(x)).length >= 2);
+  assert.ok(checkStudio({ ...good, routes: [{ ...good.routes[0], materials: ["filmagem"] }, ...good.routes.slice(1)] }, brief).blocking.some((x) => /material inexistente/.test(x)));
+  assert.ok(checkStudio({ ...good, voice: { ...good.voice, blocks: [{ ...good.voice.blocks[0], speed: 1.5 }] } }, brief).blocking.some((x) => /sintetizador/.test(x)));
+  assert.ok(checkStudio({ ...good, script: [beat({ say: "a ideia vira camiseta agora", write: "ideia vira camiseta" }), ...good.script] }, { ...brief, seconds: { min: 15, max: 21 } }).warnings.some((x) => /repete a fala/.test(x)));
+  assert.equal(syllables("camiseta"), 4); assert.ok(speechSeconds(good.voice.blocks) > 3 && speechSeconds(good.voice.blocks) < 8);
+  const j = { ...Object.fromEntries(STUDIO_AXES.map((k) => [k, { score: 8, note: "" }])), best_route: 0, swap_test: "", verdict: "produzir", fix: [] };
+  assert.equal(studioReady(j, []).ready, true); assert.equal(studioReady({ ...j, fala_natural: { score: 6.9, note: "soa IA" } }, []).ready, false);
+  assert.equal(studioReady(j, ["clichê"]).ready, false); assert.equal(studioReady(undefined, []).ready, false);
 });

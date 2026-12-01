@@ -77,7 +77,12 @@ export async function prepareMaterials(input: PrepareInput, inDir: string, outDi
         // Recorte transparente da estampa (para assinatura do desenho) e close da foto ao redor dela (textura real).
         const cut = `estampa-${safeName(group)}-${m.id}.png`;
         const cm = await sharp(join(pub, cut)).metadata().catch(() => undefined);
-        if (cm?.width) prepared.push({ file: cut, kind: "print_cutout", width: cm.width, height: cm.height ?? 0, label: `${m.label} — estampa recortada da foto oficial`, of: photo.file });
+        if (cm?.width) {
+          const { data } = await sharp(join(pub, cut)).ensureAlpha().resize({ width: 200 }).raw().toBuffer({ resolveWithObject: true });
+          let opaque = 0, dark = 0;
+          for (let k = 0; k < data.length; k += 4) if (data[k + 3]! > 160) { opaque += 1; if (0.2126 * data[k]! + 0.7152 * data[k + 1]! + 0.0722 * data[k + 2]! < 70) dark += 1; }
+          prepared.push({ file: cut, kind: "print_cutout", width: cm.width, height: cm.height ?? 0, label: `${m.label} — estampa recortada da foto oficial`, of: photo.file, darkInk: opaque ? +(dark / opaque).toFixed(3) : 0 });
+        }
         // Close com proporção útil no vertical (altura ≥ 90% da largura), centrado na estampa e dentro da foto.
         const W = photo.width, H = photo.height;
         const cw = Math.min(W, Math.round(a.print.w * W * 1.5)), ch = Math.min(H, Math.max(Math.round(a.print.h * H * 1.6), Math.round(cw * 0.9)));

@@ -6,6 +6,7 @@ import React from "react";
 import { AbsoluteFill, Easing, Img, interpolate, staticFile } from "remotion";
 import { COLORS, FONT, SAFE, W, H, EASE, material, useShot, CameraMove, type CamKey } from "../recipes";
 import { Grain, Vignette } from "../../shotcraft/Polish";
+import { CTA_H, CtaBand, MaskLine, MIN_TEXT, fitLines } from "../layout";
 
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 const p01 = (t: number, a: number, d: number, e: (x: number) => number = EASE.out) => e(clamp((t - a) / Math.max(0.01, d), 0, 1));
@@ -55,10 +56,8 @@ export const LightSweep: React.FC<{ at?: number; dur?: number; strength?: number
 export const EditorialType: React.FC<{ eyebrow?: string; title: string; at?: number; top?: number; size?: number; align?: "left" | "center"; color?: string; maxWidth?: number }> = ({ eyebrow, title, at = 0.15, top = 1180, size = 104, align = "left", color = "#FFFFFF", maxWidth = SAFE.buttonsX - SAFE.left - 20 }) => {
   const { t } = useShot();
   const lines = title.split(/\n/).filter(Boolean);
-  // Cada linha cabe INTEIRA na largura (sem quebra automática que empurra o bloco para a base): corpo ajustado à
-  // linha mais longa (≈0,62 em por caractere em peso 800).
-  const longest = Math.max(1, ...lines.map((l) => l.length));
-  const fs = clamp(Math.min(size, maxWidth / (longest * 0.62)), 56, 150);
+  // Corpo pela largura MEDIDA (linha inteira, sem quebra automática).
+  const fs = clamp(fitLines(lines.join("\n") || " ", { width: maxWidth, max: size, min: 56, weight: 800, em: -0.025 }).size, 56, 150);
   // Altura total do bloco (sobrelinha + linhas + filete) — o bloco inteiro fica na área segura.
   const blockH = (eyebrow ? 36 * 1.3 + 22 : 0) + lines.length * fs * 1.08 + 28;
   const y = clamp(top, SAFE.top, SAFE.bottom - blockH - 10);
@@ -66,16 +65,14 @@ export const EditorialType: React.FC<{ eyebrow?: string; title: string; at?: num
   return (
     <div style={{ position: "absolute", left: align === "center" ? (W - maxWidth) / 2 : SAFE.left + 10, top: y, width: maxWidth, textAlign: align, fontFamily: `"${FONT}", sans-serif` }}>
       {eyebrow ? (
-        <div style={{ overflow: "hidden", marginBottom: 22 }}>
-          <div style={{ fontSize: 36, lineHeight: 1.3, fontWeight: 600, letterSpacing: "0.26em", color: COLORS.accent, textTransform: "uppercase", transform: `translateY(${(1 - p01(t, at - 0.1, 0.5)) * 130}%)` }}>{eyebrow}</div>
+        <div style={{ marginBottom: 22, fontSize: 36, fontWeight: 600, letterSpacing: "0.26em", color: COLORS.accent, textTransform: "uppercase" }}>
+          <MaskLine p={p01(t, at - 0.1, 0.5)} style={{ lineHeight: 1.3 }}>{eyebrow}</MaskLine>
         </div>
       ) : null}
       {lines.map((l, i) => {
         const p = p01(t, at + 0.08 + i * 0.11, 0.55, EASE.out);
         return (
-          <div key={i} style={{ overflow: "hidden", padding: "0.3em 0.06em", margin: "-0.3em -0.06em" }}>
-            <div style={{ fontSize: fs, lineHeight: 1.08, fontWeight: 800, letterSpacing: "-0.025em", whiteSpace: "nowrap", color, transform: `translateY(${(1 - p) * 150}%)` }}>{l}</div>
-          </div>
+          <div key={i} style={{ fontSize: fs, fontWeight: 800, letterSpacing: "-0.025em", color }}><MaskLine p={p}>{l}</MaskLine></div>
         );
       })}
       <div style={{ marginTop: 26, height: 2, width: `${line * 34}%`, marginLeft: align === "center" ? "auto" : 0, marginRight: align === "center" ? "auto" : 0, background: COLORS.accent }} />
@@ -103,11 +100,13 @@ export const ModaDetalhe: React.FC<{ src: string; eyebrow?: string; title: strin
   const keys: CamKey[] = pullTo === "peca"
     ? [{ t: 0, x: c.x, y: c.y, zoom: z0, rot: -1.5 }, { t: dur * 0.45, x: c.x, y: c.y, zoom: z0 * 0.82, rot: -0.6 }, { t: dur, x: 0.5, y: 0.46, zoom: 1.05, rot: 0 }]
     : [{ t: 0, x: c.x, y: c.y, zoom: z0, rot: -1.5 }, { t: dur, x: c.x + 0.01, y: c.y + 0.01, zoom: z0 * (1 - 0.22 * k(intensity)), rot: 0 }];
+  // Título em faixa própria, abaixo do macro (nunca sobre o desenho); o fundo da faixa é a própria foto desfocada.
+  const photoH = title ? 1150 : H;
   return (
     <AbsoluteFill style={{ backgroundColor: COLORS.ink }}>
-      <CameraMove src={src} keys={keys} ease={CAM} />
-      <LightSweep at={dur * 0.25} dur={dur * 0.6} strength={0.38} />
-      <AbsoluteFill style={{ background: "linear-gradient(180deg, rgba(10,10,10,0) 44%, rgba(10,10,10,.6) 62%, rgba(10,10,10,.9) 86%)" }} />
+      {title ? <PhotoBokeh src={src} dim={0.74} blur={44} /> : null}
+      <CameraMove src={src} keys={keys} ease={CAM} area={{ left: 0, top: 0, width: W, height: photoH }} />
+      <LightSweep at={dur * 0.25} dur={dur * 0.6} strength={0.38} box={{ x: 0, y: 0, w: W, h: photoH }} />
       <Grain opacity={0.06} />
       <EditorialType eyebrow={eyebrow} title={title} at={0.2} top={1190} />
     </AbsoluteFill>
@@ -158,10 +157,12 @@ export const ModaComparar: React.FC<{ a: string; b: string; labels?: [string, st
   const sB = p01(t, 1.5, 0.45, Easing.inOut(Easing.cubic)) * (1 - p01(t, Math.max(2.3, dur - 0.7), 0.45, Easing.inOut(Easing.cubic)));
   const split = focus === undefined ? 0.5 + 0.07 * k(intensity) * (sA - sB) : focus === 0 ? 0.5 + 0.2 * f : 0.5 - 0.2 * f;
   const ins = [p01(t, 0, 0.6), p01(t, 0.14, 0.6)];
+  // Com título, as peças começam ABAIXO dele (o título nunca cobre uma das estampas comparadas).
+  const head = title ? SAFE.top + 190 : 0, body = H - head, mid = head + body * split;
   const half = (src: string, i: 0 | 1) => {
     const box = stack
-      ? { left: 0, top: i === 0 ? 0 : H * split, width: W, height: i === 0 ? H * split : H * (1 - split) }
-      : { left: i === 0 ? 0 : W * split, top: 0, width: i === 0 ? W * split : W * (1 - split), height: H };
+      ? { left: 0, top: i === 0 ? head : mid, width: W, height: i === 0 ? mid - head : H - mid }
+      : { left: i === 0 ? 0 : W * split, top: head, width: i === 0 ? W * split : W * (1 - split), height: body };
     const c = printCenter(src);
     // Sem foco definido: leitura guiada — a luz passa em A, depois em B; o outro lado escurece de leve (olhar dirigido).
     const scanA = p01(t, 0.7, 0.35) * (1 - p01(t, 1.5, 0.35)), scanB = p01(t, 1.5, 0.35) * (1 - p01(t, Math.max(2.3, dur - 0.6), 0.35));
@@ -175,7 +176,7 @@ export const ModaComparar: React.FC<{ a: string; b: string; labels?: [string, st
         <LightSweep at={0.7 + i * 0.8} dur={0.9} strength={0.42} box={{ x: 0, y: 0, w: box.width, h: box.height }} />
         <AbsoluteFill style={{ backgroundColor: `rgba(10,10,10,${dim})` }} />
         <AbsoluteFill style={{ background: stack ? "linear-gradient(90deg, rgba(10,10,10,.6) 0%, rgba(10,10,10,0) 38%)" : "linear-gradient(180deg, rgba(10,10,10,.55) 0%, rgba(10,10,10,0) 22%, rgba(10,10,10,0) 70%, rgba(10,10,10,.7) 100%)" }} />
-        <div style={{ position: "absolute", left: stack || i === 0 ? 56 : undefined, right: !stack && i === 1 ? 56 : undefined, ...(stack ? { top: i === 0 ? Math.max(330, box.height - 200) : 50 } : { bottom: 330 }), width: 120, height: 140, display: "flex", alignItems: "center", justifyContent: "center", background: COLORS.accent, boxShadow: "0 18px 40px rgba(0,0,0,.45)", fontFamily: `"${FONT}", sans-serif`, fontWeight: 800, fontSize: 104, lineHeight: 1, color: COLORS.ink, opacity: p01(t, 0.35 + i * 0.12, 0.5), transform: `scale(${(0.9 + 0.1 * p01(t, 0.35 + i * 0.12, 0.5, EASE.settle)) * (1 + 0.1 * lift)})`, transformOrigin: "left center" }}>{labels[i]}</div>
+        <div style={{ position: "absolute", left: stack || i === 0 ? 56 : undefined, right: !stack && i === 1 ? 56 : undefined, ...(stack ? { top: i === 0 ? Math.max(20, box.height - 200) : 50 } : { bottom: 330 }), width: 120, height: 140, display: "flex", alignItems: "center", justifyContent: "center", background: COLORS.accent, boxShadow: "0 18px 40px rgba(0,0,0,.45)", fontFamily: `"${FONT}", sans-serif`, fontWeight: 800, fontSize: 104, lineHeight: 1, color: COLORS.ink, opacity: p01(t, 0.35 + i * 0.12, 0.5), transform: `scale(${(0.9 + 0.1 * p01(t, 0.35 + i * 0.12, 0.5, EASE.settle)) * (1 + 0.1 * lift)})`, transformOrigin: "left center" }}>{labels[i]}</div>
       </div>
     );
   };
@@ -185,9 +186,9 @@ export const ModaComparar: React.FC<{ a: string; b: string; labels?: [string, st
     <AbsoluteFill style={{ backgroundColor: COLORS.ink }}>
       {half(a, 0)}{half(b, 1)}
       {stack
-        ? <div style={{ position: "absolute", left: 0, top: H * split - 1, width: W * line, height: 2, background: COLORS.accent }} />
+        ? <div style={{ position: "absolute", left: 0, top: mid - 1, width: W * line, height: 2, background: COLORS.accent }} />
         : <div style={{ position: "absolute", left: W * split - 1, top: 0, width: 2, height: H * line, background: COLORS.accent }} />}
-      <div style={{ position: "absolute", left: (stack ? W * 0.78 : W * split) - 70, top: (stack ? H * split : 900) - 70, width: 140, height: 140, borderRadius: "50%", background: COLORS.ink, outline: `2px solid ${COLORS.accent}`, display: "flex", alignItems: "center", justifyContent: "center", fontFamily: `"${FONT}", sans-serif`, fontWeight: 700, fontSize: 52, color: COLORS.accent, transform: `scale(${badge})` }}>ou</div>
+      <div style={{ position: "absolute", left: (stack ? W * 0.78 : W * split) - 70, top: (stack ? mid : head + body * 0.45) - 70, width: 140, height: 140, borderRadius: "50%", background: COLORS.ink, outline: `2px solid ${COLORS.accent}`, display: "flex", alignItems: "center", justifyContent: "center", fontFamily: `"${FONT}", sans-serif`, fontWeight: 700, fontSize: 52, color: COLORS.accent, transform: `scale(${badge})` }}>ou</div>
       {title ? <EditorialType title={title} at={0.4} top={SAFE.top + 20} size={80} /> : null}
       <Grain opacity={0.06} />
     </AbsoluteFill>
@@ -198,24 +199,26 @@ export const ModaComparar: React.FC<{ a: string; b: string; labels?: [string, st
  * 4) DESTAQUE DE ESTAMPA — o desenho recortado da foto oficial como protagonista: textura REAL do tecido ao fundo
  *    (close desfocado), estampa revelada por máscara e luz, leve flutuação. Legenda opcional.
  */
-export const ModaEstampa: React.FC<{ cutout: string; texture?: string; caption?: string; eyebrow?: string; width?: number; intensity?: number }> = ({ cutout, texture, caption, eyebrow, width = 860, intensity }) => {
+export const ModaEstampa: React.FC<{ cutout: string; texture?: string; caption?: string; eyebrow?: string; width?: number; intensity?: number; ground?: "auto" | "dark" | "paper" }> = ({ cutout, texture, caption, eyebrow, width = 860, intensity, ground = "auto" }) => {
   const { t, dur } = useShot();
-  const m = material(cutout);
+  const m = material(cutout) as ReturnType<typeof material> & { darkInk?: number };
+  // Traço escuro some sobre tecido escuro: com tinta escura relevante no desenho (medida no preparo), o fundo é PAPEL.
+  const paper = ground === "paper" || (ground === "auto" && (m.darkInk ?? 0) >= 0.12);
   const w = clamp(width, 600, 940), h = (w * m.height) / m.width;
   const reveal = p01(t, 0.1, 0.9, EASE.out);
   const float = Math.sin((t / Math.max(1, dur)) * Math.PI) * 10 * k(intensity);
   const top = clamp(820 - h / 2, SAFE.top + 140, 1100 - h / 2);
   return (
-    <AbsoluteFill style={{ backgroundColor: COLORS.ink }}>
-      {texture ? <PhotoBokeh src={texture} dim={0.72} blur={22} drift={0.5} /> : <Stage />}
+    <AbsoluteFill style={{ backgroundColor: paper ? COLORS.paper : COLORS.ink }}>
+      {paper ? <Stage tone="paper" /> : texture ? <PhotoBokeh src={texture} dim={0.72} blur={22} drift={0.5} /> : <Stage />}
       <AbsoluteFill style={{ background: `radial-gradient(40% 26% at 50% ${(top + h / 2) / H * 100}%, ${COLORS.accent}38, transparent 70%)`, opacity: reveal }} />
       <div style={{ position: "absolute", left: (W - w) / 2, top: top + float, width: w, height: h, filter: "drop-shadow(0 18px 34px rgba(0,0,0,.55))" }}>
         <Img src={staticFile(cutout)} style={{ width: "100%", height: "100%", clipPath: `inset(0 ${(1 - reveal) * 100}% 0 0)`, transform: `scale(${1.05 - 0.05 * reveal})` }} />
         <LightSweep at={0.9} dur={1} strength={0.5} box={{ x: 0, y: 0, w, h }} />
       </div>
-      {caption ? <EditorialType eyebrow={eyebrow} title={caption} at={0.5} top={top + h + 120} size={86} align="center" /> : null}
+      {caption ? <EditorialType eyebrow={eyebrow} title={caption} at={0.5} top={top + h + 120} size={86} align="center" color={paper ? COLORS.ink : "#FFFFFF"} /> : null}
       <Grain opacity={0.06} />
-      <Vignette strength={0.4} color="#050505" />
+      <Vignette strength={paper ? 0.12 : 0.4} color={paper ? "#6b5a3a" : "#050505"} />
     </AbsoluteFill>
   );
 };
@@ -268,7 +271,6 @@ export const ModaFechamento: React.FC<{ logo: string; cta: string; product?: str
   const pw = action ? 720 : 780, pm = product ? material(product) : undefined, ph = pm ? Math.min(action ? 800 : 900, (pw * pm.height) / pm.width) : 0;
   const c = product ? printCenter(product) : { x: 0.5, y: 0.5 };
   const rowTop = product ? Math.min(230 + ph + 56, SAFE.bottom - (action ? 450 : 300)) : 700;
-  const act = p01(t, 0.35, 0.5, EASE.settle);
   const ctaLines = cta.split(/\n/).filter(Boolean);
   return (
     <Stage light={{ x: 0.5, y: 0.3 }}>
@@ -297,17 +299,13 @@ export const ModaFechamento: React.FC<{ logo: string; cta: string; product?: str
       <div style={{ position: "absolute", left: SAFE.left + 30 + box + 80, top: rowTop + 6, width: SAFE.buttonsX - (SAFE.left + 30 + box + 80), fontFamily: `"${FONT}", sans-serif` }}>
         {eyebrow ? <div style={{ fontSize: 36, fontWeight: 600, letterSpacing: "0.24em", textTransform: "uppercase", color: COLORS.accent, marginBottom: 16, opacity: p01(t, 0.05, 0.3) }}>{eyebrow}</div> : null}
         {ctaLines.map((l, i) => (
-          <div key={i} style={{ overflow: "hidden", padding: "0.3em 0.04em", margin: "-0.3em -0.04em" }}>
-            <div style={{ fontSize: 66, lineHeight: 1.08, fontWeight: 800, letterSpacing: "-0.02em", color: "#fff", transform: `translateY(${(1 - p01(t, 0.1 + i * 0.08, 0.45)) * 150}%)` }}>{l}</div>
-          </div>
+          <div key={i} style={{ fontSize: 66, fontWeight: 800, letterSpacing: "-0.02em", color: "#fff" }}><MaskLine p={p01(t, 0.1 + i * 0.08, 0.45)}>{l}</MaskLine></div>
         ))}
         <div style={{ marginTop: 22, height: 2, width: `${p01(t, 0.7, 0.6) * 60}%`, background: COLORS.accent }} />
         {sub ? <div style={{ marginTop: 18, fontSize: 36, fontWeight: 500, lineHeight: 1.25, color: "#d8d2c4", opacity: p01(t, 0.9, 0.5) }}>{sub}</div> : null}
       </div>
       {action ? (
-        <div style={{ position: "absolute", left: SAFE.left + 30, top: rowTop + box + 40 + 40, width: SAFE.buttonsX - SAFE.left - 30, height: 124, background: COLORS.accent, display: "flex", alignItems: "center", justifyContent: "space-between", padding: "0 40px", boxSizing: "border-box", fontFamily: `"${FONT}", sans-serif`, fontWeight: 800, fontSize: 46, color: COLORS.ink, clipPath: `inset(0 ${(1 - act) * 100}% 0 0)` }}>
-          <span>{action}</span><span style={{ fontSize: 58 }}>→</span>
-        </div>
+        <CtaBand text={action} tone="accent" at={0.35} box={{ x: SAFE.left + 30, y: rowTop + box + 40 + 40, w: SAFE.buttonsX - SAFE.left - 30, h: CTA_H }} />
       ) : null}
     </Stage>
   );

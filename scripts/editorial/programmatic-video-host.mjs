@@ -276,6 +276,8 @@ export function programmaticDraft(result, { audio, voice, redo, extra }) {
       notes: result.notes, usage: result.usage, materials: (result.prepared?.materials ?? []).map((m) => ({ file: m.file, kind: m.kind, ...(m.evidence ? { evidence: m.evidence } : {}) })),
       // Para a REFAÇÃO reaproveitar (sem refazer storyboard/crítica): código, copy completa e o briefing com as FONTES.
       code: result.code, fullCopy: result.copy,
+      // Veredito ABSOLUTO (com o hash do código julgado): sem ele — ou com outro código — nada é agendado sozinho.
+      ...(result.evaluation ? { evaluation: { publishable: result.evaluation.publishable, minLayer: result.evaluation.minLayer, reasons: (result.evaluation.reasons ?? []).slice(0, 4).map((x) => String(x).slice(0, 240)), ...(result.evaluation.codeSha ? { codeSha: result.evaluation.codeSha } : {}) } } : {}),
       ...(redo ? { brief: redo.brief, sources: redo.sources } : {}),
       // EVIDÊNCIA da execução: direção plano a plano, componentes importados × executados, competências entregues e
       // declaradas, conceito do Diretor Criativo, música (quem decidiu), correções e o dossiê no storage da empresa.

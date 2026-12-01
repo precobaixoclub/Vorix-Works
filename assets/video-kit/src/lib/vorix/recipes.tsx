@@ -69,7 +69,8 @@ export const useProgress = (at: number, dur: number, ease: (t: number) => number
   return ease(clamp01((t - at) / Math.max(0.01, dur)));
 };
 
-export type Transition = "cut" | "push-up" | "push-left" | "mask-up" | "mask-left" | "zoom-through" | "flash" | "slide-over";
+/** "hold" (só saída): o plano fica parado por baixo da máscara/corte seguinte — nunca abre um buraco escuro. */
+export type Transition = "hold" | "cut" | "push-up" | "push-left" | "mask-up" | "mask-left" | "zoom-through" | "flash" | "slide-over";
 /**
  * PLANO. `start`/`end` em segundos do vídeo (use SCENE_TIMES de ../lib/vorix/timing). A entrada acontece nos
  * primeiros `overlap` quadros do plano, por cima da saída do anterior (que se estende `overlap` quadros além do fim).
@@ -112,15 +113,9 @@ const ShotBody: React.FC<{ enter: Transition; exit: Transition; overlap: number;
 // ------------------------------------------------------------------------------------------------ câmera e imagem
 /** Chave de câmera: no segundo `t` do plano, o ponto (x, y) da IMAGEM (frações 0–1) fica no centro da área, com `zoom` (1 = cobre a área). */
 export type CamKey = { t: number; x: number; y: number; zoom: number; rot?: number };
-/**
- * CÂMERA sobre uma foto/captura real (substitui o PageCam, que é horizontal): enquadra a área (padrão: tela toda)
- * e percorre as chaves com curva suave, sem nunca mostrar borda vazia. Use para: do todo ao detalhe, percorrer a
- * interface até a área da ação, push-in de impacto (crash zoom), paralaxe (duas câmeras em velocidades diferentes).
- */
-export const CameraMove: React.FC<{ src: string; keys: CamKey[]; area?: { left: number; top: number; width: number; height: number }; radius?: number; shadow?: boolean; ease?: (t: number) => number; children?: React.ReactNode }> = ({ src, keys, area, radius = 0, shadow = false, ease = EASE.inOut, children }) => {
-  const { t } = useShot();
+/** Onde a câmera põe a imagem no instante `t` (mesma conta do CameraMove): serve para saber onde a estampa está na tela. */
+export function cameraBox(src: string, keys: CamKey[], t: number, a: { left: number; top: number; width: number; height: number }, ease: (t: number) => number = EASE.inOut) {
   const m = material(src);
-  const a = area ?? { left: 0, top: 0, width: W, height: H };
   const ks = [...keys].sort((p, q) => p.t - q.t);
   let k0 = ks[0]!, k1 = ks[ks.length - 1]!;
   for (let i = 0; i < ks.length - 1; i += 1) if (t >= ks[i]!.t && t <= ks[i + 1]!.t) { k0 = ks[i]!; k1 = ks[i + 1]!; break; }
@@ -131,6 +126,18 @@ export const CameraMove: React.FC<{ src: string; keys: CamKey[]; area?: { left: 
   const iw = m.width * s, ih = m.height * s;
   const tx = Math.min(0, Math.max(a.width - iw, a.width / 2 - lerp(k0.x, k1.x) * iw));
   const ty = Math.min(0, Math.max(a.height - ih, a.height / 2 - lerp(k0.y, k1.y) * ih));
+  return { tx, ty, iw, ih, k0, k1, p };
+}
+/**
+ * CÂMERA sobre uma foto/captura real (substitui o PageCam, que é horizontal): enquadra a área (padrão: tela toda)
+ * e percorre as chaves com curva suave, sem nunca mostrar borda vazia. Use para: do todo ao detalhe, percorrer a
+ * interface até a área da ação, push-in de impacto (crash zoom), paralaxe (duas câmeras em velocidades diferentes).
+ */
+export const CameraMove: React.FC<{ src: string; keys: CamKey[]; area?: { left: number; top: number; width: number; height: number }; radius?: number; shadow?: boolean; ease?: (t: number) => number; children?: React.ReactNode }> = ({ src, keys, area, radius = 0, shadow = false, ease = EASE.inOut, children }) => {
+  const { t } = useShot();
+  const a = area ?? { left: 0, top: 0, width: W, height: H };
+  const { tx, ty, iw, ih, k0, k1, p } = cameraBox(src, keys, t, a, ease);
+  const lerp = (u: number, v: number) => u + (v - u) * p;
   return (
     <div style={{ position: "absolute", left: a.left, top: a.top, width: a.width, height: a.height, overflow: "hidden", borderRadius: radius, boxShadow: shadow ? "0 30px 80px rgba(0,0,0,.45)" : undefined }}>
       <div style={{ position: "absolute", left: tx, top: ty, width: iw, height: ih, transform: k0.rot || k1.rot ? `rotate(${lerp(k0.rot ?? 0, k1.rot ?? 0)}deg)` : undefined }}>
@@ -222,8 +229,8 @@ const MaskLines: React.FC<{ lines: string[]; at: number; size: number; style: Re
       {lines.map((l, i) => {
         const p = EASE.out(clamp01((t - at - i * 0.12) / 0.5));
         return (
-          <div key={i} style={{ overflow: "hidden", padding: "0.14em 0.04em", margin: "-0.14em -0.04em", textAlign: align }}>
-            <div style={{ transform: `translateY(${(1 - p) * 105}%)`, opacity: p > 0 ? 1 : 0 }}>{l}</div>
+          <div key={i} style={{ overflow: "hidden", padding: "0.32em 0.08em", margin: "-0.32em -0.08em", textAlign: align }}>
+            <div style={{ transform: `translateY(${(1 - p) * 165}%)`, opacity: p > 0 ? 1 : 0 }}>{l}</div>
           </div>
         );
       })}

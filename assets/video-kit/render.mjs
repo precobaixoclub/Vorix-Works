@@ -29,7 +29,7 @@ try {
   if (!browserExecutable) done({ ok: false, kind: "infra", error: "navegador do Remotion não encontrado na imagem" }, 3);
   // Layout MEDIDO no DOM renderizado (registrado pela raiz do kit): caixas de texto, fonte, opacidade, fração visível, imagens.
   const layout = [];
-  const onBrowserLog = (log) => { const t = String(log?.text ?? ""); if (t.startsWith("VORIX_LAYOUT ") && layout.length < 400) { try { layout.push(JSON.parse(t.slice(13))); } catch { /* amostra ilegível: ignora */ } } };
+  const onBrowserLog = (log) => { const t = String(log?.text ?? ""); if (t.startsWith("VORIX_LAYOUT ") && layout.length < 900) { try { layout.push(JSON.parse(t.slice(13))); } catch { /* amostra ilegível: ignora */ } } };
   const t1 = Date.now();
   if (mode === "preview") {
     // PRÉVIA ANIMADA DE BAIXO CUSTO: quadros escolhidos ao longo do tempo (início/meio/fim de cada plano + cada
@@ -54,8 +54,10 @@ try {
     writeFileSync("/out/layout.json", JSON.stringify([...byT.values()].sort((a, b) => a.t - b.t)));
     done({ ok: true, mode, durationInFrames: composition.durationInFrames, frames: files.length, layoutSamples: byT.size, bundleMs, renderMs: Date.now() - t1 });
   }
-  const composition = await selectComposition({ serveUrl, id: "Video", chromiumOptions, browserExecutable });
-  await renderMedia({ serveUrl, composition, codec: "h264", outputLocation: "/out/video.mp4", concurrency: 1, chromiumOptions, browserExecutable, crf: 18, muted: true, onBrowserLog });
+  // Final medido 10×/s (antes 2×/s: defeitos curtos e entradas/saídas passavam entre as amostras).
+  const inputProps = { probeStep: 3 };
+  const composition = await selectComposition({ serveUrl, id: "Video", chromiumOptions, browserExecutable, inputProps });
+  await renderMedia({ serveUrl, composition, codec: "h264", outputLocation: "/out/video.mp4", concurrency: 1, chromiumOptions, browserExecutable, crf: 18, muted: true, onBrowserLog, inputProps });
   const byT = new Map(layout.map((s) => [s.t, s]));
   writeFileSync("/out/layout.json", JSON.stringify([...byT.values()].sort((a, b) => a.t - b.t)));
   const renderMs = Date.now() - t1;

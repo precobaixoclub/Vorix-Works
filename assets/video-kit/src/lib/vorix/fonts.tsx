@@ -8,14 +8,14 @@ export const FONTS: Record<string, string> = {
   Manrope: "manrope-var.ttf", Sora: "sora-var.ttf", "DM Sans": "dm-sans-var.ttf", Fraunces: "fraunces-var.ttf", "Playfair Display": "playfair-var.ttf",
 };
 
-export const FontsLoader: React.FC = () => {
+export const FontsLoader: React.FC<{ onReady?: () => void }> = ({ onReady }) => {
   const [handle] = useState(() => delayRender("fontes"));
   useEffect(() => {
     Promise.all(Object.entries(FONTS).map(async ([family, file]) => {
       const face = new FontFace(family, `url(${staticFile(`fonts/${file}`)})`, { weight: "100 900" });
       await face.load();
       (document.fonts as unknown as { add(f: FontFace): void }).add(face);
-    })).then(() => continueRender(handle), () => continueRender(handle));
+    })).catch(() => undefined).then(() => { onReady?.(); requestAnimationFrame(() => continueRender(handle)); });
   }, [handle]);
   return null;
 };

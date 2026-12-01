@@ -16,9 +16,10 @@ import {
 } from "./programmatic-brief.js";
 import { checkComposition, type CompositionFile } from "./composition-check.js";
 import { familyPlanPrompt, normalizePlan, planToOutput, type FamilyOptions, type FamilyPlan } from "./family-plan.js";
+import { codeSha } from "./publication-guard.js";
 import { syncToMusic, type MusicSync, type TrackAnalysis } from "./music-sync.js";
 import { findContentDips, longestStill, type ContentDip } from "./transition-check.js";
-import { emptyBands, obstructionProblems, renderProblems, reviewLayout, reviewObstruction, reviewPacing, reviewText, textProblems, type ProductMaterial, type LayoutReview, type LayoutSample, type PacingReview, type TextReview } from "./render-review.js";
+import { BRAND_DELAY_MAX, brandDelay, emptyBands, obstructionProblems, renderProblems, reviewLayout, reviewObstruction, reviewPacing, reviewText, textProblems, type ProductMaterial, type LayoutReview, type LayoutSample, type PacingReview, type TextReview } from "./render-review.js";
 
 export type AskResult = { output: ProgrammaticOutput; usage: { inputTokens: number; cachedInputTokens: number; outputTokens: number } };
 export type RenderFailure = { ok: false; error: string; kind: "code" | "infra" };
@@ -60,9 +61,11 @@ export function reviewRender(r: FinalRender, ctx: { seconds: number; words?: Nar
   const pacing = reviewPacing({ motion: r.luma.motion, ...(r.luma.change1s ? { change1s: r.luma.change1s } : {}), fps: r.luma.fps, seconds: ctx.seconds, ...(ctx.words ? { words: ctx.words } : {}), ...(ctx.sceneTimes ? { sceneTimes: ctx.sceneTimes } : {}), ...(r.layout ? { layout: r.layout } : {}) });
   const layout = reviewLayout(r.layout);
   const text = ctx.text ? reviewText(r.layout, { seconds: ctx.seconds, ...ctx.text }) : undefined;
+  const delay = brandDelay(r.layout, ctx.sceneTimes?.at(-1)?.start, ctx.text?.logoFiles ?? []);
+  const late = delay !== null && delay > BRAND_DELAY_MAX ? [`marca ausente nos primeiros ${delay}s do fecho (deve entrar junto com a virada, até ${BRAND_DELAY_MAX}s)`] : [];
   const obstruction = ctx.text?.materials ? obstructionProblems(reviewObstruction(r.layout, ctx.text.materials)) : [];
   const empty = emptyBands(r.layout).map((b) => `tela com faixa VAZIA de ${Math.round(b.share * 100)}% da altura (y ${b.from}–${b.to}px) em ${b.t}s — o elemento dominante deve ocupar 50–80% do quadro`);
-  const problems = [...dips.map((d) => `queda de conteúdo na transição em ${d.at}s (−${Math.round(d.depth * 100)}%)`), ...renderProblems(pacing, layout), ...textProblems(text), ...obstruction, ...empty];
+  const problems = [...dips.map((d) => `queda de conteúdo na transição em ${d.at}s (−${Math.round(d.depth * 100)}%)`), ...renderProblems(pacing, layout), ...textProblems(text), ...obstruction, ...late, ...empty];
   return { dips, measured, review: { pacing, layout, ...(text ? { text } : {}), problems } };
 }
 
@@ -77,7 +80,7 @@ export function componentsUsed(files: readonly CompositionFile[]): { imports: st
 }
 
 export type ProgrammaticResult =
-  | { ok: true; video: string; narration?: Narration; copy: ProgrammaticOutput["copy"]; code: CompositionFile[]; rationale: string; direction?: ProgrammaticOutput["direction"]; components?: string[]; skillsApplied?: ProgrammaticOutput["skillsApplied"]; music?: ProgrammaticOutput["music"]; critique?: string; executed: ReturnType<typeof componentsUsed>; previews: string[]; storyboards: string[]; seconds: number; sceneTimes?: SceneTime[]; transitions: { dips: ContentDip[]; ok: boolean; measured: boolean; longestStill?: { at: number; seconds: number } }; review?: RenderReview; copyCheck: ReturnType<typeof copyNumbersCheck>; evaluation?: { assessment?: AssessOutput; publishable: boolean; minLayer: number; reasons: string[] }; musicSync?: MusicSync; sfx?: { at: number; kind: string }[]; corrections: { round: number; origin: string; problems: string[]; before: number; after: number; kept: boolean }[]; usage: ReturnType<typeof usageSummary>; calls: CallUsage[]; notes: string[] }
+  | { ok: true; video: string; narration?: Narration; copy: ProgrammaticOutput["copy"]; code: CompositionFile[]; rationale: string; direction?: ProgrammaticOutput["direction"]; components?: string[]; skillsApplied?: ProgrammaticOutput["skillsApplied"]; music?: ProgrammaticOutput["music"]; critique?: string; executed: ReturnType<typeof componentsUsed>; previews: string[]; storyboards: string[]; seconds: number; sceneTimes?: SceneTime[]; transitions: { dips: ContentDip[]; ok: boolean; measured: boolean; longestStill?: { at: number; seconds: number } }; review?: RenderReview; copyCheck: ReturnType<typeof copyNumbersCheck>; evaluation?: { assessment?: AssessOutput; publishable: boolean; minLayer: number; reasons: string[]; codeSha?: string }; musicSync?: MusicSync; sfx?: { at: number; kind: string }[]; corrections: { round: number; origin: string; problems: string[]; before: number; after: number; kept: boolean }[]; usage: ReturnType<typeof usageSummary>; calls: CallUsage[]; notes: string[] }
   | { ok: false; blocked: { stage: string; reason: string }; usage: ReturnType<typeof usageSummary>; calls: CallUsage[]; notes: string[]; storyboards: string[]; previews: string[] };
 
 export const SCENES_RE = /export const SCENES\s*=\s*(\d+)/;
@@ -110,6 +113,14 @@ export async function produceProgrammaticVideo(input: ProgrammaticBrief, ports: 
   let plan: FamilyPlan | undefined;
   /** O plano vigente é sempre o da versão ESCOLHIDA: um plano vetado pelo juiz ou descartado nunca vira base nem áudio. */
   const adopt = (o: ProgrammaticOutput) => { if (fam && o.familyPlan) plan = o.familyPlan as FamilyPlan; };
+  /** A trilha encaixada na timeline é a do vídeo: uma revisão não troca a música (os cortes deixariam de cair na batida). */
+  let lockedTrack: string | undefined;
+  const lockMusic = (o: ProgrammaticOutput): ProgrammaticOutput => {
+    if (!lockedTrack || !o.music || o.music.choice === lockedTrack) return o;
+    notes.push(`trilha "${o.music.choice}" ignorada na revisão: a timeline está encaixada em "${lockedTrack}"`);
+    const fp = o.familyPlan as FamilyPlan | undefined;
+    return { ...o, music: { ...o.music, choice: lockedTrack }, ...(fp ? { familyPlan: { ...fp, music: { ...fp.music, choice: lockedTrack } } } : {}) };
+  };
   const askPlan = async (stage: string, ctx: { problems?: readonly string[]; times?: string }, imgs: readonly string[]): Promise<{ output: ProgrammaticOutput; usage: AskResult["usage"]; prompt: string }> => {
     const kind = stage === "direcao" ? "direcao" : stage === "critica" ? "critica" : "correcao";
     const prompt = familyPlanPrompt(brief, fam!, { kind, ...(plan ? { plan } : {}), ...(ctx.problems ? { problems: ctx.problems } : {}), ...(ctx.times ? { times: ctx.times } : {}) });
@@ -217,6 +228,7 @@ export async function produceProgrammaticVideo(input: ProgrammaticBrief, ports: 
         musicSync = syncToMusic(track.id, track.analysis, planned);
         sceneTimes = musicSync.times.map((x) => ({ ...x, voice: "" }));
         brief = { ...brief, seconds: musicSync.seconds };
+        lockedTrack = musicSync.trackId;
         notes.push(`sincronia musical (${track.id}): ${musicSync.notes.join("; ")}`);
         await record("sincronia-musical", musicSync);
       } else {
@@ -256,7 +268,7 @@ export async function produceProgrammaticVideo(input: ProgrammaticBrief, ports: 
     const skipCritique = Boolean(fam) && measuredPreview.length === 0;
     if (skipCritique) notes.push("crítica dispensada: prévia sem defeito medido (o julgamento absoluto continua valendo)");
     const out2 = skipCritique ? current : await ask("critica", p2, fam ? [prev.result.sheet] : images(prev.result.sheet), "creative", { problems: measuredPreview, times: frames.map((f) => `${(f / 30).toFixed(2)}${inTransition.has(f) ? "(transição)" : ""}`).join(", ") });
-    const keepVoice = (o: ProgrammaticOutput): ProgrammaticOutput => ({ ...o, copy: { ...o.copy, scenes: current.copy.scenes.map((s, i) => ({ headline: o.copy.scenes[i]?.headline ?? s.headline, voice: s.voice })) } });
+    const keepVoice = (raw: ProgrammaticOutput): ProgrammaticOutput => { const o = lockMusic(raw); return ({ ...o, copy: { ...o.copy, scenes: current.copy.scenes.map((s, i) => ({ headline: o.copy.scenes[i]?.headline ?? s.headline, voice: s.voice })) } }); };
     // 4b) JUIZ: a versão criticada só substitui a da direção se não for PIOR visualmente (mesmos quadros).
     let chosen = keepVoice(out2);
     if (ports.judge && !skipCritique) {
@@ -308,8 +320,8 @@ export async function produceProgrammaticVideo(input: ProgrammaticBrief, ports: 
       adopt(best.out);
     }
     // 7) JULGAMENTO ABSOLUTO (5 camadas) sobre o vídeo final; reprovado com orçamento → 1 correção e novo julgamento.
-    const blocking = (rv: typeof best.rv) => (rv.review?.problems ?? []).filter((p) => /OPACA|logo sobreposto|logo oficial CORTADO|cortado|incompleta|código interno|cobre \d+% da estampa|sai do quadro/.test(p));
-    let evaluation: { assessment?: AssessOutput; publishable: boolean; minLayer: number; reasons: string[] } | undefined;
+    const blocking = (rv: typeof best.rv) => (rv.review?.problems ?? []).filter((p) => /OPACA|logo sobreposto|logo oficial CORTADO|cortado|incompleta|código interno|cobre \d+% da estampa|sobre a estampa|sai do quadro|queda de conteúdo|sobreposto a|marca ausente|contraste/.test(p));
+    let evaluation: { assessment?: AssessOutput; publishable: boolean; minLayer: number; reasons: string[]; codeSha?: string } | undefined;
     let lastAssessSheets: string[] = [];
     const assessNow = async (files: readonly CompositionFile[], tag: string, rendered?: FinalRender) => {
       if (!ports.assess) return undefined;
@@ -346,7 +358,11 @@ export async function produceProgrammaticVideo(input: ProgrammaticBrief, ports: 
         const again = checkComposition(fixed.files).ok ? await ports.renderFinal(fixed.files, finalPlan()) : ({ ok: false, error: "análise estática", kind: "code" } as RenderFailure);
         if (again.ok) {
           const rv2 = reviewRender(again, ctx);
-          const a2 = await assessNow(fixed.files, "2", again);
+          // Defeito MEDIDO grave reprova sozinho: se a correção não o reduziu, o 2º julgamento não mudaria o veredito.
+          const measuredBefore = blocking(best.rv).length, measuredAfter = blocking(rv2).length;
+          const useless = measuredAfter > 0 && measuredAfter >= measuredBefore;
+          if (useless) notes.push(`2º julgamento dispensado: a correção não reduziu os defeitos medidos (${measuredBefore} → ${measuredAfter})`);
+          const a2 = useless ? undefined : await assessNow(fixed.files, "2", again);
           const e2 = { ...(a2 ? { assessment: a2 } : {}), ...publishable(a2, blocking(rv2)) };
           const better = (e2.publishable && !evaluation.publishable) || (e2.minLayer > evaluation.minLayer && blocking(rv2).length <= blocking(best.rv).length);
           corrections.push({ round: corrections.length + 1, origin: "julgamento absoluto", problems: issues, before: evaluation.reasons.length, after: e2.reasons.length, kept: better });
@@ -359,10 +375,11 @@ export async function produceProgrammaticVideo(input: ProgrammaticBrief, ports: 
     const still = best.result.luma?.motion ? longestStill(best.result.luma.motion, best.result.luma.fps) : undefined;
     const out = best.out;
     adopt(out);
+    if (evaluation) evaluation = { ...evaluation, codeSha: codeSha(out.files, sceneTimes) };
     const executed = componentsUsed(out.files);
     const sfx = fam && plan ? plan.scenes.flatMap((sc, i) => (sc.sfx && sceneTimes[i] ? [{ at: +Math.max(0, sceneTimes[i]!.start - (sc.sfx === "riser" ? 0.9 : sc.sfx.startsWith("whoosh") ? 0.15 : 0)).toFixed(3), kind: sc.sfx }] : [])).slice(0, 6) : [];
     await record("final", { code: out.files, direction: out.direction, components: out.components, executed, skillsApplied: out.skillsApplied, music: out.music, review: best.rv.review, corrections, notes });
-    return { ok: true, video: best.result.video, narration, copy: out.copy, code: out.files, rationale: out.rationale, direction: out.direction ?? out1.direction, components: out.components, skillsApplied: out.skillsApplied, music: out.music ?? out1.music, critique: out2.critique, executed, previews, storyboards: previews, seconds: brief.seconds, sceneTimes, transitions: { dips: best.rv.dips, ok: best.rv.measured && best.rv.dips.length === 0, measured: best.rv.measured, ...(still ? { longestStill: still } : {}) }, ...(best.rv.review ? { review: best.rv.review } : {}), copyCheck, corrections, ...(evaluation ? { evaluation } : {}), ...(musicSync ? { musicSync } : {}), ...(sfx.length ? { sfx } : {}), usage: usageSummary(calls, brief), calls, notes };
+    return { ok: true, video: best.result.video, narration, copy: out.copy, code: out.files, rationale: out.rationale, direction: out.direction ?? out1.direction, components: out.components, skillsApplied: out.skillsApplied, music: out.music ?? out1.music, critique: out.critique, executed, previews, storyboards: previews, seconds: brief.seconds, sceneTimes, transitions: { dips: best.rv.dips, ok: best.rv.measured && best.rv.dips.length === 0, measured: best.rv.measured, ...(still ? { longestStill: still } : {}) }, ...(best.rv.review ? { review: best.rv.review } : {}), copyCheck, corrections, ...(evaluation ? { evaluation } : {}), ...(musicSync ? { musicSync } : {}), ...(sfx.length ? { sfx } : {}), usage: usageSummary(calls, brief), calls, notes };
   } catch (e) {
     if (e instanceof Blocked) return { ok: false, blocked: { stage: e.stage, reason: e.message }, usage: usageSummary(calls, brief), calls, notes, storyboards: previews, previews };
     throw e;

@@ -14,7 +14,9 @@ import { runFfmpegCapture } from "./ffmpeg-media-analysis.js";
 export type Box = { x: number; y: number; w: number; h: number };
 export type Capture = { capturedAt: string; width: number; height: number; seconds: number; stops: { at: number; label?: string; elements: Record<string, Box> }[] };
 /** `print`: caixa da estampa na foto (frações); `of`: foto de origem de um recorte/close. */
-export type PreparedMaterial = { file: string; kind: "image" | "screen_recording" | "logo" | "product_cutout" | "ui_element" | "photo" | "print_cutout" | "detail"; width: number; height: number; label: string; evidence?: string; print?: { x: number; y: number; w: number; h: number }; of?: string };
+export type PreparedMaterial = { file: string; kind: "image" | "screen_recording" | "logo" | "product_cutout" | "ui_element" | "photo" | "print_cutout" | "detail"; width: number; height: number; label: string; evidence?: string; print?: { x: number; y: number; w: number; h: number }; of?: string;
+  /** Recorte da estampa: fração dos pixels do desenho que é escura (traço escuro some em fundo escuro). */
+  darkInk?: number };
 
 const PRICE = /(^|_)r_\d|preco|price|valor|desconto|cupom/i;
 

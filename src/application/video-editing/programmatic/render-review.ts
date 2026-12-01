@@ -35,7 +35,7 @@ export const MIN_FONT_PX = { fail: 28, warn: 36 } as const;
 /** `visible`: parte do texto que NÃO está escondida por máscara/recorte (só quando parcial) — zona e área segura usam ela. */
 export type LayoutItem = { text: string; x: number; y: number; w: number; h: number; fs: number; o: number; vis?: number; z?: number; visible?: { x: number; y: number; w: number; h: number } };
 type Box = { x: number; y: number; w: number; h: number };
-export type LayoutImage = Box & { src: string; o: number; z?: number; clip?: Box };
+export type LayoutImage = Box & { src: string; o: number; z?: number; clip?: Box; /** Desfoque (px): ≥ 12 = fundo fotográfico, não produto. */ blur?: number };
 /** Bloco de cor SÓLIDA (≥ 1,5% do quadro) — base para detectar região opaca indevida sobre o produto. */
 export type LayoutBlock = Box & { o: number; z?: number; color?: string };
 export type LayoutSample = { t: number; items: LayoutItem[]; imgs?: LayoutImage[]; blocks?: LayoutBlock[] };
@@ -152,21 +152,30 @@ export function reviewLayout(layout: readonly LayoutSample[] | undefined): Layou
   if (!layout?.length) return { measured: false, samples: 0, unsafe: [], overflow: [], minFont: null, overlaps: [], persistentOverlaps: [] };
   const unsafe: LayoutReview["unsafe"] = [], overflow: LayoutReview["overflow"] = [], overlaps: LayoutReview["overlaps"] = [];
   let minFont: LayoutReview["minFont"] = null;
-  const persistent = new Map<string, number>();
+  const sampleStep = layout.length > 1 ? Math.max(0.03, Math.min(0.5, layout[1]!.t - layout[0]!.t)) : 0.5;
+  // Persistência por TEMPO (≥ 0,45 s): vale igual a 2, 10 ou 30 medições por segundo e na prévia irregular.
+  const persistent = new Map<string, { since: number; n: number; hit: boolean }>();
+  const lasts = (key: string, t: number): boolean => {
+    const r = persistent.get(key) ?? { since: t, n: 0, hit: false };
+    r.n += 1; persistent.set(key, r);
+    if (r.hit || r.n < 2 || t - r.since < 0.45) return false;
+    r.hit = true; return true;
+  };
   const overlapRun = new Map<string, { since: number; n: number }>();
   const persistentOverlaps: LayoutReview["persistentOverlaps"] = [];
   for (const s of layout) {
-    const vis = s.items.filter((i) => i.o >= 0.6 && i.w > 2 && i.h > 2 && wordsIn(i.text) > 0);
+    // Texto ainda escondido pela máscara (nada visível) não está na tela: não conta em zona, quadro nem sobreposição.
+    const vis = s.items.filter((i) => i.o >= 0.6 && i.w > 2 && i.h > 2 && (i.vis ?? 1) > 0.05 && wordsIn(i.text) > 0);
     for (const i of vis) {
       // Fora do quadro: só o que o espectador veria (não mascarado) e que PERSISTE ≥ 2 amostras — o empurrão de uma
       // transição atravessa a borda por alguns quadros e não é defeito.
       const out = (i.x < -4 || i.y < -4 || i.x + i.w > W + 4 || i.y + i.h > H + 4) && (i.vis === undefined || i.vis >= 0.08);
       const okey = `out|${i.text}`;
-      if (out) { const n = (persistent.get(okey) ?? 0) + 1; persistent.set(okey, n); if (n === 2) overflow.push({ t: s.t, text: i.text.slice(0, 40) }); }
+      if (out && lasts(okey, s.t)) overflow.push({ t: s.t, text: i.text.slice(0, 40) });
       const zone = zoneOf(i);
       // Só conta texto que fica na zona por ≥ 2 amostras seguidas (≈1 s): entrada/saída animada atravessa a borda.
       const key = `${zone}|${i.text}`;
-      if (zone) { const n = (persistent.get(key) ?? 0) + 1; persistent.set(key, n); if (n === 2) unsafe.push({ t: s.t, text: i.text.slice(0, 40), zone }); }
+      if (zone && lasts(key, s.t)) unsafe.push({ t: s.t, text: i.text.slice(0, 40), zone });
       if (i.text.trim().length >= 3 && (!minFont || i.fs < minFont.px)) minFont = { px: Math.round(i.fs), text: i.text.slice(0, 40), t: s.t };
     }
     for (const k of [...persistent.keys()]) if (!vis.some((i) => `${zoneOf(i)}|${i.text}` === k || (k === `out|${i.text}` && (i.x < -4 || i.y < -4 || i.x + i.w > W + 4 || i.y + i.h > H + 4)))) persistent.delete(k);
@@ -180,9 +189,9 @@ export function reviewLayout(layout: readonly LayoutSample[] | undefined): Layou
         seen.add(key);
         const run = overlapRun.get(key) ?? { since: s.t, n: 0 };
         run.n += 1; overlapRun.set(key, run);
-        if (run.n === 2) persistentOverlaps.push({ t: run.since, a: A.text.slice(0, 30), b: B.text.slice(0, 30), seconds: 0 });
-        const rec = persistentOverlaps.find((o) => `${o.a}|${o.b}` === key && o.t === run.since);
-        if (rec) rec.seconds = +(s.t - run.since + 0.5).toFixed(2);
+        let rec = persistentOverlaps.find((o) => `${o.a}|${o.b}` === key && o.t === run.since);
+        if (!rec && run.n >= 2 && s.t - run.since >= 0.3) { rec = { t: run.since, a: A.text.slice(0, 30), b: B.text.slice(0, 30), seconds: 0 }; persistentOverlaps.push(rec); }
+        if (rec) rec.seconds = +(s.t - run.since + sampleStep).toFixed(2);
       }
     }
     for (const k of [...overlapRun.keys()]) if (!seen.has(k)) overlapRun.delete(k);
@@ -320,7 +329,7 @@ export function reviewObstruction(layout: readonly LayoutSample[] | undefined, m
     const seen = new Set<string>();
     for (const im of s.imgs ?? []) {
       const m = byFile.get(im.src.toLowerCase());
-      if (!m || im.o < 0.5 || (m.kind !== "photo" && m.kind !== "print_cutout" && m.kind !== "detail" && m.kind !== "product_cutout")) continue;
+      if (!m || im.o < 0.5 || (im.blur ?? 0) >= 12 || (m.kind !== "photo" && m.kind !== "print_cutout" && m.kind !== "detail" && m.kind !== "product_cutout")) continue;
       const pr = m.kind === "photo" && m.print ? { x: im.x + m.print.x * im.w, y: im.y + m.print.y * im.h, w: m.print.w * im.w, h: m.print.h * im.h }
         : m.kind === "detail" ? { x: im.x + im.w * 0.2, y: im.y + im.h * 0.2, w: im.w * 0.6, h: im.h * 0.6 } : { x: im.x, y: im.y, w: im.w, h: im.h };
       const vis = crop(crop(pr, im.clip), { x: 0, y: 0, w: 1080, h: 1920 });
@@ -341,7 +350,13 @@ export function reviewObstruction(layout: readonly LayoutSample[] | undefined, m
       };
       for (const b of s.blocks ?? []) if (b.o >= 0.6) check("bloco opaco", b.color ?? "cor sólida", b, b.z, 0.2);
       for (const lg of s.imgs ?? []) if (byFile.get(lg.src.toLowerCase())?.kind === "logo" && lg.o >= 0.6) check("logo", lg.src, crop(lg, lg.clip), lg.z, 0.1);
-      for (const it of s.items) if (it.o >= 0.6 && (it.vis ?? 1) > 0.5) check("texto", it.text.slice(0, 30), it, it.z, 0.35);
+      for (const it of s.items) if (it.o >= 0.6 && (it.vis ?? 1) > 0.5) {
+        // Texto SOBRE o desenho: cobre ≥ 35% da estampa, ou ≥ 25% do próprio texto está em cima dela (gancho em macro).
+        const box = it.visible && it.visible.w > 0 ? it.visible : it;
+        const inside = inter(vis, box) / Math.max(1, box.w * box.h);
+        // Rótulo curto (A, B, 1) sobre o produto é intencional.
+        check("texto", it.text.slice(0, 30), box, it.z, inside >= 0.25 && it.text.trim().length >= 4 ? 0.01 : 0.35);
+      }
     }
     for (const k of [...runs.keys()]) if (!seen.has(k)) runs.delete(k);
   }
@@ -350,7 +365,21 @@ export function reviewObstruction(layout: readonly LayoutSample[] | undefined, m
 export const obstructionProblems = (o: readonly Obstruction[]) => o.map((x) => x.kind === "bloco opaco"
   ? `região OPACA (${x.what}) cobre ${Math.round(x.cover * 100)}% do produto/estampa por ${x.seconds}s a partir de ${x.t}s`
   : x.kind === "logo" ? `logo sobreposto ao produto (${Math.round(x.cover * 100)}% da estampa) por ${x.seconds}s a partir de ${x.t}s`
-  : `texto "${x.what}" cobre ${Math.round(x.cover * 100)}% da estampa por ${x.seconds}s a partir de ${x.t}s`);
+  : `texto "${x.what}" sobre a estampa (${Math.round(x.cover * 100)}% dela) por ${x.seconds}s a partir de ${x.t}s`);
+
+/**
+ * ENTRADA DA MARCA no fecho: segundos entre o início da última cena e o 1º quadro com o logo visível. `null` = não
+ * medível (amostragem esparsa) ou sem logo. A marca entra COM a virada/impacto, não depois.
+ */
+export function brandDelay(layout: readonly LayoutSample[] | undefined, lastStart: number | undefined, logoFiles: readonly string[]): number | null {
+  if (!layout || layout.length < 8 || lastStart === undefined || !logoFiles.length) return null;
+  const logos = new Set(logoFiles.map((f) => f.toLowerCase()));
+  const tail = layout.filter((s) => s.t >= lastStart - 1e-6);
+  if (tail.length < 4 || tail[1]!.t - tail[0]!.t > 0.2) return null;
+  const hit = tail.find((s) => (s.imgs ?? []).some((i) => logos.has(i.src.toLowerCase()) && i.o >= 0.6 && i.w >= 160));
+  return hit ? +(hit.t - lastStart).toFixed(2) : null;
+}
+export const BRAND_DELAY_MAX = 0.4;
 
 export function textProblems(r: TextReview | undefined): string[] {
   if (!r?.measured) return [];

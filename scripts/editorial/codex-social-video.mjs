@@ -353,7 +353,14 @@ async function runProgrammatic({ jobDir, workspaceId, selection, idea, materials
     operations.push({ step: `programático: ${stage}`, engine: "codex", durationMs: r.ms, outcome: r.output?.better });
     return { output: r.output, usage: { inputTokens: r.usage?.inputTokens ?? 0, cachedInputTokens: r.usage?.cachedInputTokens ?? 0, outputTokens: r.usage?.outputTokens ?? 0 } };
   };
-  const result = await host.produceIdeaVideo({ jobDir: work, brief, materials: local, ask, judge, voice, log: log2, measuredCorrections: 1 });
+  // Julgamento ABSOLUTO de publicabilidade (5 camadas) — além da comparação antes × depois.
+  const { assessSchema } = await import(new URL("lib/programmatic-brief.js", basedir).href);
+  const assess = async (stage, prompt, images) => {
+    const r = await codex(jobDir, { prompt, schema: assessSchema, images, timeout: 300000 });
+    operations.push({ step: `programático: ${stage}`, engine: "codex", durationMs: r.ms, outcome: r.output?.publicavel ? "publicável" : "não publicável" });
+    return { output: r.output, usage: { inputTokens: r.usage?.inputTokens ?? 0, cachedInputTokens: r.usage?.cachedInputTokens ?? 0, outputTokens: r.usage?.outputTokens ?? 0 } };
+  };
+  const result = await host.produceIdeaVideo({ jobDir: work, brief, materials: local, ask, judge, assess, voice, log: log2, measuredCorrections: 1 });
   if (!result.ok) return { status: { status: "failed", error: `programático bloqueado em ${result.blocked.stage}: ${result.blocked.reason}`.slice(0, 600) } };
   // 3) MÚSICA: a escolha da IA (biblioteca) quando o cliente deixou automático; a do cliente sempre prevalece.
   const decided = briefing.resolveMusic(music, result.music, selection.musicCatalog ?? []);

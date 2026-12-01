@@ -88,7 +88,7 @@ async function whisperVolume() {
  * materials: [{ id, path (arquivo local), kind: image|product|logo|screen_recording, label, width?, height?, capture? }]
  * ask(stage, prompt, imagePaths) → { output, usage } (Codex do piloto, schema programmaticSchema).
  */
-async function setupJob({ jobDir, brief, materials, ask, judge, voice = "pf_dora", log = () => undefined }) {
+async function setupJob({ jobDir, brief, materials, ask, judge, assess, voice = "pf_dora", log = () => undefined }) {
   await rm(jobDir, { recursive: true, force: true });
   const dirs = { in: join(jobDir, "in"), prep: join(jobDir, "prep"), kit: join(jobDir, "kit"), out: join(jobDir, "out"), speak: join(jobDir, "speak"), boards: join(jobDir, "storyboards") };
   for (const d of Object.values(dirs)) await mkdir(d, { recursive: true, mode: 0o755 });
@@ -170,6 +170,7 @@ async function setupJob({ jobDir, brief, materials, ask, judge, voice = "pf_dora
     narrate: async (voices) => ports.narrateWith(voices, voice),
     // Juiz visual antes × depois (quem chama fornece a IA com o schema do juiz). Ausente = decide a medição.
     ...(judge ? { judge: async (stage, prompt, images) => judge(stage, prompt, images) } : {}),
+    ...(assess ? { assess: async (stage, prompt, images) => assess(stage, prompt, images) } : {}),
     // TIMELINE DIRIGIDA: a locução é reposicionada dentro dos planos (contêiner isolado, mesma voz, só o tempo muda).
     respace: async (audio, placements, total) => {
       const dir = join(dirs.speak, `respace-${Date.now()}`), out = join(dir, "out");
@@ -206,7 +207,7 @@ async function setupJob({ jobDir, brief, materials, ask, judge, voice = "pf_dora
 export async function produceIdeaVideo(input) {
   const job = await setupJob(input);
   if (job.blocked) return job.blocked;
-  const result = await produceProgrammaticVideo(job.fullBrief, job.ports, { measuredCorrections: input.measuredCorrections ?? 1 });
+  const result = await produceProgrammaticVideo(job.fullBrief, job.ports, { measuredCorrections: input.measuredCorrections ?? 1, ...(input.assessCorrection === false ? { assessCorrection: false } : {}) });
   // A correção por achados EXTERNOS (revisão editorial) volta à mesma etapa, no mesmo kit: o job fica aberto até close().
   const correct = async ({ findings, round, origin, files, copy, sceneTimes, narration }) => {
     const r = await correctProgrammaticVideo({ brief: { ...job.fullBrief, seconds: result.seconds ?? job.fullBrief.seconds }, files, copy, sceneTimes, ...(narration ? { narration } : {}), findings, round, origin }, job.ports);

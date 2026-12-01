@@ -17,7 +17,7 @@ const pilot = process.env.VORIX_PILOT ?? join(here, "..", "editorial");
 const work = resolve(outArg);
 const kase = JSON.parse(await readFile(caseFile, "utf8"));
 const host = await import(join(pilot, "programmatic-video-host.mjs"));
-const { programmaticSchema, judgeSchema } = await import(join(pilot, "lib", "programmatic-brief.js"));
+const { programmaticSchema, judgeSchema, assessSchema } = await import(join(pilot, "lib", "programmatic-brief.js"));
 const log = (m, d) => console.error(`[prova ${mode}] ${new Date().toISOString().slice(11, 19)} ${m}${d ? " " + JSON.stringify(d).slice(0, 300) : ""}`);
 const exec = (cmd, args) => new Promise((ok, fail) => { const p = spawn(cmd, args, { stdio: ["ignore", "pipe", "pipe"], env: process.env }); const o = [], e = []; p.stdout.on("data", (b) => o.push(b)); p.stderr.on("data", (b) => e.push(b)); p.on("close", (c) => (c === 0 ? ok(Buffer.concat(o).toString()) : fail(new Error(Buffer.concat(e).toString().slice(-1500))))); });
 
@@ -55,9 +55,11 @@ if (mode === "C") {
 }
 
 let ask, judge;
+// O julgamento ABSOLUTO vale para todas as provas (inclusive a dirigida): a mesma régua.
+const assess = (stage, prompt, images) => codexAsk(stage, prompt, images, assessSchema);
 if (mode === "A") {
   // A: a "direção" é a composição escrita explicitamente — a mesma em todas as etapas (sem IA).
-  const code = await readFile(join(here, "provas", "prova-a-controlada.tsx"), "utf8");
+  const code = await readFile(process.env.VORIX_PROVA_A_FILE ?? join(here, "provas", "prova-a-controlada.tsx"), "utf8");
   const output = { files: [{ path: "src/video/Video.tsx", content: code }], rationale: "prova A: composição dirigida explicitamente com as receitas", critique: "", copy: { audience: "", pain: "", benefit: "", hook: kase.brief.script[0].voice, cta: brief.idea.cta, scenes: kase.brief.script.map((s) => ({ voice: s.voice, headline: s.headline ?? "" })) }, direction: { concept: "controlada", shots: kase.aShots }, components: [], skillsApplied: [], music: { choice: "cinema-tensao", mood: "cinematic", reason: "fixa nas três provas" } };
   ask = async () => ({ output, usage: { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0 } });
 } else {
@@ -66,7 +68,7 @@ if (mode === "A") {
 }
 
 const materials = kase.materials.map((m) => ({ ...m, path: resolve(dirname(caseFile), m.path) }));
-const result = await host.produceIdeaVideo({ jobDir: join(work, "job"), brief, materials, ask, ...(judge ? { judge } : {}), voice: kase.voice ?? "pf_dora", log, measuredCorrections: mode === "A" ? 0 : 2 });
+const result = await host.produceIdeaVideo({ jobDir: join(work, "job"), brief, materials, ask, ...(judge ? { judge } : {}), assess, voice: kase.voice ?? "pf_dora", log, measuredCorrections: mode === "A" ? 0 : 2, ...(mode === "A" ? { assessCorrection: false } : {}) });
 if (!result.ok) { await writeFile(join(work, "bloqueio.json"), JSON.stringify(result, null, 1)); log("BLOQUEADO", result.blocked); process.exit(2); }
 // Dossiê, prévias e código
 await cp(result.dossier, join(work, "dossie"), { recursive: true });
@@ -88,7 +90,7 @@ if (fin.result?.ok === true) {
   await cp(join(out, report.file), join(work, "video-final.mp4"));
   finish = { status: report.status, failures: report.failures, master: report.master, music: report.music, heardCoverage: report.heardCoverage };
 }
-const metrics = { prova: mode, effort: process.env.VORIX_CODEX_EFFORT ?? "padrão do CLI", referencias: references, produceMs, totalMs: Date.now() - t0, usage: result.usage, calls, executed: result.executed, components: result.components, skillsApplied: result.skillsApplied, skills: result.skillPack, corrections: result.corrections, review: result.review, notes: result.notes, seconds: result.seconds, sceneTimes: result.sceneTimes, copy: result.copy, finish };
+const metrics = { prova: mode, effort: process.env.VORIX_CODEX_EFFORT ?? "padrão do CLI", referencias: references, produceMs, totalMs: Date.now() - t0, usage: result.usage, calls, executed: result.executed, components: result.components, skillsApplied: result.skillsApplied, skills: result.skillPack, corrections: result.corrections, evaluation: result.evaluation, review: result.review, notes: result.notes, seconds: result.seconds, sceneTimes: result.sceneTimes, copy: result.copy, finish };
 await writeFile(join(work, "metricas.json"), JSON.stringify(metrics, null, 1));
 await rm(join(work, "job"), { recursive: true, force: true });
 await rm(dir, { recursive: true, force: true });

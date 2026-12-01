@@ -149,3 +149,41 @@ test("juiz visual: crítica pior é descartada (fica a direção); roteiro fixo 
   assert.equal(r.narration.audio, "voz-respaced.wav");
   assert.ok(r.narration.words[2].start > 4, "a 2ª fala começa dentro do 2º plano");
 });
+
+test("obstrução do produto nos quadros: bloco preto da prova C reprova; degradê, rótulo pequeno e texto encostado não; logo sobre a estampa reprova", async () => {
+  const { reviewObstruction } = await import(`${P}/render-review.js`);
+  const mats = [{ file: "M1.png", kind: "photo", print: { x: 0.34, y: 0.25, w: 0.38, h: 0.23 } }, { file: "M3.png", kind: "logo" }];
+  const photo = { src: "M1.png", x: 0, y: 0, w: 1080, h: 1440, o: 1, z: 5, clip: { x: 0, y: 0, w: 1080, h: 1440 } };
+  // estampa na tela ≈ x 367–778, y 360–691
+  const sample = (t, extra) => ({ t, items: extra.items ?? [], imgs: [photo, ...(extra.imgs ?? [])], blocks: extra.blocks ?? [] });
+  const black = { x: 300, y: 330, w: 520, h: 400, o: 1, z: 9, color: "rgb(0, 0, 0)" };
+  const r = reviewObstruction([sample(1, { blocks: [black] }), sample(1.5, { blocks: [black] })], mats);
+  assert.equal(r.length, 1); assert.equal(r[0].kind, "bloco opaco"); assert.ok(r[0].cover > 0.9);
+  assert.equal(reviewObstruction([sample(1, { blocks: [black] })], mats).length, 0, "uma amostra (transição) não reprova");
+  assert.equal(reviewObstruction([sample(1, { blocks: [{ ...black, z: 1 }] }), sample(1.5, { blocks: [{ ...black, z: 1 }] })], mats).length, 0, "fundo ATRÁS do produto não é obstrução");
+  const label = { text: "A", x: 380, y: 640, w: 60, h: 60, fs: 60, o: 1, vis: 1, z: 9 };
+  assert.equal(reviewObstruction([sample(1, { items: [label] }), sample(1.5, { items: [label] })], mats).length, 0, "rótulo pequeno é intencional");
+  const logo = { src: "M3.png", x: 400, y: 400, w: 300, h: 300, o: 1, z: 9 };
+  const rl = reviewObstruction([sample(1, { imgs: [logo] }), sample(1.5, { imgs: [logo] })], mats);
+  assert.equal(rl[0]?.kind, "logo");
+});
+
+test("publicabilidade absoluta: defeito medido reprova mesmo com nota alta; camada < 7 ou comercial < 8 reprova", async () => {
+  const { publishable, assessFrames } = await import(`${P}/programmatic-brief.js`);
+  const l = (score) => ({ score, issues: [] });
+  const good = { tecnica: l(9), composicao: l(8.5), movimento: l(8), criativa: l(8), comercial: l(8.5), publicavel: true, reason: "ok" };
+  assert.equal(publishable(good, []).publishable, true);
+  assert.equal(publishable(good, ["região OPACA cobre 90% do produto"]).publishable, false, "a IA não anula o medido");
+  assert.equal(publishable({ ...good, movimento: l(6.5) }, []).publishable, false);
+  assert.equal(publishable({ ...good, comercial: l(7.5) }, []).publishable, false);
+  assert.equal(publishable(undefined, []).publishable, false);
+  assert.equal(assessFrames(8).length, 12);
+});
+
+test("texto fora do quadro: empurrão de transição (1 amostra) e texto mascarado não reprovam; persistente reprova", async () => {
+  const { reviewLayout } = await import(`${P}/render-review.js`);
+  const at = (t, x, vis = 1) => ({ t, items: [{ text: "Conta nos comentários.", x, y: 900, w: 500, h: 80, fs: 66, o: 1, vis }] });
+  assert.equal(reviewLayout([at(9, 900), at(9.5, 400)]).overflow.length, 0, "uma amostra de transição");
+  assert.equal(reviewLayout([at(9, 900, 0), at(9.5, 900, 0)]).overflow.length, 0, "escondido pela máscara");
+  assert.equal(reviewLayout([at(9, 900), at(9.5, 900)]).overflow.length, 1, "persistente");
+});

@@ -32,9 +32,12 @@ export const SAFE_AREA = { top: 0.1, bottom: 0.18, side: 0.05, rightRail: { x: 0
 export const MIN_FONT_PX = { fail: 28, warn: 36 } as const;
 
 /** `vis`: fração do texto realmente visível (recortes de overflow, clip-path e borda do quadro), medida pela sonda. */
-export type LayoutItem = { text: string; x: number; y: number; w: number; h: number; fs: number; o: number; vis?: number };
-export type LayoutImage = { src: string; x: number; y: number; w: number; h: number; o: number };
-export type LayoutSample = { t: number; items: LayoutItem[]; imgs?: LayoutImage[] };
+export type LayoutItem = { text: string; x: number; y: number; w: number; h: number; fs: number; o: number; vis?: number; z?: number };
+type Box = { x: number; y: number; w: number; h: number };
+export type LayoutImage = Box & { src: string; o: number; z?: number; clip?: Box };
+/** Bloco de cor SÓLIDA (≥ 1,5% do quadro) — base para detectar região opaca indevida sobre o produto. */
+export type LayoutBlock = Box & { o: number; z?: number; color?: string };
+export type LayoutSample = { t: number; items: LayoutItem[]; imgs?: LayoutImage[]; blocks?: LayoutBlock[] };
 export type Word = { start: number; end: number };
 export type SceneSpan = { scene: number; start: number; end: number };
 
@@ -152,14 +155,18 @@ export function reviewLayout(layout: readonly LayoutSample[] | undefined): Layou
   for (const s of layout) {
     const vis = s.items.filter((i) => i.o >= 0.6 && i.w > 2 && i.h > 2 && wordsIn(i.text) > 0);
     for (const i of vis) {
-      if (i.x < -4 || i.y < -4 || i.x + i.w > W + 4 || i.y + i.h > H + 4) overflow.push({ t: s.t, text: i.text.slice(0, 40) });
+      // Fora do quadro: só o que o espectador veria (não mascarado) e que PERSISTE ≥ 2 amostras — o empurrão de uma
+      // transição atravessa a borda por alguns quadros e não é defeito.
+      const out = (i.x < -4 || i.y < -4 || i.x + i.w > W + 4 || i.y + i.h > H + 4) && (i.vis === undefined || i.vis >= 0.08);
+      const okey = `out|${i.text}`;
+      if (out) { const n = (persistent.get(okey) ?? 0) + 1; persistent.set(okey, n); if (n === 2) overflow.push({ t: s.t, text: i.text.slice(0, 40) }); }
       const zone = zoneOf(i);
       // Só conta texto que fica na zona por ≥ 2 amostras seguidas (≈1 s): entrada/saída animada atravessa a borda.
       const key = `${zone}|${i.text}`;
       if (zone) { const n = (persistent.get(key) ?? 0) + 1; persistent.set(key, n); if (n === 2) unsafe.push({ t: s.t, text: i.text.slice(0, 40), zone }); }
       if (i.text.trim().length >= 3 && (!minFont || i.fs < minFont.px)) minFont = { px: Math.round(i.fs), text: i.text.slice(0, 40), t: s.t };
     }
-    for (const k of [...persistent.keys()]) if (!vis.some((i) => `${zoneOf(i)}|${i.text}` === k)) persistent.delete(k);
+    for (const k of [...persistent.keys()]) if (!vis.some((i) => `${zoneOf(i)}|${i.text}` === k || (k === `out|${i.text}` && (i.x < -4 || i.y < -4 || i.x + i.w > W + 4 || i.y + i.h > H + 4)))) persistent.delete(k);
     const seen = new Set<string>();
     for (let a = 0; a < vis.length; a += 1) for (let b = a + 1; b < vis.length; b += 1) {
       const A = vis[a]!, B = vis[b]!;
@@ -288,6 +295,59 @@ export function emptyBands(layout: readonly LayoutSample[] | undefined, minShare
   }
   return out.filter((b, i, all) => i === 0 || b.t - all[i - 1]!.t > 1.5).slice(0, 3);
 }
+
+// ------------------------------------------------------------------------- OBSTRUÇÃO do produto (quadros renderizados)
+const inter = (a: Box, b: Box) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+const crop = (a: Box, b?: Box): Box => { if (!b) return a; const x = Math.max(a.x, b.x), y = Math.max(a.y, b.y); return { x, y, w: Math.max(0, Math.min(a.x + a.w, b.x + b.w) - x), h: Math.max(0, Math.min(a.y + a.h, b.y + b.h) - y) }; };
+export type ProductMaterial = { file: string; kind: string; print?: { x: number; y: number; w: number; h: number } };
+export type Obstruction = { t: number; kind: "bloco opaco" | "logo" | "texto"; what: string; cover: number; seconds: number };
+/**
+ * O que COBRE o produto (estampa) nos quadros renderizados: bloco opaco (≥ 20%), logo (≥ 10%) ou texto (≥ 35% da
+ * estampa visível) DESENHADO POR CIMA (ordem de empilhamento). Degradês, translúcidos, rótulos pequenos e texto
+ * encostado no produto são sobreposições intencionais e não contam. Só o que persiste ≥ 1 s.
+ */
+export function reviewObstruction(layout: readonly LayoutSample[] | undefined, materials: readonly ProductMaterial[]): Obstruction[] {
+  if (!layout?.length || !materials.length) return [];
+  const byFile = new Map(materials.map((m) => [m.file.toLowerCase(), m]));
+  const step = layout.length > 1 ? Math.max(0.05, Math.min(0.5, layout[1]!.t - layout[0]!.t)) : 0.5;
+  const minRun = Math.max(2, Math.ceil(1 / step));
+  const runs = new Map<string, { since: number; n: number; cover: number }>();
+  const out: Obstruction[] = [];
+  for (const s of layout) {
+    const seen = new Set<string>();
+    for (const im of s.imgs ?? []) {
+      const m = byFile.get(im.src.toLowerCase());
+      if (!m || im.o < 0.5 || (m.kind !== "photo" && m.kind !== "print_cutout" && m.kind !== "detail" && m.kind !== "product_cutout")) continue;
+      const pr = m.kind === "photo" && m.print ? { x: im.x + m.print.x * im.w, y: im.y + m.print.y * im.h, w: m.print.w * im.w, h: m.print.h * im.h }
+        : m.kind === "detail" ? { x: im.x + im.w * 0.2, y: im.y + im.h * 0.2, w: im.w * 0.6, h: im.h * 0.6 } : { x: im.x, y: im.y, w: im.w, h: im.h };
+      const vis = crop(crop(pr, im.clip), { x: 0, y: 0, w: 1080, h: 1920 });
+      const area = vis.w * vis.h;
+      if (area < 1080 * 1920 * 0.01) continue;
+      const above = (z?: number) => (z ?? 0) > (im.z ?? 0);
+      const check = (kind: Obstruction["kind"], what: string, box: Box, z: number | undefined, min: number) => {
+        if (!above(z)) return;
+        const cover = inter(vis, box) / area;
+        if (cover < min) return;
+        const key = `${kind}|${what}|${im.src}`;
+        seen.add(key);
+        const run = runs.get(key) ?? { since: s.t, n: 0, cover };
+        run.n += 1; run.cover = Math.max(run.cover, cover); runs.set(key, run);
+        if (run.n === minRun) out.push({ t: run.since, kind, what, cover: +run.cover.toFixed(2), seconds: 0 });
+        const rec = out.find((o) => o.kind === kind && o.what === what && o.t === run.since);
+        if (rec) { rec.seconds = +(s.t - run.since + step).toFixed(2); rec.cover = +run.cover.toFixed(2); }
+      };
+      for (const b of s.blocks ?? []) if (b.o >= 0.6) check("bloco opaco", b.color ?? "cor sólida", b, b.z, 0.2);
+      for (const lg of s.imgs ?? []) if (byFile.get(lg.src.toLowerCase())?.kind === "logo" && lg.o >= 0.6) check("logo", lg.src, crop(lg, lg.clip), lg.z, 0.1);
+      for (const it of s.items) if (it.o >= 0.6 && (it.vis ?? 1) > 0.5) check("texto", it.text.slice(0, 30), it, it.z, 0.35);
+    }
+    for (const k of [...runs.keys()]) if (!seen.has(k)) runs.delete(k);
+  }
+  return out.slice(0, 5);
+}
+export const obstructionProblems = (o: readonly Obstruction[]) => o.map((x) => x.kind === "bloco opaco"
+  ? `região OPACA (${x.what}) cobre ${Math.round(x.cover * 100)}% do produto/estampa por ${x.seconds}s a partir de ${x.t}s`
+  : x.kind === "logo" ? `logo sobreposto ao produto (${Math.round(x.cover * 100)}% da estampa) por ${x.seconds}s a partir de ${x.t}s`
+  : `texto "${x.what}" cobre ${Math.round(x.cover * 100)}% da estampa por ${x.seconds}s a partir de ${x.t}s`);
 
 export function textProblems(r: TextReview | undefined): string[] {
   if (!r?.measured) return [];

@@ -204,6 +204,39 @@ export const judgeSchema = {
     reason: str,
   },
 } as const;
+/**
+ * JULGAMENTO ABSOLUTO DE PUBLICABILIDADE (não é "melhor que a anterior"): 5 camadas sobre os quadros do vídeo FINAL.
+ * Técnica, composição e movimento também têm medição; criativa e comercial são julgamento. Defeito MEDIDO grave
+ * (obstrução, texto cortado, código interno, logo cortado) reprova mesmo que a nota da IA seja alta.
+ */
+const layer = { type: "object", additionalProperties: false, required: ["score", "issues"], properties: { score: { type: "number" }, issues: { type: "array", items: { type: "string" } } } } as const;
+export const assessSchema = {
+  type: "object", additionalProperties: false, required: ["tecnica", "composicao", "movimento", "criativa", "comercial", "publicavel", "reason"],
+  properties: { tecnica: layer, composicao: layer, movimento: layer, criativa: layer, comercial: layer, publicavel: { type: "boolean" }, reason: { type: "string" } },
+} as const;
+export type AssessLayer = { score: number; issues: string[] };
+export type AssessOutput = { tecnica: AssessLayer; composicao: AssessLayer; movimento: AssessLayer; criativa: AssessLayer; comercial: AssessLayer; publicavel: boolean; reason: string };
+export const PUBLISH_BAR = { minLayer: 7, minCommercial: 8 } as const;
+export function assessPrompt(b: ProgrammaticBrief, measured: readonly string[], times: string): string {
+  return `Você é o diretor(a) de criação que APROVA ou BARRA a veiculação de um anúncio vertical pago de ${b.brand.name} (${b.idea.title}). A imagem é o vídeo FINAL em quadros ao longo do tempo (${times}). Julgue de forma ABSOLUTA (não compare com versões anteriores), como um anúncio de agência premium:
+- técnica: nitidez, cortes, quadros vazios/escuros, texto cortado, elementos fora do quadro;
+- composição: hierarquia, ocupação, enquadramento do produto, equilíbrio, área segura, NADA cobrindo o produto (bloco opaco, logo, retângulo, texto sobre a estampa);
+- movimento: câmera e elementos com propósito, continuidade, ritmo (julgue pela mudança entre quadros);
+- criativa: conceito claro, surpresa, acabamento, coerência com a marca (${(b.brand.profile?.style ?? []).join(", ").toLowerCase() || b.brand.tone});
+- comercial: valoriza o produto, clareza da mensagem, força da chamada, fidelidade aos materiais.
+Notas 0–10 por camada, com os problemas concretos (com o segundo). "publicavel" = true só se você veicularia hoje sem ajuste. MEDIÇÕES DO SISTEMA: ${measured.length ? measured.join(" | ") : "nenhum defeito medido"}. Responda só o JSON.`;
+}
+/** Veredito final: a IA julga, mas não anula defeito MEDIDO; todas as camadas ≥ 7 e comercial ≥ 8. */
+export function publishable(a: AssessOutput | undefined, measuredBlocking: readonly string[]): { publishable: boolean; minLayer: number; reasons: string[] } {
+  if (!a) return { publishable: false, minLayer: 0, reasons: ["julgamento absoluto indisponível"] };
+  const scores = [a.tecnica.score, a.composicao.score, a.movimento.score, a.criativa.score, a.comercial.score];
+  const minLayer = Math.min(...scores);
+  const reasons = [...measuredBlocking.map((m) => `medido: ${m}`), ...(minLayer < PUBLISH_BAR.minLayer ? [`camada abaixo de ${PUBLISH_BAR.minLayer}`] : []), ...(a.comercial.score < PUBLISH_BAR.minCommercial ? [`comercial abaixo de ${PUBLISH_BAR.minCommercial}`] : []), ...(!a.publicavel ? [`a direção de criação não veicularia: ${a.reason}`] : [])];
+  return { publishable: reasons.length === 0, minLayer, reasons };
+}
+/** Quadros uniformes do vídeo final para o julgamento absoluto (12). */
+export const assessFrames = (seconds: number, fps = 30, n = 12) => Array.from({ length: n }, (_, i) => Math.min(Math.round(seconds * fps) - 1, Math.round(((i + 0.5) / n) * seconds * fps)));
+
 export type JudgeOutput = { better: "antes" | "depois" | "empate"; antes: Record<"composicao" | "movimento" | "criativa" | "comercial", number>; depois: Record<"composicao" | "movimento" | "criativa" | "comercial", number>; reason: string };
 export function judgePrompt(b: ProgrammaticBrief, motivo: string): string {
   return `Você é diretor(a) de criação e julga DUAS versões do mesmo anúncio vertical de ${b.brand.name} (${b.idea.title}). Imagem 1 = ANTES; imagem 2 = DEPOIS (${motivo}). Os quadros estão nos MESMOS tempos (segundo carimbado). Notas de 0 a 10 para composição (ocupação, hierarquia, enquadramento do produto), movimento (câmera/elementos com propósito, continuidade), criativa (conceito, surpresa, acabamento de agência) e comercial (valoriza o produto, clareza, chamada). Uma versão que só eliminou um alerta técnico mas ficou mais pobre visualmente é PIOR. Diga qual é melhor (ou empate) e por quê, em uma frase. Responda só o JSON.`;

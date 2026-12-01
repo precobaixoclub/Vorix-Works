@@ -44,6 +44,10 @@ const LayoutProbe: React.FC<{ root: React.RefObject<HTMLDivElement | null>; ever
     const box = host.getBoundingClientRect();
     const k = width / (box.width || width);
     const frameRect = { l: box.left, t: box.top, r: box.right, b: box.bottom };
+    // Ordem de empilhamento ≈ ordem no documento (quem vem depois desenha por cima): z = índice na varredura.
+    const all = Array.from(host.querySelectorAll("*")).slice(0, 1500);
+    const zOf = new Map(all.map((el, i) => [el, i]));
+    const textZ: number[] = [];
     const items: { text: string; x: number; y: number; w: number; h: number; fs: number; o: number; vis: number }[] = [];
     const walker = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
     for (let n = walker.nextNode(); n && items.length < 60; n = walker.nextNode()) {
@@ -61,17 +65,37 @@ const LayoutProbe: React.FC<{ root: React.RefObject<HTMLDivElement | null>; ever
       // Fonte EFETIVA: tamanho declarado × escala aplicada por transformações (altura visual / altura de layout).
       const scale = el.offsetHeight > 0 ? el.getBoundingClientRect().height / el.offsetHeight : 1;
       const fs = parseFloat(getComputedStyle(el).fontSize || "0") * scale * k;
+      textZ.push(zOf.get(el) ?? 0);
       items.push({ text: text.slice(0, 80), x: Math.round((r.left - box.left) * k), y: Math.round((r.top - box.top) * k), w: Math.round(r.width * k), h: Math.round(r.height * k), fs: Math.round(fs), o: Math.round(o * 100) / 100, vis: Math.round(vis * 100) / 100 });
     }
-    const imgs: { src: string; x: number; y: number; w: number; h: number; o: number }[] = [];
+    const px = (r: DOMRect) => ({ x: Math.round((r.left - box.left) * k), y: Math.round((r.top - box.top) * k), w: Math.round(r.width * k), h: Math.round(r.height * k) });
+    const imgs: { src: string; x: number; y: number; w: number; h: number; o: number; z: number; clip?: { x: number; y: number; w: number; h: number } }[] = [];
     for (const img of Array.from(host.querySelectorAll("img")).slice(0, 30)) {
       const r = img.getBoundingClientRect();
       const o = effectiveOpacity(img, host);
       if (r.width < 4 || r.height < 4 || o < 0.05 || r.right < box.left || r.left > box.right || r.bottom < box.top || r.top > box.bottom) continue;
-      imgs.push({ src: (img.getAttribute("src") ?? "").split("/").pop()!.split("?")[0]!.slice(0, 60), x: Math.round((r.left - box.left) * k), y: Math.round((r.top - box.top) * k), w: Math.round(r.width * k), h: Math.round(r.height * k), o: Math.round(o * 100) / 100 });
+      const c = clipRect(img, host, { l: Math.max(r.left, frameRect.l), t: Math.max(r.top, frameRect.t), r: Math.min(r.right, frameRect.r), b: Math.min(r.bottom, frameRect.b) });
+      imgs.push({ src: (img.getAttribute("src") ?? "").split("/").pop()!.split("?")[0]!.slice(0, 60), ...px(r), o: Math.round(o * 100) / 100, z: zOf.get(img) ?? 0, clip: { x: Math.round((c.l - box.left) * k), y: Math.round((c.t - box.top) * k), w: Math.round(Math.max(0, c.r - c.l) * k), h: Math.round(Math.max(0, c.b - c.t) * k) } });
+    }
+    // Blocos OPACOS (cor sólida) ≥ 1,5% do quadro: base para detectar região opaca indevida sobre o produto.
+    // Degradês (background-image) e fundos translúcidos são sobreposições intencionais e não entram.
+    const blocks: { x: number; y: number; w: number; h: number; o: number; z: number; color: string }[] = [];
+    for (const el of all) {
+      if (blocks.length >= 40 || el.tagName === "IMG") continue;
+      const cs = getComputedStyle(el);
+      const m = /rgba?\(([^)]+)\)/.exec(cs.backgroundColor || "");
+      const a = m ? (m[1]!.split(",").length > 3 ? Number(m[1]!.split(",")[3]) : 1) : 0;
+      if (a < 0.85) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width * r.height < box.width * box.height * 0.015) continue;
+      const o = effectiveOpacity(el, host) * a;
+      if (o < 0.6) continue;
+      const c = clipRect(el, host, { l: Math.max(r.left, frameRect.l), t: Math.max(r.top, frameRect.t), r: Math.min(r.right, frameRect.r), b: Math.min(r.bottom, frameRect.b) });
+      if (c.r - c.l < 2 || c.b - c.t < 2) continue;
+      blocks.push({ x: Math.round((c.l - box.left) * k), y: Math.round((c.t - box.top) * k), w: Math.round((c.r - c.l) * k), h: Math.round((c.b - c.t) * k), o: Math.round(o * 100) / 100, z: zOf.get(el) ?? 0, color: cs.backgroundColor });
     }
     // eslint-disable-next-line no-console
-    console.log(`VORIX_LAYOUT ${JSON.stringify({ t: Math.round((frame / fps) * 100) / 100, items, imgs })}`);
+    console.log(`VORIX_LAYOUT ${JSON.stringify({ t: Math.round((frame / fps) * 100) / 100, items: items.map((it, i) => ({ ...it, z: textZ[i] ?? 0 })), imgs, blocks })}`);
   });
   return null;
 };

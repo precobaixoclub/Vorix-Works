@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { chown, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
-import { addToReviewQueue, reviewSkipIds } from "./creative-pipeline.mjs";
+import { addToReviewQueue, reviewSkipIds, publicationGuard } from "./creative-pipeline.mjs";
 import { parseCodexEvents } from "./codex-events.mjs";
 import { categoryReviewOutcome, categoryReviewPrompt, conceptImagePrompt, conceptImageSchema, directorPrompt, directorSchema, avoidRepeatedTemplates, directorSchemaWith, dropInventedFigures, ensureClosingCta, tameScreenRegions, fidelityReviewOutcome, fidelityReviewPrompt, fidelityReviewSchema, redoPrompt, redoSchema, redoSchemaFor, reviewCategory, reviewSchemaFor, scopedReason, targetSecondsFor, toDraft } from "./video-director.mjs";
 
@@ -544,12 +544,11 @@ async function runWorkspace(workspaceId) {
     // JULGAMENTO ABSOLUTO (5 camadas): "publishable: false" nunca segue para agendamento/publicação automática, mesmo com
     // a finalização técnica em ready_for_review e a revisão editorial aprovando. No piloto automático, bloqueia (revisão
     // manual); em "somente aprovação", vai para a PESSOA com o veredito explícito. Sem julgamento = não publicável.
-    if (programmatic && mode !== "validate" && !programmatic.evaluation?.publishable) {
-      const ev = programmatic.evaluation;
-      const why = `julgamento absoluto: NÃO publicável (menor camada ${ev?.minLayer ?? "?"}) — ${(ev?.reasons ?? ["julgamento indisponível"]).slice(0, 2).join("; ")}`.slice(0, 300);
-      operations.push({ step: "julgamento absoluto", outcome: "não publicável", detail: why });
-      if (mode !== "approval") throw new Error(`QUALITY_GATE: ${why}`);
-      assistedNote = [assistedNote, why].filter(Boolean).join(" · ").slice(0, 380);
+    const guard = publicationGuard(programmatic, mode);
+    if (guard.action !== "allow") {
+      operations.push({ step: "julgamento absoluto", outcome: "não publicável", detail: guard.why });
+      if (guard.action === "block") throw new Error(`QUALITY_GATE: ${guard.why}`);
+      assistedNote = [assistedNote, guard.why].filter(Boolean).join(" · ").slice(0, 380);
     }
     const result = await callContainer({ workspaceId, action: mode === "validate" ? "video_validate" : "video_schedule", ideaId: idea.id, updatedAt: idea.updatedAt, versionId: status.versionId, sha256: status.output.sha256, slot,
       ...(mode === "approval" ? { approvalOnly: true, concept: [direction ? `${direction.record.name} — ${direction.record.idea}` : programmatic?.concept ? `${programmatic.concept.name} — ${programmatic.concept.idea}` : "", assistedNote ?? ""].filter(Boolean).join(" · ").slice(0, 400) } : {}),

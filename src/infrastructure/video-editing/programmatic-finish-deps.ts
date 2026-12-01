@@ -14,6 +14,7 @@ import { runFfmpegCapture } from "./ffmpeg-media-analysis.js";
 import { envelopeCorrelation, masterAudio, processVoice, stripAudio } from "./audio-master.js";
 import { composeScoreFile } from "./score-composer.js";
 import { renderMusicBed, speechIntervals } from "./music-bed.js";
+import { sfxFile } from "./sfx-library.js";
 
 export const MUSIC_LIBRARY_DIR = resolve(process.env.VIDEO_PROGRAMMATIC_MUSIC_DIR?.trim() || join(process.cwd(), "assets", "music-library"));
 let catalogCache: { id: string; file: string; license: string }[] | undefined;
@@ -53,7 +54,16 @@ export function buildProgrammaticFinishDeps(input: { storage?: Pick<ObjectStorag
       }
       return null;
     },
-    musicBed: async ({ music, seconds, output, speech, offsetDb }) => { await renderMusicBed({ music, seconds, output, duck: { intervals: speech, depthDb: 11 }, offsetDb }); },
+    musicBed: async ({ music, seconds, output, speech, offsetDb, startAt }) => { await renderMusicBed({ music, seconds, output, duck: { intervals: speech, depthDb: 11 }, offsetDb, ...(startAt ? { startAt } : {}) }); },
+    mixSfx: async ({ bed, events, seconds, output, dir }) => {
+      // Cada efeito atrasado até o seu instante e somado à trilha (amix sem normalizar: a trilha mantém o nível).
+      const files = await Promise.all(events.map((e) => sfxFile(dir, e.kind)));
+      const inputs = files.flatMap((f) => ["-i", f]);
+      const chains = events.map((e, i) => `[${i + 1}:a]aformat=sample_rates=48000:channel_layouts=stereo,volume=${(e.gainDb ?? -6).toFixed(1)}dB,adelay=${Math.round(e.at * 1000)}|${Math.round(e.at * 1000)}[s${i}]`);
+      const mix = `[0:a]${events.map((_, i) => `[s${i}]`).join("")}amix=inputs=${events.length + 1}:normalize=0:duration=first[m]`;
+      const r = await runFfmpegCapture(["-y", "-i", bed, ...inputs, "-filter_complex", [...chains, mix].join(";"), "-map", "[m]", "-t", String(seconds), "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", output], { timeoutMs: 120_000 });
+      if (r.exitCode !== 0) throw new Error(`efeitos sonoros não aplicados: ${r.stderr.slice(-300)}`);
+    },
     master: async ({ video, music, voice, output }) => {
       if (!music && !voice) throw new Error("master sem trilha e sem voz: use stripAudio");
       if (!music) {

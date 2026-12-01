@@ -216,15 +216,16 @@ export const assessSchema = {
 } as const;
 export type AssessLayer = { score: number; issues: string[] };
 export type AssessOutput = { tecnica: AssessLayer; composicao: AssessLayer; movimento: AssessLayer; criativa: AssessLayer; comercial: AssessLayer; publicavel: boolean; reason: string };
-export const PUBLISH_BAR = { minLayer: 7, minCommercial: 8 } as const;
-export function assessPrompt(b: ProgrammaticBrief, measured: readonly string[], times: string): string {
-  return `Você é o diretor(a) de criação que APROVA ou BARRA a veiculação de um anúncio vertical pago de ${b.brand.name} (${b.idea.title}). A imagem é o vídeo FINAL em quadros ao longo do tempo (${times}). Julgue de forma ABSOLUTA (não compare com versões anteriores), como um anúncio de agência premium:
+/** Régua: TODAS as camadas ≥ 8 (meta comercial 9). Não se flexibiliza para aprovar. */
+export const PUBLISH_BAR = { minLayer: 8, minCommercial: 8 } as const;
+export function assessPrompt(b: ProgrammaticBrief, measured: readonly string[], times: string, extra?: { motionTimes?: string; temporal?: readonly string[] }): string {
+  return `Você é o diretor(a) de criação que APROVA ou BARRA a veiculação de um anúncio vertical pago de ${b.brand.name} (${b.idea.title}). Imagem 1 = o vídeo FINAL em quadros uniformes ao longo do tempo (${times}).${extra?.motionTimes ? ` Imagem 2 = quadros DENTRO das passagens entre cenas e das entradas (${extra.motionTimes}) — julgue fluidez, aceleração/desaceleração, continuidade (direção, escala, cor, ponto focal), perda de conteúdo e qualidade das transições; um quadro de transição não é estado final.` : ""} Julgue de forma ABSOLUTA (não compare com versões anteriores), como um anúncio de agência premium; avalie o GANCHO (1º segundo) e o ENCERRAMENTO:
 - técnica: nitidez, cortes, quadros vazios/escuros, texto cortado, elementos fora do quadro;
 - composição: hierarquia, ocupação, enquadramento do produto, equilíbrio, área segura, NADA cobrindo o produto (bloco opaco, logo, retângulo, texto sobre a estampa);
 - movimento: câmera e elementos com propósito, continuidade, ritmo (julgue pela mudança entre quadros);
 - criativa: conceito claro, surpresa, acabamento, coerência com a marca (${(b.brand.profile?.style ?? []).join(", ").toLowerCase() || b.brand.tone});
 - comercial: valoriza o produto, clareza da mensagem, força da chamada, fidelidade aos materiais.
-Notas 0–10 por camada, com os problemas concretos (com o segundo). "publicavel" = true só se você veicularia hoje sem ajuste. MEDIÇÕES DO SISTEMA: ${measured.length ? measured.join(" | ") : "nenhum defeito medido"}. Responda só o JSON.`;
+Notas 0–10 por camada, com os problemas concretos (com o segundo). "publicavel" = true só se você veicularia hoje sem ajuste. MEDIÇÕES DO SISTEMA: ${measured.length ? measured.join(" | ") : "nenhum defeito medido"}.${extra?.temporal?.length ? ` MEDIÇÕES TEMPORAIS: ${extra.temporal.join(" | ")}.` : ""} Responda só o JSON.`;
 }
 /** Veredito final: a IA julga, mas não anula defeito MEDIDO; todas as camadas ≥ 7 e comercial ≥ 8. */
 export function publishable(a: AssessOutput | undefined, measuredBlocking: readonly string[]): { publishable: boolean; minLayer: number; reasons: string[] } {
@@ -233,6 +234,19 @@ export function publishable(a: AssessOutput | undefined, measuredBlocking: reado
   const minLayer = Math.min(...scores);
   const reasons = [...measuredBlocking.map((m) => `medido: ${m}`), ...(minLayer < PUBLISH_BAR.minLayer ? [`camada abaixo de ${PUBLISH_BAR.minLayer}`] : []), ...(a.comercial.score < PUBLISH_BAR.minCommercial ? [`comercial abaixo de ${PUBLISH_BAR.minCommercial}`] : []), ...(!a.publicavel ? [`a direção de criação não veicularia: ${a.reason}`] : [])];
   return { publishable: reasons.length === 0, minLayer, reasons };
+}
+/**
+ * Quadros TEMPORAIS para o julgamento: em cada passagem entre cenas, 0,25 s e 0,08 s antes e depois do corte (o que
+ * acontece no MOVIMENTO), e a entrada de cada cena (+0,2 s). Máx. 18.
+ */
+export function temporalFrames(times: readonly { start: number; end: number }[], seconds: number, fps = 30): number[] {
+  const out = new Set<number>();
+  const last = Math.round(seconds * fps) - 1;
+  for (const [i, t] of times.entries()) {
+    if (i > 0) for (const d of [-0.25, -0.08, 0.08, 0.25]) out.add(Math.max(0, Math.min(last, Math.round((t.start + d) * fps))));
+    out.add(Math.max(0, Math.min(last, Math.round((t.start + 0.2) * fps))));
+  }
+  return [...out].sort((a, b) => a - b).slice(0, 18);
 }
 /** Quadros uniformes do vídeo final para o julgamento absoluto (12). */
 export const assessFrames = (seconds: number, fps = 30, n = 12) => Array.from({ length: n }, (_, i) => Math.min(Math.round(seconds * fps) - 1, Math.round(((i + 0.5) / n) * seconds * fps)));
@@ -246,6 +260,8 @@ export type ProgrammaticOutput = {
   copy: { audience: string; pain: string; benefit: string; hook: string; cta: string; scenes: { headline: string; voice: string }[] };
   direction?: { concept: string; shots: ShotDirection[] }; components?: string[]; skillsApplied?: { id: string; where: string }[];
   music?: { choice: string; mood: "elegant" | "pop" | "cinematic"; reason: string };
+  /** Modo plano: o plano que gerou ESTA saída (a versão escolhida leva o seu plano; um plano descartado não vaza). */
+  familyPlan?: unknown;
 };
 
 /** Conhecimento EFETIVAMENTE entregue à IA (registrado no consumo de cada vídeo). */
@@ -315,8 +331,8 @@ export function estimatedSceneTimes(sceneVoices: readonly string[], totalSeconds
 }
 
 /** Conteúdo do módulo de tempos (`../lib/vorix/timing`) gravado pelo sistema antes de cada render. */
-export function timingModule(times: readonly { start: number; end: number }[], seconds: number): string {
-  return `// Gerado pelo sistema: tempos dos planos (segundos), alinhados à fala real quando há locução.\nexport const SCENE_TIMES: readonly { start: number; end: number }[] = ${JSON.stringify(times.map((t) => ({ start: +t.start.toFixed(2), end: +t.end.toFixed(2) })))};\nexport const DURATION_SECONDS = ${+seconds.toFixed(2)};\n`;
+export function timingModule(times: readonly { start: number; end: number }[], seconds: number, beats: readonly number[] = []): string {
+  return `// Gerado pelo sistema: tempos dos planos (segundos), alinhados à fala real ou à batida da trilha.\nexport const SCENE_TIMES: readonly { start: number; end: number }[] = ${JSON.stringify(times.map((t) => ({ start: +t.start.toFixed(2), end: +t.end.toFixed(2) })))};\nexport const DURATION_SECONDS = ${+seconds.toFixed(2)};\nexport const BEATS: readonly number[] = ${JSON.stringify(beats.map((b) => +b.toFixed(3)))};\n`;
 }
 
 /**

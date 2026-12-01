@@ -829,7 +829,7 @@ async function videoAction(workspace, brandConfig) {
         return asset?.key ? { objectKey: asset.key, name: asset.name, backgrounds: logoRef.backgrounds ?? [] } : null;
       })().catch(() => null),
       references: library.references,
-      musicCatalog: await readFile("./assets/music-library/catalog.json", "utf8").then((t) => JSON.parse(t).tracks.map((x) => ({ id: x.id, title: x.title, mood: x.mood, bpm: x.bpm, seconds: x.seconds }))).catch(() => []),
+      musicCatalog: await readFile("./assets/music-library/catalog.json", "utf8").then((t) => JSON.parse(t).tracks.map((x) => ({ id: x.id, title: x.title, mood: x.mood, bpm: x.bpm, seconds: x.seconds, ...(x.analysis ? { analysis: x.analysis } : {}) }))).catch(() => []),
     };
   }
 

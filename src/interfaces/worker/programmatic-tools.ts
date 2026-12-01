@@ -51,7 +51,10 @@ export async function prepareMaterials(input: PrepareInput, inDir: string, outDi
     }
     const meta = await sharp(src).metadata();
     const png = `${safeName(m.id)}.png`;
-    await sharp(src).rotate().resize({ width: 2160, height: 2160, fit: "inside", withoutEnlargement: true }).png().toFile(join(pub, png));
+    // Logo: corta a margem vazia do arquivo (transparente ou de fundo uniforme) — um logo quadrado com 70% de respiro
+    // saía minúsculo nas composições. Só a margem: a arte do logo não é tocada. Sem margem detectável, segue inteiro.
+    const base = m.kind === "logo" ? await sharp(src).rotate().trim({ threshold: 12 }).toBuffer().catch(() => undefined) : undefined;
+    await sharp(base ?? src).rotate().resize({ width: 2160, height: 2160, fit: "inside", withoutEnlargement: true }).png().toFile(join(pub, png));
     const fin = await sharp(join(pub, png)).metadata();
     prepared.push({ file: png, kind: m.kind === "logo" ? "logo" : m.kind === "product" ? "photo" : "image", width: fin.width ?? meta.width ?? 0, height: fin.height ?? meta.height ?? 0, label: m.label });
   }

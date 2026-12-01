@@ -18,6 +18,7 @@ import { FlashCut } from "../shotcraft/FlashCut";
 import { DigitRoll } from "../shotcraft/DigitRoll";
 import { Grain, Vignette } from "../shotcraft/Polish";
 import { MATERIALS, BRAND } from "./materials";
+import { BEATS } from "./timing";
 
 export const W = 1080, H = 1920, FPS = 30;
 /** Área livre de texto (medida pelo Quality Gate): 10% topo, 18% base, 5% laterais; coluna de botões à direita. */
@@ -42,10 +43,26 @@ export const COLORS = { ink: brand.ink ?? pal[0] ?? "#0A0A0A", paper: brand.pape
 export const FONT = brand.font ?? "Archivo";
 
 // ------------------------------------------------------------------------------------------------ planos e tempo
-type ShotState = { t: number; dur: number; inP: number; outP: number };
-const ShotCtx = createContext<ShotState>({ t: 0, dur: 1, inP: 1, outP: 0 });
+type ShotState = { t: number; dur: number; inP: number; outP: number; start: number };
+const ShotCtx = createContext<ShotState>({ t: 0, dur: 1, inP: 1, outP: 0, start: 0 });
 /** Tempo do plano atual em segundos (0 = início do plano) e progresso das transições. */
 export const useShot = () => useContext(ShotCtx);
+/**
+ * BATIDAS da trilha DENTRO do plano (segundos desde o início do plano), da análise musical gravada pelo sistema em
+ * ../lib/vorix/timing (BEATS, tempo do vídeo). Sem trilha analisada, devolve uma grade regular de `fallback` s.
+ */
+export const useBeats = (fallback = 0.5) => {
+  const { start, dur } = useShot();
+  const inShot = (BEATS ?? []).map((b) => b - start).filter((b) => b >= -0.02 && b <= dur + 0.02);
+  if (inShot.length >= 2) return inShot;
+  return Array.from({ length: Math.max(2, Math.floor(dur / fallback) + 1) }, (_, i) => i * fallback);
+};
+/** Pulso 0→1→0 logo depois de cada batida (acento visual curto, ~0,18 s). */
+export const beatPulse = (t: number, beats: readonly number[], width = 0.18) => {
+  let v = 0;
+  for (const b of beats) { const d = t - b; if (d >= 0 && d < width) v = Math.max(v, 1 - d / width); }
+  return v;
+};
 /** Progresso 0→1 de uma animação que começa em `at` s do plano e dura `dur` s (com curva). */
 export const useProgress = (at: number, dur: number, ease: (t: number) => number = EASE.out) => {
   const { t } = useShot();
@@ -63,11 +80,11 @@ export const Shot: React.FC<{ start: number; end: number; enter?: Transition; ex
   const dur = body + (exit !== "cut" ? overlap : 0);
   return (
     <Sequence from={from} durationInFrames={dur} layout="none">
-      <ShotBody enter={enter} exit={exit} overlap={overlap} body={body} bg={bg}>{children}</ShotBody>
+      <ShotBody enter={enter} exit={exit} overlap={overlap} body={body} bg={bg} start={start}>{children}</ShotBody>
     </Sequence>
   );
 };
-const ShotBody: React.FC<{ enter: Transition; exit: Transition; overlap: number; body: number; bg?: string; children: React.ReactNode }> = ({ enter, exit, overlap, body, bg, children }) => {
+const ShotBody: React.FC<{ enter: Transition; exit: Transition; overlap: number; body: number; bg?: string; start: number; children: React.ReactNode }> = ({ enter, exit, overlap, body, bg, start, children }) => {
   const f = useCurrentFrame();
   const inP = enter === "cut" ? 1 : EASE.out(clamp01(f / overlap));
   const outP = exit === "cut" ? 0 : EASE.inOut(clamp01((f - body) / overlap));
@@ -83,7 +100,7 @@ const ShotBody: React.FC<{ enter: Transition; exit: Transition; overlap: number;
   if (exit === "zoom-through") { t.push(`scale(${1 + 1.4 * outP})`); style.opacity = 1 - clamp01(outP * 1.6); }
   if (t.length) style.transform = t.join(" ");
   return (
-    <ShotCtx.Provider value={{ t: f / FPS, dur: body / FPS, inP, outP }}>
+    <ShotCtx.Provider value={{ t: f / FPS, dur: body / FPS, inP, outP, start }}>
       <AbsoluteFill style={{ backgroundColor: bg, overflow: "hidden", ...style }}>
         {children}
         {enter === "flash" ? <FlashCut duration={10} /> : null}

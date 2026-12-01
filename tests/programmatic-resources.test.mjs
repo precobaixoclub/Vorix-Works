@@ -220,3 +220,84 @@ test("plano de cenas: material validado, fecho obrigatório no fim, textos quebr
   assert.equal(wrapText("Veja todas as cores no site", 13, 3), "Veja todas as\ncores no site");
   assert.deepEqual(familyPlanSchema(["ModaHero"]).properties.scenes.items.properties.composition.enum, ["ModaHero"]);
 });
+
+test("sincronia musical: cortes na batida, impacto na entrada do fecho quando alcança, e faixa sem impacto não quebra", async () => {
+  const { syncToMusic } = await import(`${P}/music-sync.js`);
+  const beat = 0.5;
+  const a = { bpm: 120, beatSeconds: beat, phase: 0, bars: Array.from({ length: 20 }, (_, i) => i * 2), barEnergy: Array(20).fill(0.8), impacts: [{ at: 16, jump: 0.4, energy: 1 }], seconds: 40 };
+  const r = syncToMusic("t", a, [2.4, 3.6, 4.1, 4, 4]);
+  assert.equal(r.onBeat.cuts, r.onBeat.total, "toda virada cai na batida");
+  assert.ok(r.startAt >= 0);
+  assert.equal(r.times.length, 5);
+  assert.equal(r.impact?.scene, 4, "o impacto da faixa entra junto com o fecho");
+  assert.ok(r.times.every((t) => t.end - t.start >= 1.2));
+  assert.equal(r.times.at(-1).end, r.seconds);
+  const flat = syncToMusic("t", { ...a, impacts: [] }, [3, 3, 3]);
+  assert.equal(flat.startAt, 0);
+  assert.equal(flat.impact, undefined);
+});
+
+test("família de campanha: só entra quando pedida; fecho integrado; textos e efeitos validados; código importa a família", async () => {
+  const { normalizePlan, planToCode, allowedOf } = await import(`${P}/family-plan.js`);
+  assert.ok(allowedOf({ family: "moda" }).every((k) => !k.startsWith("Camp")), "moda não muda com a nova família");
+  const materials = [{ file: "M1.png", kind: "photo", label: "a" }, { file: "M2.png", kind: "photo", label: "b" }, { file: "M3.png", kind: "logo" }];
+  const brief = { brand: { name: "X", tone: "", palette: {} }, idea: { title: "t", message: "m", cta: "Explore." }, facts: [], materials, seconds: 18, narration: false };
+  const S = (o) => ({ composition: "CampImpacto", why: "w", voice: "", seconds: 3, enter: "cut", material: "M1.png", texture: null, items: [], eyebrow: null, title: null, action: null, side: null, scale: null, zoom: null, focusX: null, focusY: null, pullTo: null, intensity: null, active: null, motion: "m", words: ["UM", "DOIS"], move: "dolly-in", sfx: "impact", ...o });
+  const plan = { concept: "c", artDirection: "a", critique: "", hook: "h", cta: "Explore.", music: { choice: "x", mood: "pop", reason: "r" }, scenes: [S({}), S({ composition: "CampRitmo", enter: "flash", items: ["M1.png", "M2.png"], sfx: "invalido", move: "invalido" }), S({ composition: "CampAssinatura", enter: "push-up", items: ["M2.png"], title: "Assinatura da marca.", action: "Explore." })] };
+  const n = normalizePlan(plan, brief, { family: "campanha", exclude: ["ModaFechamento"] });
+  assert.equal(n.plan.scenes.at(-1).composition, "CampAssinatura");
+  assert.equal(n.plan.scenes[1].sfx, null);
+  assert.equal(n.plan.scenes[1].move, null);
+  const code = planToCode(n.plan, materials);
+  assert.match(code, /families\/campanha"/);
+  assert.doesNotMatch(code, /families\/moda"/);
+  assert.match(code, /logo="M3\.png"/);
+});
+
+test("régua absoluta: 7,9 em qualquer camada não é publicável", async () => {
+  const { publishable, temporalFrames, timingModule } = await import(`${P}/programmatic-brief.js`);
+  const l = (score) => ({ score, issues: [] });
+  const ok = { tecnica: l(8), composicao: l(8), movimento: l(8), criativa: l(8), comercial: l(8), publicavel: true, reason: "" };
+  assert.equal(publishable(ok, []).publishable, true);
+  assert.equal(publishable({ ...ok, criativa: l(7.9) }, []).publishable, false);
+  assert.ok(temporalFrames([{ start: 0, end: 3 }, { start: 3, end: 6 }], 6).includes(Math.round(3.08 * 30)), "há quadros dentro da passagem");
+  assert.match(timingModule([{ start: 0, end: 2 }], 2, [0, 0.5]), /BEATS: readonly number\[\] = \[0,0\.5\]/);
+});
+
+test("trava de publicação: não publicável (ou sem julgamento) bloqueia o piloto e só leva nota à aprovação humana", async () => {
+  const { publicationGuard } = await import("../scripts/editorial/creative-pipeline.mjs");
+  const no = { evaluation: { publishable: false, minLayer: 6, reasons: ["comercial abaixo de 8"] } };
+  assert.equal(publicationGuard(no, "run").action, "block");
+  assert.equal(publicationGuard({}, "run").action, "block", "sem julgamento = não publicável");
+  assert.equal(publicationGuard(no, "approval").action, "note");
+  assert.match(publicationGuard(no, "approval").why, /NÃO publicável/);
+  assert.equal(publicationGuard({ evaluation: { publishable: true } }, "run").action, "allow");
+  assert.equal(publicationGuard(undefined, "run").action, "allow", "motor clássico não muda");
+  const src = readFileSync("scripts/editorial/codex-social-video.mjs", "utf8");
+  assert.ok(src.indexOf("publicationGuard(programmatic, mode)") > 0 && src.indexOf("publicationGuard(programmatic, mode)") < src.indexOf('"video_schedule"'), "a trava vem antes do agendamento");
+});
+
+test("modo plano: plano vetado/descartado nunca vira base da correção nem efeito sonoro do vídeo escolhido", async () => {
+  const { produceProgrammaticVideo } = await import(`${P}/programmatic-production.js`);
+  const S = (sfx, o = {}) => ({ composition: "CampImpacto", why: "w", voice: "", seconds: 3, enter: "cut", material: "M1.png", texture: null, items: ["M1.png", "M2.png"], eyebrow: null, title: "T", action: "Explore", side: null, scale: null, zoom: null, focusX: null, focusY: null, pullTo: null, intensity: null, active: null, motion: "m", words: ["UM"], move: null, sfx, ...o });
+  const mk = (sfx) => ({ concept: sfx, artDirection: "", critique: "", hook: "h", cta: "Explore", music: { choice: "t", mood: "pop", reason: "" }, scenes: [S(sfx), S(sfx), S(null, { composition: "CampAssinatura" })] });
+  const usage = { inputTokens: 1, cachedInputTokens: 0, outputTokens: 1 };
+  const prompts = {};
+  // prévia com defeito medido (texto na base) → há crítica; o juiz veta; o julgamento reprova; a correção não melhora
+  const bad = [0, 0.5, 1].map((t) => ({ t, items: [{ text: "palavra", x: 100, y: 1700, w: 300, h: 90, fs: 80, o: 1, vis: 1 }], imgs: [], blocks: [] }));
+  const l = { score: 6, issues: ["x"] };
+  const r = await produceProgrammaticVideo({ brand: { name: "X", tone: "", palette: {} }, idea: { title: "t", message: "m", cta: "Explore" }, facts: [], materials: [{ file: "M1.png", kind: "photo" }, { file: "M2.png", kind: "photo" }, { file: "L.png", kind: "logo" }], seconds: 9, narration: false, music: { mode: "choose", catalog: [{ id: "t", title: "t", mood: "pop" }] } }, {
+    ask: async () => { throw new Error("não usa código livre"); },
+    askPlan: async (stage, prompt) => { prompts[stage] = prompt; return { output: mk(stage === "direcao" ? "whoosh" : stage === "critica" ? "tick" : "impact"), usage }; },
+    judge: async () => ({ output: { better: "antes", antes: {}, depois: {}, reason: "pior" }, usage }),
+    assess: async () => ({ output: { tecnica: l, composicao: l, movimento: l, criativa: l, comercial: l, publicavel: false, reason: "não" }, usage }),
+    renderPreview: async (_f, _fr, name) => ({ ok: true, sheet: `${name}.jpg`, layout: bad }),
+    renderFinal: async () => ({ ok: true, video: "v.mp4", luma: { fps: 30, values: Array(270).fill(80) } }),
+  }, { family: { family: "campanha" }, measuredCorrections: 0 });
+  assert.equal(r.ok, true, JSON.stringify(r.blocked));
+  assert.ok(prompts.critica, "houve crítica (e foi vetada)");
+  const corr = Object.keys(prompts).find((k) => k.startsWith("correcao"));
+  assert.match(prompts[corr], /"concept":"whoosh"/, "a correção parte do plano ESCOLHIDO");
+  assert.doesNotMatch(prompts[corr], /"concept":"tick"/, "nunca do plano vetado");
+  assert.deepEqual([...new Set(r.sfx.map((e) => e.kind))], ["whoosh"], "o áudio é o do vídeo escolhido");
+});

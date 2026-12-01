@@ -15,21 +15,29 @@ export const FAMILY_SCENES = {
   ModaColecao: { use: "COLEÇÃO/CORES: fila com profundidade que desliza e pousa na ativa (a da frente grande e nítida; as laterais menores e visíveis); etiqueta com o nome da cor; título no topo", needs: "photos", params: "items (2–5 fotos, ex.: as cores da mesma estampa), active (índice que termina à frente), eyebrow, title, intensity" },
   ModaFechamento: { use: "ENCERRAMENTO COMERCIAL: peça em moldura (as outras cores entram por cortina, uma a uma) + logo oficial na placa clara + chamada forte + faixa de ação (próximo passo)", needs: "logo", params: "logo, material (foto da peça que abre a vitrine), eyebrow, title (= chamada curta, até 2 linhas), action (faixa do próximo passo, até 28 caracteres)" },
   ModaComparar: { use: "COMPARAÇÃO/QUIZ A–B: tela dividida, rótulos A/B, selo 'ou'", needs: "photos", params: "items (2 fotos), title" },
+  CampImpacto: { use: "GANCHO DE CAMPANHA: macro de um detalhe REAL que toma a tela, câmera direcional, luz atravessando; a frase entra palavra a palavra NA BATIDA (entradas diferentes, contorno dourado no destaque)", needs: "photo", params: "material (foto ou close), words (2–4 blocos curtos, na ordem; ex.: ['NÃO VISTA','O COMUM.']), focusX/focusY (0–1 dentro da estampa), zoom 2.5–6, move dolly-in|dolly-out|truck-left|truck-right|rise, intensity" },
+  CampRevelacao: { use: "REVELAÇÃO CONTÍNUA: recua do detalhe à peça inteira mantendo o MESMO ponto focal (corte casado com o macro anterior), recolhe para moldura editorial com fundo fotográfico desfocado (profundidade/paralaxe); título ABAIXO da peça", needs: "photo", params: "material (a MESMA foto do macro anterior), title (≤2 linhas), eyebrow, focusX/focusY (o mesmo foco do macro), zoom (= zoom com que o macro terminou), intensity" },
+  CampRitmo: { use: "MONTAGEM RÍTMICA: várias peças/estampas DIFERENTES cortando nas batidas, corte casado na estampa (mesmo ponto da tela), escala alternada macro/médio, mesma direção de câmera, passagens alternadas (corte com acento, cortina, clarão); uma palavra por peça", needs: "photos", params: "items (2–6 fotos de peças diferentes), words (uma palavra curta por peça, na ordem), intensity" },
+  CampManifesto: { use: "MANIFESTO/POSICIONAMENTO: tipografia gigante ATRÁS da peça (a foto real fica na frente, nunca coberta), camadas com paralaxe em sentidos opostos, luz atravessando — a imagem mais forte da campanha", needs: "photo", params: "material (foto), words (2–3 linhas curtas, ex.: ['SEU ESTILO.','SUAS REGRAS.']), eyebrow, focusX/focusY, intensity" },
+  CampAssinatura: { use: "ASSINATURA DA MARCA (fecho): tom papel claro integrado à campanha — painel fotográfico alternando as peças na batida, logo oficial direto (sem placa), assinatura grande e chamada com filete e seta", needs: "logo", params: "items (2–4 fotos), title (= assinatura, ex.: 'VISTA SUA IDENTIDADE.'), action (= chamada, ex.: 'EXPLORE A COLEÇÃO.'), eyebrow opcional" },
 } as const;
 export type FamilyScene = keyof typeof FAMILY_SCENES;
-const TRANSITIONS = ["cut", "zoom-through", "push-up", "push-left", "slide-over", "flash"] as const;
+const TRANSITIONS = ["cut", "zoom-through", "push-up", "push-left", "slide-over", "flash", "mask-up", "mask-left"] as const;
+const MOVES = ["dolly-in", "dolly-out", "truck-left", "truck-right", "rise"] as const;
+const SFX = ["whoosh", "whoosh_soft", "impact", "impact_soft", "riser", "reveal", "shimmer", "tick"] as const;
 type Transition = (typeof TRANSITIONS)[number];
 
 const nstr = { type: ["string", "null"] } as const;
 const nnum = { type: ["number", "null"] } as const;
 const sceneSchema = (allowed: readonly string[]) => ({
   type: "object", additionalProperties: false,
-  required: ["composition", "why", "voice", "seconds", "enter", "material", "texture", "items", "eyebrow", "title", "action", "side", "scale", "zoom", "focusX", "focusY", "pullTo", "intensity", "active", "motion"],
+  required: ["composition", "why", "voice", "seconds", "enter", "material", "texture", "items", "eyebrow", "title", "action", "side", "scale", "zoom", "focusX", "focusY", "pullTo", "intensity", "active", "motion", "words", "move", "sfx"],
   properties: {
     composition: { type: "string", enum: allowed }, why: { type: "string" }, voice: { type: "string" }, seconds: { type: "number" },
     enter: { type: "string", enum: TRANSITIONS }, material: nstr, texture: nstr, items: { type: "array", items: { type: "string" } },
     eyebrow: nstr, title: nstr, action: nstr, side: { type: ["string", "null"], enum: ["left", "center", "right", null] }, scale: nnum, zoom: nnum,
     focusX: nnum, focusY: nnum, pullTo: { type: ["string", "null"], enum: ["detalhe", "peca", null] }, intensity: nnum, active: nnum, motion: { type: "string" },
+    words: { type: "array", items: { type: "string" } }, move: { type: ["string", "null"], enum: [...MOVES, null] }, sfx: { type: ["string", "null"], enum: [...SFX, null] },
   },
 });
 export const familyPlanSchema = (allowed: readonly string[] = Object.keys(FAMILY_SCENES)) => ({
@@ -44,12 +52,14 @@ export type PlanScene = {
   composition: FamilyScene; why: string; voice: string; seconds: number; enter: Transition; material: string | null; texture: string | null; items: string[];
   eyebrow: string | null; title: string | null; action: string | null; side: "left" | "center" | "right" | null; scale: number | null; zoom: number | null;
   focusX: number | null; focusY: number | null; pullTo: "detalhe" | "peca" | null; intensity: number | null; active: number | null; motion: string;
+  words?: string[]; move?: (typeof MOVES)[number] | null; sfx?: (typeof SFX)[number] | null;
 };
 export type FamilyPlan = { concept: string; artDirection: string; critique: string; hook: string; cta: string; music: { choice: string; mood: "elegant" | "pop" | "cinematic"; reason: string }; scenes: PlanScene[] };
-export type FamilyOptions = { family: "moda"; exclude?: FamilyScene[] };
+export type FamilyOptions = { family: "moda" | "campanha"; exclude?: FamilyScene[] };
 
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
-const allowedOf = (o: FamilyOptions) => (Object.keys(FAMILY_SCENES) as FamilyScene[]).filter((k) => !(o.exclude ?? []).includes(k));
+/** Família "moda" = só composições de moda; "campanha" = as duas bibliotecas. Menos as excluídas pelo briefing. */
+export const allowedOf = (o: FamilyOptions) => (Object.keys(FAMILY_SCENES) as FamilyScene[]).filter((k) => (o.family === "campanha" || !k.startsWith("Camp")) && !(o.exclude ?? []).includes(k));
 
 /** Quebra um texto em linhas de até `max` caracteres (por palavra), no máximo `lines` linhas. */
 export function wrapText(text: string, max: number, lines = 2): string {
@@ -79,20 +89,37 @@ function materialList(b: ProgrammaticBrief): string {
 /** Prompt do PLANO (direção = storyboard estruturado; crítica/correção = mesmo plano revisado com os problemas). */
 export function familyPlanPrompt(b: ProgrammaticBrief, o: FamilyOptions, stage: { kind: "direcao" | "critica" | "correcao"; plan?: FamilyPlan; problems?: readonly string[]; times?: string }): string {
   const p = b.brand.profile;
+  const first = stage.kind === "direcao";
   const scenes = allowedOf(o).map((k) => `- ${k}: ${FAMILY_SCENES[k].use}. Parâmetros: ${FAMILY_SCENES[k].params}.`).join("\n");
-  const head = `Você é o DIRETOR DE CRIAÇÃO E MOTION de uma agência de moda premium, dirigindo um anúncio VERTICAL 9:16 (Reels/TikTok) de ${b.brand.name}.
+  const closers = allowedOf(o).filter((k) => k === "ModaFechamento" || k === "CampAssinatura");
+  // CONTEXTO POR ETAPA (economia sem perder inteligência): a direção recebe tudo; crítica e correção recebem só o que
+  // precisam para revisar o plano (marca, ideia, materiais, biblioteca, plano atual e problemas) — sem competências,
+  // catálogo musical nem lições, que já orientaram a direção.
+  const music = b.music?.mode === "choose" && b.music.catalog?.length
+    ? `TRILHA DA BIBLIOTECA (music.choice = o id exato; análise medida da faixa): ${b.music.catalog.map((t) => (t as { summary?: string }).summary ?? `${t.id} (${t.mood}, ${t.bpm} bpm)`).join(" · ")}. O sistema encaixa cada virada de cena na batida e posiciona o trecho da faixa para o impacto cair na entrada do fecho quando possível.
+`
+    : "";
+  const head = `Você é o DIRETOR DE CRIAÇÃO E MOTION de uma agência premium, dirigindo um anúncio VERTICAL 9:16 (Reels/TikTok/Shorts) de ${b.brand.name}.
 MARCA: ${p?.notes ?? b.brand.tone}. Estilo: ${(p?.style ?? []).join(", ")}. Preferências: ${(p?.preferred ?? []).join(", ")}. Proibido: ${(p?.forbidden ?? []).join(", ")}. Tipografia: ${p?.typography ?? ""}.
-IDEIA DO BOLSÃO: "${b.idea.title}" — ${b.idea.message}. Objetivo: ${b.idea.objective ?? ""}. Público: ${b.idea.audience ?? ""}. Abordagem: ${b.idea.approach ?? ""}. Chamada da pauta: "${b.idea.cta}".
-${b.concept ? `CONCEITO DO DIRETOR CRIATIVO: ${b.concept.name} — ${b.concept.idea}\n` : ""}FATOS (só estes; nada de preço, desconto, estoque, códigos): ${b.facts.join(" | ") || "—"}.
-${b.music?.mode === "choose" && b.music.catalog?.length ? `TRILHA DA BIBLIOTECA (music.choice = o id exato): ${b.music.catalog.map((t) => `${t.id} (${t.mood}, ${t.bpm} bpm)`).join("; ")}\n` : ""}${b.lessons?.length ? `APRENDIZADO DA MARCA (reprovações anteriores — não repita): ${b.lessons.join(" | ")}\n` : ""}${b.skills?.text ? `COMPETÊNCIAS (aplique o que couber): ${b.skills.text.slice(0, 3500)}\n` : ""}MATERIAIS REAIS (use os nomes de arquivo exatos; nunca invente produto):
+IDEIA: "${b.idea.title}" — ${b.idea.message}. Objetivo: ${b.idea.objective ?? ""}. Público: ${b.idea.audience ?? ""}. Abordagem: ${b.idea.approach ?? ""}. Chamada: "${b.idea.cta}".
+${b.idea.narrative ? `ROTEIRO DE INTENÇÃO (referência, não template — interprete): ${b.idea.narrative}
+` : ""}${b.concept ? `CONCEITO DO DIRETOR CRIATIVO: ${b.concept.name} — ${b.concept.idea}
+` : ""}FATOS (só estes; nada de preço, desconto, estoque, endereço ou códigos não fornecidos): ${b.facts.join(" | ") || "—"}.
+${first ? music : ""}${first && b.lessons?.length ? `APRENDIZADO DA MARCA (reprovações anteriores — não repita): ${b.lessons.join(" | ")}
+` : ""}${first && b.skills?.text ? `COMPETÊNCIAS (aplique o que couber): ${b.skills.text.slice(0, 3500)}
+` : ""}MATERIAIS REAIS (use os nomes de arquivo exatos; nunca invente produto):
 ${materialList(b)}
-BIBLIOTECA HOMOLOGADA — você só SELECIONA, COMBINA e PARAMETRIZA estas composições (cada uma já tem câmera, luz, profundidade, tipografia e acabamento profissionais; a prancha anexa mostra a família):
+BIBLIOTECA HOMOLOGADA — você só SELECIONA, COMBINA e PARAMETRIZA estas composições (câmera, luz, profundidade, tipografia e acabamento já profissionais${first ? "; a prancha anexa mostra a família" : ""}):
 ${scenes}
-REGRAS: 3 a 6 cenas, ${Math.max(10, b.seconds - 2)}–${b.seconds + 3} s no total; gancho visual forte nos primeiros 1,5 s; produto protagonista; cada cena com entrada, desenvolvimento e pouso (diga em "motion" o que se move e por quê); transição MOTIVADA (zoom-through para mergulhar no detalhe, push-up para avançar, push-left/slide-over para a próxima peça/cor, flash só em batida); a primeira cena entra com "cut". Títulos CURTOS (até ~22 caracteres por linha, no máximo 2 linhas; sobrelinha até 22 caracteres) — tipografia sofisticada, sem frase inteira em caixa alta. A locução de cada cena é curta e natural (pt-BR falado), diz o que a imagem mostra naquele momento e soma ~${Math.round(b.seconds * 2.1)} palavras no total. A ÚLTIMA cena é ModaFechamento com a chamada (title) e a faixa de ação (action) apontando para o site/catálogo; o logo é o material de tipo logo. Em "why" registre a decisão de cada cena (por que esta composição, este material, este parâmetro). Varie as cores/peças entre as cenas quando houver mais de uma cor. Seconds por cena: o tempo que a cena PRECISA (leitura, câmera, revelação), 1,8–4,5 s.`;
-  if (stage.kind === "direcao") return `${head}\n\nETAPA 1 — CONCEITO, DIREÇÃO DE ARTE E STORYBOARD: escreva o conceito (uma frase), a direção de arte/motion language (paleta, luz, ritmo, tipografia), o gancho e a chamada; depois o storyboard cena a cena. "critique" = "". Responda só o JSON.`;
-  return `${head}\n\n${stage.kind === "critica" ? `ETAPA 2 — CRÍTICA DA PRÉVIA: a imagem "PRÉVIA" anexa é o seu storyboard renderizado (quadros com o segundo carimbado: ${stage.times ?? ""}).` : "CORREÇÃO FUNDAMENTADA — o vídeo final foi avaliado:"}
+REGRAS: 3 a 6 cenas, ${Math.max(10, b.seconds - 2)}–${b.seconds + 3} s no total; o 1º segundo já captura (nada de tela vazia/logo estático); produto protagonista; texto nunca sobre a estampa; cada cena com entrada, desenvolvimento e pouso — diga em "motion" o que se move, em que direção e POR QUÊ, e como a saída prepara a entrada da próxima (continuidade de direção, escala, cor, ponto focal); "move" = movimento de câmera quando a composição aceita; transição MOTIVADA ("enter": zoom-through para mergulhar no detalhe, push-up para avançar, push-left/slide-over para a próxima peça, mask-up/mask-left para revelar, flash só numa batida forte; a 1ª cena entra com "cut"). Textos CURTOS; respeite exatamente a capitalização dos textos dados no briefing. ${b.narration ? `Locução curta e natural (pt-BR falado) por cena, ~${Math.round(b.seconds * 2.1)} palavras no total.` : `SEM NARRAÇÃO: "voice" = "" em todas as cenas — a mensagem vem de imagem, tipografia, movimento e música.`} "sfx" = efeito sonoro próprio na ENTRADA da cena (whoosh na passagem, impact na revelação/marca, riser antes de um impacto, reveal/shimmer em destaque) — com parcimônia, no máximo 4 no vídeo; null quando não agrega. A ÚLTIMA cena é o fecho comercial (${closers.join(" ou ")}). Em "why" registre a decisão de cada cena (composição, material, parâmetros). Seconds por cena: o tempo que a cena PRECISA (leitura, câmera, revelação, nº de peças na montagem), 1,8–5 s.`;
+  if (first) return `${head}
+
+ETAPA 1 — CONCEITO, DIREÇÃO DE ARTE, MOTION E STORYBOARD: escreva o conceito (uma frase), a direção de arte/motion language (paleta, luz, ritmo, tipografia, relação com a música), o gancho e a chamada; escolha a trilha; depois o storyboard cena a cena. "critique" = "". Responda só o JSON.`;
+  return `${head}
+
+${stage.kind === "critica" ? `ETAPA 2 — CRÍTICA DA PRÉVIA: a imagem anexa é o seu storyboard renderizado (quadros com o segundo carimbado: ${stage.times ?? ""}).` : "CORREÇÃO FUNDAMENTADA — o vídeo final foi avaliado (imagens anexas = quadros do vídeo final):"}
 PROBLEMAS MEDIDOS/APONTADOS: ${stage.problems?.length ? stage.problems.join(" | ") : "nenhum"}.
-Critique como diretor(a) de criação (cara de slideshow, quadro vazio, texto demais, produto pequeno, transição pobre, fecho fraco, incoerência fala×imagem, falta de conversão) em "critique", com o tempo. Depois devolva o PLANO REVISADO completo (mesma estrutura). A LOCUÇÃO JÁ FOI GRAVADA: mantenha o mesmo número de cenas e o mesmo "voice" de cada cena; mude composições, materiais, parâmetros, títulos, transições e durações.
+Critique como diretor(a) de criação (cara de slideshow, quadro vazio, texto demais, produto pequeno, transição pobre, fecho fraco, falta de continuidade, falta de conversão) em "critique", com o tempo. Depois devolva o PLANO REVISADO completo (mesma estrutura). ${b.narration ? "A LOCUÇÃO JÁ FOI GRAVADA: mantenha o mesmo número de cenas e o mesmo \"voice\" de cada cena" : "A TIMELINE JÁ FOI ENCAIXADA NA MÚSICA: mantenha o mesmo número de cenas, as mesmas durações e a mesma trilha"}; mude composições, materiais, parâmetros, textos e transições.
 PLANO ATUAL: ${JSON.stringify(stage.plan)}
 Responda só o JSON.`;
 }
@@ -116,7 +143,28 @@ export function normalizePlan(plan: FamilyPlan, b: ProgrammaticBrief, o: FamilyO
     const where = `cena ${i + 1}`;
     let comp = s.composition;
     if (!allowed.includes(comp)) { adj.push(`${where}: ${comp} fora da biblioteca permitida → ModaHero`); comp = "ModaHero"; }
-    const x: PlanScene = { ...s, composition: comp, seconds: clamp(Number(s.seconds) || 3, 1.8, 4.5), enter: i === 0 ? "cut" : (TRANSITIONS as readonly string[]).includes(s.enter) ? s.enter : "zoom-through" };
+    const x: PlanScene = { ...s, composition: comp, seconds: clamp(Number(s.seconds) || 3, 1.8, 5), enter: i === 0 ? "cut" : (TRANSITIONS as readonly string[]).includes(s.enter) ? s.enter : "zoom-through" };
+    const words = (s.words ?? []).map((w) => String(w).replace(/\s+/g, " ").trim()).filter(Boolean).map((w) => w.slice(0, 18)).slice(0, comp === "CampRitmo" ? 6 : comp === "CampManifesto" ? 3 : 4);
+    x.words = words;
+    if (s.move && !(MOVES as readonly string[]).includes(s.move)) x.move = null;
+    if (s.sfx && !(SFX as readonly string[]).includes(s.sfx)) x.sfx = null;
+    if (comp === "CampImpacto" || comp === "CampRevelacao" || comp === "CampManifesto") {
+      x.material = pick(s.material, comp === "CampImpacto" ? ["photo", "detail"] : ["photo"], photos[i % Math.max(1, photos.length)], where);
+      if (comp !== "CampRevelacao" && !words.length) { x.words = [(s.title ?? plan.hook ?? b.idea.title).slice(0, 18)]; adj.push(`${where}: sem palavras → título`); }
+      if (comp === "CampRevelacao" && !x.title) x.title = words.join("\n") || null;
+    }
+    if (comp === "CampRitmo") {
+      const items = (s.items ?? []).filter((f) => by.get(f)?.kind === "photo");
+      x.items = items.length >= 2 ? [...new Set(items)].slice(0, 6) : photos.slice(0, 4).map((m: Mat) => m.file);
+      if (items.length < 2) adj.push(`${where}: itens inválidos → ${x.items.join(", ")}`);
+    }
+    if (comp === "CampAssinatura") {
+      const items = (s.items ?? []).filter((f) => by.get(f)?.kind === "photo");
+      x.items = items.length ? [...new Set(items)].slice(0, 4) : photos.slice(0, 3).map((m: Mat) => m.file);
+      x.texture = logo?.file ?? null;
+      if (!x.title) x.title = words[0] ?? plan.cta ?? null;
+      if (!x.action) x.action = words[1] ?? b.idea.cta;
+    }
     // Detalhe aceita o close da estampa (macro real); apresentação aceita foto ou close.
     if (comp === "ModaDetalhe" || comp === "ModaHero") x.material = pick(s.material, ["photo", "detail"], photos[i % Math.max(1, photos.length)], where);
     if (comp === "ModaEstampa") {
@@ -139,16 +187,18 @@ export function normalizePlan(plan: FamilyPlan, b: ProgrammaticBrief, o: FamilyO
       x.items = [x.material, ...photos.map((m: Mat) => m.file).filter((f) => f !== x.material)].filter((f): f is string => Boolean(f)).slice(0, 4);
     }
     // Textos: curtos e quebrados para caber (a família ajusta o corpo; aqui só o número de linhas).
-    if (x.title) x.title = comp === "ModaFechamento" ? wrapText(x.title.replace(/\n/g, " "), 13, 3) : x.title.includes("\n") ? x.title.split("\n").slice(0, 2).join("\n") : wrapText(x.title, 22, 2);
+    if (x.title) x.title = comp === "ModaFechamento" ? wrapText(x.title.replace(/\n/g, " "), 13, 3) : comp === "CampAssinatura" ? x.title.replace(/\n/g, " ").slice(0, 40) : x.title.includes("\n") ? x.title.split("\n").slice(0, 2).join("\n") : wrapText(x.title, 22, 2);
     if (x.eyebrow) x.eyebrow = x.eyebrow.slice(0, 24);
     if (x.action && x.action.length > 30) { adj.push(`${where}: ação longa (${x.action.length}) → encurtada`); x.action = x.action.slice(0, 30).replace(/\s+\S*$/, ""); }
     return x;
   });
-  // O fecho é obrigatório e é o último.
-  const closeIdx = scenes.findIndex((s) => s.composition === "ModaFechamento");
+  // O fecho é obrigatório e é o último (o da biblioteca permitida: assinatura de campanha ou fecho comercial).
+  const isClose = (c: FamilyScene) => c === "ModaFechamento" || c === "CampAssinatura";
+  const closeIdx = scenes.findIndex((s) => isClose(s.composition));
   if (closeIdx === -1 || closeIdx !== scenes.length - 1) {
-    adj.push("fecho comercial ausente ou fora do fim → ModaFechamento no fim");
-    const close = closeIdx >= 0 ? scenes.splice(closeIdx, 1)[0]! : { ...scenes.at(-1)!, composition: "ModaFechamento" as FamilyScene, title: wrapText(plan.cta || b.idea.cta, 13, 3), material: photos[0]?.file ?? null, texture: logo?.file ?? null, action: b.idea.cta.slice(0, 28) };
+    const kind: FamilyScene = allowed.includes("CampAssinatura") ? "CampAssinatura" : "ModaFechamento";
+    adj.push(`fecho comercial ausente ou fora do fim → ${kind} no fim`);
+    const close = closeIdx >= 0 ? scenes.splice(closeIdx, 1)[0]! : { ...scenes.at(-1)!, composition: kind, title: kind === "CampAssinatura" ? (plan.cta || b.idea.cta) : wrapText(plan.cta || b.idea.cta, 13, 3), material: photos[0]?.file ?? null, texture: logo?.file ?? null, items: photos.slice(0, 3).map((m: Mat) => m.file), action: b.idea.cta.slice(0, 28) };
     if (closeIdx === -1) scenes = scenes.slice(0, -1);
     scenes.push(close);
   }
@@ -156,7 +206,8 @@ export function normalizePlan(plan: FamilyPlan, b: ProgrammaticBrief, o: FamilyO
 }
 
 const q = (v: string) => JSON.stringify(v);
-const exitFor = (next: Transition | undefined): string => (next === "zoom-through" ? "zoom-through" : next === "push-up" ? "push-up" : next === "push-left" || next === "slide-over" ? "push-left" : "cut");
+// Saída que a próxima entrada pede: por baixo de uma máscara a cena anterior continua visível (zoom-through suave).
+const exitFor = (next: Transition | undefined): string => (next === "zoom-through" || next === "mask-up" || next === "mask-left" ? "zoom-through" : next === "push-up" ? "push-up" : next === "push-left" || next === "slide-over" ? "push-left" : "cut");
 
 /** Plano → composição Remotion (só composições da família + Shot; tempos do SCENE_TIMES). */
 export function planToCode(plan: FamilyPlan, materials: readonly { file: string; label?: string }[] = []): string {
@@ -175,16 +226,21 @@ export function planToCode(plan: FamilyPlan, materials: readonly { file: string;
     const colorOf = (f: string) => { const label = String(byLabel.get(f) ?? ""); const head = label.split(" — ")[0] ?? ""; return head.replace(/^camiset[ao]\s+/i, "").trim(); };
     if (s.composition === "ModaColecao") el = `<ModaColecao items={${JSON.stringify(s.items)}} labels={${JSON.stringify(s.items.map(colorOf))}}${prop("active", n(s.active))}${prop("eyebrow", s.eyebrow)}${prop("title", s.title)}${prop("intensity", it)} />`;
     if (s.composition === "ModaComparar") el = `<ModaComparar a=${q(s.items[0] ?? "")} b=${q(s.items[1] ?? "")}${prop("title", s.title)} />`;
+    const fi = n(s.focusX) !== undefined && n(s.focusY) !== undefined ? ` focusIn={{ x: ${n(s.focusX)}, y: ${n(s.focusY)} }}` : "";
+    if (s.composition === "CampImpacto") el = `<CampImpacto src=${q(s.material ?? "")} words={${JSON.stringify(s.words ?? [])}}${fi}${prop("zoom", n(s.zoom))}${prop("move", s.move)}${prop("intensity", it)} />`;
+    if (s.composition === "CampRevelacao") el = `<CampRevelacao src=${q(s.material ?? "")} title={${q(s.title ?? "")}}${prop("eyebrow", s.eyebrow)}${fi}${prop("fromZoom", n(s.zoom))}${prop("intensity", it)} />`;
+    if (s.composition === "CampRitmo") el = `<CampRitmo items={${JSON.stringify(s.items)}} words={${JSON.stringify(s.words ?? [])}}${prop("intensity", it)} />`;
+    if (s.composition === "CampManifesto") el = `<CampManifesto src=${q(s.material ?? "")} lines={${JSON.stringify(s.words ?? [])}}${prop("eyebrow", s.eyebrow)}${fi}${prop("intensity", it)} />`;
+    if (s.composition === "CampAssinatura") el = `<CampAssinatura logo=${q(s.texture ?? "")} items={${JSON.stringify(s.items)}} tagline={${q(s.title ?? "")}} cta={${q(s.action ?? "")}}${prop("intensity", it)} />`;
     if (s.composition === "ModaFechamento") el = `<ModaFechamento logo=${q(s.texture ?? "")}${prop("product", s.material)}${s.items.length > 1 ? ` products={${JSON.stringify(s.items)}}` : ""}${prop("eyebrow", s.eyebrow)} cta={${q(s.title ?? "")}}${prop("action", s.action)} />`;
     return `    {/* cena ${i + 1} — ${s.composition}: ${s.why.replace(/\*\//g, "").slice(0, 140)} */}\n    ${shot}\n      ${el}\n    </Shot>`;
   }).join("\n");
-  return `// GERADO PELO SISTEMA a partir do PLANO DE CENAS da IA (biblioteca homologada "Produtos e moda"). Conceito: ${plan.concept.replace(/\n/g, " ").slice(0, 200)}
+  return `// GERADO PELO SISTEMA a partir do PLANO DE CENAS da IA (bibliotecas homologadas "Produtos e moda" e "Campanha"). Conceito: ${plan.concept.replace(/\n/g, " ").slice(0, 200)}
 import React from "react";
 import { AbsoluteFill } from "remotion";
 import { SCENE_TIMES, DURATION_SECONDS } from "../lib/vorix/timing";
 import { Shot } from "../lib/vorix/recipes";
-import { ${used.join(", ")} } from "../lib/vorix/families/moda";
-
+${used.filter((u) => !u.startsWith("Camp")).length ? `import { ${used.filter((u) => !u.startsWith("Camp")).join(", ")} } from "../lib/vorix/families/moda";\n` : ""}${used.filter((u) => u.startsWith("Camp")).length ? `import { ${used.filter((u) => u.startsWith("Camp")).join(", ")} } from "../lib/vorix/families/campanha";\n` : ""}
 export const DURATION_IN_FRAMES = Math.round(DURATION_SECONDS * 30);
 const T = (i: number) => SCENE_TIMES[Math.min(i, SCENE_TIMES.length - 1)]!;
 
@@ -208,8 +264,9 @@ export function planToOutput(plan: FamilyPlan, adjustments: readonly string[], m
     critique: plan.critique,
     copy: { audience: "", pain: "", benefit: "", hook: plan.hook, cta: plan.scenes.at(-1)?.title?.replace(/\n/g, " ") ?? plan.cta, scenes: plan.scenes.map((s) => ({ voice: s.voice, headline: (s.title ?? "").replace(/\n/g, " ") })) },
     direction: { concept: plan.concept, shots },
-    components: [...new Set(plan.scenes.map((s) => `${s.composition} (vorix/families/moda)`))],
+    components: [...new Set(plan.scenes.map((s) => `${s.composition} (vorix/families/${s.composition.startsWith("Camp") ? "campanha" : "moda"})`))],
     skillsApplied: [],
     music: plan.music,
+    familyPlan: plan,
   };
 }

@@ -8,8 +8,11 @@ import type { GateCheck } from "../video-quality-gate.js";
 import type { ContentDip } from "./transition-check.js";
 import { MIN_FONT_PX, PACING, type LayoutReview, type PacingReview } from "./render-review.js";
 
-export type MusicChoice = { mode: "none" | "auto" | "library" | "upload"; trackId?: string; objectKey?: string; mood?: "elegant" | "pop" | "cinematic"; license?: string };
-export type AudioChoice = { narration: boolean; voice?: string; music: MusicChoice; musicGainDb?: number };
+/** `startAt`: trecho da faixa (s) escolhido pela sincronia musical (o impacto cai numa virada de cena). */
+export type MusicChoice = { mode: "none" | "auto" | "library" | "upload"; trackId?: string; objectKey?: string; mood?: "elegant" | "pop" | "cinematic"; license?: string; startAt?: number };
+/** Efeito sonoro da biblioteca própria (sintetizada, sem licença externa) num instante do vídeo. */
+export type SfxEvent = { at: number; kind: "whoosh" | "whoosh_soft" | "impact" | "impact_soft" | "riser" | "reveal" | "shimmer" | "tick" | "pop" | "click" | "soft_click"; gainDb?: number };
+export type AudioChoice = { narration: boolean; voice?: string; music: MusicChoice; musicGainDb?: number; sfx?: SfxEvent[] };
 export type ProgrammaticPayload = {
   v: 1;
   seconds: number;
@@ -36,7 +39,9 @@ export type FinishDeps = {
   composeScore(input: { output: string; seconds: number; mood: "elegant" | "pop" | "cinematic"; cuts: number[]; speech: { from: number; to: number }[] }): Promise<void>;
   /** Biblioteca: pelo id do catálogo. Do cliente: SÓ se a chave for desta empresa (o dono vem do projeto, não do pacote). */
   resolveMusic(choice: MusicChoice, owner: { tenantId: string; workspaceId: string }, dir: string): Promise<{ file: string; license: string } | null>;
-  musicBed(input: { music: string; seconds: number; output: string; speech: { from: number; to: number }[]; offsetDb?: number }): Promise<void>;
+  musicBed(input: { music: string; seconds: number; output: string; speech: { from: number; to: number }[]; offsetDb?: number; startAt?: number }): Promise<void>;
+  /** Efeitos sonoros sobre a trilha (mesma faixa, antes do master). */
+  mixSfx?(input: { bed: string; events: readonly SfxEvent[]; seconds: number; output: string; dir: string }): Promise<void>;
   /** Mix + AAC + muxagem, MEDIDOS NO ARQUIVO FINAL (pico verdadeiro e loudness depois da codificação). */
   master(input: { video: string; music?: string; voice?: string; output: string }): Promise<MasterMeasure>;
   /** "Sem áudio": remove todas as faixas de áudio (inclusive a locução crua do render e som de materiais). */
@@ -75,8 +80,16 @@ export async function finishProgrammatic(p: ProgrammaticPayload, video: string, 
     const resolved = await deps.resolveMusic(p.audio.music, owner, work("musica"));
     if (!resolved) throw new Error(p.audio.music.mode === "upload" ? "música do cliente não encontrada nesta empresa" : "faixa da biblioteca não encontrada");
     music = work("trilha.wav");
-    await deps.musicBed({ music: resolved.file, seconds: p.seconds, output: music, speech, offsetDb: p.audio.musicGainDb ?? (voice ? -4 : 0) });
+    await deps.musicBed({ music: resolved.file, seconds: p.seconds, output: music, speech, offsetDb: p.audio.musicGainDb ?? (voice ? -4 : 0), ...(p.audio.music.startAt ? { startAt: p.audio.music.startAt } : {}) });
     license = resolved.license;
+  }
+  // Efeitos sonoros (biblioteca própria) sobre a trilha — só os que caem dentro do vídeo; máx. 12.
+  const sfx = (p.audio.sfx ?? []).filter((e) => e.at >= 0 && e.at < p.seconds - 0.05).slice(0, 12);
+  if (music && sfx.length && deps.mixSfx) {
+    const withSfx = work("trilha-sfx.wav");
+    await deps.mixSfx({ bed: music, events: sfx, seconds: p.seconds, output: withSfx, dir: work("sfx") });
+    music = withSfx;
+    notes.push(`efeitos sonoros: ${sfx.map((e) => `${e.kind}@${e.at.toFixed(2)}s`).join(", ")}`);
   }
   const output = work("final.mp4");
   let master: MasterMeasure | undefined;

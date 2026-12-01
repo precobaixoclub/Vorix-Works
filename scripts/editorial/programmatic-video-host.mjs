@@ -121,7 +121,7 @@ async function setupJob({ jobDir, brief, materials, ask, askPlan, familySheet, j
   const dossier = join(jobDir, "dossie");
   await mkdir(dossier, { recursive: true });
   await writeFile(join(dossier, "00-briefing.json"), JSON.stringify({ brief: { ...fullBrief, skills: fullBrief.skills ? { selected: fullBrief.skills.selected, missing: skills?.missing } : undefined }, prepared }, null, 1));
-  const writeTiming = async (times, seconds) => { await writeFile(join(dirs.kit, "src", "lib", "vorix", "timing.ts"), timingModule(times, seconds)); };
+  const writeTiming = async (times, seconds, beats = []) => { await writeFile(join(dirs.kit, "src", "lib", "vorix", "timing.ts"), timingModule(times, seconds, beats)); };
   const writeComposition = async (files) => {
     const video = join(dirs.kit, "src", "video");
     await rm(video, { recursive: true, force: true });
@@ -145,7 +145,7 @@ async function setupJob({ jobDir, brief, materials, ask, askPlan, familySheet, j
     record: async (name, data) => { await writeFile(join(dossier, `${name.replace(/[^\w.-]+/g, "-")}.json`), JSON.stringify(data, null, 1)); },
     renderPreview: async (files, frames, name, timing) => {
       await writeComposition(files);
-      if (timing) await writeTiming(timing.times, timing.seconds);
+      if (timing) await writeTiming(timing.times, timing.seconds, timing.beats ?? []);
       const r = await render("preview", frames.join(","));
       if (!r.ok) return r;
       previewN += 1;
@@ -157,7 +157,7 @@ async function setupJob({ jobDir, brief, materials, ask, askPlan, familySheet, j
     },
     renderFinal: async (files, plan) => {
       await writeComposition(files);
-      if (plan?.sceneTimes?.length) await writeTiming(plan.sceneTimes, plan.seconds);
+      if (plan?.sceneTimes?.length) await writeTiming(plan.sceneTimes, plan.seconds, plan.beats ?? []);
       const r = await render("final");
       if (!r.ok) return r;
       finalN += 1;
@@ -267,7 +267,7 @@ export function programmaticDraft(result, { audio, voice, redo, extra }) {
     music: audio.music.mode === "none" ? "none" : "present", logo: "none", warnings: (result.notes ?? []).map((n) => String(n).slice(0, 240)).slice(0, 10),
     usage: { calls: result.usage.calls, inputTokens: result.usage.inputTokens, cachedInputTokens: result.usage.cachedInputTokens, outputTokens: result.usage.outputTokens, aiMs: result.usage.aiMs, model: "gpt-6.2-sol" },
     programmatic: {
-      v: 1, seconds: result.seconds, audio: { narration: Boolean(result.narration), voice, music: audio.music, ...(audio.musicGainDb !== undefined ? { musicGainDb: audio.musicGainDb } : {}) },
+      v: 1, seconds: result.seconds, audio: { narration: Boolean(result.narration), voice, music: audio.music, ...(audio.musicGainDb !== undefined ? { musicGainDb: audio.musicGainDb } : {}), ...(audio.sfx?.length ? { sfx: audio.sfx } : {}) },
       ...(result.narration ? { narration: { script: result.narration.script, seconds: result.narration.seconds, words: result.narration.words, coverage: result.narration.coverage ?? 0, voice } } : {}),
       sceneTimes: result.sceneTimes, transitions: { dips: result.transitions.dips, measured: result.transitions.measured, ...(result.transitions.longestStill ? { longestStill: result.transitions.longestStill } : {}) },
       ...(result.review ? { review: result.review } : {}),

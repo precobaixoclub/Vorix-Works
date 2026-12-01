@@ -1,0 +1,153 @@
+{
+ "name": "CMKV WEARS — NÃO VISTA O COMUM. (campanha, plano autônomo sobre a biblioteca)",
+ "family": "campanha",
+ "exclude": [
+  "ModaComparar",
+  "ModaFechamento"
+ ],
+ "voice": "pf_dora",
+ "music": {
+  "mode": "library",
+  "trackId": "tech-pulso"
+ },
+ "materials": [
+  {
+   "id": "M1",
+   "path": "materiais-camp/035-preto.webp",
+   "kind": "product",
+   "label": "camiseta preta — estampa coração minimalista (foto oficial do catálogo)",
+   "group": "E035"
+  },
+  {
+   "id": "M2",
+   "path": "materiais-camp/045-preto.webp",
+   "kind": "product",
+   "label": "camiseta preta — estampa capivara \"Hoje meu mínimo será meu máximo\" (foto oficial do catálogo)",
+   "group": "E045"
+  },
+  {
+   "id": "M3",
+   "path": "materiais-camp/048-verde.webp",
+   "kind": "product",
+   "label": "camiseta verde-militar — estampa borboleta \"Be Yourself\" (foto oficial do catálogo)",
+   "group": "E048"
+  },
+  {
+   "id": "M4",
+   "path": "materiais-camp/047-verde.webp",
+   "kind": "product",
+   "label": "camiseta verde-militar — estampa corações de oncinha \"Love is all around you\" (foto oficial do catálogo)",
+   "group": "E047"
+  },
+  {
+   "id": "M5",
+   "path": "materiais-camp/033-preto.webp",
+   "kind": "product",
+   "label": "camiseta preta — estampa flores \"No rain, no flowers\" (foto oficial do catálogo)",
+   "group": "E033"
+  },
+  {
+   "id": "M6",
+   "path": "materiais-camp/034-preto.webp",
+   "kind": "product",
+   "label": "camiseta preta — estampa fases da lua (foto oficial do catálogo)",
+   "group": "E034"
+  },
+  {
+   "id": "M7",
+   "path": "materiais/logo.png",
+   "kind": "logo",
+   "label": "logo oficial de CMKV Wears (versão para fundo claro)"
+  }
+ ],
+ "brief": {
+  "brand": {
+   "name": "CMKV Wears",
+   "tone": "",
+   "palette": {
+    "Preto principal": "#0A0A0A",
+    "Dourado CMKV": "#C9A227",
+    "Branco": "#FFFFFF",
+    "Off-white": "#F5F2EB",
+    "Cinza grafite": "#333333"
+   },
+   "design": {
+    "font": "Sora",
+    "ink": "#0A0A0A",
+    "paper": "#F5F2EB",
+    "accent": "#C9A227"
+   },
+   "profile": {
+    "notes": "A CMKV Wears deve transmitir moda streetwear premium, autenticidade e personalidade. Priorizar fotografias hiper-realistas, modelos naturais, camisetas com caimento correto, tecidos detalhados e estampas marcantes. As camisetas e estampas devem ser protagonistas. Manter a identidade preta e dourada, sem limitar as cores das roupas. Utilizar a logo oficial sem alterações. Em produtos existentes, preservar fotos, estampas e características reais. Evitar aparência artificial, textos ilegíveis, layouts genéricos e excesso de elementos. Criar artes com qualidade de agência de moda, excelente tipografia, composição profissional e forte apelo comercial.",
+    "style": [
+     "PREMIUM",
+     "EDITORIAL",
+     "BOLD",
+     "MINIMAL"
+    ],
+    "typography": "sans, geometric, bold, commercial, títulos uppercase",
+    "preferred": [
+     "HAIRLINE_DIVIDERS",
+     "GENEROUS_WHITESPACE",
+     "DEPTH_LAYERS",
+     "SOFT_GLOW"
+    ],
+    "forbidden": [
+     "NO_GRADIENTS",
+     "NO_EMOJI",
+     "NO_THICK_BORDERS",
+     "NO_STRONG_SHADOWS",
+     "NO_ROUNDED_CARDS",
+     "NO_ALL_CAPS"
+    ],
+    "intensity": "HIGH",
+    "imageStyles": [
+     "EDITORIAL_PHOTOGRAPHY",
+     "STUDIO_PRODUCT",
+     "LIFESTYLE",
+     "MINIMAL_BACKGROUND"
+    ],
+    "logoBackground": "versão oficial só para fundo CLARO (sobre fundo escuro use placa clara: LogoLockup plate)"
+   }
+  },
+  "idea": {
+   "title": "NÃO VISTA O COMUM.",
+   "message": "Campanha de marca: personalidade, autenticidade, atitude, exclusividade visual e identidade. Não mostrar simplesmente camisetas: despertar o desejo de vestir uma camiseta CMKV.",
+   "cta": "EXPLORE A COLEÇÃO.",
+   "audience": "Pessoas que se vestem para expressar quem são e procuram camisetas estampadas com personalidade.",
+   "objective": "Fortalecer a marca CMKV Wears com uma campanha publicitária de alto padrão e levar o público à coleção.",
+   "approach": "Streetwear premium, cinematográfico e editorial; ritmo dinâmico, progressivo e impactante; estética escura quando adequada, sem prejudicar camisetas pretas ou estampas; fotografia protagonista; sem narração (mensagem por direção de arte, movimento, tipografia e música); música instrumental com batidas marcantes, graves e crescimento progressivo; efeitos sonoros quando agregarem impacto; encerramento comercial, sofisticado e memorável, parte da campanha (nada de tela preta vazia, logo em bloco branco ou cartão de visita). Referência estética: campanhas profissionais de streetwear, moda urbana e grandes marcas esportivas — sem reproduzir identidades ou materiais protegidos.",
+   "narrative": "1) O IMPACTO (~0–2,5 s): detalhe macro de uma estampa real tomando a tela, textura, contraste, aproximação ou deslocamento, luz direcional, revelação parcial; texto \"NÃO VISTA\" e na batida seguinte \"O COMUM.\"; o 1º segundo captura. 2) A REVELAÇÃO (~2,5–6 s): o detalhe vira a camiseta inteira com continuidade (a câmera se afasta mantendo o ponto focal), camadas, paralaxe, enquadramento editorial; texto \"ATITUDE EM CADA TRAÇO.\" sem esconder a estampa. 3) IDENTIDADE (~6–10 s): estampas reais diferentes em sequência na batida, cada uma reconhecível, corte casado, máscaras, mudanças de escala; textos curtos \"ESTILO.\" \"ATITUDE.\" \"IDENTIDADE.\" — montagem integrada, não carrossel. 4) A ASSINATURA DA MARCA (~10–14 s): a composição mais forte, uma peça protagonista, tipografia, luz e movimento juntos; \"SEU ESTILO.\" \"SUAS REGRAS.\"; tipografia atrás da peça quando possível; posicionamento. 5) ENCERRAMENTO (~14–18 s): identidade CMKV sofisticada e integrada; \"CMKV WEARS\" (o logo oficial), \"VISTA SUA IDENTIDADE.\", chamada \"EXPLORE A COLEÇÃO.\"; o impacto final da música junto com a marca.",
+   "category": "Campanha de marca"
+  },
+  "facts": [
+   "Camisetas reais da CMKV Wears com estampas autorais (fotos oficiais do catálogo).",
+   "O Perfil da Marca não tem endereço de site cadastrado: não exibir endereço."
+  ],
+  "internal": {
+   "codes": [
+    "000035",
+    "000045",
+    "000048",
+    "000047",
+    "000033",
+    "000034"
+   ]
+  },
+  "lessons": [
+   "Variar a cor de destaque: o cliente reprovou peças com sempre a mesma cor em destaque.",
+   "Copy natural em português: frase estranha foi reprovada.",
+   "Produto coerente com o tema da pauta.",
+   "A estampa precisa ser exatamente a do catálogo (fiel à foto oficial).",
+   "Não repetir imagem já usada.",
+   "CMKV é vitrine: vender a camiseta e chamar para o site; sem preço, estoque ou perguntas soltas."
+  ],
+  "materials": [],
+  "seconds": 18,
+  "narration": false,
+  "segment": "moda/campanha",
+  "music": {
+   "mode": "choose"
+  }
+ }
+}

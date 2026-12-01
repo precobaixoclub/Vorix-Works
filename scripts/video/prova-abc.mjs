@@ -19,7 +19,8 @@ const work = resolve(outArg);
 const kase = JSON.parse(await readFile(caseFile, "utf8"));
 const host = await import(join(pilot, "programmatic-video-host.mjs"));
 const { programmaticSchema, judgeSchema, assessSchema } = await import(join(pilot, "lib", "programmatic-brief.js"));
-const { familyPlanSchema } = await import(join(pilot, "lib", "family-plan.js"));
+const { familyPlanSchema, allowedOf } = await import(join(pilot, "lib", "family-plan.js"));
+const { trackSummary } = await import(join(pilot, "lib", "music-sync.js"));
 const log = (m, d) => console.error(`[prova ${mode}] ${new Date().toISOString().slice(11, 19)} ${m}${d ? " " + JSON.stringify(d).slice(0, 300) : ""}`);
 const exec = (cmd, args) => new Promise((ok, fail) => { const p = spawn(cmd, args, { stdio: ["ignore", "pipe", "pipe"], env: process.env }); const o = [], e = []; p.stdout.on("data", (b) => o.push(b)); p.stderr.on("data", (b) => e.push(b)); p.on("close", (c) => (c === 0 ? ok(Buffer.concat(o).toString()) : fail(new Error(Buffer.concat(e).toString().slice(-1500))))); });
 
@@ -57,10 +58,11 @@ if (mode === "C") {
 }
 
 let ask, judge, askPlan;
-const family = mode === "F" ? { family: "moda", exclude: kase.exclude ?? ["ModaComparar"] } : undefined;
+const family = mode === "F" ? { family: kase.family ?? "moda", exclude: kase.exclude ?? ["ModaComparar"] } : undefined;
 if (mode === "F") {
   const catalog = JSON.parse(await readFile(process.env.VORIX_MUSIC_CATALOG ?? join(here, "..", "..", "assets", "music-library", "catalog.json"), "utf8")).tracks;
-  brief.music = { mode: "choose", catalog: catalog.map((t) => ({ id: t.id, title: t.title, mood: t.mood, bpm: t.bpm, seconds: t.seconds })) };
+  // Catálogo com a ANÁLISE MUSICAL medida (batida, impactos, energia) — a IA escolhe; o sistema encaixa.
+  brief.music = { mode: "choose", catalog: catalog.map((t) => ({ id: t.id, title: t.title, mood: t.mood, bpm: t.bpm, seconds: t.seconds, ...(t.analysis ? { analysis: t.analysis, summary: trackSummary(t.id, t.analysis) } : {}) })) };
 }
 // O julgamento ABSOLUTO vale para todas as provas (inclusive a dirigida): a mesma régua.
 const assess = (stage, prompt, images) => codexAsk(stage, prompt, images, assessSchema);
@@ -70,7 +72,7 @@ if (mode === "A") {
   const output = { files: [{ path: "src/video/Video.tsx", content: code }], rationale: "prova A: composição dirigida explicitamente com as receitas", critique: "", copy: { audience: "", pain: "", benefit: "", hook: kase.brief.script[0].voice, cta: brief.idea.cta, scenes: kase.brief.script.map((s) => ({ voice: s.voice, headline: s.headline ?? "" })) }, direction: { concept: "controlada", shots: kase.aShots }, components: [], skillsApplied: [], music: { choice: "cinema-tensao", mood: "cinematic", reason: "fixa nas três provas" } };
   ask = async () => ({ output, usage: { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0 } });
 } else if (mode === "F") {
-  const allowed = ["ModaDetalhe", "ModaHero", "ModaEstampa", "ModaColecao", "ModaFechamento", "ModaComparar"].filter((k) => !family.exclude.includes(k));
+  const allowed = allowedOf(family);
   askPlan = (stage, prompt, images) => codexAsk(stage, prompt, images, familyPlanSchema(allowed));
   ask = async () => { throw new Error("modo F usa só o plano de cenas"); };
   judge = (stage, prompt, images) => codexAsk(stage, prompt, images, judgeSchema);
@@ -92,7 +94,9 @@ const produceMs = Date.now() - t0;
 // Fechamento REAL de áudio (voz tratada + trilha fixa da biblioteca + master medido), contêiner isolado.
 // Trilha: no modo F a IA escolhe da biblioteca (id válido); senão a fixa do caso.
 const chosenTrack = mode === "F" && brief.music?.catalog?.some((t) => t.id === result.music?.choice) ? result.music.choice : undefined;
-const draft = host.programmaticDraft(result, { audio: { music: chosenTrack ? { mode: "library", trackId: chosenTrack } : kase.music }, voice: kase.voice ?? "pf_dora" });
+// Trecho da faixa (sincronia musical) e efeitos sonoros decididos no plano vão para o fechamento de áudio.
+const startAt = result.musicSync && result.musicSync.trackId === chosenTrack ? result.musicSync.startAt : undefined;
+const draft = host.programmaticDraft(result, { audio: { music: chosenTrack ? { mode: "library", trackId: chosenTrack, ...(startAt ? { startAt } : {}) } : kase.music, ...(result.sfx?.length ? { sfx: result.sfx.map((e) => ({ ...e, gainDb: e.kind === "impact" ? -4 : -8 })) } : {}) }, voice: kase.voice ?? "pf_dora" });
 const dir = join(work, "fechamento"), out = join(dir, "out");
 await mkdir(out, { recursive: true }); await chown(out, 1000, 1000);
 await cp(mp4, join(dir, "programatico.mp4"));
@@ -105,7 +109,7 @@ if (fin.result?.ok === true) {
   await cp(join(out, report.file), join(work, "video-final.mp4"));
   finish = { status: report.status, failures: report.failures, master: report.master, music: report.music, heardCoverage: report.heardCoverage };
 }
-const metrics = { prova: mode, trilha: chosenTrack ?? kase.music?.trackId, plano: result.rationale, effort: process.env.VORIX_CODEX_EFFORT ?? "padrão do CLI", referencias: references, produceMs, totalMs: Date.now() - t0, usage: result.usage, calls, executed: result.executed, components: result.components, skillsApplied: result.skillsApplied, skills: result.skillPack, corrections: result.corrections, evaluation: result.evaluation, review: result.review, notes: result.notes, seconds: result.seconds, sceneTimes: result.sceneTimes, copy: result.copy, finish };
+const metrics = { prova: mode, trilha: chosenTrack ?? kase.music?.trackId, musicSync: result.musicSync, sfx: result.sfx, plano: result.rationale, effort: process.env.VORIX_CODEX_EFFORT ?? "padrão do CLI", referencias: references, produceMs, totalMs: Date.now() - t0, usage: result.usage, calls, executed: result.executed, components: result.components, skillsApplied: result.skillsApplied, skills: result.skillPack, corrections: result.corrections, evaluation: result.evaluation, review: result.review, notes: result.notes, seconds: result.seconds, sceneTimes: result.sceneTimes, copy: result.copy, finish };
 await writeFile(join(work, "metricas.json"), JSON.stringify(metrics, null, 1));
 await rm(join(work, "job"), { recursive: true, force: true });
 await rm(dir, { recursive: true, force: true });

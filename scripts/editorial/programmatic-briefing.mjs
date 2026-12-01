@@ -8,6 +8,12 @@
 const CODE_RE = /\b0\d{5}\b/g;
 const LETTER = ["A", "B", "C", "D"];
 
+/** Resumo da análise musical medida (mesmo formato de music-sync.ts → trackSummary) para a IA escolher a trilha. */
+export function trackSummary(id, a) {
+  const q = (from, to) => { const xs = a.barEnergy.filter((_, i) => a.bars[i] >= from && a.bars[i] < to); return xs.length ? Math.round((xs.reduce((s, x) => s + x, 0) / xs.length) * 100) : 0; };
+  return `${id}: ${a.bpm} bpm; impactos ${a.impacts.length ? a.impacts.map((i) => `${i.at.toFixed(1)}s(+${Math.round(i.jump * 100)}%)`).join(", ") : "nenhum (energia constante)"}; energia 0–5s ${q(0, 5)}%, 5–10s ${q(5, 10)}%, 10–15s ${q(10, 15)}%, 15–20s ${q(15, 20)}%`;
+}
+
 /** Troca códigos internos por um nome para o consumidor ("estampa A"); devolve o texto e os códigos encontrados. */
 export function consumerText(text, names) {
   if (!text) return "";
@@ -88,7 +94,7 @@ export function buildProgrammaticBrief({ selection, idea, ideaFull = {}, profile
   const design = designFor(colors, id.typography);
   const logoBackground = selection.logo ? (selection.logo.backgrounds?.length === 1 ? (selection.logo.backgrounds[0] === "LIGHT" ? "versão oficial só para fundo CLARO (sobre fundo escuro use placa clara: LogoLockup plate)" : "versão oficial para fundo ESCURO") : "versão oficial") : undefined;
   const facts = [c(idea.keyMessage), c(idea.caption), ...variations.map((v) => `variação disponível: ${v}`)].filter(Boolean).map((t) => t.slice(0, 600));
-  const music = audio.music?.mode === "none" ? { mode: "none" } : audio.music?.mode === "auto" ? { mode: "choose", catalog: musicCatalog.map((t) => ({ id: t.id, title: t.title, mood: t.mood, bpm: t.bpm, seconds: t.seconds })) } : { mode: "fixed", fixed: audio.music?.mode === "library" ? `biblioteca: ${audio.music.trackId}` : "música enviada pela empresa" };
+  const music = audio.music?.mode === "none" ? { mode: "none" } : audio.music?.mode === "auto" ? { mode: "choose", catalog: musicCatalog.map((t) => ({ id: t.id, title: t.title, mood: t.mood, bpm: t.bpm, seconds: t.seconds, ...(t.analysis ? { analysis: t.analysis, summary: trackSummary(t.id, t.analysis) } : {}) })) } : { mode: "fixed", fixed: audio.music?.mode === "library" ? `biblioteca: ${audio.music.trackId}` : "música enviada pela empresa" };
   const brief = {
     brand: { name: selection.brand, tone, palette, design, profile: {
       ...(id.positioning ? { positioning: id.positioning } : {}), ...(id.targetAudience ? { audience: id.targetAudience } : {}), ...(id.notes ? { notes: c(id.notes) } : {}),

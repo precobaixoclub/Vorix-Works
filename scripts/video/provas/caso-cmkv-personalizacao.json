@@ -1,0 +1,14 @@
+{"brand":{"name":"CMKV Wears","notes":"Moda streetwear premium, autenticidade e personalidade. Camisetas e estampas protagonistas. Identidade preta e dourada (a roupa pode ter qualquer cor). Equilibrar camisetas prontas e personalizadas. Evitar aparência artificial, layouts genéricos e excesso de elementos.","forbidden":["degradês chamativos","emoji","bordas grossas","sombras fortes","cartões arredondados"]},
+"idea":{"title":"Sua ideia vira camiseta","message":"Personalização com a arte do cliente: mande a sua arte e escolha modelo e cor.","objective":"Fazer a pessoa lembrar de uma ideia própria e mandar para a CMKV.","cta":"Personalize a sua."},
+"facts":["A CMKV Wears faz camisetas personalizadas com a arte do cliente","O cliente manda a arte e escolhe modelo e cor","A CMKV também tem estampas próprias prontas"],
+"materials":[
+{"id":"BASE","what":"a mesma camiseta preta, vestida por uma mulher (sem rosto, de frente, parada), SEM estampa, em alta resolução","limits":"derivada dos pixels das fotos oficiais; uma única pose; não é filmagem"},
+{"id":"ESTAMPAS","what":"10 estampas reais da marca como camadas transparentes nítidas que encaixam pixel a pixel na BASE e podem ser desenhadas, ampliadas, movidas, trocadas: buquê de três flores em traço com 'No rain, no flowers'; fases da lua com 'God is good all the time'; coração de traço solto; a palavra Amor manuscrita com um coração vermelho; 'Sempre foi Deus' com flor; quatro borboletas em linha; 'Pé na areia' com copos; skyline de Paris em linha contínua; três corações 'all we need is love'; capivara levantando peso 'Hoje meu mínimo será meu máximo'","limits":"são estampas prontas da marca, não artes de clientes: não apresentar como arte enviada por alguém; as religiosas só se o contexto couber"},
+{"id":"CORES","what":"fotos oficiais de outras camisetas (bege, marrom, verde-militar, branca) na mesma pose","limits":"fotos de catálogo paradas"},
+{"id":"LOGO","what":"logo oficial CMKV Wears (preto sobre claro)"},
+{"id":"TIPO","what":"tipografia, formas gráficas simples, fundo de papel claro e preto"},
+{"id":"SOM","what":"10 trilhas próprias com batida analisada, efeitos sonoros sintetizados (whoosh, impacto, riser, tique, brilho) e voz sintetizada em português"}],
+"seconds":{"min":15,"max":20},"narration":true,
+"lessons":["Cor de destaque repetida","Frase estranha ou artificial","Aparência de slides","Fotos só aumentando e diminuindo","Frases motivacionais genéricas"],
+"avoid":["quiz da estampa","campanha 'Não vista o comum'","fingir que alguém enviou uma arte ou mostrar fabricação","pessoa ou rosto que não existe"],
+"reference":"'Tem ideia que não foi feita pra ficar no papel. Foi feita pra sair por aí. Na CMKV, a sua ideia vira camiseta. Do seu jeito.'"}

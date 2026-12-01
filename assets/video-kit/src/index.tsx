@@ -91,7 +91,8 @@ const LayoutProbe: React.FC<{ root: React.RefObject<HTMLDivElement | null>; step
       const cs = getComputedStyle(el);
       const m = /rgba?\(([^)]+)\)/.exec(cs.backgroundColor || "");
       const a = m ? (m[1]!.split(",").length > 3 ? Number(m[1]!.split(",")[3]) : 1) : 0;
-      if (a < 0.85) continue;
+      // Forma recortada por máscara (ex.: traço da arte pintado) não é bloco opaco.
+      if (a < 0.85 || (cs.maskImage && cs.maskImage !== "none")) continue;
       const r = el.getBoundingClientRect();
       if (r.width * r.height < box.width * box.height * 0.015) continue;
       const o = effectiveOpacity(el, host) * a;

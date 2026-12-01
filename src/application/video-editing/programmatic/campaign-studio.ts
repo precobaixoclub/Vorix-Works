@@ -35,6 +35,8 @@ export const studioSchema = {
     key_moment: s, cta: s, missing: { type: "array", items: s },
   },
 } as const;
+/** Schema desta campanha: os materiais só podem ser os ids do inventário (nome livre barrava trabalho bom à toa). */
+export const studioSchemaFor = (b: StudioBrief) => ({ ...studioSchema, properties: { ...studioSchema.properties, routes: { ...studioSchema.properties.routes, items: { ...route, properties: { ...route.properties, materials: { type: "array", items: { type: "string", enum: b.materials.map((m) => m.id) } } } } } } });
 export type StudioBeat = { seconds: number; show: string; say: string; write: string; hear: string; feel: string; why: string };
 export type StudioOutput = {
   audience: string; tension: string; routes: { name: string; insight: string; idea: string; promise: string; language: string; hook: string; device: string; only_this_brand: string; risk: string; materials: string[] }[];

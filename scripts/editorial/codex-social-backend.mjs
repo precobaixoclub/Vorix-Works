@@ -565,6 +565,8 @@ async function claimRedo() {
   const video = typeof plan?.payload?.videoVersionId === "string" ? { versionId: plan.payload.videoVersionId, projectId: plan.payload.videoProjectId, sha256: plan.payload.videoSha256 } : undefined;
   return { job: {
     ...(video ? { video, brand: (await c.workspaceRepository.getById(workspaceId))?.name } : {}),
+    // Reprovação de um pedido SOMENTE APROVAÇÃO: a refação volta também só para aprovação (nunca agenda nem publica).
+    ...(video && plan?.payload?.approvalOnly === true ? { approvalOnly: true } : {}),
     id: job.id, reason: job.reason, attempt: job.attempt, slot: job.slot, previousImage, memory: memoryGuidance(memory, "redo"),
     previousScreens, previousVersionProducts: Array.isArray(plan?.payload?.catalogProductCodes) ? plan.payload.catalogProductCodes.map(String) : [],
     scopeHint: { text: hint.text, image: hint.image, caption: hint.caption, product: hint.product, logo: hint.logo, unclear: hint.reading.unclear, changed: hint.changed, kept: hint.kept },
@@ -1000,7 +1002,8 @@ async function videoAction(workspace, brandConfig) {
     const { rows: [rule] } = await db.query(`select enabled, approver_phone from whatsapp_approval_rules where tenant_id=$1 and workspace_id=$2`, [tenantId, workspaceId]);
     requireCondition(rule?.enabled === true && Boolean(rule.approver_phone), "Aprovação pelo WhatsApp desligada para esta marca — envio bloqueado (sem ela o vídeo seria agendado)");
   }
-  let idempotencyKey = approvalOnly ? `${videoPrefix}:${slot}:aprovacao:${idea.id}` : `${videoPrefix}:${slot}`;
+  // Refação em somente aprovação: chave própria por pedido (a do pedido anterior foi cancelada após a decisão).
+  let idempotencyKey = approvalOnly ? `${videoPrefix}:${slot}:aprovacao:${idea.id}${scopeRedo ? `:refeita:${request.redoJobId}` : ""}` : `${videoPrefix}:${slot}`;
   if (!approvalOnly && (scopeRedo || request.onlyIdea)) {
     const base = `${videoPrefix}:${slot}:refeita:${idea.id}`;
     for (let attempt = 1; attempt <= 20; attempt += 1) {
@@ -1019,7 +1022,9 @@ async function videoAction(workspace, brandConfig) {
     artifacts: [{ artifactId: idea.id, artifactType: "video", schemaId: "social.post", schemaVersion: 1, checksum: sha256,
       payload: { editorialIdeaId: idea.id, externalId: idea.externalId, videoUrl: url, videoVersionId: version.id, videoProjectId: project.id, videoSha256: sha256,
         creative: videoRecord,
-        ...(approvalOnly ? { approvalOnly: true, ideaTitle: idea.title, durationSeconds: Math.round(version.plan.durationSeconds * 10) / 10, concept: String(request.concept ?? "").slice(0, 400) } : {}),
+        ...(approvalOnly ? { approvalOnly: true, ideaTitle: idea.title, durationSeconds: Math.round(version.plan.durationSeconds * 10) / 10, concept: String(request.concept ?? "").slice(0, 400),
+          // Programático: reprovar com motivo refaz e devolve SÓ para aprovação (operação assistida).
+          ...(version.draft?.programmatic ? { programmatic: true } : {}) } : {}),
         ...(scopeRedo ? { redoJobId: request.redoJobId } : {}) } }],
   } });
   if (approvalOnly && post.state !== "AWAITING_APPROVAL") {
@@ -1027,11 +1032,11 @@ async function videoAction(workspace, brandConfig) {
     await c.social.posts.cancel({ ...scope, postId: post.id, actor }).catch(() => undefined);
     throw new Error(`Post de aprovação nasceu em ${post.state} (esperado AWAITING_APPROVAL) — cancelado, nada será publicado`);
   }
-  if (approvalOnly) return { awaitingApproval: videoPostSummary(post), idea: idea.externalId, sha256, durationSeconds: version.plan.durationSeconds, skippedNetworks };
   if (scopeRedo) {
     await db.query(`update publication_redo_requests set status='done', result_publication_id=$2, change_summary=$4, updated_at=now() where id=$1 and workspace_id=$3`,
       [request.redoJobId, post.id, workspaceId, typeof request.changeSummary === "string" ? request.changeSummary.slice(0, 300) : null]);
   }
+  if (approvalOnly) return { awaitingApproval: videoPostSummary(post), idea: idea.externalId, sha256, durationSeconds: version.plan.durationSeconds, skippedNetworks };
   await db.query(`update editorial_ideas set status='approved',status_changed_at=now(),updated_at=now() where id=$1 and workspace_id=$2 and tenant_id=$3 and status='available'`, [idea.id, workspaceId, tenantId]);
   return { [publishNow ? "submitted" : "scheduled"]: videoPostSummary(post), idea: idea.externalId, slot, sha256, skippedNetworks };
 }

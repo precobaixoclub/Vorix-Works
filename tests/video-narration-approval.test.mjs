@@ -157,6 +157,41 @@ test("somente aprovação: '1' registra a aprovação e encerra o post SEM publi
   assert.match(reject.sent.at(-1).body, /Ajustes pedidos — Preço Baixo Club \(motivo: a abertura está lenta\)\. Registrei o motivo/);
 });
 
+test("operação assistida (vídeo programático): '2 motivo' agenda a refação que volta SÓ para aprovação; sem motivo ou regra 'devolver' não refaz", async () => {
+  const withReason = approvalFixture();
+  await configureApproval(withReason.service, "skip");
+  withReason.posts.get("pub-v").approvalOnly.redo = true;
+  withReason.repository.state.toRequest.push({ tenantId: "t1", workspaceId: "ws-pbc", publicationId: "pub-v" });
+  await withReason.service.dispatchPending();
+  await captureApprovalReply(withReason.repository, { connectionId: "conn", fromPhone: canonicalApprovalPhone(APPROVER), text: "2 a música está alta", isGroup: false, fromMe: false });
+  assert.equal(await withReason.service.applyDecisions(), 1);
+  assert.deepEqual(withReason.redos.map((r) => [r.publicationId, r.reason]), [["pub-v", "a música está alta"]]);
+  assert.deepEqual(withReason.decisions.map((d) => [d.decision, d.reason]), [["reject", "a música está alta"]], "o motivo também vai para a memória da versão");
+  assert.deepEqual(withReason.actions.map((a) => a.action), ["cancel"], "nunca chama approve (que agendaria/publicaria)");
+  assert.match(withReason.sent.at(-1).body, /Vou refazer o vídeo com base no seu motivo e te mando a nova versão só para aprovar; nada será agendado nem publicado \(ajuste 1 de \d\)/);
+
+  const noReason = approvalFixture();
+  await configureApproval(noReason.service, "skip");
+  noReason.posts.get("pub-v").approvalOnly.redo = true;
+  noReason.repository.state.toRequest.push({ tenantId: "t1", workspaceId: "ws-pbc", publicationId: "pub-v" });
+  await noReason.service.dispatchPending();
+  await captureApprovalReply(noReason.repository, { connectionId: "conn", fromPhone: canonicalApprovalPhone(APPROVER), text: "2", isGroup: false, fromMe: false });
+  await noReason.service.applyDecisions();
+  assert.deepEqual(noReason.redos, [], "sem motivo não há o que refazer");
+
+  const giveBack = approvalFixture();
+  await configureApproval(giveBack.service, "skip");
+  const rule = giveBack.repository.state.rules.get("t1:ws-pbc");
+  rule.onReject = "return";
+  giveBack.posts.get("pub-v").approvalOnly.redo = true;
+  giveBack.repository.state.toRequest.push({ tenantId: "t1", workspaceId: "ws-pbc", publicationId: "pub-v" });
+  await giveBack.service.dispatchPending();
+  await captureApprovalReply(giveBack.repository, { connectionId: "conn", fromPhone: canonicalApprovalPhone(APPROVER), text: "2 troca a voz", isGroup: false, fromMe: false });
+  await giveBack.service.applyDecisions();
+  assert.deepEqual(giveBack.redos, [], "a regra da marca 'devolver ao Bolsão' prevalece");
+  assert.match(giveBack.sent.at(-1).body, /Registrei o motivo para a refação direcionada/);
+});
+
 test("post normal (sem a marcação) segue o fluxo de antes: aprovar agenda", async () => {
   const fx = approvalFixture();
   await configureApproval(fx.service, "skip");

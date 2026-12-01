@@ -1664,6 +1664,7 @@ export function buildApiContainer(config?: ApiConfig): ApiContainer {
               ...(typeof only.ideaTitle === "string" ? { ideaTitle: only.ideaTitle } : {}), ...(typeof only.videoVersionId === "string" ? { production: only.videoVersionId } : {}),
               ...(typeof only.durationSeconds === "number" ? { durationSeconds: only.durationSeconds } : {}), ...(typeof only.concept === "string" ? { concept: only.concept } : {}),
               ...(typeof only.videoSha256 === "string" ? { sha256: only.videoSha256 } : {}),
+              ...(only.programmatic === true ? { redo: true } : {}),
             } } : {}) };
         },
         approve: (input) => socialPosts.approve(input),

@@ -76,7 +76,8 @@ export type ApprovalPostView = {
    * SOMENTE APROVAÇÃO: o pedido registra a decisão humana e NUNCA agenda nem publica — aprovar não chama
    * `posts.approve`, reprovar não dispara refação automática (que publicaria) e sem resposta não há prazo.
    */
-  approvalOnly?: { ideaTitle?: string; production?: string; durationSeconds?: number; concept?: string; sha256?: string };
+  /** `redo`: reprovada com motivo vira refação que volta SÓ para aprovação (vídeo programático em operação assistida). */
+  approvalOnly?: { ideaTitle?: string; production?: string; durationSeconds?: number; concept?: string; sha256?: string; redo?: boolean };
 };
 
 export type WhatsappApprovalServiceDeps = {
@@ -364,9 +365,22 @@ export class WhatsappApprovalService {
         if (post.approvalOnly) {
           const decision = request.decision === "approve" ? "approve" : "reject";
           await this.deps.onApprovalOnlyDecision?.({ ...key, publicationId: request.publicationId, decision, ...(request.reason ? { reason: request.reason } : {}), reviewerUserId: actor.userId });
+          // Operação assistida: reprovada COM motivo vira refação direcionada, que volta de novo SÓ para aprovação
+          // (o piloto lê a marcação do post de origem). Respeita a regra da marca ("devolver ao Bolsão" não refaz).
+          let redo: { queued: boolean; attempt?: number } | undefined;
+          if (decision === "reject" && request.reason && post.approvalOnly.redo && this.deps.onRejectedForRedo) {
+            const rule = await this.deps.repository.getRule(request.tenantId, request.workspaceId);
+            if (rule && rule.onReject !== "return") {
+              redo = await this.deps.onRejectedForRedo({ tenantId: request.tenantId, workspaceId: request.workspaceId, publicationId: request.publicationId, reason: request.reason })
+                .catch((error) => { this.deps.log?.(`refação (somente aprovação) não agendada (${request.publicationId}): ${error instanceof Error ? error.message : error}`); return undefined; });
+            }
+          }
           // O post era só o veículo do pedido: encerrado sem publicar (o arquivo aprovado fica na execução de origem).
           await this.deps.posts.cancel({ ...key, actor });
-          await this.sendText(request.connectionId, request.approverPhone, decision === "approve" ? approvalAckText.approvedOnly(brand) : approvalAckText.rejectedOnly(brand, request.reason)).catch(() => undefined);
+          const ack = decision === "approve" ? approvalAckText.approvedOnly(brand)
+            : redo?.queued ? approvalAckText.redoQueuedOnly(brand, request.reason ?? "", redo.attempt ?? 1, MAX_REDO_ATTEMPTS)
+            : redo ? approvalAckText.redoLimit(brand, request.reason, MAX_REDO_ATTEMPTS) : approvalAckText.rejectedOnly(brand, request.reason);
+          await this.sendText(request.connectionId, request.approverPhone, ack).catch(() => undefined);
           await this.deps.repository.updateRequest(request.id, { status: "applied", appliedAt: this.now().toISOString(), detail: `somente aprovação: ${decision === "approve" ? "aprovado" : "reprovado"} pela pessoa; nada foi agendado nem publicado${post.approvalOnly.sha256 ? ` · sha256 ${post.approvalOnly.sha256.slice(0, 16)}` : ""}` });
           applied += 1;
           continue;

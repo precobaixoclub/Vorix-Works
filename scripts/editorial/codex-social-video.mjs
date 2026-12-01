@@ -466,8 +466,15 @@ async function finishRedoApproval({ job, workspaceId, status, operations, jobDir
   const scheduleAt = job.slot && job.slot > now && (Date.parse(`${job.slot}:00-03:00`) - Date.now()) / 60000 > 15 ? job.slot : undefined;
   const ideaState = await callContainer({ workspaceId, action: "video_idea", ideaId: job.idea.id });
   if (ideaState.status !== "available") throw new Error("A pauta não está mais disponível no Bolsão");
+  const changeSummary = String(status.draft?.programmatic?.redo?.steps?.join("; ") ?? "").slice(0, 240);
+  // Operação assistida: a refação de um pedido SOMENTE APROVAÇÃO volta só para aprovação (nunca agenda nem publica).
+  if (job.approvalOnly) {
+    return callContainer({ workspaceId, action: "video_schedule", ideaId: job.idea.id, updatedAt: ideaState.updatedAt, versionId: status.versionId, sha256: status.output.sha256,
+      slot: job.slot ?? `${now.slice(0, 10)}T${VIDEO_HOUR}:00`, approvalOnly: true, concept: `refação: ${changeSummary}`.slice(0, 400), redoJobId: job.id, changeSummary,
+      review: { verdict: review.verdict, findings: review.findings }, trace: { operations } });
+  }
   return callContainer({ workspaceId, action: "video_schedule", ideaId: job.idea.id, updatedAt: ideaState.updatedAt, versionId: status.versionId, sha256: status.output.sha256,
-    slot: scheduleAt ?? `${now.slice(0, 10)}T${VIDEO_HOUR}:00`, publishNow: !scheduleAt, redoJobId: job.id, changeSummary: String(status.draft?.programmatic?.redo?.steps?.join("; ") ?? "").slice(0, 240),
+    slot: scheduleAt ?? `${now.slice(0, 10)}T${VIDEO_HOUR}:00`, publishNow: !scheduleAt, redoJobId: job.id, changeSummary,
     review: { verdict: review.verdict, findings: review.findings }, trace: { operations } });
 }
 
@@ -506,6 +513,8 @@ async function redoWorkspace(workspaceId) {
     const previous = await callContainer({ workspaceId, action: "video_status", versionId: job.video.versionId, withMedia: true });
     if (job.video.sha256 && previous.output?.sha256 && previous.output.sha256 !== job.video.sha256) throw new Error("A versão reprovada não confere com a enviada ao cliente");
     if (previous.draft?.programmatic) return await redoProgrammatic({ job, jobDir, workspaceId, previous, operations });
+    // Somente aprovação só refaz pelo fluxo programático (o caminho antigo agendaria a publicação).
+    if (job.approvalOnly) throw new Error("Refação de pedido somente-aprovação exige versão programática");
     const sheet = await sheetFile(jobDir, previous, "reprovado.jpg");
     const materials = Object.values(previous.draft?.scenes ?? []).map((scene) => scene.materialId).filter((id, index, all) => id !== "CARD" && all.indexOf(id) === index).map((id) => ({ id, kind: "image", role: "material" }));
     let output;

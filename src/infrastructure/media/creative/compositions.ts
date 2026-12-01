@@ -262,6 +262,49 @@ async function composeFashionPoster(photo: ProductPhotoInput, cutout: ProductCut
   };
 }
 
+/**
+ * TRÍPTICO DE CORES — painéis retos lado a lado com a foto ORIGINAL de cada cor (sem recorte), cada um enquadrado na
+ * estampa (nunca corta o desenho), sombra suave e filete na cor em destaque. Etiqueta da cor sob cada painel.
+ */
+async function composeTriptych(photos: ProductPhotoInput[], cutouts: ProductCutout[], tones: BrandTones, scene?: Buffer): Promise<CompositionResult> {
+  const base = await fitBase(scene, tones, { x: 0.5, y: 0.8, r: 0.6 });
+  const n = photos.length;
+  const margin = 64, gap = 18, top = 560, height = 720;
+  const widths = n === 3 ? [288, 340, 288] : [460, 460];
+  // A cor em destaque (a primeira) fica no centro do tríptico; com 2, à esquerda.
+  const order = n === 3 ? [1, 0, 2] : [0, 1];
+  const panels: { rect: Rect; index: number }[] = [];
+  let x = margin + Math.max(0, (W - 2 * margin - widths.reduce((a, b) => a + b, 0) - gap * (n - 1)) / 2);
+  for (const [slot, w] of widths.entries()) { panels.push({ rect: { x: Math.round(x), y: top, w, h: height }, index: order[slot]! }); x += w + gap; }
+  const layers: Placed[] = [];
+  for (const { rect, index } of panels) {
+    const cut = cutouts[index]!;
+    const print = await locatePrint(cut);
+    // Recorte com o aspecto do painel, centrado na estampa (um pouco acima: a estampa fica no terço superior).
+    const aspect = rect.w / rect.h;
+    let ch = cut.height, cw = Math.round(ch * aspect);
+    if (cw > cut.width) { cw = cut.width; ch = Math.round(cw / aspect); }
+    const cx = print.x + print.w / 2, cy = print.y + print.h / 2;
+    const left = Math.round(Math.max(0, Math.min(cut.width - cw, cx - cw / 2)));
+    const topCrop = Math.round(Math.max(0, Math.min(cut.height - ch, cy - ch * 0.38)));
+    const img = await sharp(cut.photo).extract({ left, top: topCrop, width: cw, height: ch }).resize(rect.w, rect.h).png().toBuffer();
+    const shadow = await sharp(svg(`<rect x="${rect.x + 8}" y="${rect.y + 16}" width="${rect.w}" height="${rect.h}" fill="#000" fill-opacity="${tones.light ? 0.2 : 0.45}"/>`)).blur(20).png().toBuffer();
+    layers.push({ input: shadow, left: 0, top: 0 }, { input: img, left: rect.x, top: rect.y });
+    if (index === 0) layers.push({ input: svg(`<rect x="${rect.x - 6}" y="${rect.y - 6}" width="${rect.w + 12}" height="${rect.h + 12}" fill="none" stroke="${tones.accent}" stroke-width="2"/>`), left: 0, top: 0 });
+  }
+  const composed = await compose(base, layers);
+  const centerRect = panels.find((p) => p.index === 0)!.rect;
+  const labels: CompositionLabel[] = panels.map(({ rect, index }) => ({ left: rect.x, top: rect.y + rect.h + 14, width: rect.w, text: photos[index]!.variantLabel ?? "", size: 22, align: "center" as const, tone: index === 0 ? "accent" as const : "muted" as const })).filter((label) => label.text);
+  return {
+    base: composed, appliedArchetype: "variant_lineup", layout: "top", labels,
+    protectedAreas: panels.map(({ rect }) => ({ kind: "product" as const, ...pct(rect) })),
+    evidence: {
+      product: { ...productEvidence(photos[0]!, cutouts[0]!, centerRect), cutout: { used: false, ok: true, reasons: ["tríptico: foto original inteira, sem recorte"] } },
+      variants: panels.filter((p) => p.index !== 0).map(({ rect, index }) => ({ sourceId: photos[index]!.id, variantLabel: photos[index]!.variantLabel, rect })),
+    },
+  };
+}
+
 export async function composeProduct(archetype: string, input: { photos: ProductPhotoInput[]; tones: BrandTones; scene?: Buffer }): Promise<CompositionResult> {
   const [primary, ...others] = input.photos;
   if (!primary) throw new Error("COMPOSITION_PRODUCT_PHOTO_MISSING: composição de produto sem fotografia original.");
@@ -303,6 +346,9 @@ export async function composeProduct(archetype: string, input: { photos: Product
     const cutouts = [cutout, ...await Promise.all(all.slice(1).map((photo) => cutoutProduct(photo.data)))];
     // Variação com recorte ruim: não monta o leque com artefato — mostra a foto principal inteira.
     if (cutouts.some((item) => item.confidence < 0.55)) return (await sceneComposition(primary, cutout, tones)) ?? composeProduct("product_editorial", { ...input, photos: [primary] });
+    // Foto de modelo com a peça cortada nas LATERAIS (braços na borda da foto): flutuar o recorte deixa o corte reto
+    // como borda dura no meio da arte (prova CMKV 01/12/2026). Nesse caso as cores viram um TRÍPTICO editorial.
+    if (cutouts.some((item) => item.bbox.x <= 2 || item.bbox.x + item.bbox.w >= item.width - 2)) return composeTriptych(all, cutouts, tones, input.scene);
     const slots = all.length === 2
       ? [{ cx: 640, h: 760, z: 2 }, { cx: 380, h: 660, z: 1 }]
       : [{ cx: 540, h: 760, z: 3 }, { cx: 290, h: 640, z: 1 }, { cx: 800, h: 640, z: 2 }];

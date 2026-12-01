@@ -391,7 +391,7 @@ async function runProgrammatic({ jobDir, workspaceId, selection, idea, materials
   };
   let latest = status;
   const lastStatus = async () => latest;
-  return { status, ctx: { correctionsUsed: (result.corrections ?? []).length, correct: async (findings, round) => { const s = await correct(findings, round); if (s) latest = s; return s; }, setLatest: (s) => { latest = s; }, close: result.close, concept: conceptRecord } };
+  return { status, ctx: { evaluation: result.evaluation, correctionsUsed: (result.corrections ?? []).length, correct: async (findings, round) => { const s = await correct(findings, round); if (s) latest = s; return s; }, setLatest: (s) => { latest = s; }, close: result.close, concept: conceptRecord } };
 }
 
 async function runWorkspace(workspaceId) {
@@ -541,6 +541,16 @@ async function runWorkspace(workspaceId) {
       }
     }
     if (review.verdict !== "approve") throw new Error(`QUALITY_GATE: revisão editorial ${review.verdict} — ${review.findings.join("; ")}`.slice(0, 600));
+    // JULGAMENTO ABSOLUTO (5 camadas): "publishable: false" nunca segue para agendamento/publicação automática, mesmo com
+    // a finalização técnica em ready_for_review e a revisão editorial aprovando. No piloto automático, bloqueia (revisão
+    // manual); em "somente aprovação", vai para a PESSOA com o veredito explícito. Sem julgamento = não publicável.
+    if (programmatic && mode !== "validate" && !programmatic.evaluation?.publishable) {
+      const ev = programmatic.evaluation;
+      const why = `julgamento absoluto: NÃO publicável (menor camada ${ev?.minLayer ?? "?"}) — ${(ev?.reasons ?? ["julgamento indisponível"]).slice(0, 2).join("; ")}`.slice(0, 300);
+      operations.push({ step: "julgamento absoluto", outcome: "não publicável", detail: why });
+      if (mode !== "approval") throw new Error(`QUALITY_GATE: ${why}`);
+      assistedNote = [assistedNote, why].filter(Boolean).join(" · ").slice(0, 380);
+    }
     const result = await callContainer({ workspaceId, action: mode === "validate" ? "video_validate" : "video_schedule", ideaId: idea.id, updatedAt: idea.updatedAt, versionId: status.versionId, sha256: status.output.sha256, slot,
       ...(mode === "approval" ? { approvalOnly: true, concept: [direction ? `${direction.record.name} — ${direction.record.idea}` : programmatic?.concept ? `${programmatic.concept.name} — ${programmatic.concept.idea}` : "", assistedNote ?? ""].filter(Boolean).join(" · ").slice(0, 400) } : {}),
       review: { verdict: review.verdict, findings: review.findings, ...(review.originalityScore !== undefined ? { originalityScore: review.originalityScore } : {}) }, ...(direction ? { direction: direction.record } : {}), trace: { operations, totalMs: Date.now() - started } });

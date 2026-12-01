@@ -32,7 +32,8 @@ export const SAFE_AREA = { top: 0.1, bottom: 0.18, side: 0.05, rightRail: { x: 0
 export const MIN_FONT_PX = { fail: 28, warn: 36 } as const;
 
 /** `vis`: fração do texto realmente visível (recortes de overflow, clip-path e borda do quadro), medida pela sonda. */
-export type LayoutItem = { text: string; x: number; y: number; w: number; h: number; fs: number; o: number; vis?: number; z?: number };
+/** `visible`: parte do texto que NÃO está escondida por máscara/recorte (só quando parcial) — zona e área segura usam ela. */
+export type LayoutItem = { text: string; x: number; y: number; w: number; h: number; fs: number; o: number; vis?: number; z?: number; visible?: { x: number; y: number; w: number; h: number } };
 type Box = { x: number; y: number; w: number; h: number };
 export type LayoutImage = Box & { src: string; o: number; z?: number; clip?: Box };
 /** Bloco de cor SÓLIDA (≥ 1,5% do quadro) — base para detectar região opaca indevida sobre o produto. */
@@ -134,8 +135,10 @@ export type LayoutReview = {
 };
 
 const W = 1080, H = 1920;
-function zoneOf(i: LayoutItem): string | null {
+function zoneOf(item: LayoutItem): string | null {
   const tol = 6;
+  // Texto entrando por máscara: o que fica escondido não está "na zona da interface" — mede-se a parte visível.
+  const i = item.visible && item.visible.w > 0 && item.visible.h > 0 ? item.visible : item;
   if (i.y < SAFE_AREA.top * H - tol) return "topo";
   if (i.y + i.h > (1 - SAFE_AREA.bottom) * H + tol) return "base";
   if (i.x < SAFE_AREA.side * W - tol || i.x + i.w > (1 - SAFE_AREA.side) * W + tol) return "lateral";

@@ -12,12 +12,14 @@ import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const [mode, caseFile, outArg] = process.argv.slice(2);
-if (!["A", "B", "C"].includes(mode)) throw new Error("modo A, B ou C");
+// F = PLANO DE CENAS autônomo: a IA só seleciona e parametriza a biblioteca homologada; o sistema gera o código.
+if (!["A", "B", "C", "F"].includes(mode)) throw new Error("modo A, B, C ou F");
 const pilot = process.env.VORIX_PILOT ?? join(here, "..", "editorial");
 const work = resolve(outArg);
 const kase = JSON.parse(await readFile(caseFile, "utf8"));
 const host = await import(join(pilot, "programmatic-video-host.mjs"));
 const { programmaticSchema, judgeSchema, assessSchema } = await import(join(pilot, "lib", "programmatic-brief.js"));
+const { familyPlanSchema } = await import(join(pilot, "lib", "family-plan.js"));
 const log = (m, d) => console.error(`[prova ${mode}] ${new Date().toISOString().slice(11, 19)} ${m}${d ? " " + JSON.stringify(d).slice(0, 300) : ""}`);
 const exec = (cmd, args) => new Promise((ok, fail) => { const p = spawn(cmd, args, { stdio: ["ignore", "pipe", "pipe"], env: process.env }); const o = [], e = []; p.stdout.on("data", (b) => o.push(b)); p.stderr.on("data", (b) => e.push(b)); p.on("close", (c) => (c === 0 ? ok(Buffer.concat(o).toString()) : fail(new Error(Buffer.concat(e).toString().slice(-1500))))); });
 
@@ -54,7 +56,12 @@ if (mode === "C") {
   await writeFile(join(work, "referencias-escolhidas.json"), JSON.stringify({ chosen: references, why: sel.output.why, source: index.source, commit: index.commit }, null, 1));
 }
 
-let ask, judge;
+let ask, judge, askPlan;
+const family = mode === "F" ? { family: "moda", exclude: kase.exclude ?? ["ModaComparar"] } : undefined;
+if (mode === "F") {
+  const catalog = JSON.parse(await readFile(process.env.VORIX_MUSIC_CATALOG ?? join(here, "..", "..", "assets", "music-library", "catalog.json"), "utf8")).tracks;
+  brief.music = { mode: "choose", catalog: catalog.map((t) => ({ id: t.id, title: t.title, mood: t.mood, bpm: t.bpm, seconds: t.seconds })) };
+}
 // O julgamento ABSOLUTO vale para todas as provas (inclusive a dirigida): a mesma régua.
 const assess = (stage, prompt, images) => codexAsk(stage, prompt, images, assessSchema);
 if (mode === "A") {
@@ -62,13 +69,19 @@ if (mode === "A") {
   const code = await readFile(process.env.VORIX_PROVA_A_FILE ?? join(here, "provas", "prova-a-controlada.tsx"), "utf8");
   const output = { files: [{ path: "src/video/Video.tsx", content: code }], rationale: "prova A: composição dirigida explicitamente com as receitas", critique: "", copy: { audience: "", pain: "", benefit: "", hook: kase.brief.script[0].voice, cta: brief.idea.cta, scenes: kase.brief.script.map((s) => ({ voice: s.voice, headline: s.headline ?? "" })) }, direction: { concept: "controlada", shots: kase.aShots }, components: [], skillsApplied: [], music: { choice: "cinema-tensao", mood: "cinematic", reason: "fixa nas três provas" } };
   ask = async () => ({ output, usage: { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0 } });
+} else if (mode === "F") {
+  const allowed = ["ModaDetalhe", "ModaHero", "ModaEstampa", "ModaColecao", "ModaFechamento", "ModaComparar"].filter((k) => !family.exclude.includes(k));
+  askPlan = (stage, prompt, images) => codexAsk(stage, prompt, images, familyPlanSchema(allowed));
+  ask = async () => { throw new Error("modo F usa só o plano de cenas"); };
+  judge = (stage, prompt, images) => codexAsk(stage, prompt, images, judgeSchema);
 } else {
   ask = (stage, prompt, images) => codexAsk(stage, prompt, images, programmaticSchema);
   judge = (stage, prompt, images) => codexAsk(stage, prompt, images, judgeSchema);
 }
 
 const materials = kase.materials.map((m) => ({ ...m, path: resolve(dirname(caseFile), m.path) }));
-const result = await host.produceIdeaVideo({ jobDir: join(work, "job"), brief, materials, ask, ...(judge ? { judge } : {}), assess, voice: kase.voice ?? "pf_dora", log, measuredCorrections: mode === "A" ? 0 : 2, ...(mode === "A" ? { assessCorrection: false } : {}) });
+const familySheet = process.env.VORIX_FAMILY_SHEET ?? join(here, "..", "..", "assets", "video-kit", "catalog", "familia-moda.jpg");
+const result = await host.produceIdeaVideo({ jobDir: join(work, "job"), brief, materials, ask, ...(askPlan ? { askPlan, familySheet, family } : {}), ...(judge ? { judge } : {}), assess, voice: kase.voice ?? "pf_dora", log, measuredCorrections: mode === "A" || mode === "F" ? 0 : 2, ...(mode === "A" ? { assessCorrection: false } : {}) });
 if (!result.ok) { await writeFile(join(work, "bloqueio.json"), JSON.stringify(result, null, 1)); log("BLOQUEADO", result.blocked); process.exit(2); }
 // Dossiê, prévias e código
 await cp(result.dossier, join(work, "dossie"), { recursive: true });
@@ -77,7 +90,9 @@ await writeFile(join(work, "codigo-final.tsx"), result.code.map((f) => f.content
 const mp4 = await host.packageForQueue(join(work, "job"), result);
 const produceMs = Date.now() - t0;
 // Fechamento REAL de áudio (voz tratada + trilha fixa da biblioteca + master medido), contêiner isolado.
-const draft = host.programmaticDraft(result, { audio: { music: kase.music }, voice: kase.voice ?? "pf_dora" });
+// Trilha: no modo F a IA escolhe da biblioteca (id válido); senão a fixa do caso.
+const chosenTrack = mode === "F" && brief.music?.catalog?.some((t) => t.id === result.music?.choice) ? result.music.choice : undefined;
+const draft = host.programmaticDraft(result, { audio: { music: chosenTrack ? { mode: "library", trackId: chosenTrack } : kase.music }, voice: kase.voice ?? "pf_dora" });
 const dir = join(work, "fechamento"), out = join(dir, "out");
 await mkdir(out, { recursive: true }); await chown(out, 1000, 1000);
 await cp(mp4, join(dir, "programatico.mp4"));
@@ -90,7 +105,7 @@ if (fin.result?.ok === true) {
   await cp(join(out, report.file), join(work, "video-final.mp4"));
   finish = { status: report.status, failures: report.failures, master: report.master, music: report.music, heardCoverage: report.heardCoverage };
 }
-const metrics = { prova: mode, effort: process.env.VORIX_CODEX_EFFORT ?? "padrão do CLI", referencias: references, produceMs, totalMs: Date.now() - t0, usage: result.usage, calls, executed: result.executed, components: result.components, skillsApplied: result.skillsApplied, skills: result.skillPack, corrections: result.corrections, evaluation: result.evaluation, review: result.review, notes: result.notes, seconds: result.seconds, sceneTimes: result.sceneTimes, copy: result.copy, finish };
+const metrics = { prova: mode, trilha: chosenTrack ?? kase.music?.trackId, plano: result.rationale, effort: process.env.VORIX_CODEX_EFFORT ?? "padrão do CLI", referencias: references, produceMs, totalMs: Date.now() - t0, usage: result.usage, calls, executed: result.executed, components: result.components, skillsApplied: result.skillsApplied, skills: result.skillPack, corrections: result.corrections, evaluation: result.evaluation, review: result.review, notes: result.notes, seconds: result.seconds, sceneTimes: result.sceneTimes, copy: result.copy, finish };
 await writeFile(join(work, "metricas.json"), JSON.stringify(metrics, null, 1));
 await rm(join(work, "job"), { recursive: true, force: true });
 await rm(dir, { recursive: true, force: true });

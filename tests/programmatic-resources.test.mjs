@@ -187,3 +187,36 @@ test("texto fora do quadro: empurrão de transição (1 amostra) e texto mascara
   assert.equal(reviewLayout([at(9, 900, 0), at(9.5, 900, 0)]).overflow.length, 0, "escondido pela máscara");
   assert.equal(reviewLayout([at(9, 900), at(9.5, 900)]).overflow.length, 1, "persistente");
 });
+
+test("zona da interface: texto entrando por máscara conta só a parte visível; texto realmente na base reprova", async () => {
+  const { reviewLayout } = await import(`${P}/render-review.js`);
+  const masked = (t) => ({ t, items: [{ text: "várias cores", x: 80, y: 1500, w: 600, h: 140, fs: 92, o: 1, vis: 0.3, visible: { x: 80, y: 1500, w: 600, h: 40 } }] });
+  assert.equal(reviewLayout([masked(0.5), masked(1)]).unsafe.length, 0, "a parte escondida pela máscara não está na zona");
+  const real = (t) => ({ t, items: [{ text: "várias cores", x: 80, y: 1560, w: 600, h: 120, fs: 92, o: 1, vis: 1 }] });
+  assert.equal(reviewLayout([real(0.5), real(1)]).unsafe.length, 1);
+});
+
+test("plano de cenas: material validado, fecho obrigatório no fim, textos quebrados e código só com a família", async () => {
+  const { normalizePlan, planToCode, wrapText, familyPlanSchema } = await import(`${P}/family-plan.js`);
+  const materials = [{ file: "M1.png", kind: "photo", label: "camiseta marrom — estampa" }, { file: "M2.png", kind: "photo", label: "camiseta verde-militar — estampa" }, { file: "estampa-E1-M1.png", kind: "print_cutout", of: "M1.png" }, { file: "M1-close.jpg", kind: "detail", of: "M1.png" }, { file: "M4.png", kind: "logo" }];
+  const brief = { brand: { name: "CMKV", tone: "", palette: {} }, idea: { title: "t", message: "m", cta: "Veja no site." }, facts: [], materials, seconds: 13, narration: true };
+  const S = (o) => ({ composition: "ModaHero", why: "w", voice: "v", seconds: 3, enter: "push-up", material: null, texture: null, items: [], eyebrow: null, title: null, action: null, side: null, scale: null, zoom: null, focusX: null, focusY: null, pullTo: null, intensity: null, active: null, motion: "m", ...o });
+  const plan = { concept: "c", artDirection: "a", critique: "", hook: "h", cta: "Veja no site", music: { choice: "x", mood: "elegant", reason: "r" }, scenes: [
+    S({ composition: "ModaDetalhe", enter: "push-left", material: "M1-close.jpg", title: "Uma estampa, muitas cores" }),
+    S({ composition: "ModaColecao", items: ["M1.png", "inexistente.png"] }),
+    S({ composition: "ModaHero", material: "inexistente.png", title: "Peça" }),
+  ] };
+  const n = normalizePlan(plan, brief, { family: "moda", exclude: ["ModaComparar"] });
+  assert.equal(n.plan.scenes[0].enter, "cut", "a primeira cena entra por corte");
+  assert.equal(n.plan.scenes[0].material, "M1-close.jpg", "o detalhe aceita o close real");
+  assert.equal(n.plan.scenes[0].title, "Uma estampa,\nmuitas cores", "duas linhas equilibradas");
+  assert.deepEqual(n.plan.scenes[1].items, ["M1.png", "M2.png"], "itens inválidos → fotos reais");
+  assert.equal(n.plan.scenes.at(-1).composition, "ModaFechamento", "fecho comercial obrigatório no fim");
+  assert.ok(n.adjustments.length >= 2, "ajustes do sistema registrados");
+  const code = planToCode(n.plan, materials);
+  assert.match(code, /from "\.\.\/lib\/vorix\/families\/moda"/);
+  assert.match(code, /labels=\{\["marrom","verde-militar"\]\}/);
+  assert.doesNotMatch(code, /inexistente/);
+  assert.equal(wrapText("Veja todas as cores no site", 13, 3), "Veja todas as\ncores no site");
+  assert.deepEqual(familyPlanSchema(["ModaHero"]).properties.scenes.items.properties.composition.enum, ["ModaHero"]);
+});

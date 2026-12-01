@@ -48,7 +48,7 @@ const LayoutProbe: React.FC<{ root: React.RefObject<HTMLDivElement | null>; ever
     const all = Array.from(host.querySelectorAll("*")).slice(0, 1500);
     const zOf = new Map(all.map((el, i) => [el, i]));
     const textZ: number[] = [];
-    const items: { text: string; x: number; y: number; w: number; h: number; fs: number; o: number; vis: number }[] = [];
+    const items: { text: string; x: number; y: number; w: number; h: number; fs: number; o: number; vis: number; visible?: { x: number; y: number; w: number; h: number } }[] = [];
     const walker = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
     for (let n = walker.nextNode(); n && items.length < 60; n = walker.nextNode()) {
       const text = (n.textContent ?? "").replace(/\s+/g, " ").trim();
@@ -66,7 +66,7 @@ const LayoutProbe: React.FC<{ root: React.RefObject<HTMLDivElement | null>; ever
       const scale = el.offsetHeight > 0 ? el.getBoundingClientRect().height / el.offsetHeight : 1;
       const fs = parseFloat(getComputedStyle(el).fontSize || "0") * scale * k;
       textZ.push(zOf.get(el) ?? 0);
-      items.push({ text: text.slice(0, 80), x: Math.round((r.left - box.left) * k), y: Math.round((r.top - box.top) * k), w: Math.round(r.width * k), h: Math.round(r.height * k), fs: Math.round(fs), o: Math.round(o * 100) / 100, vis: Math.round(vis * 100) / 100 });
+      items.push({ text: text.slice(0, 80), x: Math.round((r.left - box.left) * k), y: Math.round((r.top - box.top) * k), w: Math.round(r.width * k), h: Math.round(r.height * k), fs: Math.round(fs), o: Math.round(o * 100) / 100, vis: Math.round(vis * 100) / 100, ...(vis > 0 && vis < 0.999 ? { visible: { x: Math.round((c.l - box.left) * k), y: Math.round((c.t - box.top) * k), w: Math.round(Math.max(0, c.r - c.l) * k), h: Math.round(Math.max(0, c.b - c.t) * k) } } : {}) });
     }
     const px = (r: DOMRect) => ({ x: Math.round((r.left - box.left) * k), y: Math.round((r.top - box.top) * k), w: Math.round(r.width * k), h: Math.round(r.height * k) });
     const imgs: { src: string; x: number; y: number; w: number; h: number; o: number; z: number; clip?: { x: number; y: number; w: number; h: number } }[] = [];

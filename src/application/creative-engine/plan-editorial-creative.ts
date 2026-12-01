@@ -185,15 +185,32 @@ export function planEditorialCreative(input: PlanEditorialCreativeInput): Editor
       .filter((reference, index, all) => reference.role === "software_capture" && reference.form !== "mobile" && all.findIndex((other) => other.id === reference.id) === index
         && (!decision.feature || captureFeatureScore(reference, decision.feature.feature.keywords) > 0))
     : [];
-  const resolvedFor = (screen: PlanScreen): ResolvedReferences => {
+  // Produto físico em carrossel com cores reais: cada tela destaca uma cor (a capa mantém a cor do rodízio). Repetir a
+  // mesma cor em todas as telas foi reprovado pela CMKV (29/11/2026: "sempre a camisa azul como destaque") e deixava
+  // a pauta "Uma estampa, várias cores" com uma cor só (prova de 01/12/2026). A nova principal assume o papel
+  // product_photo (a revisão de fidelidade compara com a foto certa) e a anterior vira variação.
+  const colorFor = (index: number): ResolvedReferences => {
+    const primary = resolved.primary;
+    if (index === 0 || !primary || primary.role !== "product_photo" || !resolved.variants.length) return resolved;
+    const pool = [primary, ...resolved.variants.filter((v) => v.productCode === primary.productCode)];
+    if (pool.length < 2) return resolved;
+    const pick = pool[index % pool.length]!;
+    if (pick.id === primary.id) return resolved;
+    const asPrimary: ClassifiedReference = { ...pick, role: "product_photo", roleReason: `cor em destaque nesta tela (${pick.variantLabel ?? "variação"}): carrossel alterna as cores reais` };
+    const asVariant: ClassifiedReference = { ...primary, role: "product_variant", roleReason: "cor da capa (variação nesta tela)" };
+    const variants = [asVariant, ...resolved.variants.filter((v) => v.id !== pick.id)];
+    return { ...resolved, primary: asPrimary, variants, transmitted: [asPrimary, asVariant, ...resolved.transmitted.filter((r) => r.id !== primary.id && r.id !== pick.id)] };
+  };
+  const resolvedFor = (screen: PlanScreen, index: number): ResolvedReferences => {
+    if (decision.mode === "physical_product" && screens.length > 1) return colorFor(index);
     if (screens.length < 2 || featureCaptures.length < 2 || !resolved.primary) return resolved;
     const words = ideaText({ title: `${screen.headline} ${screen.body ?? ""}` }).split(/[^a-z0-9]+/).filter((word) => word.length > 4);
     const best = [...featureCaptures].sort((a, b) => captureFeatureScore(b, words) - captureFeatureScore(a, words))[0];
     if (!best || captureFeatureScore(best, words) === 0 || best.id === resolved.primary.id) return resolved;
     return { ...resolved, primary: best, transmitted: [best, ...resolved.transmitted.filter((reference) => reference.id !== resolved.primary!.id)] };
   };
-  const planned = screens.map((screen) => {
-    const screenReferences = resolvedFor(screen);
+  const planned = screens.map((screen, index) => {
+    const screenReferences = resolvedFor(screen, index);
     // Toda tela do carrossel conceitual ganha imagem (cada uma numa linguagem). Limitar à capa e à 2ª tela deixou
     // 3 telas "vazias com texto no canto" e a refação foi reprovada (26/11/2026).
     const allowAi = input.allowAi;

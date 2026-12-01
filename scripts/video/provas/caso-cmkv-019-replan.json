@@ -1,0 +1,209 @@
+{
+ "name": "CMKV-VITRINE-019 — MESMO plano da IA (f019-1) re-renderizado com a biblioteca corrigida",
+ "voice": "pf_dora",
+ "music": {
+  "mode": "library",
+  "trackId": "elegante-luz"
+ },
+ "materials": [
+  {
+   "id": "M1",
+   "path": "materiais-019/048-marrom.webp",
+   "kind": "product",
+   "label": "camiseta marrom — estampa Be Yourself (borboleta rosa) — foto oficial do catálogo",
+   "group": "E1"
+  },
+  {
+   "id": "M2",
+   "path": "materiais-019/048-verde.webp",
+   "kind": "product",
+   "label": "camiseta verde-militar — estampa Be Yourself (borboleta rosa) — foto oficial do catálogo",
+   "group": "E1"
+  },
+  {
+   "id": "M3",
+   "path": "materiais-019/048-bege.webp",
+   "kind": "product",
+   "label": "camiseta bege — estampa Be Yourself (borboleta rosa) — foto oficial do catálogo",
+   "group": "E1"
+  },
+  {
+   "id": "M4",
+   "path": "materiais/logo.png",
+   "kind": "logo",
+   "label": "logo oficial de CMKV Wears (versão para fundo claro)"
+  }
+ ],
+ "brief": {
+  "brand": {
+   "name": "CMKV Wears",
+   "tone": "",
+   "palette": {
+    "Preto principal": "#0A0A0A",
+    "Dourado CMKV": "#C9A227",
+    "Branco": "#FFFFFF",
+    "Off-white": "#F5F2EB",
+    "Cinza grafite": "#333333"
+   },
+   "design": {
+    "font": "Sora",
+    "ink": "#0A0A0A",
+    "paper": "#F5F2EB",
+    "accent": "#C9A227"
+   },
+   "profile": {
+    "notes": "A CMKV Wears deve transmitir moda streetwear premium, autenticidade e personalidade. Priorizar fotografias hiper-realistas, modelos naturais, camisetas com caimento correto, tecidos detalhados e estampas marcantes. As camisetas e estampas devem ser protagonistas. Manter a identidade preta e dourada, sem limitar as cores das roupas. Utilizar a logo oficial sem alterações. Em produtos existentes, preservar fotos, estampas e características reais. Evitar aparência artificial, textos ilegíveis, layouts genéricos e excesso de elementos. Criar artes com qualidade de agência de moda, excelente tipografia, composição profissional e forte apelo comercial.",
+    "style": [
+     "PREMIUM",
+     "EDITORIAL",
+     "BOLD",
+     "MINIMAL"
+    ],
+    "typography": "sans, geometric, bold, commercial, títulos uppercase",
+    "preferred": [
+     "HAIRLINE_DIVIDERS",
+     "GENEROUS_WHITESPACE",
+     "DEPTH_LAYERS",
+     "SOFT_GLOW"
+    ],
+    "forbidden": [
+     "NO_GRADIENTS",
+     "NO_EMOJI",
+     "NO_THICK_BORDERS",
+     "NO_STRONG_SHADOWS",
+     "NO_ROUNDED_CARDS",
+     "NO_ALL_CAPS"
+    ],
+    "intensity": "HIGH",
+    "imageStyles": [
+     "EDITORIAL_PHOTOGRAPHY",
+     "STUDIO_PRODUCT",
+     "LIFESTYLE",
+     "MINIMAL_BACKGROUND"
+    ],
+    "logoBackground": "versão oficial só para fundo CLARO (sobre fundo escuro use placa clara: LogoLockup plate)"
+   }
+  },
+  "idea": {
+   "title": "Uma estampa, várias cores",
+   "message": "Uma estampa, várias cores — apresentar a estampa e as cores disponíveis e levar o público ao site.",
+   "cta": "Veja todas as cores no site.",
+   "audience": "Pessoas que procuram camisetas estampadas com personalidade para o dia a dia.",
+   "objective": "Apresentar as estampas e cores e levar o público ao site.",
+   "approach": "Sequência de campanha de moda com a camiseta real do catálogo: capa com a peça em destaque, detalhe da estampa de perto, a peça vestida e as cores disponíveis. Estampa sempre fiel e legível.",
+   "category": "Vitrine CMKV"
+  },
+  "facts": [
+   "Estampa autoral \"Be Yourself\" da CMKV Wears: borboleta rosa com a frase Be Yourself.",
+   "Disponível nas cores marrom, verde-militar e bege (fotos oficiais do catálogo).",
+   "Venda pelo site da CMKV Wears (link na bio)."
+  ],
+  "internal": {
+   "codes": [
+    "000048"
+   ],
+   "notes": [
+    "estampa = código 000048 (só para identificar as fotos)"
+   ]
+  },
+  "lessons": [
+   "Variar a cor de destaque: o cliente reprovou peças com sempre a mesma cor em destaque.",
+   "Copy natural em português: frase estranha foi reprovada.",
+   "Produto coerente com o tema da pauta.",
+   "A estampa precisa ser exatamente a do catálogo (fiel à foto oficial).",
+   "Não repetir imagem já usada.",
+   "CMKV é vitrine: vender a camiseta e chamar para o site; sem preço, estoque ou perguntas soltas."
+  ],
+  "materials": [],
+  "seconds": 13,
+  "narration": true,
+  "segment": "moda/produto",
+  "music": {
+   "mode": "choose"
+  },
+  "script": [
+   {
+    "voice": "Essa é a camiseta Be Yourself.",
+    "headline": "Uma estampa, várias cores"
+   },
+   {
+    "voice": "A borboleta rosa é uma estampa autoral.",
+    "headline": "Be Yourself"
+   },
+   {
+    "voice": "Tem em marrom, verde-militar e bege.",
+    "headline": "Be Yourself"
+   },
+   {
+    "voice": "Veja todas as cores no site.",
+    "headline": "Veja todas as cores no site"
+   }
+  ]
+ },
+ "aShots": [
+  {
+   "intent": "M2.png dá o protagonismo inicial ao verde-militar. A escala 1,04 valoriza a borboleta e preserva o caimento visível no retrato. O alinhamento à esquerda abre espaço no lado oposto.",
+   "hero": "",
+   "start": "",
+   "progression": "",
+   "camera": "ModaHero",
+   "elements": "",
+   "typography": "",
+   "enter": "",
+   "exit": "",
+   "continuity": "",
+   "rhythm": "",
+   "transition": "",
+   "sound": "",
+   "seconds": 3.125
+  },
+  {
+   "intent": "O recorte oficial isola a borboleta e a frase. O close da mesma foto fornece a textura marrom de fundo e mantém a correspondência entre tecido e estampa. Use largura de 780 px em 1080 × 1920 para dar respiro às asas e à assinatura.",
+   "hero": "",
+   "start": "",
+   "progression": "",
+   "camera": "ModaEstampa",
+   "elements": "",
+   "typography": "",
+   "enter": "",
+   "exit": "",
+   "continuity": "",
+   "rhythm": "",
+   "transition": "",
+   "sound": "",
+   "seconds": 2.5
+  },
+  {
+   "intent": "As três fotos oficiais permitem comparar a mesma estampa nas três cores. O índice 2 coloca o bege em primeiro plano no pouso. O verde-militar reaparece para completar a comparação lado a lado.",
+   "hero": "",
+   "start": "",
+   "progression": "",
+   "camera": "ModaColecao",
+   "elements": "",
+   "typography": "",
+   "enter": "",
+   "exit": "",
+   "continuity": "",
+   "rhythm": "",
+   "transition": "",
+   "sound": "",
+   "seconds": 3.125
+  },
+  {
+   "intent": "A foto marrom M1.png assume a vitrine final depois do pouso no bege. A placa clara recebe M4.png, o logo oficial fornecido em items. A faixa indica onde encontrar o link.",
+   "hero": "",
+   "start": "",
+   "progression": "",
+   "camera": "ModaFechamento",
+   "elements": "",
+   "typography": "",
+   "enter": "",
+   "exit": "",
+   "continuity": "",
+   "rhythm": "",
+   "transition": "",
+   "sound": "",
+   "seconds": 3.75
+  }
+ ]
+}

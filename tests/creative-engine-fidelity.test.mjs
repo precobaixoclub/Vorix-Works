@@ -274,31 +274,38 @@ test("fidelidade medida: mesma peça passa; estampa trocada ou cor trocada são 
   assert.ok(otherColor.colorDeltaE > 18, `cor ${otherColor.colorDeltaE}`);
 });
 
-test("associação referência → entrada: 100% das telas recebem exatamente a referência selecionada (composição e IA)", async () => {
+test("associação referência → entrada: 100% das telas recebem exatamente a referência selecionada (composição e IA); carrossel alterna as cores reais", async () => {
   const photo = (await studioShirt("#1A2A45")).toString("base64");
   const assets = { "produto:000048:Azul-Marinho": { data: photo }, "produto:000048:Bege": { data: photo } };
   const plan = planEditorialCreative({ workspaceId: "ws", brandName: "CMKV", businessKind: "physical_products", idea: IDEA({ title: "Look do dia a dia na rotina", format: "carousel", carouselScript: [{ headline: "1" }, { headline: "2" }, { headline: "3" }, { headline: "4" }] }), history: [], allowAi: true,
     ideaReferences: [{ id: "produto:000048:Azul-Marinho", source: "catalog", productCode: "000048", variantLabel: "Azul-Marinho" }, { id: "produto:000048:Bege", source: "catalog", productCode: "000048", variantLabel: "Bege", explicitRole: "product_variant" }] });
   const renders = [];
   const aiCalls = [];
+  let screen = 0;
+  // Carrossel de produto com cores reais: a capa fica com a cor do rodízio e as telas seguintes alternam a cor em destaque.
+  const expected = (i) => (i % 2 === 0 ? "produto:000048:Azul-Marinho" : "produto:000048:Bege");
   const render = async (request) => {
-    renders.push(request);
+    renders.push({ ...request, screen });
     const ai = !request.composition;
     // Simula o gate: IA que não preservou a estampa reprova; composição controlada aprova.
     return ai
       ? { image: "x", quality: {}, gate: { approved: false, failures: [{ code: "PRINT_ALTERED", message: "estampa alterada" }] }, revision: { action: "switch_to_controlled_composite", reason: "estampa alterada" } }
       : { image: "x", quality: {}, gate: { approved: true, failures: [], passes: [] }, fingerprint: { archetype: request.composition.archetype, textLayout: "top", productCount: 1, palette: [], dHash: "0".repeat(16) } };
   };
-  const generateAi = async ({ transmitted }) => { aiCalls.push(transmitted.map((item) => item.id)); return { base: photo, layout: "left", protectedAreas: [] }; };
-  for (const planned of plan.screens) {
+  const generateAi = async ({ transmitted }) => { aiCalls.push({ screen, ids: transmitted.map((item) => item.id), roles: transmitted.map((item) => item.role) }); return { base: photo, layout: "left", protectedAreas: [] }; };
+  for (const [i, planned] of plan.screens.entries()) {
+    screen = i;
+    assert.equal(planned.transmitted[0].id, expected(i), `tela ${i + 1}: cor em destaque`);
+    assert.equal(planned.transmitted[0].role, "product_photo", "a cor em destaque é a foto principal (fidelidade medida contra ela)");
+    assert.equal(planned.transmitted.filter((item) => item.role === "product_photo").length, 1);
     const result = await produceScreen({ planned, brand: { name: "CMKV", logos: [] }, assets, history: [], render, generateAi, archetypes: ARCHETYPES, seriesKey: planned.spec.seriesKey });
     assert.equal(result.ok, true);
   }
-  for (const call of aiCalls) assert.equal(call[0], "produto:000048:Azul-Marinho");
+  for (const call of aiCalls) assert.equal(call.ids[0], expected(call.screen));
   const compositions = renders.filter((request) => request.composition);
   assert.ok(compositions.length >= plan.screens.length);
   for (const request of compositions) {
-    assert.equal(request.composition.products[0].id, "produto:000048:Azul-Marinho");
+    assert.equal(request.composition.products[0].id, expected(request.screen));
     assert.equal(request.composition.products[0].data, photo);
   }
   for (const request of renders.filter((item) => !item.composition)) assert.equal(request.fidelity.reference, photo, "a IA é medida contra a foto original");

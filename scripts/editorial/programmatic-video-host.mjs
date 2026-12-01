@@ -88,7 +88,7 @@ async function whisperVolume() {
  * materials: [{ id, path (arquivo local), kind: image|product|logo|screen_recording, label, width?, height?, capture? }]
  * ask(stage, prompt, imagePaths) → { output, usage } (Codex do piloto, schema programmaticSchema).
  */
-async function setupJob({ jobDir, brief, materials, ask, judge, assess, voice = "pf_dora", log = () => undefined }) {
+async function setupJob({ jobDir, brief, materials, ask, askPlan, familySheet, judge, assess, voice = "pf_dora", log = () => undefined }) {
   await rm(jobDir, { recursive: true, force: true });
   const dirs = { in: join(jobDir, "in"), prep: join(jobDir, "prep"), kit: join(jobDir, "kit"), out: join(jobDir, "out"), speak: join(jobDir, "speak"), boards: join(jobDir, "storyboards") };
   for (const d of Object.values(dirs)) await mkdir(d, { recursive: true, mode: 0o755 });
@@ -140,6 +140,8 @@ async function setupJob({ jobDir, brief, materials, ask, judge, assess, voice = 
     ...(catalogSheet ? { catalogSheet } : {}),
     log,
     ask: async (stage, prompt, images) => ask(stage, prompt, images),
+    ...(askPlan ? { askPlan: async (stage, prompt, images) => askPlan(stage, prompt, images) } : {}),
+    ...(familySheet && existsSync(familySheet) ? { familySheet } : {}),
     record: async (name, data) => { await writeFile(join(dossier, `${name.replace(/[^\w.-]+/g, "-")}.json`), JSON.stringify(data, null, 1)); },
     renderPreview: async (files, frames, name, timing) => {
       await writeComposition(files);
@@ -207,7 +209,7 @@ async function setupJob({ jobDir, brief, materials, ask, judge, assess, voice = 
 export async function produceIdeaVideo(input) {
   const job = await setupJob(input);
   if (job.blocked) return job.blocked;
-  const result = await produceProgrammaticVideo(job.fullBrief, job.ports, { measuredCorrections: input.measuredCorrections ?? 1, ...(input.assessCorrection === false ? { assessCorrection: false } : {}) });
+  const result = await produceProgrammaticVideo(job.fullBrief, job.ports, { measuredCorrections: input.measuredCorrections ?? 1, ...(input.assessCorrection === false ? { assessCorrection: false } : {}), ...(input.family ? { family: input.family } : {}) });
   // A correção por achados EXTERNOS (revisão editorial) volta à mesma etapa, no mesmo kit: o job fica aberto até close().
   const correct = async ({ findings, round, origin, files, copy, sceneTimes, narration }) => {
     const r = await correctProgrammaticVideo({ brief: { ...job.fullBrief, seconds: result.seconds ?? job.fullBrief.seconds }, files, copy, sceneTimes, ...(narration ? { narration } : {}), findings, round, origin }, job.ports);

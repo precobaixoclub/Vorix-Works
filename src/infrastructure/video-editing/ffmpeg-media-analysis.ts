@@ -149,7 +149,20 @@ export async function renderContactSheet(input: string, output: string, options:
 }
 
 /** Três amostras por cena, fora da sobreposição das transições. Um único decode. */
-export async function renderSceneContactSheet(input: string, output: string, plan: Pick<VideoEditPlan, "clips" | "fps" | "aspect">): Promise<void> {
+export async function renderSceneContactSheet(input: string, output: string, plan: Pick<VideoEditPlan, "clips" | "fps" | "aspect"> & { durationSeconds?: number }): Promise<void> {
+  // Composição programática não tem lista de clipes (o vídeo vem pronto do render isolado): a prancha usa
+  // quadros espaçados pelo vídeo inteiro, 3 por linha, para a revisão editorial ver começo, meio e fim.
+  if (!plan.clips.length) {
+    const total = Math.max(1, Math.round((plan.durationSeconds ?? 0) * plan.fps));
+    const rows = 4;
+    const count = rows * 3;
+    const frames = Array.from({ length: count }, (_, i) => Math.min(total - 1, Math.round(((i + 0.5) / count) * total)));
+    const width = plan.aspect === "16:9" ? 420 : plan.aspect === "1:1" ? 300 : 252;
+    const filter = `select='${[...new Set(frames)].map((frame) => `eq(n,${frame})`).join("+")}',scale=${width}:-2,tile=3x${rows}:padding=6:margin=6:color=0x111111`;
+    const result = await runFfmpegCapture(["-y", "-i", input, "-vf", filter, "-frames:v", "1", "-q:v", "3", output], { timeoutMs: 120_000 });
+    if (result.exitCode !== 0) throw new Error(`Falha ao gerar a prancha de cenas: ${result.stderr.split(/\r?\n/).filter(Boolean).slice(-3).join(" | ")}`);
+    return;
+  }
   const frames = plan.clips.flatMap((clip, index) => {
     const start = Math.round(clip.recordStartSeconds * plan.fps);
     const end = start + Math.round(clip.durationSeconds * plan.fps) - 1;

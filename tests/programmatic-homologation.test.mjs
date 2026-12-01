@@ -226,3 +226,19 @@ test("alinhamento: roteiro por extenso × Whisper em algarismos (números, % e e
   assert.equal(alignScriptToAsr(digits, words("Essa oferta marcou 49 de 100.")).coverage, 1, "roteiro em algarismos continua igual");
   assert.ok(alignScriptToAsr(script, words("Essa oferta recebeu 12 de 100. Está 30% mais barata. Confira no site."), SPEECH_ALIAS).coverage < 0.85, "número errado continua reprovando");
 });
+
+test("prancha de quadros do vídeo programático (sem lista de clipes): 12 quadros pelo vídeo inteiro, FFmpeg real", async (t) => {
+  if (!(await hasFfmpeg())) { t.skip("ffmpeg indisponível"); return; }
+  const { runFfmpegCapture, renderSceneContactSheet } = await import("../dist/infrastructure/video-editing/ffmpeg-media-analysis.js");
+  const dir = await mkdtemp(join(tmpdir(), "vorix-sheet-"));
+  try {
+    const video = join(dir, "v.mp4");
+    assert.equal((await runFfmpegCapture(["-y", "-f", "lavfi", "-i", "testsrc2=s=1080x1920:r=30:d=12.5", "-pix_fmt", "yuv420p", "-c:v", "libx264", "-preset", "ultrafast", video], { timeoutMs: 120_000 })).exitCode, 0);
+    const sheet = join(dir, "sheet.jpg");
+    await renderSceneContactSheet(video, sheet, { clips: [], fps: 30, aspect: "9:16", durationSeconds: 12.5 });
+    assert.ok(existsSync(sheet), "prancha gerada");
+    const probe = await runFfmpegCapture(["-i", sheet], { timeoutMs: 10_000 });
+    const [, w, h] = /(\d{3,4})x(\d{3,4})/.exec(probe.stderr) ?? [];
+    assert.ok(Number(w) > 700 && Number(h) > Number(w), `3 colunas × 4 linhas (${w}x${h})`);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});

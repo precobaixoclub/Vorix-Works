@@ -1,0 +1,151 @@
+// Aproveitamento dos recursos audiovisuais no fluxo programático (01/12/2026): Skills selecionadas e extraídas,
+// briefing completo (consumidor × interno), texto VISÍVEL medido, componentes executados, prévia animada e tempos.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync, existsSync } from "node:fs";
+import { join } from "node:path";
+
+const P = "../dist/application/video-editing/programmatic";
+
+test("Skills: seleção pelo contexto (produto × software), extração só do que ensina a executar, cartões Vorix declarados", async () => {
+  const { selectSkills, extractSkill, buildSkillPack, SKILL_LIMIT } = await import(`${P}/skill-pack.js`);
+  const product = { segment: "moda/produto", materialKinds: ["photo", "print_cutout", "detail", "logo"], idea: "quiz de estampa", narration: true, seconds: 13, hasLogo: true };
+  const ids = selectSkills(product).map((s) => s.id);
+  assert.ok(ids.length <= SKILL_LIMIT && ids.includes("photo-slideshow") && ids.includes("motion-art-direction") && !ids.includes("product-demo-video"));
+  const software = selectSkills({ segment: "software", materialKinds: ["ui_element", "screen_recording"], narration: true, seconds: 15, hasLogo: false }).map((s) => s.id);
+  assert.ok(software.includes("product-demo-video") && !software.includes("photo-slideshow"));
+  const md = `---\nname: x\n---\n# Título\nintro\n## When to use\nnão vai\n## Técnica de revelação\nfaça assim: máscara 12 quadros\n\`\`\`bash\nnpx remotion render\n\`\`\`\n## Deliver & verify\nnão vai\n## Reference files\nnão vai`;
+  const ex = extractSkill(md);
+  assert.ok(ex.includes("máscara 12 quadros") && !ex.includes("When to use") && !ex.includes("npx") && !ex.includes("Deliver") && !ex.includes("name: x"));
+  // Arquivos REAIS do repositório: o pacote cabe no orçamento e traz técnica (não só proibições).
+  const dir = join(import.meta.dirname, "..", "assets", "video-skills");
+  const files = Object.fromEntries(readdirSync(dir).filter((d) => existsSync(join(dir, d, "SKILL.md"))).map((d) => [d, readFileSync(join(dir, d, "SKILL.md"), "utf8")]));
+  const pack = buildSkillPack(product, files);
+  assert.equal(pack.missing.length, 0);
+  assert.ok(pack.selected.filter((s) => s.source === "Vorix").map((s) => s.id).includes("vorix-ecommerce"), "e-commerce: cartão Vorix (não havia Skill)");
+  assert.ok(pack.text.length < 30_000, `pacote enxuto: ${pack.text.length} caracteres`);
+  assert.ok(pack.selected.filter((s) => s.source !== "Vorix").every((s) => s.chars > 400), "cada Skill entrega conteúdo de execução");
+});
+
+test("texto VISÍVEL medido nos quadros: código interno, texto cortado parado, palavra incompleta, chamada e marca no fecho", async () => {
+  const { reviewText, textProblems } = await import(`${P}/render-review.js`);
+  const s = (t, items, imgs) => ({ t, items: items.map(([text, vis = 1, o = 1]) => ({ text, x: 100, y: 500, w: 500, h: 80, fs: 80, o, vis })), ...(imgs ? { imgs } : {}) });
+  const layout = [
+    s(0, [["De qual camiseta"]]), s(0.5, [["Modelo 000037"], ["Mod"]]), s(1, [["Mod"], ["Escolha", 0.4]]), s(1.5, [["Mod"], ["Escolha", 0.4]]), s(2, [["Escolha", 0.4]]),
+    s(9.5, [["Conta se você foi de A ou de B."]], [{ src: "M5.png", x: 200, y: 600, w: 600, h: 200, o: 1 }]), s(10, [["Conta se você foi de A ou de B."]], [{ src: "M5.png", x: 200, y: 600, w: 600, h: 200, o: 1 }]),
+  ];
+  const r = reviewText(layout, { seconds: 10, cta: "Conta se você foi de A ou de B.", brand: "CMKV Wears", logoFiles: ["M5.png"], internalCodes: ["000037"] });
+  assert.deepEqual(r.codes.map((c) => c.text), ["Modelo 000037"]);
+  assert.equal(r.clipped[0]?.text, "Escolha"); assert.ok(r.clipped[0].seconds >= 1);
+  assert.equal(r.partial[0]?.text, "Mod"); assert.equal(r.partial[0].full, "Modelo 000037");
+  assert.deepEqual(r.ending, { cta: true, brand: true, checkedFrom: 7.5 });
+  const problems = textProblems(r);
+  assert.ok(problems.some((p) => /código interno/.test(p)) && problems.some((p) => /cortado/.test(p)) && problems.some((p) => /incompleta/.test(p)));
+  // entrada animada (corte por 1 amostra) não reprova; fecho sem marca reprova
+  const enter = reviewText([s(0, [["Título", 0.5]]), s(0.5, [["Título"]]), s(5, [["Saiba mais na loja"]])], { seconds: 5, cta: "Saiba mais na loja", brand: "Marca", logoFiles: [] });
+  assert.equal(enter.clipped.length, 0); assert.equal(enter.ending.brand, false);
+  // a ideia é sobre o código: liberado
+  assert.equal(reviewText(layout, { seconds: 10, allowCodes: true }).codes.length, 0);
+});
+
+test("briefing operacional: consumidor × interno, uma variação por estampa, ausências registradas, design e música", async () => {
+  const b = await import("../scripts/editorial/programmatic-briefing.mjs");
+  const materials = [
+    { objectKey: "k1", role: "product_photo", productCode: "000037", label: "camiseta azul-claro — estampa 000037" },
+    { objectKey: "k2", role: "product_photo", productCode: "000037", label: "camiseta azul-marinho — estampa 000037" },
+    { objectKey: "k3", role: "product_photo", productCode: "000043", label: "camiseta azul-claro — estampa 000043" },
+    { objectKey: "k4", role: "product_photo", productCode: "000043", label: "camiseta azul-marinho — estampa 000043" },
+    { objectKey: "logo", role: "logo", label: "logo oficial", consumerLabel: "logo oficial de CMKV Wears" },
+  ];
+  const org = b.organizeProductMaterials(materials);
+  assert.deepEqual(org.chosen.filter((m) => m.role === "product_photo").map((m) => m.objectKey), ["k2", "k4"], "mesma cor nas duas (marinho, coerente com a marca escura)");
+  assert.ok(org.chosen.every((m) => !/0\d{5}/.test(m.consumerLabel)), "rótulos para a IA sem código");
+  assert.deepEqual(org.variations, ["estampa A também em azul-claro", "estampa B também em azul-claro"]);
+  const selection = { brand: "CMKV Wears", businessKind: "physical_products", logo: { objectKey: "logo", backgrounds: ["LIGHT"] }, references: [{ name: "vídeo \"Ref\"", guidance: "ritmo" }] };
+  const idea = { title: "De qual camiseta é esse traço?", keyMessage: "Olha o recorte. A era o modelo 000037. B era o 000043.", caption: "Você reconheceu? CMKV 000037", cta: "Conta se você foi de A ou de B.", visualDirection: "fotos oficiais dos modelos 000037 e 000043" };
+  const profile = { identity: { notes: "streetwear premium", style: { primary: "PREMIUM", traits: ["EDITORIAL"] }, typography: { family: "SANS", construction: "GEOMETRIC", weight: "BOLD" }, forbiddenPatterns: ["NO_ROUNDED_CARDS"], colors: [{ hex: "#0A0A0A", role: "PRIMARY" }, { hex: "#C9A227", role: "ACCENT" }, { hex: "#F5F2EB", role: "SECONDARY" }] } };
+  const built = b.buildProgrammaticBrief({ selection, idea, ideaFull: { commercialObjective: "comentários e catálogo", targetAudience: "quem acompanha a CMKV" }, profile, concept: { name: "Traço revelado", idea: "o 000037 se desenha" }, materials, audio: { narration: "auto", voice: "auto", music: { mode: "auto" } }, musicCatalog: [{ id: "elegante-luz", title: "Elegante", mood: "elegant" }], seconds: 15, narration: true });
+  const text = JSON.stringify({ ...built.brief, internal: undefined });
+  assert.ok(!/0\d{5}/.test(text), "nenhum código chega ao que é do consumidor (ideia, fatos, conceito, abordagem)");
+  assert.deepEqual(built.internal.codes, ["000037", "000043"]);
+  assert.ok(built.missing.some((m) => /tom de voz/.test(m)) && built.missing.some((m) => /posicionamento/.test(m)) && !built.missing.some((m) => /logo/.test(m)));
+  assert.equal(built.brief.brand.design.font, "Sora"); assert.equal(built.brief.brand.design.accent, "#C9A227"); assert.equal(built.brief.brand.design.ink, "#0A0A0A");
+  assert.match(built.brief.brand.profile.logoBackground, /fundo CLARO/);
+  assert.equal(built.brief.music.mode, "choose"); assert.equal(built.brief.concept.name, "Traço revelado");
+  // música: escolha da IA vale só no automático; a do cliente prevalece
+  assert.deepEqual(b.resolveMusic({ mode: "auto" }, { choice: "elegante-luz", mood: "elegant", reason: "x" }, [{ id: "elegante-luz" }]).music, { mode: "library", trackId: "elegante-luz" });
+  assert.deepEqual(b.resolveMusic({ mode: "library", trackId: "pop" }, { choice: "elegante-luz" }, [{ id: "elegante-luz" }]).music, { mode: "library", trackId: "pop" });
+  assert.equal(b.resolveMusic({ mode: "auto" }, { choice: "compor", mood: "pop" }, []).music.mood, "pop");
+});
+
+test("prévia, tempos e registro: quadros nas transições, módulo de tempos, refação sem IA para re-cronometrar, componentes executados", async () => {
+  const { previewFrames, timingModule, estimatedSceneTimes } = await import(`${P}/programmatic-brief.js`);
+  const { componentsUsed } = await import(`${P}/programmatic-production.js`);
+  const { retimeCode } = await import(`${P}/programmatic-redo.js`);
+  const frames = previewFrames([{ start: 0, end: 3 }, { start: 3, end: 6 }, { start: 6, end: 9.5 }]);
+  assert.ok(frames.includes(92) && frames.includes(97), "quadros dentro de cada transição");
+  assert.ok(frames.length <= 36 && frames.every((f, i) => i === 0 || f > frames[i - 1]));
+  assert.match(timingModule([{ start: 0, end: 2.345 }], 2.345), /SCENE_TIMES[^=]*= \[\{"start":0,"end":2.35\}\];\nexport const DURATION_SECONDS = 2.35;/);
+  assert.equal(estimatedSceneTimes(["um dois", "tres quatro cinco seis"], 9).at(-1).end, 9);
+  const code = `import { SCENE_TIMES } from "../lib/vorix/timing";\nimport { Shot, DetailZoom, Title, Compare } from "../lib/vorix/recipes";\nconst Pair = () => null;\nexport const Video = () => <><Shot start={0} end={1}><DetailZoom src="M1.png"/><Title text="x"/></Shot><Pair/></>;`;
+  const used = componentsUsed([{ path: "src/video/Video.tsx", content: code }]);
+  assert.deepEqual(used.used.map((u) => u.split(" ")[0]), ["SCENE_TIMES", "Shot", "DetailZoom", "Title"].filter((n) => n !== "SCENE_TIMES"));
+  assert.ok(used.imports.some((i) => i.startsWith("Compare")) && !used.used.some((u) => u.startsWith("Compare")), "importado não é executado");
+  assert.deepEqual(used.handwritten, ["Pair"]);
+  const files = [{ path: "src/video/Video.tsx", content: code }];
+  assert.deepEqual(retimeCode(files, [{ scene: 0, start: 0, end: 2, voice: "" }], 2), files, "código com timing: re-cronometra sem IA");
+});
+
+test("contagem regressiva não é dado; faixa vazia de 40% medida quando persiste; foto em tela cheia ocupa tudo", async () => {
+  const { copyNumbersCheck } = await import(`${P}/programmatic-brief.js`);
+  const { emptyBands } = await import(`${P}/render-review.js`);
+  const copy = (voice) => ({ hook: "", cta: "", scenes: [{ headline: "", voice }] });
+  assert.deepEqual(copyNumbersCheck(copy("Três, dois, um: 3, 2, 1."), []).unknown, []);
+  assert.deepEqual(copyNumbersCheck(copy("Agora 3, 2, 1 e 40% de desconto"), ["sem desconto"]).unknown, ["40%"], "número de verdade continua conferido");
+  assert.deepEqual(copyNumbersCheck(copy("2 estampas e 5 cores"), []).unknown, ["2", "5"], "números soltos não são contagem");
+  const half = (t) => ({ t, items: [{ text: "A ou B?", x: 60, y: 200, w: 500, h: 90, fs: 90, o: 1 }], imgs: [{ src: "M1.png", x: 60, y: 320, w: 900, h: 400, o: 1 }] });
+  const full = (t) => ({ t, items: [], imgs: [{ src: "M1.png", x: 0, y: 0, w: 1080, h: 1920, o: 1 }] });
+  assert.equal(emptyBands([half(1), half(1.5)]).length, 1, "metade de baixo vazia por ≥ 2 amostras");
+  assert.equal(emptyBands([half(1)]).length, 0, "uma amostra só (transição) não reprova");
+  assert.equal(emptyBands([full(1), full(1.5)]).length, 0);
+});
+
+test("timeline dirigida: planos com a duração da direção, fala encaixada com pausas, nunca cortada; teto respeitado", async () => {
+  const { directedTimeline, transitionFrames, previewFrames } = await import(`${P}/programmatic-brief.js`);
+  const lines = [{ from: 0, to: 1.5 }, { from: 1.7, to: 3.2 }, { from: 3.4, to: 5 }];
+  const t = directedTimeline(lines, [3, 4, 4]);
+  assert.deepEqual(t.shots.map((s) => +(s.end - s.start).toFixed(2)), [3, 4, 4], "a direção manda na duração");
+  assert.equal(t.total, 11);
+  assert.deepEqual(t.placements.map((p) => p.at), [0.05, 3.18, 7.18], "cada fala entra logo depois do início do seu plano");
+  const tight = directedTimeline(lines, [0.5, undefined, 1]);
+  assert.ok(tight.shots.every((s, i) => s.end - s.start >= lines[i].to - lines[i].from), "plano nunca menor que a fala");
+  const capped = directedTimeline(lines, [6, 6, 6], { maxTotal: 10 });
+  assert.ok(capped.total <= 10.01 && capped.placements.every((p, i) => p.at + (lines[i].to - lines[i].from) <= capped.shots[i].end + 1e-6), "teto sem cortar a fala");
+  const times = [{ start: 0, end: 3 }, { start: 3, end: 6 }];
+  assert.deepEqual(transitionFrames(times, previewFrames(times)), [92, 97]);
+});
+
+test("juiz visual: crítica pior é descartada (fica a direção); roteiro fixo mantém a fala; reposição da locução chamada com os planos", async () => {
+  const { produceProgrammaticVideo } = await import(`${P}/programmatic-production.js`);
+  const brief = { brand: { name: "X", tone: "t", palette: {} }, idea: { title: "a", message: "b", cta: "c" }, facts: [], materials: [], seconds: 8, narration: true, script: [{ voice: "um dois" }, { voice: "tres quatro" }] };
+  const code = (tag) => `import React from "react";\nimport { SCENE_TIMES, DURATION_SECONDS } from "../lib/vorix/timing";\nexport const DURATION_IN_FRAMES = Math.round(DURATION_SECONDS * 30);\nexport const Video: React.FC = () => null; // ${tag}`;
+  const out = (tag, voice = "outra fala") => ({ files: [{ path: "src/video/Video.tsx", content: code(tag) }], rationale: "r", critique: "", direction: { concept: "c", shots: [{ seconds: 4 }, { seconds: 5 }] }, components: [], skillsApplied: [], music: { choice: "x", mood: "elegant", reason: "" }, copy: { audience: "a", pain: "p", benefit: "b", hook: "h", cta: "c", scenes: [{ headline: "H1", voice }, { headline: "H2", voice }] } });
+  const respaced = [];
+  let finalCode = "";
+  const r = await produceProgrammaticVideo(brief, {
+    ask: async (stage) => ({ output: out(stage), usage: { inputTokens: 1000, cachedInputTokens: 0, outputTokens: 10 } }),
+    judge: async () => ({ output: { better: "antes", antes: { composicao: 7, movimento: 7, criativa: 7, comercial: 7 }, depois: { composicao: 5, movimento: 5, criativa: 5, comercial: 5 }, reason: "a crítica deixou o quadro vazio" }, usage: { inputTokens: 500, cachedInputTokens: 0, outputTokens: 5 } }),
+    renderPreview: async (_f, _fr, name) => ({ ok: true, sheet: `${name}.jpg` }),
+    renderFinal: async (files) => { finalCode = files[0].content; return { ok: true, video: "v.mp4", luma: { fps: 30, values: Array(270).fill(80) } }; },
+    narrate: async () => ({ audio: "voz.wav", seconds: 4, words: [{ word: "um", start: 0.1, end: 0.3 }, { word: "dois", start: 0.4, end: 0.7 }, { word: "tres", start: 1, end: 1.3 }, { word: "quatro", start: 1.4, end: 1.8 }] }),
+    respace: async (audio, placements, total) => { respaced.push({ placements, total }); return { audio: "voz-respaced.wav" }; },
+  });
+  assert.equal(r.ok, true, JSON.stringify(r.blocked));
+  assert.match(finalCode, /direcao/, "o juiz disse que a crítica piorou: fica a versão da direção");
+  assert.ok(r.notes.some((n) => /juiz: a crítica PIOROU/.test(n)));
+  assert.deepEqual(r.copy.scenes.map((s) => s.voice), ["um dois", "tres quatro"], "roteiro fixo");
+  assert.equal(respaced.length, 1); assert.equal(respaced[0].total, 9, "4 s + 5 s pedidos pela direção");
+  assert.deepEqual(r.sceneTimes.map((s) => [s.start, s.end]), [[0, 4], [4, 9]]);
+  assert.equal(r.narration.audio, "voz-respaced.wav");
+  assert.ok(r.narration.words[2].start > 4, "a 2ª fala começa dentro do 2º plano");
+});

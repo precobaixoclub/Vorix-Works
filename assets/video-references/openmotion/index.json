@@ -1,0 +1,138 @@
+{
+ "source": "https://github.com/nexu-io/openmotion",
+ "commit": "05fc0d6b9bac7f1cefec5e481d399dd0a47fc834",
+ "license": "Apache-2.0",
+ "selectedAt": "2026-12-01",
+ "refs": [
+  {
+   "id": "om-36c45042",
+   "kind": "decupagem de vídeo real",
+   "title": "Sonnet 5.5 · 微距剪辑",
+   "summary": "通过弧线、圆环、指针等相似几何跨镜头匹配；它们是不同素材，不建立同一物体轨迹。",
+   "style": "低照度实拍微距；金属、纸张与暖色仪表；少量居中衬线字",
+   "use": "产品发布",
+   "seconds": 13,
+   "source": "library/templates/catalog/motion-36c45042-6bae-4e0f-8365-7b43212eeeef/source/motion.md",
+   "chars": 1084
+  },
+  {
+   "id": "om-9b6da843",
+   "kind": "decupagem de vídeo real",
+   "title": "排字动效 · 3.5 秒",
+   "summary": "用字的尺度和对齐方式完成整段动效：先看到字形局部，再拉回完整短句，最后拆成一列可移动的动作词。",
+   "style": "紧凑无衬线粗体；沿水平基准线排列，左右对齐交替",
+   "use": "品牌宣传",
+   "seconds": 4,
+   "source": "library/templates/catalog/motion-9b6da843-20d6-40cc-994e-8e1d38561b5c/source/motion.md",
+   "chars": 743
+  },
+  {
+   "id": "om-36220499",
+   "kind": "decupagem de vídeo real",
+   "title": "数字动效 · 6.1 秒",
+   "summary": "先用三个大数字连续倒计时，再拉开成为一套九宫格数字，展示同一家族的折线与圆角。",
+   "style": "粗重自定义数字，圆角与折线结合；黑白强对比",
+   "use": "品牌宣传",
+   "seconds": 6,
+   "source": "library/templates/catalog/motion-36220499-8ac9-4a39-afb9-35bfba462abb/source/motion.md",
+   "chars": 751
+  },
+  {
+   "id": "om-d3b9d255",
+   "kind": "decupagem de vídeo real",
+   "title": "标志聚合揭晓 · 8.0 秒",
+   "summary": "把旧图形拆成最小单元，再用同一组颜色重新组装标志与名称。",
+   "style": "无衬线粗字标；彩色圆端模块与黑色名称并排",
+   "use": "品牌宣传",
+   "seconds": 8,
+   "source": "library/templates/catalog/motion-d3b9d255-d01d-4f27-a62e-6b68189721a1/source/motion.md",
+   "chars": 757
+  },
+  {
+   "id": "om-5aff0bef",
+   "kind": "decupagem de vídeo real",
+   "title": "信息拼贴变为墨字",
+   "summary": "前半段用不同大小的字母、条带和几何铺满画面，整体缩小后，碎片向中央单词的基线靠拢。元素退出与新字母出现错开进行。",
+   "style": "纸白背景，黑色字母碎片与少量灰紫几何，最终统一成清楚单词。",
+   "use": "品牌宣传",
+   "seconds": 4,
+   "source": "library/templates/catalog/motion-5aff0bef-38fd-465c-b8d0-3b0c964d8149/source/motion.md",
+   "chars": 701
+  },
+  {
+   "id": "om-1f1a40cc",
+   "kind": "decupagem de vídeo real",
+   "title": "Glass.",
+   "summary": "玻璃本身固定，手和容器从后方经过；细密方格把轮廓分成错位的小段。全景交代框架，近景让纹理与失真关系清楚可见。",
+   "style": "中性灰白摄影空间，细密压纹玻璃，棕肤色只作为玻璃后的移动参照。",
+   "use": "品牌宣传",
+   "seconds": 10,
+   "source": "library/templates/catalog/motion-1f1a40cc-f473-46f7-badb-953b2fb140c2/source/motion.md",
+   "chars": 760
+  },
+  {
+   "id": "om-mystery-box-reveal",
+   "kind": "receita de estilo (rascunho, sem render comprovado)",
+   "title": "mystery-box-reveal",
+   "summary": "Build a playful product reveal around a choice of mystery boxes: pick one, shake, pop the lid and lift the product out with its name and price. Use for launches, drops, giveaways and gift ideas.",
+   "source": "library/skills/openmotion-mystery-box-reveal/SKILL.md",
+   "chars": 1965
+  },
+  {
+   "id": "om-split-slot-type",
+   "kind": "receita de estilo (rascunho, sem render comprovado)",
+   "title": "split-slot-type",
+   "summary": "Cut words into slices that slide apart and reassemble, and spin a slot-machine column to swap one benefit word at a time. Use for product promos that rotate through features, audiences or use cases.",
+   "source": "library/skills/openmotion-split-slot-type/SKILL.md",
+   "chars": 1792
+  },
+  {
+   "id": "om-push-in-type",
+   "kind": "receita de estilo (rascunho, sem render comprovado)",
+   "title": "push-in-type",
+   "summary": "Make a product promo where the camera keeps pushing forward through layers of big words until it lands on the logo. Use for app and SaaS launch teasers, feature one-liners and short brand openers.",
+   "source": "library/skills/openmotion-push-in-type/SKILL.md",
+   "chars": 1893
+  },
+  {
+   "id": "om-premium-halo",
+   "kind": "receita de estilo (rascunho, sem render comprovado)",
+   "title": "premium-halo",
+   "summary": "Make a high-end product promo on deep blue: a comet draws a glowing halo around the headline, the halo tilts into a light floor, the product rises into it and frosted glass spec chips orbit in. Use for premium hardware, wearables, audio and",
+   "source": "library/skills/openmotion-premium-halo/SKILL.md",
+   "chars": 2071
+  },
+  {
+   "id": "om-light-shadow-product",
+   "kind": "receita de estilo (rascunho, sem render comprovado)",
+   "title": "light-shadow-product",
+   "summary": "Stage a product in warm directional light: window-blind and leaf shadows travel across a plinth, the cast shadow answers the light, and the camera slowly pushes in. Use for skincare, fragrance, home and design product ads.",
+   "source": "library/skills/openmotion-light-shadow-product/SKILL.md",
+   "chars": 2191
+  },
+  {
+   "id": "om-dark-premium-poster",
+   "kind": "receita de estilo (rascunho, sem render comprovado)",
+   "title": "dark-premium-poster",
+   "summary": "Animate a dark premium product poster: near-black stage, one spotlight, slow reveal of the product with a light sweep and refined condensed type. Use for perfume, drinks, audio gear and launch teasers that should feel expensive.",
+   "source": "library/skills/openmotion-dark-premium-poster/SKILL.md",
+   "chars": 2009
+  },
+  {
+   "id": "om-relight-reveal",
+   "kind": "receita de estilo (rascunho, sem render comprovado)",
+   "title": "relight-reveal",
+   "summary": "Reveal a product in a dark scene with sweeping light beams and a final full relight, with short lines of type between passes. Use for premium hardware, security and night-mode product promos.",
+   "source": "library/skills/openmotion-relight-reveal/SKILL.md",
+   "chars": 2070
+  },
+  {
+   "id": "om-ring-mask-reveal",
+   "kind": "receita de estilo (rascunho, sem render comprovado)",
+   "title": "ring-mask-reveal",
+   "summary": "Make a flat geometric promo where circles, pills and bars act as masks that open, overlap and carry words between scenes. Use for modular or design-led SaaS products that want a clean, playful brand film.",
+   "source": "library/skills/openmotion-ring-mask-reveal/SKILL.md",
+   "chars": 1841
+  }
+ ]
+}

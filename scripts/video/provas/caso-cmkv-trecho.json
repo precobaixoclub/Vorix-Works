@@ -1,0 +1,180 @@
+{
+ "name": "CMKV-QUIZ-RECORTE — trecho gancho → comparação → palpite (~8 s), igual nas provas A, B e C",
+ "voice": "pf_dora",
+ "music": {
+  "mode": "library",
+  "trackId": "cinema-tensao"
+ },
+ "aShots": [
+  {
+   "intent": "gancho",
+   "hero": "traço da estampa A",
+   "start": "macro do traço",
+   "progression": "recuo lento",
+   "camera": "CameraMove 5.2→3.6",
+   "elements": "pergunta sobe por máscara",
+   "typography": "mask 2 linhas",
+   "enter": "corte",
+   "exit": "push-up",
+   "continuity": "traço → par",
+   "rhythm": "2.8 s",
+   "transition": "push-up",
+   "sound": "pergunta na fala",
+   "seconds": 2.8
+  },
+  {
+   "intent": "comparar",
+   "hero": "as duas estampas",
+   "start": "painéis entrando",
+   "progression": "holofote de A para B",
+   "camera": "painéis pela estampa",
+   "elements": "Compare + Spot",
+   "typography": "stagger",
+   "enter": "push-up",
+   "exit": "zoom-through",
+   "continuity": "par → traços",
+   "rhythm": "2.6 s",
+   "transition": "zoom-through",
+   "sound": "fala",
+   "seconds": 2.6
+  },
+  {
+   "intent": "palpite",
+   "hero": "os dois traços recortados",
+   "start": "estampa A desenhando",
+   "progression": "estampa B desenha; pergunta destacada",
+   "camera": "fixa",
+   "elements": "PrintReveal ×2",
+   "typography": "highlight",
+   "enter": "zoom-through",
+   "exit": "fim",
+   "continuity": "-",
+   "rhythm": "2.8 s",
+   "transition": "-",
+   "sound": "pergunta na fala",
+   "seconds": 2.8
+  }
+ ],
+ "materials": [
+  {
+   "id": "M1",
+   "path": "materiais/estampa-a.webp",
+   "kind": "product",
+   "label": "camiseta azul-marinho — estampa A (foto oficial do catálogo)",
+   "group": "A"
+  },
+  {
+   "id": "M2",
+   "path": "materiais/estampa-b.webp",
+   "kind": "product",
+   "label": "camiseta azul-marinho — estampa B (foto oficial do catálogo)",
+   "group": "B"
+  },
+  {
+   "id": "M3",
+   "path": "materiais/logo.png",
+   "kind": "logo",
+   "label": "logo oficial de CMKV Wears (versão para fundo claro)"
+  }
+ ],
+ "brief": {
+  "brand": {
+   "name": "CMKV Wears",
+   "tone": "",
+   "palette": {
+    "Preto principal": "#0A0A0A",
+    "Dourado CMKV": "#C9A227",
+    "Branco": "#FFFFFF",
+    "Off-white": "#F5F2EB",
+    "Cinza grafite": "#333333"
+   },
+   "design": {
+    "font": "Sora",
+    "ink": "#0A0A0A",
+    "paper": "#F5F2EB",
+    "accent": "#C9A227"
+   },
+   "profile": {
+    "notes": "A CMKV Wears deve transmitir moda streetwear premium, autenticidade e personalidade. Priorizar fotografias hiper-realistas, modelos naturais, camisetas com caimento correto, tecidos detalhados e estampas marcantes. As camisetas e estampas devem ser protagonistas. Manter a identidade preta e dourada, sem limitar as cores das roupas. Utilizar a logo oficial sem alterações. Em produtos existentes, preservar fotos, estampas e características reais. Evitar aparência artificial, textos ilegíveis, layouts genéricos e excesso de elementos. Criar artes com qualidade de agência de moda, excelente tipografia, composição profissional e forte apelo comercial.",
+    "style": [
+     "PREMIUM",
+     "EDITORIAL",
+     "BOLD",
+     "MINIMAL"
+    ],
+    "typography": "sans, geometric, bold, commercial, títulos uppercase",
+    "preferred": [
+     "HAIRLINE_DIVIDERS",
+     "GENEROUS_WHITESPACE",
+     "DEPTH_LAYERS",
+     "SOFT_GLOW"
+    ],
+    "forbidden": [
+     "NO_GRADIENTS",
+     "NO_EMOJI",
+     "NO_THICK_BORDERS",
+     "NO_STRONG_SHADOWS",
+     "NO_ROUNDED_CARDS",
+     "NO_ALL_CAPS"
+    ],
+    "intensity": "HIGH",
+    "imageStyles": [
+     "EDITORIAL_PHOTOGRAPHY",
+     "STUDIO_PRODUCT",
+     "LIFESTYLE",
+     "MINIMAL_BACKGROUND"
+    ],
+    "logoBackground": "versão oficial só para fundo CLARO (sobre fundo escuro use placa clara: LogoLockup plate)"
+   }
+  },
+  "idea": {
+   "title": "De qual camiseta é esse traço?",
+   "message": "Quiz visual: o público tenta reconhecer a estampa pelo traço antes de ver a camiseta inteira.",
+   "cta": "Conta se você foi de A ou de B.",
+   "audience": "Pessoas que acompanham a CMKV Wears ou procuram camisetas estampadas para o dia a dia.",
+   "objective": "Gerar comentários com um quiz visual e levar quem gostou da estampa ao catálogo da CMKV.",
+   "approach": "Este TRECHO tem ~8 s: gancho no traço, as duas estampas, o pedido de palpite (a revelação vem depois, fora do trecho)."
+  },
+  "concept": {
+   "name": "O traço no lugar",
+   "language": "Revelação surpreendente, demonstração de produto e suspense",
+   "idea": "Manter uma curva da estampa no mesmo ponto da tela enquanto o zoom abre. A curva que parecia ocupar o quadro inteiro vira um pequeno ponto de referência na camiseta.",
+   "hook": "Um zoom curto aproxima a curva até a textura do tecido tomar o quadro.",
+   "story": "Um corte coloca as duas camisetas lado a lado, em escala equivalente, com A e B. Batidas dão o tempo do palpite.",
+   "visualDevice": "Zoom contínuo ancorado no traço, da textura até a foto inteira."
+  },
+  "facts": [
+   "Duas estampas autorais da CMKV Wears, em fotos oficiais do catálogo (estampa A e estampa B).",
+   "As duas camisetas estão em azul-marinho."
+  ],
+  "internal": {
+   "codes": [
+    "000037",
+    "000043"
+   ],
+   "notes": [
+    "estampa A = código 000037; estampa B = código 000043 (só para identificar as fotos)"
+   ]
+  },
+  "materials": [],
+  "seconds": 8,
+  "narration": true,
+  "segment": "moda/produto",
+  "script": [
+   {
+    "voice": "De qual camiseta é esse traço?"
+   },
+   {
+    "voice": "Olha as duas estampas."
+   },
+   {
+    "voice": "Qual é o seu palpite?"
+   }
+  ],
+  "music": {
+   "mode": "fixed",
+   "fixed": "biblioteca: cinema-tensao (fixa nas três provas)"
+  },
+  "excerpt": true
+ }
+}

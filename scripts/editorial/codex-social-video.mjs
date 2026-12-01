@@ -65,7 +65,9 @@ async function callContainer(request) {
 async function codex(jobDir, { prompt, schema, images = [], timeout = 240000, generate = false }) {
   const schemaFile = join(jobDir, `schema-${Date.now()}.json`);
   await writeFile(schemaFile, JSON.stringify(schema), { mode: 0o644 });
-  const args = [...agent, "--ask-for-approval", "never", "exec", "--model", "gpt-6.2-sol", "--ephemeral", "--sandbox", "read-only", "--skip-git-repo-check",
+  // Nível de raciocínio: padrão do CLI, salvo VORIX_CODEX_EFFORT (comparação controlada; adota-se o que se provar melhor).
+  const effort = /^(minimal|low|medium|high|xhigh)$/.test(process.env.VORIX_CODEX_EFFORT ?? "") ? ["-c", `model_reasoning_effort="${process.env.VORIX_CODEX_EFFORT}"`] : [];
+  const args = [...agent, "--ask-for-approval", "never", "exec", ...effort, "--model", "gpt-6.2-sol", "--ephemeral", "--sandbox", "read-only", "--skip-git-repo-check",
     "--cd", jobDir, "--json", "--output-schema", schemaFile, ...images.flatMap((path) => ["--image", path]), "-"];
   const started = Date.now();
   const events = await processOutput("runuser", args, generate ? prompt : `${prompt}\nNão gere imagens e não execute comandos.`, timeout);
@@ -273,8 +275,9 @@ async function fetchSources(jobDir, workspaceId, sources) {
     const ext = m.objectKey.match(/\.[a-z0-9]+$/i)?.[0] ?? ".png";
     const path = join(jobDir, "materiais", `M${i + 1}${ext}`);
     await writeFile(path, Buffer.from(file.data, "base64"));
-    const kind = m.kind === "video" ? "screen_recording" : m.role === "product_photo" ? "product" : "image";
-    local.push({ id: `M${i + 1}`, path, kind, label: m.label ?? m.role ?? "material", width: m.width, height: m.height });
+    const kind = m.kind === "video" ? "screen_recording" : m.role === "product_photo" ? "product" : m.role === "logo" ? "logo" : "image";
+    // Rótulo PARA A IA sem códigos internos (consumerLabel); o grupo junta as variações da mesma estampa no preparo.
+    local.push({ id: `M${i + 1}`, path, kind, label: m.consumerLabel ?? m.label ?? m.role ?? "material", width: m.width, height: m.height, ...(m.group ? { group: m.group } : {}) });
   }
   return { keys, local };
 }
@@ -285,39 +288,103 @@ const programmaticAsk = (jobDir, operations, schema) => async (stage, prompt, im
   return { output: r.output, usage: { inputTokens: r.usage?.inputTokens ?? 0, cachedInputTokens: r.usage?.cachedInputTokens ?? 0, outputTokens: r.usage?.outputTokens ?? 0 } };
 };
 
+/** Publica o DOSSIÊ da geração (pasta local do job) no storage da empresa; devolve as chaves. Nunca derruba a geração. */
+async function uploadDossier(workspaceId, runId, dir) {
+  const files = [];
+  try {
+    const { readdir, stat } = await import("node:fs/promises");
+    for (const name of (await readdir(dir)).sort()) {
+      const path = join(dir, name);
+      if (!/\.(json|jpe?g|png|txt|tsx)$/i.test(name) || (await stat(path)).size > 8 * 1024 * 1024) continue;
+      const r = await callContainer({ workspaceId, action: "video_dossier_put", runId, name, data: (await readFile(path)).toString("base64") }).catch(() => undefined);
+      if (r?.key) files.push(r.key);
+    }
+  } catch (error) { log({ workspace: workspaceId, step: "dossiê", error: String(error?.message ?? error).slice(0, 200) }); }
+  return files;
+}
+
 async function runProgrammatic({ jobDir, workspaceId, selection, idea, materials, operations, settings }) {
   const host = await import(new URL("programmatic-video-host.mjs", basedir).href);
   const { programmaticSchema } = await import(new URL("lib/programmatic-brief.js", basedir).href);
-  const { parseAudio } = { parseAudio: (a) => a ?? { narration: "auto", voice: "auto", music: { mode: "auto" } } };
-  const audioSettings = parseAudio(selection.audio);
+  const briefing = await import(new URL("programmatic-briefing.mjs", basedir).href);
+  const audioSettings = selection.audio ?? { narration: "auto", voice: "auto", music: { mode: "auto" } };
   const narration = audioSettings.narration !== "off";
   // Voz automática pela marca/ideia (mesma regra do domínio): Alex para tom técnico/direto, Dora como padrão.
-  const tone = `${selection.brandStyle?.tone ?? ""}`.toLowerCase();
+  const tone = `${selection.profile?.identity?.toneOfVoice ?? selection.brandStyle?.tone ?? ""}`.toLowerCase();
   const voice = audioSettings.voice !== "auto" ? audioSettings.voice : /(tecnolog|direto|técnic|gestão)/.test(tone) ? "pm_alex" : "pf_dora";
-  let music = audioSettings.music;
+  let music = audioSettings.music ?? { mode: "auto" };
   if (music.mode === "upload") {
     const track = (selection.clientMusic ?? []).find((t) => t.id === music.clientTrackId);
     music = track ? { mode: "upload", objectKey: track.objectKey, license: track.license } : { mode: "auto" };
   }
+  const log2 = (m, d) => log({ workspace: workspaceId, idea: idea.externalId, step: `programático: ${m}`, detail: d ? JSON.stringify(d).slice(0, 300) : undefined });
+  // 1) DIRETOR CRIATIVO: 3 conceitos, escolha conferida pelo backend (anti-repetição, viabilidade, linguagem pedida).
+  let concept, conceptRecord;
+  // Comparação controlada (ex.: nível de raciocínio): VORIX_CONCEPT_FILE fixa o MESMO conceito entre as rodadas.
+  const conceptFile = process.env.VORIX_CONCEPT_FILE;
+  if (conceptFile) { try { ({ concept, conceptRecord } = JSON.parse(await readFile(conceptFile, "utf8"))); operations.push({ step: "programático: conceito (reaproveitado da comparação)", outcome: concept?.name }); } catch { /* ainda não existe: gera e grava */ } }
+  if (!concept && selection.creativeBrief?.prompt && selection.creativeBrief?.schema) {
+    try {
+      const { output, ms, usage } = await codex(jobDir, { prompt: `${selection.creativeBrief.prompt}\nO vídeo será composto por código (Remotion) com fotos/capturas reais, câmera, tipografia cinética, recortes e transições por movimento — sem filmagem nova.`, schema: selection.creativeBrief.schema, timeout: 600000 });
+      operations.push({ step: "programático: conceito (Diretor Criativo)", engine: "codex", durationMs: ms, tokens: usage ? { input: usage.inputTokens, cached: usage.cachedInputTokens, output: usage.outputTokens } : undefined });
+      const checked = await callContainer({ workspaceId, action: "creative_direction", raw: output, footage: false, recentConcepts: selection.creativeBrief.recentConcepts, requestedLanguages: selection.creativeBrief.requestedLanguages }).catch(() => undefined);
+      if (checked?.direction) {
+        const d = checked.direction;
+        concept = { name: d.concept.name, language: d.concept.language, idea: d.concept.idea, hook: d.concept.hook, story: d.concept.story, reveal: d.concept.reveal, closing: d.concept.closing, visualDevice: d.concept.visualDevice, rationale: d.rationale };
+        conceptRecord = { ...checked.record, usage };
+        selection.direction = checked.videoLines;
+        log2("conceito", { name: concept.name, decision: d.decision, score: d.score });
+        if (conceptFile) await writeFile(conceptFile, JSON.stringify({ concept, conceptRecord, videoLines: checked.videoLines }), { mode: 0o600 }).catch(() => undefined);
+      }
+    } catch (error) { operations.push({ step: "programático: conceito", outcome: "failed", detail: String(error.message).slice(0, 200) }); }
+  }
+  // 2) BRIEFING COMPLETO: pauta, conceito, perfil da marca, logo, referências, memória, áudio; consumidor × interno.
+  const withLogo = selection.logo?.objectKey ? [...materials, { objectKey: selection.logo.objectKey, kind: "image", role: "logo", label: "logo oficial da marca", consumerLabel: `logo oficial de ${selection.brand}` }] : materials;
+  const built = briefing.buildProgrammaticBrief({ selection, idea, ideaFull: selection.ideaFull ?? {}, profile: selection.profile, concept, materials: withLogo, audio: { ...audioSettings, music }, musicCatalog: selection.musicCatalog ?? [], seconds: Math.max(12, Math.min(20, settings.targetDurationSeconds ?? 15)), narration, lessons: selection.lessons ?? [] });
+  const brief = built.brief;
+  if (built.missing.length) operations.push({ step: "programático: briefing", outcome: "ausências registradas", detail: built.missing.join("; ").slice(0, 300) });
   const work = join(jobDir, "programatico");
-  const { keys, local } = await fetchSources(jobDir, workspaceId, materials);
-  const brief = {
-    brand: { name: selection.brand, tone: selection.brandStyle?.tone ?? "", palette: Object.fromEntries((selection.brandStyle?.colors ?? []).map((c, i) => [typeof c === "string" ? `cor${i + 1}` : c.name ?? `cor${i + 1}`, typeof c === "string" ? c : c.hex ?? c.value]).filter(([, v]) => typeof v === "string")) },
-    idea: { title: idea.title, message: idea.keyMessage, cta: idea.cta, ...(idea.visualDirection ? { approach: idea.visualDirection.slice(0, 400) } : {}) },
-    facts: [idea.keyMessage, idea.caption].filter(Boolean).map((t) => String(t).slice(0, 600)),
-    materials: [], seconds: Math.max(12, Math.min(20, settings.targetDurationSeconds ?? 15)), narration,
-    ...(selection.lessons?.length ? { lessons: selection.lessons.slice(0, 5) } : {}),
-  };
+  const { keys, local } = await fetchSources(jobDir, workspaceId, built.chosen);
   const ask = programmaticAsk(jobDir, operations, programmaticSchema);
-  const result = await host.produceIdeaVideo({ jobDir: work, brief, materials: local, ask, voice, log: (m, d) => log({ workspace: workspaceId, idea: idea.externalId, step: `programático: ${m}`, detail: d ? JSON.stringify(d).slice(0, 300) : undefined }) });
-  if (!result.ok) return { status: "failed", error: `programático bloqueado em ${result.blocked.stage}: ${result.blocked.reason}`.slice(0, 600) };
-  const mp4 = await host.packageForQueue(work, result);
-  const uploaded = await callContainer({ workspaceId, action: "video_upload_media", ideaId: idea.id, data: (await readFile(mp4)).toString("base64") });
-  const sources = keys.map(({ objectKey, kind, role, label, width, height }) => ({ objectKey, kind, role, label, width, height }));
-  const draft = host.programmaticDraft(result, { audio: { ...audioSettings, music }, voice, redo: { brief, sources } });
-  draft.programmatic.sourceKey = uploaded.objectKey;
-  const queued = await callContainer({ workspaceId, action: "video_queue", ideaId: idea.id, updatedAt: idea.updatedAt, materials: [{ objectKey: uploaded.objectKey, role: "generated_motion", label: "composição programática (render isolado)" }], settings: { ...settings, targetDurationSeconds: result.seconds, captions: false }, draft });
-  return waitVersion(workspaceId, queued.versionId);
+  // Juiz visual (antes × depois): mesmo Codex, schema próprio — uma correção nunca deixa o vídeo pior.
+  const { judgeSchema } = await import(new URL("lib/programmatic-brief.js", basedir).href);
+  const judge = async (stage, prompt, images) => {
+    const r = await codex(jobDir, { prompt, schema: judgeSchema, images, timeout: 300000 });
+    operations.push({ step: `programático: ${stage}`, engine: "codex", durationMs: r.ms, outcome: r.output?.better });
+    return { output: r.output, usage: { inputTokens: r.usage?.inputTokens ?? 0, cachedInputTokens: r.usage?.cachedInputTokens ?? 0, outputTokens: r.usage?.outputTokens ?? 0 } };
+  };
+  const result = await host.produceIdeaVideo({ jobDir: work, brief, materials: local, ask, judge, voice, log: log2, measuredCorrections: 1 });
+  if (!result.ok) return { status: { status: "failed", error: `programático bloqueado em ${result.blocked.stage}: ${result.blocked.reason}`.slice(0, 600) } };
+  // 3) MÚSICA: a escolha da IA (biblioteca) quando o cliente deixou automático; a do cliente sempre prevalece.
+  const decided = briefing.resolveMusic(music, result.music, selection.musicCatalog ?? []);
+  music = decided.music;
+  operations.push({ step: "programático: música", outcome: decided.decidedBy, detail: `${JSON.stringify(music)} — ${String(decided.reason ?? "").slice(0, 160)}` });
+  const runId = `${String(idea.externalId ?? idea.id).toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 30)}-${Date.now().toString(36)}`;
+  const sources = keys.map(({ objectKey, kind, role, label, consumerLabel, width, height, group }) => ({ objectKey, kind, role, label: consumerLabel ?? label, width, height, ...(group ? { group } : {}) }));
+  const extra = { concept: conceptRecord, music: decided, skills: result.skillPack, internal: built.internal, missing: built.missing };
+  const queueVersion = async (r, { parent, reason } = {}) => {
+    const mp4 = await host.packageForQueue(work, r);
+    const uploaded = await callContainer({ workspaceId, action: "video_upload_media", ideaId: idea.id, data: (await readFile(mp4)).toString("base64") });
+    const draft = host.programmaticDraft(r, { audio: { ...audioSettings, music }, voice, redo: { brief, sources }, extra: { ...extra, dossier: { runId, files: await uploadDossier(workspaceId, runId, result.dossier) } } });
+    draft.programmatic.sourceKey = uploaded.objectKey;
+    const queued = parent
+      ? await callContainer({ workspaceId, action: "video_revise", versionId: parent, reason, draft })
+      : await callContainer({ workspaceId, action: "video_queue", ideaId: idea.id, updatedAt: idea.updatedAt, materials: [{ objectKey: uploaded.objectKey, role: "generated_motion", label: "composição programática (render isolado)" }], settings: { ...settings, targetDurationSeconds: r.seconds, captions: false }, draft });
+    return waitVersion(workspaceId, queued.versionId);
+  };
+  const status = await queueVersion(result);
+  // 4) CORREÇÃO pelos achados da revisão editorial: volta à composição (mesmo kit), nova versão FILHA na fila.
+  let current = result;
+  const correct = async (findings, round) => {
+    const r = await result.correct({ findings, round, origin: "revisão editorial", files: current.code, copy: current.copy, sceneTimes: current.sceneTimes, narration: current.narration });
+    if (!r.ok) { operations.push({ step: `programático: correção ${round}`, outcome: "failed", detail: String(r.reason).slice(0, 200) }); return null; }
+    const next = { ...current, video: r.video, code: r.code, rationale: r.out.rationale, direction: r.out.direction ?? current.direction, components: r.out.components ?? current.components, skillsApplied: r.out.skillsApplied ?? current.skillsApplied, critique: r.out.critique, review: r.review ?? current.review, transitions: { ...current.transitions, dips: r.dips, measured: r.measured }, usage: { ...current.usage, calls: current.usage.calls + r.usage.calls, inputTokens: current.usage.inputTokens + r.usage.inputTokens, cachedInputTokens: current.usage.cachedInputTokens + r.usage.cachedInputTokens, outputTokens: current.usage.outputTokens + r.usage.outputTokens, aiMs: current.usage.aiMs + r.usage.aiMs }, corrections: [...(current.corrections ?? []), { round, origin: "revisão editorial", problems: findings, before: findings.length, after: r.review?.problems.length ?? 0, kept: true }], notes: [...(current.notes ?? []), `correção ${round} pela revisão editorial`] };
+    current = next;
+    return queueVersion(next, { parent: (await lastStatus()).versionId, reason: `Correção automática ${round} pela revisão editorial: ${findings.slice(0, 2).join("; ")}`.slice(0, 600) });
+  };
+  let latest = status;
+  const lastStatus = async () => latest;
+  return { status, ctx: { correctionsUsed: (result.corrections ?? []).length, correct: async (findings, round) => { const s = await correct(findings, round); if (s) latest = s; return s; }, setLatest: (s) => { latest = s; }, close: result.close, concept: conceptRecord } };
 }
 
 async function runWorkspace(workspaceId) {
@@ -327,6 +394,7 @@ async function runWorkspace(workspaceId) {
   const idea = selection.idea;
   const operations = [];
   let direction;
+  let programmatic;
   const jobDir = await jobDirectory("video");
   const started = Date.now();
   try {
@@ -345,7 +413,9 @@ async function runWorkspace(workspaceId) {
       const queueMaterials = materials.map(({ objectKey, role, label }) => ({ objectKey, role, label }));
       if (!speech && await programmaticEnabled(workspaceId)) {
         // FLUXO PROGRAMÁTICO (consolidação 30/11): IA escreve a composição; render isolado; worker fecha o áudio e o QG.
-        status = await runProgrammatic({ jobDir, workspaceId, selection, idea, materials, operations, settings });
+        const prog = await runProgrammatic({ jobDir, workspaceId, selection, idea, materials, operations, settings });
+        status = prog.status;
+        programmatic = prog.ctx;
       } else {
       if (speech && status?.stage !== "awaiting_draft") {
         // Gravação com fala: o worker transcreve primeiro; o Codex escolhe as frases pelos ids.
@@ -413,12 +483,38 @@ async function runWorkspace(workspaceId) {
       }
       }
     }
+    // Programático reprovado no CONTROLE TÉCNICO do worker: as falhas medidas voltam à composição (conta no limite de 2).
+    if (programmatic && status.status === "needs_revision" && (status.gate?.failures ?? []).length && programmatic.correctionsUsed < 2) {
+      programmatic.correctionsUsed += 1;
+      const next = await programmatic.correct(status.gate.failures.slice(0, 8).map((f) => `controle técnico: ${f}`), programmatic.correctionsUsed);
+      operations.push({ step: `correção ${programmatic.correctionsUsed} (controle técnico)`, outcome: next?.status ?? "falhou" });
+      if (next) status = next;
+    }
     if (status.status !== "ready_for_review") throw new Error(`QUALITY_GATE: ${status.error ?? status.message ?? `vídeo ${status.status}`} ${(status.gate?.failures ?? []).join("; ")}`.trim());
     // Revisão editorial (até 1 ajuste). Inconclusiva ou reprovada: revisão manual, nunca agenda sozinha.
     let review = await editorialReview(jobDir, selection, status, operations);
-    // Composição programática: o ajuste automático por rascunho não se aplica — vai para a revisão manual com o motivo.
-    if (status.draft?.programmatic && review.verdict === "revise") review = { ...review, verdict: "reject", findings: [...(review.findings ?? []), `ajuste pedido: ${review.revisionRequest ?? ""}`] };
-    if (review.verdict === "revise" && review.revisionRequest) {
+    // Composição programática: os achados da revisão VOLTAM à composição (correção dirigida, nova versão filha), até
+    // completar 2 correções automáticas no total; fica a versão de MAIOR nota (uma correção pior nunca substitui a melhor).
+    let assistedNote;
+    if (programmatic && status.draft?.programmatic && review.verdict !== "approve") {
+      const scoreOf = (r) => (r.verdict === "approve" ? 100 : Number(r.commercialScore ?? 0));
+      let best = { status, review };
+      for (let round = programmatic.correctionsUsed + 1; round <= 2 && best.review.verdict !== "approve"; round += 1) {
+        const findings = [...(review.findings ?? []).filter((f) => !/^crit[eé]rio comercial reprovado|^nota comercial/.test(f)), ...(review.revisionRequest ? [`pedido da revisão: ${review.revisionRequest}`] : [])].slice(0, 10);
+        if (!findings.length) break;
+        const next = await programmatic.correct(findings, round);
+        if (!next || next.status !== "ready_for_review") { operations.push({ step: `correção ${round} (revisão editorial)`, outcome: next?.status ?? "falhou" }); break; }
+        const nextReview = await editorialReview(jobDir, selection, next, operations);
+        operations.push({ step: `correção ${round} (revisão editorial)`, outcome: nextReview.verdict, detail: `nota ${nextReview.commercialScore ?? "?"} (antes ${review.commercialScore ?? "?"})` });
+        review = nextReview;
+        if (scoreOf(nextReview) > scoreOf(best.review)) best = { status: next, review: nextReview };
+      }
+      status = best.status; review = best.review;
+      // Operação assistida (somente aprovação): a melhor versão vai para a PESSOA avaliar, com a nota da revisão — nunca
+      // agenda nem publica. No piloto automático, abaixo da régua continua bloqueado.
+      if (review.verdict !== "approve" && mode === "approval") { assistedNote = `revisão automática: nota ${review.commercialScore ?? "?"}/10 (mín. ${review.minScore ?? 8}); pendências: ${(review.findings ?? []).slice(0, 2).join("; ")}`.slice(0, 380); review = { ...review, verdict: "approve", findings: [assistedNote] }; }
+    }
+    if (!programmatic && review.verdict === "revise" && review.revisionRequest) {
       materials = withSourcePreviews(materials, status);
       const pictures = await writeImages(jobDir, materials);
       const base = status;
@@ -439,7 +535,7 @@ async function runWorkspace(workspaceId) {
     }
     if (review.verdict !== "approve") throw new Error(`QUALITY_GATE: revisão editorial ${review.verdict} — ${review.findings.join("; ")}`.slice(0, 600));
     const result = await callContainer({ workspaceId, action: mode === "validate" ? "video_validate" : "video_schedule", ideaId: idea.id, updatedAt: idea.updatedAt, versionId: status.versionId, sha256: status.output.sha256, slot,
-      ...(mode === "approval" ? { approvalOnly: true, concept: direction ? `${direction.record.name} — ${direction.record.idea}` : "" } : {}),
+      ...(mode === "approval" ? { approvalOnly: true, concept: [direction ? `${direction.record.name} — ${direction.record.idea}` : programmatic?.concept ? `${programmatic.concept.name} — ${programmatic.concept.idea}` : "", assistedNote ?? ""].filter(Boolean).join(" · ").slice(0, 400) } : {}),
       review: { verdict: review.verdict, findings: review.findings, ...(review.originalityScore !== undefined ? { originalityScore: review.originalityScore } : {}) }, ...(direction ? { direction: direction.record } : {}), trace: { operations, totalMs: Date.now() - started } });
     return { brand: selection.brand, idea: idea.externalId, versionId: status.versionId, ...(direction ? { direction: direction.record } : {}), durationSeconds: status.plan?.durationSeconds, strategy: status.plan?.strategy, sha256: status.output.sha256, review: review.verdict, operations, totalMs: Date.now() - started, ...result };
   } catch (error) {

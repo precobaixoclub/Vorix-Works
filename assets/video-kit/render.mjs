@@ -27,27 +27,34 @@ try {
   const CHROME_ROOT = "/app/motion-graphics/node_modules/.remotion/chrome-headless-shell";
   const browserExecutable = existsSync(CHROME_ROOT) ? readdirSync(CHROME_ROOT).map((v) => `${CHROME_ROOT}/${v}/linux64/chrome-headless-shell-linux64/chrome-headless-shell`).find((p) => existsSync(p)) : undefined;
   if (!browserExecutable) done({ ok: false, kind: "infra", error: "navegador do Remotion não encontrado na imagem" }, 3);
-  const composition = await selectComposition({ serveUrl, id: "Video", chromiumOptions, browserExecutable });
-  const t1 = Date.now();
-  if (mode === "preview") {
-    const list = frames.split(",").map(Number).filter((n) => Number.isFinite(n)).slice(0, 16);
-    const files = [];
-    for (const f of list) {
-      const output = `/out/q-${String(f).padStart(4, "0")}.jpg`;
-      await renderStill({ serveUrl, composition, frame: Math.min(composition.durationInFrames - 1, Math.max(0, f)), output, imageFormat: "jpeg", jpegQuality: 82, scale: 0.4, chromiumOptions, browserExecutable });
-      files.push(output);
-    }
-    // Prancha: quadros em ordem, sem corte (contain), até 6 por linha.
-    const sharp = createRequire("/app/package.json")("sharp");
-    const tw = 270, th = 480, cols = Math.min(6, files.length);
-    await sharp({ create: { width: cols * (tw + 6), height: Math.ceil(files.length / 6) * (th + 6), channels: 3, background: "#ffffff" } })
-      .composite(await Promise.all(files.map(async (f, i) => ({ input: await sharp(f).resize({ width: tw, height: th, fit: "contain", background: "#000000" }).toBuffer(), left: (i % 6) * (tw + 6), top: Math.floor(i / 6) * (th + 6) }))))
-      .jpeg({ quality: 82 }).toFile("/out/sheet.jpg");
-    done({ ok: true, mode, durationInFrames: composition.durationInFrames, frames: files.length, bundleMs, renderMs: Date.now() - t1 });
-  }
-  // Layout MEDIDO no DOM renderizado (registrado pela raiz do kit a cada 0,5 s): caixas de texto, fonte, opacidade.
+  // Layout MEDIDO no DOM renderizado (registrado pela raiz do kit): caixas de texto, fonte, opacidade, fração visível, imagens.
   const layout = [];
   const onBrowserLog = (log) => { const t = String(log?.text ?? ""); if (t.startsWith("VORIX_LAYOUT ") && layout.length < 400) { try { layout.push(JSON.parse(t.slice(13))); } catch { /* amostra ilegível: ignora */ } } };
+  const t1 = Date.now();
+  if (mode === "preview") {
+    // PRÉVIA ANIMADA DE BAIXO CUSTO: quadros escolhidos ao longo do tempo (início/meio/fim de cada plano + cada
+    // transição), em 0,4×, com o tempo carimbado e o texto medido em TODO quadro da prévia (probeEvery).
+    const composition = await selectComposition({ serveUrl, id: "Video", chromiumOptions, browserExecutable, inputProps: { probeEvery: true } });
+    const list = frames.split(",").map(Number).filter((n) => Number.isFinite(n)).slice(0, 40);
+    const files = [];
+    for (const f of list) {
+      const frame = Math.min(composition.durationInFrames - 1, Math.max(0, f));
+      const output = `/out/q-${String(frame).padStart(4, "0")}.jpg`;
+      await renderStill({ serveUrl, composition, frame, output, imageFormat: "jpeg", jpegQuality: 82, scale: 0.4, chromiumOptions, browserExecutable, inputProps: { probeEvery: true }, onBrowserLog });
+      files.push({ output, frame });
+    }
+    // Prancha: quadros em ordem, sem corte (contain), até 6 por linha, com o segundo de cada quadro.
+    const sharp = createRequire("/app/package.json")("sharp");
+    const tw = 270, th = 480, cols = Math.min(6, files.length);
+    const tag = (s) => Buffer.from(`<svg width="${tw}" height="30"><rect width="${tw}" height="30" fill="rgba(0,0,0,.72)"/><text x="8" y="22" font-family="DejaVu Sans, Arial" font-size="19" fill="#ffd84d">${s}</text></svg>`);
+    await sharp({ create: { width: cols * (tw + 6), height: Math.ceil(files.length / 6) * (th + 6), channels: 3, background: "#ffffff" } })
+      .composite(await Promise.all(files.map(async ({ output, frame }, i) => ({ input: await sharp(output).resize({ width: tw, height: th, fit: "contain", background: "#000000" }).composite([{ input: tag(`${(frame / composition.fps).toFixed(2)} s`), top: 0, left: 0 }]).toBuffer(), left: (i % 6) * (tw + 6), top: Math.floor(i / 6) * (th + 6) }))))
+      .jpeg({ quality: 82 }).toFile("/out/sheet.jpg");
+    const byT = new Map(layout.map((s) => [s.t, s]));
+    writeFileSync("/out/layout.json", JSON.stringify([...byT.values()].sort((a, b) => a.t - b.t)));
+    done({ ok: true, mode, durationInFrames: composition.durationInFrames, frames: files.length, layoutSamples: byT.size, bundleMs, renderMs: Date.now() - t1 });
+  }
+  const composition = await selectComposition({ serveUrl, id: "Video", chromiumOptions, browserExecutable });
   await renderMedia({ serveUrl, composition, codec: "h264", outputLocation: "/out/video.mp4", concurrency: 1, chromiumOptions, browserExecutable, crf: 18, muted: true, onBrowserLog });
   const byT = new Map(layout.map((s) => [s.t, s]));
   writeFileSync("/out/layout.json", JSON.stringify([...byT.values()].sort((a, b) => a.t - b.t)));

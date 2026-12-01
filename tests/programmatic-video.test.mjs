@@ -28,14 +28,16 @@ test("tempos das cenas seguem a locução real e respeitam o mínimo por cena", 
   assert.ok(t.every((x) => x.end - x.start >= 1.2));
 });
 
-test("consumo separa cache de processado e confere o orçamento; prompts trazem kit e regras sem exploração de pastas", () => {
-  const s = usageSummary([{ stage: "storyboard", ms: 1000, inputTokens: 90_000, cachedInputTokens: 60_000, outputTokens: 3000 }, { stage: "critica", ms: 1000, inputTokens: 80_000, cachedInputTokens: 50_000, outputTokens: 3000 }]);
+test("consumo separa cache de processado e confere o orçamento; prompts trazem receitas, competências e regras, sem exploração de pastas", () => {
+  const s = usageSummary([{ stage: "direcao", ms: 1000, inputTokens: 90_000, cachedInputTokens: 60_000, outputTokens: 3000 }, { stage: "critica", ms: 1000, inputTokens: 80_000, cachedInputTokens: 50_000, outputTokens: 3000 }]);
   assert.equal(s.processedInputTokens, 60_000);
   assert.equal(s.withinBudget, true);
-  assert.ok(PROGRAMMATIC_BUDGET.creativeCalls === 3);
-  const brief = { brand: { name: "X", tone: "t", palette: { fundo: "#000000" } }, idea: { title: "a", message: "b", cta: "c" }, facts: ["f"], materials: [{ file: "p.png", kind: "product_cutout", width: 500, height: 600, label: "produto" }], seconds: 9, narration: true };
+  assert.equal(PROGRAMMATIC_BUDGET.creativeCalls, 2); assert.equal(PROGRAMMATIC_BUDGET.corrections, 2);
+  const brief = { brand: { name: "X", tone: "t", palette: { fundo: "#000000" } }, idea: { title: "a", message: "b", cta: "c" }, facts: ["f"], materials: [{ file: "p.png", kind: "product_cutout", width: 500, height: 600, label: "produto" }], seconds: 9, narration: true, skills: { text: "COMPETÊNCIAS SELECIONADAS PARA ESTE VÍDEO ### SKILL motion-art-direction", selected: [] } };
   const p = storyboardPrompt(brief);
-  assert.ok(p.includes("CONTINUIDADE") && p.includes("staticFile") && !p.includes(".agents/skills"));
+  assert.ok(p.includes("CONTINUIDADE") && p.includes("RECEITAS VERTICAIS") && p.includes("COMPETÊNCIAS SELECIONADAS") && !p.includes(".agents/skills"));
+  assert.ok(p.includes("o que acontece DURANTE cada plano") && !p.includes("QUADRO-CHAVE ESTÁTICO"), "direção de vídeo, não de slides");
+  assert.ok(!/componha você mesmo/i.test(p), "o guia não desestimula os componentes");
   assert.ok(animationPrompt(brief, "code", "r", [{ scene: 0, start: 0, end: 2, voice: "oi" }]).includes("TEMPOS REAIS DA LOCUÇÃO"));
 });
 
@@ -62,47 +64,49 @@ test("preparação de materiais: elementos inteiros e úteis, sem preço nem bot
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("orquestrador: 3 chamadas criativas, crítica vê a prancha, tempos pela fala, transições medidas; bloqueios explicados", async () => {
+test("orquestrador: direção animada → locução → PRÉVIA ANIMADA → crítica audiovisual → final; tempos pela fala; bloqueios explicados", async () => {
   const { produceProgrammaticVideo } = await import("../dist/application/video-editing/programmatic/programmatic-production.js");
   const brief = { brand: { name: "X", tone: "t", palette: { fundo: "#000" } }, idea: { title: "a", message: "b", cta: "c" }, facts: ["f"], materials: [], seconds: 8, narration: true };
-  const code = (scenes) => `import React from "react";\nimport { AbsoluteFill } from "remotion";\nexport const SCENES = ${scenes};\nexport const DURATION_IN_FRAMES = 30;\nexport const Video: React.FC = () => <AbsoluteFill/>;`;
-  const out = (scenes) => ({ files: [{ path: "src/video/Video.tsx", content: code(scenes) }], rationale: "r", copy: { audience: "a", pain: "p", benefit: "b", hook: "h", cta: "c", scenes: [{ headline: "H1", voice: "um dois" }, { headline: "H2", voice: "tres quatro" }] } });
+  const code = `import React from "react";\nimport { AbsoluteFill } from "remotion";\nimport { SCENE_TIMES, DURATION_SECONDS } from "../lib/vorix/timing";\nimport { Shot, Title } from "../lib/vorix/recipes";\nexport const DURATION_IN_FRAMES = Math.round(DURATION_SECONDS * 30);\nexport const Video: React.FC = () => <AbsoluteFill>{SCENE_TIMES.map((t, i) => <Shot key={i} start={t.start} end={t.end} enter="push-up"><Title text="x"/></Shot>)}</AbsoluteFill>;`;
+  const out = (voice2 = "tres quatro") => ({ files: [{ path: "src/video/Video.tsx", content: code }], rationale: "r", critique: "plano 2 parado", direction: { concept: "c", shots: [] }, components: ["Shot", "Title"], skillsApplied: [{ id: "motion-art-direction", where: "plano 1" }], music: { choice: "elegante-luz", mood: "elegant", reason: "clima" }, copy: { audience: "a", pain: "p", benefit: "b", hook: "h", cta: "c", scenes: [{ headline: "H1", voice: "um dois" }, { headline: "H2", voice: voice2 }] } });
   const mk = (over = {}) => {
-    const seen = [], renders = [];
+    const seen = [], renders = [], records = [];
     const ports = {
-      ask: async (stage, prompt, images) => { seen.push({ stage, images: [...images], prompt }); return { output: out(stage === "critica" ? 4 : 5), usage: { inputTokens: 50_000, cachedInputTokens: 30_000, outputTokens: 4000 } }; },
-      renderPreview: async (files, frames, name) => { renders.push({ name, frames: [...frames] }); return { ok: true, sheet: `${name}.jpg` }; },
+      ask: async (stage, prompt, images) => { seen.push({ stage, images: [...images], prompt }); return { output: out(stage === "critica" ? "frase trocada" : "tres quatro"), usage: { inputTokens: 50_000, cachedInputTokens: 30_000, outputTokens: 4000 } }; },
+      renderPreview: async (files, frames, name, timing) => { renders.push({ name, frames: [...frames], timing }); return { ok: true, sheet: `${name}.jpg`, layout: [{ t: 0.1, items: [{ text: "Modelo 000037", x: 100, y: 400, w: 400, h: 60, fs: 60, o: 1, vis: 1 }] }] }; },
       renderFinal: async (_files, plan) => { renders.push({ name: "final", plan }); return { ok: true, video: "v.mp4", luma: { fps: 30, values: [...Array(60).fill(80), ...Array(5).fill(5), ...Array(60).fill(80)] } }; },
       narrate: async () => ({ audio: "voz.wav", seconds: 6, words: [{ word: "um", start: 0.1, end: 0.3 }, { word: "dois", start: 0.4, end: 0.6 }, { word: "tres", start: 3, end: 3.3 }, { word: "quatro", start: 3.4, end: 3.8 }] }),
+      catalogSheet: "catalogo.jpg", materialThumbs: ["m1.jpg"], record: (name) => records.push(name),
       ...over,
     };
-    return { ports, seen, renders };
+    return { ports, seen, renders, records };
   };
   const a = mk();
   const r = await produceProgrammaticVideo(brief, a.ports);
   assert.equal(r.ok, true, JSON.stringify(r.blocked));
-  assert.deepEqual(a.seen.map((s) => s.stage), ["storyboard", "critica", "animacao"]);
-  assert.deepEqual(a.renders[0].frames, [5, 15, 25, 35, 45], "um quadro-chave por cena");
-  assert.deepEqual(a.seen[1].images, ["storyboard-1.jpg"]);
-  assert.deepEqual(a.seen[2].images, ["storyboard-2.jpg"], "animação vê o storyboard revisado");
-  assert.ok(a.seen[2].prompt.includes("cena 2: 2.85"), "cena 2 começa na fala dela");
+  assert.deepEqual(a.seen.map((s) => s.stage), ["direcao", "critica"]);
+  assert.deepEqual(a.seen[0].images, ["catalogo.jpg", "m1.jpg"], "a direção vê o CATÁLOGO das receitas e os materiais");
+  assert.equal(a.renders[0].name, "previa-1");
+  assert.ok(a.renders[0].frames.length >= 6 && a.renders[0].frames.includes(Math.round((2.85 + 0.08) * 30)), "prévia com quadros no tempo, incluindo a transição");
+  assert.deepEqual(a.renders[0].timing.times.map((t) => t.start), [0, 2.85], "prévia já com os tempos REAIS da fala");
+  assert.deepEqual(a.seen[1].images.slice(0, 2), ["previa-1.jpg", "catalogo.jpg"], "a crítica vê a prévia animada");
+  assert.match(a.seen[1].prompt, /código interno visível na tela: "Modelo 000037"/, "texto medido na prévia vai para a crítica");
+  assert.equal(r.copy.scenes[1].voice, "tres quatro", "a fala não muda depois de gravada");
   assert.equal(a.renders.at(-1).plan.sceneTimes.length, 2);
-  assert.equal(r.usage.calls, 3); assert.equal(r.usage.processedInputTokens, 60_000); assert.equal(r.usage.withinBudget, true);
-  assert.equal(r.transitions.measured, true); assert.equal(r.transitions.ok, false); assert.equal(r.transitions.dips.length, 1);
-  // erro de código no render → 1 correção; persiste → bloqueio explicado
+  assert.equal(r.usage.calls, 2); assert.equal(r.usage.processedInputTokens, 40_000); assert.equal(r.usage.withinBudget, true);
+  assert.equal(r.transitions.measured, true); assert.equal(r.transitions.dips.length, 1);
+  assert.deepEqual(r.executed.used.map((x) => x.split(" ")[0]).sort(), ["Shot", "Title"], "componentes do kit executados registrados");
+  assert.ok(["01-direcao", "02-critica", "previa-1-medicoes", "final"].every((n) => a.records.includes(n)), "dossiê completo");
   const b = mk({ renderPreview: async () => ({ ok: false, error: "Module not found", kind: "code" }) });
   const rb = await produceProgrammaticVideo(brief, b.ports);
-  assert.equal(rb.ok, false); assert.equal(rb.blocked.stage, "storyboard");
-  assert.deepEqual(b.seen.map((s) => s.stage), ["storyboard", "storyboard-compilacao"]);
-  // infraestrutura → bloqueia sem gastar IA em correção
+  assert.equal(rb.ok, false); assert.equal(rb.blocked.stage, "direcao");
+  assert.deepEqual(b.seen.map((s) => s.stage), ["direcao", "direcao-compilacao"]);
   const c = mk({ renderPreview: async () => ({ ok: false, error: "docker: no space", kind: "infra" }) });
   const rc = await produceProgrammaticVideo(brief, c.ports);
   assert.equal(rc.ok, false); assert.match(rc.blocked.reason, /infraestrutura/); assert.equal(c.seen.length, 1);
-  // código com fetch → recusado pela análise estática antes de renderizar
-  const d = mk({ ask: async (stage) => ({ output: { ...out(4), files: [{ path: "src/video/Video.tsx", content: code(4) + "\nfetch('x')" }] }, usage: { inputTokens: 1, cachedInputTokens: 0, outputTokens: 1 } }) });
+  const d = mk({ ask: async () => ({ output: { ...out(), files: [{ path: "src/video/Video.tsx", content: code + "\nfetch('x')" }] }, usage: { inputTokens: 1, cachedInputTokens: 0, outputTokens: 1 } }) });
   const rd = await produceProgrammaticVideo(brief, d.ports);
   assert.equal(rd.ok, false); assert.equal(d.renders.length, 0, "nada com fetch chega ao render");
-  // narração ligada sem motor de voz → bloqueia (não finge)
   const e = mk({ narrate: undefined });
   const re = await produceProgrammaticVideo(brief, e.ports);
   assert.equal(re.ok, false); assert.equal(re.blocked.stage, "locucao");
@@ -199,24 +203,32 @@ test("trecho parado: final congelado é medido; cena com deriva lenta não", asy
   assert.equal(longestStill([99, ...Array(300).fill(0.3)], 30).seconds, 0, "deriva lenta contínua conta como movimento");
 });
 
-test("correção dirigida: problema MEDIDO e classificado vai para a IA com os segundos exatos; fica a versão melhor; máx. 4 chamadas", async () => {
+test("correção dirigida: problema MEDIDO vai para a IA com os segundos exatos; fica a versão melhor; correção pior é descartada", async () => {
   const { produceProgrammaticVideo } = await import("../dist/application/video-editing/programmatic/programmatic-production.js");
   const brief = { brand: { name: "X", tone: "t", palette: {} }, idea: { title: "a", message: "b", cta: "c" }, facts: [], materials: [], seconds: 8, narration: false };
-  const code = `import React from "react";\nexport const SCENES = 3;\nexport const DURATION_IN_FRAMES = 240;\nexport const Video: React.FC = () => null;`;
+  const code = `import React from "react";\nexport const DURATION_IN_FRAMES = 240;\nexport const Video: React.FC = () => null;`;
   const out = { files: [{ path: "src/video/Video.tsx", content: code }], rationale: "r", copy: { audience: "a", pain: "p", benefit: "b", hook: "h", cta: "c", scenes: [{ headline: "H", voice: "" }] } };
-  const seen = [];
-  let finals = 0;
   const frozen = [99, ...Array(120).fill(1), ...Array(119).fill(0.02)];
   const moving = [99, ...Array(239).fill(0.8)];
-  const r = await produceProgrammaticVideo(brief, {
-    ask: async (stage, prompt) => { seen.push({ stage, prompt }); return { output: out, usage: { inputTokens: 10_000, cachedInputTokens: 0, outputTokens: 1000 } }; },
-    renderPreview: async (_f, _fr, name) => ({ ok: true, sheet: `${name}.jpg` }),
-    renderFinal: async () => { finals += 1; return { ok: true, video: `v${finals}.mp4`, luma: { fps: 30, values: Array(240).fill(80), motion: finals === 1 ? frozen : moving } }; },
-  });
+  const run = async (motions, options) => {
+    const seen = [];
+    let finals = 0;
+    const r = await produceProgrammaticVideo(brief, {
+      ask: async (stage, prompt) => { seen.push({ stage, prompt }); return { output: out, usage: { inputTokens: 10_000, cachedInputTokens: 0, outputTokens: 1000 } }; },
+      renderPreview: async (_f, _fr, name) => ({ ok: true, sheet: `${name}.jpg` }),
+      renderFinal: async () => { finals += 1; return { ok: true, video: `v${finals}.mp4`, luma: { fps: 30, values: Array(240).fill(80), motion: motions[Math.min(finals - 1, motions.length - 1)] } }; },
+    }, options);
+    return { r, seen };
+  };
+  const { r, seen } = await run([frozen, moving]);
   assert.equal(r.ok, true);
-  assert.deepEqual(seen.map((s) => s.stage), ["storyboard", "critica", "animacao", "animacao-ajuste"]);
-  assert.match(seen[3].prompt, /tela estática de 4\.03s a 8s \(3\.97s/);
-  assert.match(seen[3].prompt, /NÃO adicione movimento decorativo/);
+  assert.deepEqual(seen.map((s) => s.stage), ["direcao", "critica", "correcao-1"]);
+  assert.match(seen[2].prompt, /tela estática de 4\.03s a 8s \(3\.97s/);
+  assert.match(seen[2].prompt, /sem movimento decorativo/);
   assert.equal(r.video, "v2.mp4"); assert.equal(r.transitions.longestStill.seconds, 0);
-  assert.equal(r.usage.calls, 4); assert.equal(r.usage.withinBudget, true);
+  assert.deepEqual(r.corrections.map((c) => [c.round, c.kept]), [[1, true]]);
+  const worse = await run([frozen, frozen, frozen], { measuredCorrections: 2 });
+  assert.equal(worse.r.video, "v1.mp4", "correção pior nunca substitui a melhor");
+  assert.deepEqual(worse.r.corrections.map((c) => c.kept), [false, false]);
+  assert.equal(worse.r.usage.withinBudget, true);
 });

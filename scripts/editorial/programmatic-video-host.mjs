@@ -14,14 +14,28 @@ import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const lib = (name) => import(new URL(`lib/${name}`, import.meta.url).href).catch(() => import(new URL(`../../dist/application/video-editing/programmatic/${name}`, import.meta.url).href));
-const { produceProgrammaticVideo } = await lib("programmatic-production.js");
+const { produceProgrammaticVideo, correctProgrammaticVideo } = await lib("programmatic-production.js");
 const { redoProgrammaticVideo } = await lib("programmatic-redo.js");
 const { compositionPath } = await lib("composition-check.js");
+const { timingModule } = await lib("programmatic-brief.js");
+const { buildSkillPack } = await lib("skill-pack.js");
 
 export const IMAGE = process.env.VORIX_VIDEO_IMAGE || "zuno-video-worker:latest";
 const KIT_DIR = process.env.VORIX_VIDEO_KIT || (existsSync(join(here, "video-kit")) ? join(here, "video-kit") : resolve(here, "..", "..", "assets", "video-kit"));
 const FONTS_DIR = existsSync(join(KIT_DIR, "public", "fonts")) ? join(KIT_DIR, "public", "fonts") : resolve(here, "..", "..", "src", "infrastructure", "rendering", "assets");
 const FONTS = ["inter-var.ttf", "archivo-var.ttf", "bricolage-var.ttf", "space-grotesk-var.ttf", "manrope-var.ttf", "sora-var.ttf", "dm-sans-var.ttf", "fraunces-var.ttf", "playfair-var.ttf"];
+/** Skills curadas (iArt MIT / Shotcraft Apache): no piloto em ./video-skills; no repositório em assets/video-skills. */
+const SKILLS_DIR = process.env.VORIX_VIDEO_SKILLS || (existsSync(join(here, "video-skills")) ? join(here, "video-skills") : resolve(here, "..", "..", "assets", "video-skills"));
+/** Prancha do CATÁLOGO das receitas (renderizada uma vez; vai anexa às chamadas criativas). */
+const CATALOG_SHEET = join(KIT_DIR, "catalog", "catalogo-receitas.jpg");
+
+/** Pacote de competências do contexto desta ideia: Skills selecionadas e extraídas + cartões Vorix. */
+export async function skillPackFor(brief) {
+  const ctx = { segment: brief.segment, materialKinds: brief.materials.map((m) => m.kind), approach: brief.idea.approach, idea: `${brief.idea.title} ${brief.idea.message} ${brief.concept?.idea ?? ""}`, narration: brief.narration, seconds: brief.seconds, hasLogo: brief.materials.some((m) => m.kind === "logo") };
+  const files = {};
+  for (const id of (await readdir(SKILLS_DIR).catch(() => []))) { const f = join(SKILLS_DIR, id, "SKILL.md"); if (existsSync(f)) files[id] = await readFile(f, "utf8"); }
+  return buildSkillPack(ctx, files);
+}
 const UID = 1000;
 
 function exec(cmd, args, { timeoutMs = 900_000, input } = {}) {
@@ -74,14 +88,14 @@ async function whisperVolume() {
  * materials: [{ id, path (arquivo local), kind: image|product|logo|screen_recording, label, width?, height?, capture? }]
  * ask(stage, prompt, imagePaths) → { output, usage } (Codex do piloto, schema programmaticSchema).
  */
-async function setupJob({ jobDir, brief, materials, ask, voice = "pf_dora", log = () => undefined }) {
+async function setupJob({ jobDir, brief, materials, ask, judge, voice = "pf_dora", log = () => undefined }) {
   await rm(jobDir, { recursive: true, force: true });
   const dirs = { in: join(jobDir, "in"), prep: join(jobDir, "prep"), kit: join(jobDir, "kit"), out: join(jobDir, "out"), speak: join(jobDir, "speak"), boards: join(jobDir, "storyboards") };
   for (const d of Object.values(dirs)) await mkdir(d, { recursive: true, mode: 0o755 });
   const ops = [];
   // 1) materiais (código confiável, contêiner isolado)
   const input = { materials: [] };
-  for (const m of materials) { const file = `${m.id}${m.path.match(/\.[a-z0-9]+$/i)?.[0] ?? ""}`; await cp(m.path, join(dirs.in, file)); input.materials.push({ id: m.id, file, kind: m.kind, label: m.label, width: m.width, height: m.height, ...(m.capture ? { capture: m.capture } : {}) }); }
+  for (const m of materials) { const file = `${m.id}${m.path.match(/\.[a-z0-9]+$/i)?.[0] ?? ""}`; await cp(m.path, join(dirs.in, file)); input.materials.push({ id: m.id, file, kind: m.kind, label: m.label, width: m.width, height: m.height, ...(m.capture ? { capture: m.capture } : {}), ...(m.group ? { group: m.group } : {}), ...(m.region ? { region: m.region } : {}) }); }
   await writeFile(join(dirs.in, "in.json"), JSON.stringify(input));
   await own(dirs.prep);
   const prep = await isolatedRun({ name: "prep", mounts: [{ host: dirs.in, at: "/job" }, { host: dirs.prep, at: "/out", rw: true }], args: ["dist/interfaces/worker/programmatic-tools.js", "prepare", "/job/in.json", "/out"], timeoutMs: 300_000 });
@@ -94,9 +108,20 @@ async function setupJob({ jobDir, brief, materials, ask, voice = "pf_dora", log 
   await mkdir(join(dirs.kit, "public", "fonts"), { recursive: true });
   for (const f of FONTS) await cp(join(FONTS_DIR, f), join(dirs.kit, "public", "fonts", f));
   await cp(join(dirs.prep, "public"), join(dirs.kit, "public"), { recursive: true });
-  await writeFile(join(dirs.kit, "src", "lib", "vorix", "materials.ts"), `// Materiais REAIS preparados para este job (gerado).\nexport const MATERIALS = ${JSON.stringify(prepared.materials, null, 1)} as const;\nexport const BRAND = ${JSON.stringify(brief.brand, null, 1)} as const;\n`);
+  const design = brief.brand.design ?? {};
+  const kitBrand = { name: brief.brand.name, palette: brief.brand.palette, ...(brief.brand.site ? { site: brief.brand.site } : {}), ...(design.font ? { font: design.font } : {}), ...(design.ink ? { ink: design.ink } : {}), ...(design.paper ? { paper: design.paper } : {}), ...(design.accent ? { accent: design.accent } : {}) };
+  await writeFile(join(dirs.kit, "src", "lib", "vorix", "materials.ts"), `// Materiais REAIS preparados para este job (gerado).\nexport const MATERIALS = ${JSON.stringify(prepared.materials, null, 1)} as const;\nexport const BRAND = ${JSON.stringify(kitBrand, null, 1)} as const;\n`);
   const thumbs = prepared.thumbs.map((t) => join(dirs.prep, "thumbs", t));
-  const fullBrief = { ...brief, materials: prepared.materials, facts: [...brief.facts, ...prepared.materials.filter((m) => m.evidence).map((m) => `prova visual: ${m.evidence}`)] };
+  const baseBrief = { ...brief, materials: prepared.materials, facts: [...brief.facts, ...prepared.materials.filter((m) => m.evidence).map((m) => `prova visual: ${m.evidence}`)] };
+  // Competências do CONTEXTO (Skills extraídas + cartões Vorix) e catálogo visual das receitas.
+  const skills = brief.skills ?? await skillPackFor(baseBrief).catch((e) => { log("competências indisponíveis", String(e?.message ?? e)); return undefined; });
+  const catalogSheet = existsSync(CATALOG_SHEET) ? CATALOG_SHEET : undefined;
+  const fullBrief = { ...baseBrief, ...(skills ? { skills: { text: skills.text, selected: skills.selected } } : {}), catalogSheet: Boolean(catalogSheet) };
+  // Dossiê da geração: prompts, saídas, prévias, críticas, correções e código (fica no job; o piloto publica).
+  const dossier = join(jobDir, "dossie");
+  await mkdir(dossier, { recursive: true });
+  await writeFile(join(dossier, "00-briefing.json"), JSON.stringify({ brief: { ...fullBrief, skills: fullBrief.skills ? { selected: fullBrief.skills.selected, missing: skills?.missing } : undefined }, prepared }, null, 1));
+  const writeTiming = async (times, seconds) => { await writeFile(join(dirs.kit, "src", "lib", "vorix", "timing.ts"), timingModule(times, seconds)); };
   const writeComposition = async (files) => {
     const video = join(dirs.kit, "src", "video");
     await rm(video, { recursive: true, force: true });
@@ -109,23 +134,33 @@ async function setupJob({ jobDir, brief, materials, ask, voice = "pf_dora", log 
     if (!r.result) return { ok: false, kind: "infra", error: `contêiner sem resposta (código ${r.code}): ${r.stderr.slice(-600)}` };
     return r.result;
   };
+  let previewN = 0, finalN = 0;
   const ports = {
     materialThumbs: thumbs,
+    ...(catalogSheet ? { catalogSheet } : {}),
     log,
     ask: async (stage, prompt, images) => ask(stage, prompt, images),
-    renderPreview: async (files, frames, name) => {
+    record: async (name, data) => { await writeFile(join(dossier, `${name.replace(/[^\w.-]+/g, "-")}.json`), JSON.stringify(data, null, 1)); },
+    renderPreview: async (files, frames, name, timing) => {
       await writeComposition(files);
+      if (timing) await writeTiming(timing.times, timing.seconds);
       const r = await render("preview", frames.join(","));
       if (!r.ok) return r;
-      const sheet = join(dirs.boards, `${name}.jpg`);
+      previewN += 1;
+      const sheet = join(dirs.boards, `${name || `previa-${previewN}`}.jpg`);
       await cp(join(dirs.out, "sheet.jpg"), sheet);
-      return { ok: true, sheet };
+      await cp(sheet, join(dossier, `${name || `previa-${previewN}`}.jpg`)).catch(() => undefined);
+      const layout = existsSync(join(dirs.out, "layout.json")) ? JSON.parse(await readFile(join(dirs.out, "layout.json"), "utf8")) : undefined;
+      return { ok: true, sheet, ...(layout ? { layout } : {}) };
     },
-    renderFinal: async (files) => {
+    renderFinal: async (files, plan) => {
       await writeComposition(files);
+      if (plan?.sceneTimes?.length) await writeTiming(plan.sceneTimes, plan.seconds);
       const r = await render("final");
       if (!r.ok) return r;
-      const video = join(jobDir, "video-mudo.mp4");
+      finalN += 1;
+      // Um arquivo por render: uma correção descartada nunca sobrescreve a melhor versão.
+      const video = join(jobDir, `video-mudo-${finalN}.mp4`);
       await cp(join(dirs.out, "video.mp4"), video);
       const luma = JSON.parse(await readFile(join(dirs.out, "luma.json"), "utf8"));
       // Layout MEDIDO no DOM renderizado (raiz do kit). Ausente = revisão de layout "não medida" (nunca inventada).
@@ -133,6 +168,19 @@ async function setupJob({ jobDir, brief, materials, ask, voice = "pf_dora", log 
       return { ok: true, video, luma, ...(layout ? { layout } : {}) };
     },
     narrate: async (voices) => ports.narrateWith(voices, voice),
+    // Juiz visual antes × depois (quem chama fornece a IA com o schema do juiz). Ausente = decide a medição.
+    ...(judge ? { judge: async (stage, prompt, images) => judge(stage, prompt, images) } : {}),
+    // TIMELINE DIRIGIDA: a locução é reposicionada dentro dos planos (contêiner isolado, mesma voz, só o tempo muda).
+    respace: async (audio, placements, total) => {
+      const dir = join(dirs.speak, `respace-${Date.now()}`), out = join(dir, "out");
+      await mkdir(out, { recursive: true }); await own(out);
+      await cp(audio, join(dir, "voice-in.wav"));
+      await writeFile(join(dir, "in.json"), JSON.stringify({ voice: "voice-in.wav", placements, total }));
+      const r = await isolatedRun({ name: "respace", mounts: [{ host: join(dir, "in.json"), at: "/job/in.json" }, { host: join(dir, "voice-in.wav"), at: "/job/voice-in.wav" }, { host: out, at: "/out", rw: true }], args: ["dist/interfaces/worker/programmatic-tools.js", "respace", "/job/in.json", "/out"], timeoutMs: 180_000 });
+      ops.push({ step: "timeline dirigida", ms: r.ms, ok: r.result?.ok === true });
+      if (r.result?.ok !== true) throw new Error(`reposição da locução falhou: ${r.result?.error ?? r.stderr.slice(-300)}`);
+      return { audio: join(out, "voice.wav") };
+    },
     narrateWith: async (voices, chosen) => {
       await writeFile(join(dirs.speak, "in.json"), JSON.stringify({ voices, voice: chosen }));
       const out = join(dirs.speak, "out"); await mkdir(out, { recursive: true }); await own(out);
@@ -145,9 +193,9 @@ async function setupJob({ jobDir, brief, materials, ask, voice = "pf_dora", log 
       return { audio: join(out, "voice.wav"), seconds: speech.seconds, words: speech.words, coverage: speech.coverage };
     },
   };
-  // Limpeza: só ficam o vídeo, a voz, as pranchas e o relatório (o kit e as saídas intermediárias saem).
+  // Limpeza: só ficam o vídeo, a voz, as pranchas, o dossiê e o relatório (o kit e as saídas intermediárias saem).
   const cleanup = async () => { await rm(dirs.kit, { recursive: true, force: true }); await rm(dirs.out, { recursive: true, force: true }); await rm(dirs.in, { recursive: true, force: true }); };
-  return { dirs, ops, ports, fullBrief, prepared, cleanup };
+  return { dirs, ops, ports, fullBrief, prepared, cleanup, dossier, skills };
 }
 
 /**
@@ -158,9 +206,16 @@ async function setupJob({ jobDir, brief, materials, ask, voice = "pf_dora", log 
 export async function produceIdeaVideo(input) {
   const job = await setupJob(input);
   if (job.blocked) return job.blocked;
-  const result = await produceProgrammaticVideo(job.fullBrief, job.ports);
-  await job.cleanup();
-  return { ...result, ops: job.ops, prepared: { materials: job.prepared.materials, notes: job.prepared.notes } };
+  const result = await produceProgrammaticVideo(job.fullBrief, job.ports, { measuredCorrections: input.measuredCorrections ?? 1 });
+  // A correção por achados EXTERNOS (revisão editorial) volta à mesma etapa, no mesmo kit: o job fica aberto até close().
+  const correct = async ({ findings, round, origin, files, copy, sceneTimes, narration }) => {
+    const r = await correctProgrammaticVideo({ brief: { ...job.fullBrief, seconds: result.seconds ?? job.fullBrief.seconds }, files, copy, sceneTimes, ...(narration ? { narration } : {}), findings, round, origin }, job.ports);
+    if (!r.ok) return r;
+    const video = join(input.jobDir, `video-mudo-correcao-${round}.mp4`);
+    await cp(r.video, video);
+    return { ...r, video };
+  };
+  return { ...result, ops: job.ops, prepared: { materials: job.prepared.materials, notes: job.prepared.notes }, brief: job.fullBrief, dossier: job.dossier, skillPack: job.skills ? { selected: job.skills.selected, missing: job.skills.missing } : undefined, correct, close: job.cleanup };
 }
 
 /**
@@ -202,8 +257,8 @@ export async function packageForQueue(jobDir, result) {
 }
 
 /** Pacote `draft.programmatic` que o worker fecha (áudio + Quality Gate). Só dados medidos/declarados. */
-export function programmaticDraft(result, { audio, voice, redo }) {
-  const critique = /CRÍTICA:([\s\S]{0,600})/.exec(result.rationale ?? "")?.[1]?.trim();
+export function programmaticDraft(result, { audio, voice, redo, extra }) {
+  const critique = (result.critique ? String(result.critique).slice(0, 1500) : undefined) ?? /CRÍTICA:([\s\S]{0,600})/.exec(result.rationale ?? "")?.[1]?.trim();
   return {
     schemaVersion: 1, strategy: "programmatic", rationale: String(result.copy?.benefit ?? "composição programática").slice(0, 900), scenes: [], captions: false,
     music: audio.music.mode === "none" ? "none" : "present", logo: "none", warnings: (result.notes ?? []).map((n) => String(n).slice(0, 240)).slice(0, 10),
@@ -219,6 +274,20 @@ export function programmaticDraft(result, { audio, voice, redo }) {
       // Para a REFAÇÃO reaproveitar (sem refazer storyboard/crítica): código, copy completa e o briefing com as FONTES.
       code: result.code, fullCopy: result.copy,
       ...(redo ? { brief: redo.brief, sources: redo.sources } : {}),
+      // EVIDÊNCIA da execução: direção plano a plano, componentes importados × executados, competências entregues e
+      // declaradas, conceito do Diretor Criativo, música (quem decidiu), correções e o dossiê no storage da empresa.
+      ...(result.direction ? { direction: result.direction } : {}),
+      ...(result.components ? { components: result.components } : {}),
+      ...(result.executed ? { executed: result.executed } : {}),
+      ...(result.skillsApplied ? { skillsApplied: result.skillsApplied } : {}),
+      ...(result.corrections ? { corrections: result.corrections } : {}),
+      ...(result.music ? { musicChoice: result.music } : {}),
+      ...(extra?.concept ? { concept: extra.concept } : {}),
+      ...(extra?.music ? { musicDecision: { decidedBy: extra.music.decidedBy, reason: extra.music.reason } } : {}),
+      ...(extra?.skills ? { skills: extra.skills } : {}),
+      ...(extra?.internal ? { internal: extra.internal } : {}),
+      ...(extra?.missing?.length ? { missing: extra.missing } : {}),
+      ...(extra?.dossier ? { dossier: extra.dossier } : {}),
     },
   };
 }

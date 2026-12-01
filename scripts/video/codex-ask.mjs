@@ -47,7 +47,7 @@ try {
   const images = [];
   for (const name of (await readdir(join(dir, "imagens")).catch(() => [])).sort()) { const target = join(jobDir, name); await copyFile(join(dir, "imagens", name), target); images.push(target); }
   const started = Date.now();
-  const events = await run("runuser", [...agent, "--ask-for-approval", "never", "exec", "--model", MODEL, "--ephemeral", "--sandbox", "read-only", "--skip-git-repo-check",
+  const events = await run("runuser", [...agent, "--ask-for-approval", "never", "exec", ...(/^(minimal|low|medium|high|xhigh)$/.test(process.env.VORIX_CODEX_EFFORT ?? "") ? ["-c", `model_reasoning_effort="${process.env.VORIX_CODEX_EFFORT}"`] : []), "--model", MODEL, "--ephemeral", "--sandbox", "read-only", "--skip-git-repo-check",
     "--cd", jobDir, "--json", "--output-schema", schemaFile, ...images.flatMap((path) => ["--image", path]), "-"], `${prompt}\nNão gere imagens. Você pode LER arquivos em .agents/skills (cat/sed/ls); não execute nenhum outro comando.`, Number(timeoutArg ?? 600000));
   const parsed = parseCodexEvents(events);
   if (!parsed.text) throw new Error("Codex sem resposta");

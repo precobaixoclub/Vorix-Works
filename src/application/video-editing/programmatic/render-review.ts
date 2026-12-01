@@ -31,8 +31,10 @@ export const PACING = {
 export const SAFE_AREA = { top: 0.1, bottom: 0.18, side: 0.05, rightRail: { x: 0.88, from: 0.45, to: 0.85 } } as const;
 export const MIN_FONT_PX = { fail: 28, warn: 36 } as const;
 
-export type LayoutItem = { text: string; x: number; y: number; w: number; h: number; fs: number; o: number };
-export type LayoutSample = { t: number; items: LayoutItem[] };
+/** `vis`: fração do texto realmente visível (recortes de overflow, clip-path e borda do quadro), medida pela sonda. */
+export type LayoutItem = { text: string; x: number; y: number; w: number; h: number; fs: number; o: number; vis?: number };
+export type LayoutImage = { src: string; x: number; y: number; w: number; h: number; o: number };
+export type LayoutSample = { t: number; items: LayoutItem[]; imgs?: LayoutImage[] };
 export type Word = { start: number; end: number };
 export type SceneSpan = { scene: number; start: number; end: number };
 
@@ -76,7 +78,8 @@ function speechCover(words: readonly Word[] | undefined, from: number, to: numbe
 export function reviewPacing(input: { motion: readonly number[]; change1s?: readonly number[]; fps: number; seconds: number; words?: readonly Word[]; sceneTimes?: readonly SceneSpan[]; layout?: readonly LayoutSample[] }): PacingReview {
   const { fps, seconds } = input;
   const lastWord = input.words?.length ? Math.max(...input.words.map((w) => w.end)) : undefined;
-  const lastScene = input.sceneTimes?.length ? input.sceneTimes[input.sceneTimes.length - 1]! : undefined;
+  // Sem fala, o fecho é a última cena — só quando há cenas de verdade (com uma cena só, o vídeo inteiro não é "fecho").
+  const lastScene = input.sceneTimes && input.sceneTimes.length >= 2 ? input.sceneTimes[input.sceneTimes.length - 1]! : undefined;
   const endingStart = lastWord ?? lastScene?.start;
   const pauses: Pause[] = stillSegments(input.motion, fps).map((s) => {
     const end = s.at + s.seconds;
@@ -175,6 +178,127 @@ export function reviewLayout(layout: readonly LayoutSample[] | undefined): Layou
     for (const k of [...overlapRun.keys()]) if (!seen.has(k)) overlapRun.delete(k);
   }
   return { measured: true, samples: layout.length, unsafe, overflow, minFont, overlaps, persistentOverlaps };
+}
+
+// ------------------------------------------------------------------------------- texto VISÍVEL nos quadros renderizados
+export type TextReview = {
+  measured: boolean;
+  /** Código interno/SKU/identificador visível na tela (não pedido pela ideia). */
+  codes: { t: number; text: string }[];
+  /** Texto cortado por máscara/borda que PERSISTE ≥ 1 s (entrada animada não conta). */
+  clipped: { t: number; text: string; vis: number; seconds: number }[];
+  /** Palavra incompleta parada na tela (máquina de escrever interrompida, rótulo truncado) por ≥ 1 s. */
+  partial: { t: number; text: string; full: string; seconds: number }[];
+  /** Fecho: chamada e marca/logo visíveis nos últimos segundos. */
+  ending: { cta: boolean; brand: boolean; checkedFrom: number };
+  /** Logo oficial cortado pela borda do quadro (≥ 2 amostras). */
+  logoClipped?: { t: number; src: string; visible: number }[];
+};
+const norm = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
+/** Padrões de identificador interno: códigos numéricos longos, SKU/ref/código explícitos (independe da marca). */
+export const INTERNAL_CODE_RE = /\b\d{5,}\b|\b(?:sku|ref\.?|c[oó]d(?:igo)?\.?|modelo)\s*[#:nº°.-]*\s*\d{3,}\b/i;
+
+/**
+ * O QUE O ESPECTADOR LÊ, medido no DOM de cada quadro amostrado (não no roteiro nem no código): códigos internos,
+ * texto cortado, palavra incompleta e presença de chamada + marca no fecho.
+ */
+export function reviewText(layout: readonly LayoutSample[] | undefined, ctx: { seconds: number; cta?: string; brand?: string; logoFiles?: readonly string[]; internalCodes?: readonly string[]; allowCodes?: boolean }): TextReview {
+  const empty: TextReview = { measured: false, codes: [], clipped: [], partial: [], ending: { cta: false, brand: false, checkedFrom: 0 } };
+  if (!layout?.length) return empty;
+  const step = layout.length > 1 ? Math.max(0.05, Math.min(0.5, layout[1]!.t - layout[0]!.t)) : 0.5;
+  const minRun = Math.max(2, Math.ceil(1 / step));
+  const codes: TextReview["codes"] = [], clipped: TextReview["clipped"] = [], partial: TextReview["partial"] = [];
+  const seenCode = new Set<string>();
+  const clipRun = new Map<string, { since: number; n: number; vis: number }>();
+  const allTexts = layout.flatMap((s) => s.items.map((i) => i.text.trim()));
+  const internal = (ctx.internalCodes ?? []).filter((c) => c.length >= 3);
+  for (const s of layout) {
+    const vis = s.items.filter((i) => i.o >= 0.6 && i.w > 2 && i.h > 2);
+    const clipKeys = new Set<string>();
+    for (const i of vis) {
+      const txt = i.text.trim();
+      if (!ctx.allowCodes && (INTERNAL_CODE_RE.test(txt) || internal.some((c) => txt.includes(c))) && !seenCode.has(txt)) { seenCode.add(txt); codes.push({ t: s.t, text: txt.slice(0, 40) }); }
+      if (i.vis !== undefined && i.vis > 0.08 && i.vis < 0.9 && wordsIn(txt) > 0) {
+        const key = txt.slice(0, 40);
+        clipKeys.add(key);
+        const run = clipRun.get(key) ?? { since: s.t, n: 0, vis: i.vis };
+        run.n += 1; run.vis = Math.min(run.vis, i.vis); clipRun.set(key, run);
+        if (run.n === minRun) clipped.push({ t: run.since, text: key, vis: run.vis, seconds: 0 });
+        const rec = clipped.find((c) => c.text === key && c.t === run.since);
+        if (rec) rec.seconds = +(s.t - run.since + step).toFixed(2);
+      }
+    }
+    for (const k of [...clipRun.keys()]) if (!clipKeys.has(k)) clipRun.delete(k);
+  }
+  // Palavra incompleta: um texto curto que é PREFIXO de um texto mais longo mostrado no vídeo e fica parado ≥ 1 s.
+  const prefixRun = new Map<string, { since: number; n: number; full: string }>();
+  for (const s of layout) {
+    const here = new Set<string>();
+    for (const i of s.items.filter((x) => x.o >= 0.6)) {
+      const txt = i.text.trim();
+      if (txt.length < 2 || txt.length > 40) continue;
+      const full = allTexts.find((o) => o.length > txt.length + 1 && o.startsWith(txt) && /[\p{L}\d]/u.test(o[txt.length]!) && /[\p{L}\d]$/u.test(txt));
+      if (!full) continue;
+      here.add(txt);
+      const run = prefixRun.get(txt) ?? { since: s.t, n: 0, full };
+      run.n += 1; prefixRun.set(txt, run);
+      if (run.n === minRun) partial.push({ t: run.since, text: txt, full: full.slice(0, 40), seconds: 0 });
+      const rec = partial.find((p) => p.text === txt && p.t === run.since);
+      if (rec) rec.seconds = +(s.t - run.since + step).toFixed(2);
+    }
+    for (const k of [...prefixRun.keys()]) if (!here.has(k)) prefixRun.delete(k);
+  }
+  // Fecho: nos últimos 2,5 s, a chamada (≥ 60% das palavras) e a marca (nome escrito ou arquivo de logo visível).
+  const from = Math.max(0, ctx.seconds - 2.5);
+  const tail = layout.filter((s) => s.t >= from);
+  const tailText = norm(tail.flatMap((s) => s.items.filter((i) => i.o >= 0.6 && (i.vis ?? 1) >= 0.9).map((i) => i.text)).join(" "));
+  const ctaWords = norm(ctx.cta ?? "").split(" ").filter((w) => w.length > 2);
+  const cta = !ctaWords.length || ctaWords.filter((w) => tailText.includes(w)).length >= Math.ceil(ctaWords.length * 0.6);
+  const logos = new Set((ctx.logoFiles ?? []).map((f) => f.toLowerCase()));
+  const brand = (!!ctx.brand && tailText.includes(norm(ctx.brand))) || tail.some((s) => (s.imgs ?? []).some((im) => logos.has(im.src.toLowerCase()) && im.o >= 0.6 && im.w >= 200)) || !ctx.brand;
+  // Logo cortado pela borda (a marca nunca sai pela metade): fração da imagem dentro do quadro, persistente.
+  const logoClipped: NonNullable<TextReview["logoClipped"]> = [];
+  let logoRun = 0;
+  for (const s of layout) {
+    const cut = (s.imgs ?? []).find((im) => logos.has(im.src.toLowerCase()) && im.o >= 0.6 && im.w > 0 && ((Math.min(1080, im.x + im.w) - Math.max(0, im.x)) * (Math.min(1920, im.y + im.h) - Math.max(0, im.y))) / (im.w * im.h) < 0.97);
+    logoRun = cut ? logoRun + 1 : 0;
+    if (cut && logoRun === 2 && logoClipped.length < 2) logoClipped.push({ t: s.t, src: cut.src, visible: +(((Math.min(1080, cut.x + cut.w) - Math.max(0, cut.x)) * (Math.min(1920, cut.y + cut.h) - Math.max(0, cut.y))) / (cut.w * cut.h)).toFixed(2) });
+  }
+  return { measured: true, codes, clipped, partial, ending: { cta, brand, checkedFrom: round(from) }, logoClipped };
+}
+
+/**
+ * OCUPAÇÃO do quadro (medida no DOM): maior faixa horizontal sem imagem nem texto visível. Faixa vazia ≥ 40% da altura
+ * em 2 amostras seguidas = "metade da tela vazia" (fundo liso conta como vazio; foto em tela cheia ocupa tudo).
+ */
+export function emptyBands(layout: readonly LayoutSample[] | undefined, minShare = 0.4): { t: number; from: number; to: number; share: number }[] {
+  if (!layout?.length) return [];
+  const H = 1920, out: { t: number; from: number; to: number; share: number }[] = [];
+  let prev: { from: number; to: number } | undefined;
+  for (const s of layout) {
+    const boxes = [...(s.imgs ?? []).filter((i) => i.o >= 0.3 && i.w >= 200), ...s.items.filter((i) => i.o >= 0.6)].map((b) => [Math.max(0, b.y), Math.min(H, b.y + b.h)] as const).filter(([a, b]) => b > a).sort((a, b) => a[0] - b[0]);
+    let cursor = 0, best = { from: 0, to: 0 };
+    for (const [a, b] of boxes) { if (a - cursor > best.to - best.from) best = { from: cursor, to: a }; cursor = Math.max(cursor, b); }
+    if (H - cursor > best.to - best.from) best = { from: cursor, to: H };
+    const share = (best.to - best.from) / H;
+    // Desconta as zonas do app (topo 10%, base 18%): vazio útil só dentro da área de conteúdo.
+    const useful = Math.max(0, Math.min(best.to, H * 0.82) - Math.max(best.from, H * 0.1)) / H;
+    if (useful >= minShare && prev && Math.min(prev.to, best.to) - Math.max(prev.from, best.from) > H * 0.2) out.push({ t: s.t, from: Math.round(best.from), to: Math.round(best.to), share: +share.toFixed(2) });
+    prev = useful >= minShare ? best : undefined;
+  }
+  return out.filter((b, i, all) => i === 0 || b.t - all[i - 1]!.t > 1.5).slice(0, 3);
+}
+
+export function textProblems(r: TextReview | undefined): string[] {
+  if (!r?.measured) return [];
+  const out: string[] = [];
+  for (const c of r.codes.slice(0, 3)) out.push(`código interno visível na tela: "${c.text}" em ${c.t}s (identificadores, SKU e números de modelo não aparecem para o consumidor)`);
+  for (const c of r.clipped.slice(0, 3)) out.push(`texto "${c.text}" cortado (só ${Math.round(c.vis * 100)}% visível) por ${c.seconds}s a partir de ${c.t}s — a máscara/borda corta letras`);
+  for (const p of r.partial.slice(0, 3)) out.push(`palavra incompleta "${p.text}" parada por ${p.seconds}s em ${p.t}s (o texto completo é "${p.full}")`);
+  for (const l of r.logoClipped ?? []) out.push(`logo oficial CORTADO pela borda do quadro em ${l.t}s (só ${Math.round(l.visible * 100)}% visível)`);
+  if (!r.ending.cta) out.push(`a chamada não aparece inteira e legível nos últimos 2,5 s (a partir de ${r.ending.checkedFrom}s)`);
+  if (!r.ending.brand) out.push(`a marca (nome ou logo oficial) não aparece no fecho (a partir de ${r.ending.checkedFrom}s)`);
+  return out;
 }
 
 /** Problemas REPROVADOS pela revisão medida, já em forma de instrução de correção (para a IA e para o relatório). */

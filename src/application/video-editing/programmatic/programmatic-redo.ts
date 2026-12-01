@@ -78,6 +78,8 @@ export function planRedo(c: RedoClassification): RedoPlan {
 export function retimeCode(files: readonly CompositionFile[], times: readonly SceneTime[], seconds: number): CompositionFile[] | null {
   const video = files.find((f) => /(^|\/)Video\.tsx$/.test(f.path));
   if (!video) return null;
+  // Código novo lê os tempos de ../lib/vorix/timing (gravado pelo sistema a cada render): nada a reescrever.
+  if (/from\s*["'](?:\.\.\/)+lib\/vorix\/timing["']/.test(video.content)) return [...files];
   const re = /export const SCENE_TIMES(\s*:\s*[^=]+)?\s*=\s*\[[\s\S]*?\];/;
   if (!re.test(video.content)) return null;
   const literal = `[${times.map((t) => `{ start: ${t.start.toFixed(2)}, end: ${t.end.toFixed(2)} }`).join(", ")}]`;

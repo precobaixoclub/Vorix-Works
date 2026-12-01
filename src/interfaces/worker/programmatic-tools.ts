@@ -18,7 +18,10 @@ import { WhisperVideoTranscriber } from "../../infrastructure/video-editing/whis
 import { transcriptWords } from "../../application/video-editing/transcript-tools.js";
 import { alignScriptToAsr } from "../../application/video-editing/word-alignment.js";
 
-export type PrepareInput = { materials: { id: string; file: string; kind: "image" | "product" | "logo" | "screen_recording"; label: string; width?: number; height?: number; capture?: Capture }[]; excludePrices?: boolean; maxCaptureAgeHours?: number };
+/** `group`: fotos da MESMA estampa (variações de cor) — a estampa é medida em consenso e recortada uma vez por grupo. */
+export type PrepareInput = { materials: { id: string; file: string; kind: "image" | "product" | "logo" | "screen_recording"; label: string; width?: number; height?: number; capture?: Capture; group?: string; region?: { x: number; y: number; w: number; h: number } }[]; excludePrices?: boolean; maxCaptureAgeHours?: number };
+/** Região inicial da estampa em fotos de vestuário (peito): a análise expande/contrai até a estampa real. */
+export const DEFAULT_PRINT_REGION = { x: 0.3, y: 0.3, w: 0.4, h: 0.2 } as const;
 export type SpeakInput = { voices: string[]; voice?: string; speed?: number };
 
 const safeName = (s: string) => s.replace(/[^a-zA-Z0-9_.-]/g, "").slice(0, 60) || "m";
@@ -52,6 +55,38 @@ export async function prepareMaterials(input: PrepareInput, inDir: string, outDi
     const fin = await sharp(join(pub, png)).metadata();
     prepared.push({ file: png, kind: m.kind === "logo" ? "logo" : m.kind === "product" ? "photo" : "image", width: fin.width ?? meta.width ?? 0, height: fin.height ?? meta.height ?? 0, label: m.label });
   }
+  // ESTAMPA (fotos de produto): caixa medida em consenso por grupo + recorte transparente + CLOSE em alta resolução.
+  // Nada é redesenhado: o recorte e o close saem da foto oficial. Falha da análise = segue sem (registrado).
+  const groups = new Map<string, typeof input.materials>();
+  for (const m of input.materials.filter((x) => x.kind === "product")) groups.set(m.group ?? m.id, [...(groups.get(m.group ?? m.id) ?? []), m]);
+  for (const [group, items] of groups) {
+    try {
+      const { analyzeProductPrints } = await import("../../infrastructure/video-editing/product-material-analysis.js");
+      const files = Object.fromEntries(items.map((m) => [m.id, join(pub, `${safeName(m.id)}.png`)]));
+      const analysis = await analyzeProductPrints(files, items[0]!.region ?? DEFAULT_PRINT_REGION, { cutoutDir: pub, prefix: `estampa-${safeName(group)}` });
+      for (const m of items) {
+        const a = analysis[m.id];
+        const photo = prepared.find((p) => p.file === `${safeName(m.id)}.png`);
+        if (!a || !photo) continue;
+        if (a.confidence < 0.35 || a.print.w > 0.75 || a.print.h > 0.6) { notes.push(`${m.id}: estampa não isolada com segurança (confiança ${a.confidence.toFixed(2)}); só a foto`); continue; }
+        photo.print = { x: +a.print.x.toFixed(4), y: +a.print.y.toFixed(4), w: +a.print.w.toFixed(4), h: +a.print.h.toFixed(4) };
+        if (m !== items[0]) continue;
+        // Recorte transparente da estampa (para assinatura do desenho) e close da foto ao redor dela (textura real).
+        const cut = `estampa-${safeName(group)}-${m.id}.png`;
+        const cm = await sharp(join(pub, cut)).metadata().catch(() => undefined);
+        if (cm?.width) prepared.push({ file: cut, kind: "print_cutout", width: cm.width, height: cm.height ?? 0, label: `${m.label} — estampa recortada da foto oficial`, of: photo.file });
+        // Close com proporção útil no vertical (altura ≥ 90% da largura), centrado na estampa e dentro da foto.
+        const W = photo.width, H = photo.height;
+        const cw = Math.min(W, Math.round(a.print.w * W * 1.5)), ch = Math.min(H, Math.max(Math.round(a.print.h * H * 1.6), Math.round(cw * 0.9)));
+        const cx = (a.print.x + a.print.w / 2) * W, cy = (a.print.y + a.print.h / 2) * H;
+        const left = Math.max(0, Math.min(W - cw, Math.round(cx - cw / 2))), top = Math.max(0, Math.min(H - ch, Math.round(cy - ch / 2)));
+        const detail = `${safeName(m.id)}-close.jpg`;
+        await sharp(join(pub, photo.file)).extract({ left, top, width: Math.max(8, cw), height: Math.max(8, ch) }).resize({ width: 1600, withoutEnlargement: true }).jpeg({ quality: 92 }).toFile(join(pub, detail));
+        const dm = await sharp(join(pub, detail)).metadata();
+        prepared.push({ file: detail, kind: "detail", width: dm.width ?? 0, height: dm.height ?? 0, label: `${m.label} — close da estampa (da foto oficial)`, of: photo.file });
+      }
+    } catch (e) { notes.push(`estampa ${group}: análise indisponível (${e instanceof Error ? e.message.slice(0, 120) : String(e)})`); }
+  }
   // Miniaturas do que a IA vê no storyboard (não as gravações: delas vão os elementos recortados).
   const thumbFiles: string[] = [];
   for (const p of prepared.filter((x) => x.kind !== "screen_recording")) {
@@ -78,6 +113,28 @@ export async function speakScript(input: SpeakInput, outDir: string, env: NodeJS
   const aligned = alignScriptToAsr(script, heard.map((w) => ({ word: w.word, start: w.start, end: w.end })), SPEECH_ALIAS);
   const result = { ok: true, seconds: tts.durationSeconds, words: aligned.words.map((w) => ({ word: w.word, start: w.start, end: w.end })), coverage: aligned.coverage, heard: heard.map((w) => w.word).join(" ") };
   await writeFile(join(outDir, "speech.json"), JSON.stringify(result, null, 1));
+  return result;
+}
+
+/**
+ * TIMELINE DIRIGIDA: reposiciona cada fala (trecho [from,to] da locução) no instante `at` do seu plano, com silêncio
+ * entre elas, até `total` segundos. Nada é regravado nem esticado: a voz é a mesma, só muda quando cada frase entra.
+ */
+export async function respaceVoice(input: { voice: string; placements: { from: number; to: number; at: number }[]; total: number }, inDir: string, outDir: string) {
+  const { runFfmpegCapture } = await import("../../infrastructure/video-editing/ffmpeg-media-analysis.js");
+  const src = resolve(inDir, input.voice);
+  if (!src.startsWith(resolve(inDir))) throw new Error("locução fora da pasta do job");
+  const p = input.placements.filter((x) => x.to > x.from && x.at >= 0).slice(0, 12);
+  if (!p.length || !(input.total > 0) || input.total > 60) throw new Error("reposição de locução inválida");
+  const n = p.length;
+  const parts = p.map((x, i) => `[s${i}]atrim=start=${x.from.toFixed(3)}:end=${x.to.toFixed(3)},asetpts=PTS-STARTPTS,afade=t=in:d=0.02,afade=t=out:st=${Math.max(0, x.to - x.from - 0.03).toFixed(3)}:d=0.03,adelay=${Math.round(x.at * 1000)}|${Math.round(x.at * 1000)}[a${i}]`);
+  const filter = `[0:a]asplit=${n}${p.map((_, i) => `[s${i}]`).join("")};${parts.join(";")};${p.map((_, i) => `[a${i}]`).join("")}amix=inputs=${n}:normalize=0:dropout_transition=0,apad=whole_dur=${input.total.toFixed(3)},atrim=0:${input.total.toFixed(3)}[out]`;
+  await mkdir(outDir, { recursive: true });
+  const out = join(outDir, "voice.wav");
+  const r = await runFfmpegCapture(["-y", "-i", src, "-filter_complex", filter, "-map", "[out]", "-ac", "1", "-ar", "48000", "-c:a", "pcm_s16le", out], { timeoutMs: 120_000 });
+  if (r.exitCode !== 0) throw new Error(`reposição da locução falhou: ${r.stderr.split(/\r?\n/).filter(Boolean).slice(-2).join(" | ")}`);
+  const result = { ok: true, total: input.total, lines: n };
+  await writeFile(join(outDir, "respace.json"), JSON.stringify(result));
   return result;
 }
 
@@ -155,7 +212,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
   try {
     if (!inFile || !outDir) throw new Error("uso: prepare|speak <in.json> <outDir>");
     const input = JSON.parse(await readFile(inFile, "utf8"));
-    const r = cmd === "prepare" ? await prepareMaterials(input, dirname(inFile), outDir) : cmd === "speak" ? await speakScript(input, outDir) : cmd === "mux" ? await muxVoice(input, dirname(inFile), outDir) : cmd === "split" ? await splitVoice(input, dirname(inFile), outDir) : cmd === "finish" ? await finishLocal(input, dirname(inFile), outDir) : cmd === "voices" ? await voicePreviews(input, outDir) : (() => { throw new Error(`comando desconhecido: ${cmd}`); })();
+    const r = cmd === "prepare" ? await prepareMaterials(input, dirname(inFile), outDir) : cmd === "speak" ? await speakScript(input, outDir) : cmd === "mux" ? await muxVoice(input, dirname(inFile), outDir) : cmd === "split" ? await splitVoice(input, dirname(inFile), outDir) : cmd === "finish" ? await finishLocal(input, dirname(inFile), outDir) : cmd === "respace" ? await respaceVoice(input, dirname(inFile), outDir) : cmd === "voices" ? await voicePreviews(input, outDir) : (() => { throw new Error(`comando desconhecido: ${cmd}`); })();
     const { materials: _m, words: _w, checks: _c, ...brief } = r as Record<string, unknown>;
     console.log(JSON.stringify(brief));
   } catch (e) {

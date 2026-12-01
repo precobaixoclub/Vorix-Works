@@ -818,6 +818,18 @@ async function videoAction(workspace, brandConfig) {
       recentStrategies: strategies.map((row) => row.strategy).filter(Boolean),
       ...(memory ? { lessons: modules.memory.memoryGuidance(memory, "video") } : {}),
       calendar: ranking.slice(0, 3).map((entry) => ({ idea: entry.idea.externalId, score: Number(entry.score.toFixed(2)), reasons: entry.reasons })),
+      // BRIEFING COMPLETO do fluxo programático (antes descartado): pauta inteira, perfil da marca, logo oficial,
+      // referências e catálogo musical. Só dados DESTA empresa; o piloto separa o que é do consumidor do que é interno.
+      ideaFull: { commercialObjective: fullIdea.commercialObjective, targetAudience: fullIdea.targetAudience, concept: fullIdea.concept, narrativeStructure: fullIdea.narrativeStructure, creativePrompt: fullIdea.creativePrompt, category: fullIdea.category },
+      profile: { identity: identity ? { positioning: identity.positioning, targetAudience: identity.targetAudience, toneOfVoice: identity.toneOfVoice ?? identity.tone, notes: identity.notes, style: identity.style, typography: identity.typography, preferredPatterns: identity.preferredPatterns, forbiddenPatterns: identity.forbiddenPatterns, commercialIntensity: identity.commercialIntensity, imageStyles: identity.imageStyles, colors: identity.colors } : null },
+      logo: await (async () => {
+        const logoRef = Array.isArray(identity?.logos) ? [...identity.logos].sort((a, b) => (a.priority ?? 9) - (b.priority ?? 9))[0] : undefined;
+        if (!logoRef?.assetId) return null;
+        const { rows: [asset] } = await db.query("select storage_ref->>'objectKey' as key, name from assets a join asset_libraries l on l.id=a.library_id where a.id=$1 and l.workspace_id=$2 and a.status='active'", [logoRef.assetId, workspaceId]);
+        return asset?.key ? { objectKey: asset.key, name: asset.name, backgrounds: logoRef.backgrounds ?? [] } : null;
+      })().catch(() => null),
+      references: library.references,
+      musicCatalog: await readFile("./assets/music-library/catalog.json", "utf8").then((t) => JSON.parse(t).tracks.map((x) => ({ id: x.id, title: x.title, mood: x.mood, bpm: x.bpm, seconds: x.seconds }))).catch(() => []),
     };
   }
 
@@ -850,6 +862,19 @@ async function videoAction(workspace, brandConfig) {
     return { id: decided.id, status: decided.status, clipObjectKey: decided.clipObjectKey ?? null };
   }
 
+  if (mode === "video_dossier_put") {
+    // DOSSIÊ da geração programática (prompts, saídas, prévias, críticas, correções, código): no storage DESTA empresa.
+    const runId = String(request.runId ?? ""), name = String(request.name ?? "");
+    requireCondition(/^[a-z0-9-]{6,48}$/.test(runId) && /^[\w.-]{1,90}$/.test(name) && !name.includes(".."), "Arquivo do dossiê inválido");
+    const types = { json: "application/json", jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", txt: "text/plain; charset=utf-8", tsx: "text/plain; charset=utf-8" };
+    const contentType = types[name.split(".").pop()?.toLowerCase() ?? ""];
+    requireCondition(Boolean(contentType) && typeof request.data === "string", "Tipo de arquivo do dossiê não permitido");
+    const body = Buffer.from(request.data, "base64");
+    requireCondition(body.length > 0 && body.length <= 8 * 1024 * 1024, "Arquivo do dossiê grande demais");
+    const key = `${tenantId}/${workspaceId}/dossie/${runId}/${name}`;
+    await c.objectStorage.put({ key, body, contentType });
+    return { key };
+  }
   if (mode === "video_material_bytes") {
     // Materiais em resolução real para o preparo isolado (fluxo programático). Só chaves DESTA empresa.
     requireCondition(Array.isArray(request.keys) && request.keys.length >= 1 && request.keys.length <= 12, "Materiais inválidos");

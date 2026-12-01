@@ -1,143 +1,260 @@
 /**
- * FLUXO PROGRAMÁTICO (caminho prioritário, consolidado em 30/11/2026): a IA orquestradora ESCREVE a composição Remotion.
- *   1) storyboard + estratégia/copy (quadros-chave estáticos com os materiais reais)
- *   2) crítica da prancha renderizada + correção (mesma chamada)
- *   3) animação do storyboard aprovado (com os tempos reais da locução, quando houver)
- * ≤ 3 chamadas criativas. Kit e catálogo vão RESUMIDOS no prompt (sem exploração de pastas: era o maior consumo).
+ * FLUXO PROGRAMÁTICO — a IA orquestradora ESCREVE a composição Remotion com as RECEITAS VERTICAIS do kit
+ * (Onda + Shotcraft calibrados) e as COMPETÊNCIAS selecionadas (Skills extraídas), a partir de um BRIEFING COMPLETO
+ * (ideia, objetivo, público, conceito do Diretor Criativo, perfil da marca, materiais preparados, memória, áudio).
+ *   1) DIREÇÃO AUDIOVISUAL plano a plano (o que acontece DURANTE cada plano) + composição já ANIMADA
+ *   2) PRÉVIA ANIMADA (quadros ao longo do tempo com os tempos reais da fala) → CRÍTICA AUDIOVISUAL + correção
+ *   3) render final → revisão MEDIDA (ritmo, layout, texto visível) → até 2 correções dirigidas (a melhor fica)
+ * Os tempos vêm de ../lib/vorix/timing (escrito pelo sistema): re-cronometrar não custa IA.
  */
 
-export type ProgrammaticMaterial = { file: string; kind: "image" | "screen_recording" | "logo" | "product_cutout" | "ui_element" | "photo"; width: number; height: number; label: string; evidence?: string };
+export type Fraction = { x: number; y: number; w: number; h: number };
+export type ProgrammaticMaterial = { file: string; kind: "image" | "screen_recording" | "logo" | "product_cutout" | "ui_element" | "photo" | "print_cutout" | "detail"; width: number; height: number; label: string; evidence?: string; print?: Fraction; of?: string };
+export type BrandProfile = { positioning?: string; audience?: string; notes?: string; style?: string[]; typography?: string; preferred?: string[]; forbidden?: string[]; intensity?: string; imageStyles?: string[]; logoBackground?: string };
+export type CreativeConcept = { name: string; language?: string; idea: string; hook?: string; story?: string; reveal?: string; closing?: string; visualDevice?: string; rationale?: string };
+export type MusicTrack = { id: string; title: string; mood: string; bpm?: number; seconds?: number };
 export type ProgrammaticBrief = {
-  brand: { name: string; tone: string; palette: Record<string, string>; site?: string };
-  idea: { title: string; message: string; cta: string; audience?: string; approach?: string };
+  brand: { name: string; tone: string; palette: Record<string, string>; site?: string; profile?: BrandProfile; design?: { font: string; ink: string; paper: string; accent: string } };
+  idea: { title: string; message: string; cta: string; audience?: string; approach?: string; objective?: string; narrative?: string; category?: string };
+  /** Conceito escolhido pelo Diretor Criativo (executar, não reinventar). */
+  concept?: CreativeConcept;
+  /** Fatos PARA O CONSUMIDOR (já sem códigos internos). */
   facts: string[];
+  /** Informação INTERNA (códigos de produto, identificadores): nunca na tela nem na fala. */
+  internal?: { codes: string[]; notes?: string[] };
   materials: ProgrammaticMaterial[];
   seconds: number;
   narration: boolean;
   segment?: string;
-  /** Lições da marca (reprovações anteriores) — curtas. */
+  /** Lições da marca (reprovações recorrentes) — curtas. */
   lessons?: string[];
+  references?: string[];
+  /** Música: `choose` = a IA escolhe da biblioteca (ou pede composição); `fixed` = escolha do cliente no Bolsão. */
+  music?: { mode: "choose" | "fixed" | "none"; catalog?: MusicTrack[]; fixed?: string };
+  /** Competências selecionadas (texto já extraído) e o registro do que foi entregue. */
+  skills?: { text: string; selected: { id: string; why: string; chars: number; source: string }[] };
+  /** Informação ausente no cadastro (registrada; usar alternativa coerente, nunca inventar). */
+  missing?: string[];
+  /** A prancha do catálogo de receitas vai anexa nas chamadas criativas. */
+  catalogSheet?: boolean;
+  /** Roteiro FIXO (provas comparativas, pauta com texto aprovado): a fala de cada plano não muda. */
+  script?: { voice: string; headline?: string }[];
+  /** Referências profissionais (Motion.md do OpenMotion) escolhidas pelo Diretor Criativo: estrutura a ADAPTAR. */
+  motionReferences?: { id: string; title: string; text: string }[];
+  /** TRECHO de um anúncio (provas comparativas): sem fecho — chamada e marca no fim não são exigidas. */
+  excerpt?: boolean;
 };
 
-export const PROGRAMMATIC_BUDGET = { creativeCalls: 3, compileFixes: 1, inputTokens: 250_000 } as const;
+export const PROGRAMMATIC_BUDGET = { creativeCalls: 2, compileFixes: 1, corrections: 2, inputTokens: 320_000 } as const;
 
-/** Guia COMPACTO do kit (substitui ler pastas de demos/Skills: mesmo conhecimento, fração dos tokens). */
-export const KIT_GUIDE = `KIT (o único código permitido):
-- Imports: "react", "remotion" e "../lib/..." (em parts/: "../../lib/..."). Materiais SÓ por staticFile("<arquivo>") — <Img/> para imagens, <OffthreadVideo startFrom={s*30} muted/> para gravações.
-- ../lib/vorix/materials: MATERIALS (arquivos reais, tamanhos) e BRAND (cores, nome, site). Fontes carregadas: "Inter", "Archivo", "Bricolage Grotesque", "Space Grotesk", "Manrope", "Sora", "DM Sans", "Fraunces", "Playfair Display" (peso 100–900).
-- ../lib/shotcraft/Motion: E (curvas: E.expoOut, E.inOutCubic…), seg(t,t0,t1,ease), lerp. ../lib/shotcraft/Polish: springAt(frame,start,{damping,stiffness}), stagger(i,n,span), type(size,weight), glow(cor,força), Sheen, Dust, GridFloor, TextReveal. Use-os ou escreva com interpolate/spring/Sequence do Remotion.
-- Componentes Onda (../lib/onda/registry/components/<nome>/<Nome>): device-frame, browser-frame, word-stagger, blur-reveal, mask-reveal, highlight, callout, logo-sting, ken-burns, spotlight. Uso: <X {...xSchema.parse({kind:"<nome>", ...props})}/>. ATENÇÃO (catálogo visual): com os padrões eles ficam pequenos/no canto no vertical — só use passando posição/tamanho; na dúvida, componha você mesmo.
-- Padrões úteis: cartão real ampliado = <div style={{position:"absolute",left,top,width:≈990,borderRadius:28,overflow:"hidden",boxShadow:"0 40px 90px rgba(0,0,0,.55)"}}><Img src={staticFile("x.png")} style={{width:"100%",display:"block"}}/></div>; desenho de gráfico = clipPath inset(0 X% 0 0) animado + linha de leitura; profundidade = camadas com escala/translate diferentes + sombra; produto recortado = <Img> com drop-shadow e luz radial da marca atrás.`;
+const FORBIDDEN_PT: Record<string, string> = { NO_GRADIENTS: "sem degradês chamativos", NO_EMOJI: "sem emoji", NO_THICK_BORDERS: "sem bordas grossas", NO_STRONG_SHADOWS: "sem sombras fortes", NO_ROUNDED_CARDS: "sem cartões arredondados", NO_ALL_CAPS: "sem frases inteiras em caixa alta" };
+const PREFERRED_PT: Record<string, string> = { HAIRLINE_DIVIDERS: "filetes finos", GENEROUS_WHITESPACE: "respiro generoso", DEPTH_LAYERS: "camadas de profundidade", SOFT_GLOW: "brilho suave" };
+const tr = (xs: readonly string[] | undefined, map: Record<string, string>) => (xs ?? []).map((x) => map[x] ?? x.toLowerCase().replace(/_/g, " "));
+
+/** Guia das RECEITAS do kit (o que importar, para que serve cada uma, propriedades) — vai com a prancha do catálogo. */
+export const RECIPES_GUIDE = `KIT — RECEITAS VERTICAIS DA VORIX (prefira-as; escreva à mão só o que nenhuma cobrir). A prancha "CATÁLOGO" anexa mostra cada uma em 3 momentos.
+Imports permitidos: "react", "remotion", "../lib/vorix/recipes", "../lib/vorix/timing", "../lib/vorix/materials" e, se precisar de algo cru, "../lib/onda/registry/components/<nome>/<Nome>", "../lib/shotcraft/Look" (springAt, stagger, glow, Sheen, Dust, GridFloor, TextReveal, LOOKS), "../lib/shotcraft/Polish" (EASE, ramp, Grain, Vignette, SpeedBlur, softShadow), "../lib/shotcraft/Motion" (E, seg, lerp). NÃO use PageCam/PageCam2D (são horizontais): use CameraMove.
+TEMPO (direção manda, a fala se encaixa): declare em direction.shots[i].seconds a duração que o plano PRECISA (suspense, câmera, revelação, leitura, batida) — o sistema posiciona a locução dentro dos planos, com pausas, e grava SCENE_TIMES. import { SCENE_TIMES, DURATION_SECONDS } from "../lib/vorix/timing"; export const DURATION_IN_FRAMES = Math.round(DURATION_SECONDS * 30); plano i = <Shot start={SCENE_TIMES[i].start} end={SCENE_TIMES[i].end} enter=… exit=…>. Nunca escreva tempos absolutos de plano à mão (o sistema reescreve SCENE_TIMES com a fala real). Dentro do plano, at/dur são SEGUNDOS desde o início do plano; useShot() dá { t, dur }; useProgress(at, dur, EASE.out) dá 0→1.
+RECEITAS (import { … } from "../lib/vorix/recipes"):
+- Shot {start,end,enter,exit,overlap=8,bg}: plano com transição POR MOVIMENTO: "push-up" | "push-left" | "mask-up" | "mask-left" | "zoom-through" | "slide-over" | "flash" | "cut". A entrada cobre a saída do anterior (sobreposição curta).
+- CameraMove {src, keys:[{t,x,y,zoom,rot?}], area?, radius?}: câmera sobre foto/captura real (x,y = ponto da IMAGEM 0–1 no centro; zoom 1 = cobre a área). Push-in, travelling, do detalhe ao todo, paralaxe (2 câmeras).
+- DetailZoom {src, at, dur, fill, area?}: foto inteira → câmera vai até a ESTAMPA (caixa medida no preparo).
+- PrintReveal {src (material print_cutout), at, dur, width, top, direction, glow}: estampa recortada desenhada por máscara, com brilho suave.
+- Compare {a:{src,label}, b:{src,label}, at, top, height, focus:0|1, focusAt, zoomTo:"print"}: A/B que entra em sequência; foco amplia um lado e pode aproximar a estampa.
+- Title {text, mode:"stagger"|"mask"|"blur"|"highlight"|"lead-zoom", at, size, color, accent, top, left, width, align, weight, upper, font}: tipografia cinética (Onda), já na área segura.
+- TextWindow {text, src, at, size, top}: o material aparece DENTRO das letras (abertura de marca/promessa).
+- NumberRoll {value, at, size, color, top, left}: número real rolando (só números dos FATOS).
+- Spot {x,y,at,radius}: holofote (Onda) no detalhe citado. FocusRing {box:{x,y,w,h} px, at}: anel que se desenha. CursorTap {from?, to:{x,y}, at, travel}: cursor + toque (software).
+- LogoLockup {logo (material logo), cta, at, top, logoWidth, plate, ctaColor}: logo oficial sem alteração + filete + chamada; plate=true põe placa clara quando o logo só funciona em fundo claro.
+- Backdrop {color, glow, glowAt, grain}: fundo da marca com luz suave, grão e vinheta. FlashCut (corte com flash). Constantes: EASE, SAFE (área segura em px), COLORS {ink,paper,accent}, FONT, material(file) (tamanho e caixa da estampa).
+- CLOSE/recorte: o close (material detail) e o recorte (print_cutout) têm resolução limitada — use-os em painel ou até ~70% da largura; para ir ao detalhe em tela cheia, use DetailZoom sobre a FOTO inteira. Painéis com foto vertical: aponte a câmera para a estampa (material(src).print), nunca para o centro da foto.
+Materiais SÓ por nome de arquivo (src="M1.png" etc.); <Img src={staticFile(...)}/> se precisar cru. Não use <Audio> (trilha e voz são mixadas depois). Sem console, document, window, fetch.`;
 
 /**
  * Regras de qualidade (princípios GERAIS para qualquer cliente — nada específico de uma marca). Vêm das avaliações
- * humanas das provas (6–7,5/10) e do que o sistema MEDE nos quadros reais (ritmo, fecho, progressão, área segura, fonte).
+ * humanas das provas e do que o sistema MEDE nos quadros reais (ritmo, fecho, progressão, área segura, texto visível).
  */
 export const QUALITY_RULES = `QUALIDADE (anúncio pago profissional, vertical 1080×1920):
-- GANCHO (0–1,5 s): o resultado concreto para o público, já com o material real em cena (produto, tela, dado) e movimento; nunca abrir com logo ou frase genérica.
-- Quadro ocupado com intenção: elemento dominante ocupa 50–80% da tela; nada de "título no topo + cartão no meio + metade de baixo vazia". Varie escala e enquadramento entre cenas.
-- DADOS/PROVA: o número relevante é o protagonista — amplie a REGIÃO do material real onde ele está (câmera vai até ele), destaque só o que prova a mensagem; série/histórico se DESENHA progressivamente com linha de leitura e rótulo no ponto-chave; o cartão nunca fica pequeno.
-- PRODUTO: apresente por movimento com propósito — câmera do todo para o DETALHE (estampa, textura, acabamento), paralaxe entre variações, giro de vitrine; ao menos um close de detalhe por produto quando a resolução permitir. Não mostre código interno, SKU ou número de modelo na tela nem na locução, a menos que a ideia seja sobre isso.
-- SOFTWARE: mostre o sistema FUNCIONANDO — elementos reais da interface isolados em alta resolução como protagonistas (≥ 60% da largura), câmera que percorre a interface até a área da ação, destaque/toque indicando o que acontece, e a maior variedade de funcionalidades reais que os materiais permitirem. No máximo 1 cartão só de texto no vídeo (fora o fecho); o título se integra à interface, não vira cartão separado.
-- CONTINUIDADE: o próximo elemento já está entrando antes do anterior sair (sobreposição de 6–10 quadros), POR MOVIMENTO — empurrar/deslizar, máscara que revela, zoom que atravessa, elemento que viaja e vira o próximo. NUNCA dissolver uma tela inteira sobre outra por mais de 6 quadros. NUNCA um quadro vazio/escuro entre cenas (o sistema mede o brilho). Cena escura só se for intenção declarada.
-- RITMO (medido nos quadros reais): pausa para leitura é bem-vinda quando o texto pede (≈0,8 s + 1 s a cada 3 palavras visíveis); tela parada além disso, mais de 5 s sem informação nova e fecho com sobra são reprovados. A progressão vem de REVELAR a próxima informação quando ela é dita — movimento decorativo (pulsar, balançar, brilho em loop) não conta e deve ser evitado.
-- Movimento DENTRO da cena com motivo: câmera que se aproxima do ponto citado, paralaxe entre camadas, elementos que reagem (destaque, contagem, desenho). Números reais podem crescer até o valor real.
-- Tempo: cada animação termina em pose firme; nada "morre" cedo deixando a cena sem a informação seguinte.
-- FECHO: CTA + marca entram junto da última frase; o vídeo termina ≤ 2 s depois da última palavra.
+- É UM VÍDEO, NÃO SLIDES: cada plano tem câmera ou elemento em movimento com propósito do começo ao fim (entra, desenvolve, pousa) e passa ao próximo por movimento. Proibido: foto parada com título em cima trocando por corte seco.
+- GANCHO (0–1,5 s): o resultado concreto para o público, já com o material real em cena e movimento; nunca abrir com logo ou frase genérica.
+- Quadro ocupado com intenção: elemento dominante ocupa 50–80% da tela; varie escala e enquadramento entre planos (geral → detalhe → geral).
+- PRODUTO: câmera do todo para o DETALHE (estampa, textura, acabamento) e de volta; ao menos um close real por produto; a estampa recortada é o momento de assinatura do desenho. Uma variação de cor por estampa, salvo se a ideia for sobre cores.
+- SOFTWARE: o sistema FUNCIONANDO — elementos reais isolados em alta resolução (≥ 60% da largura), câmera até a área da ação, cursor/toque e destaque; máximo 1 cartão só de texto (fora o fecho).
+- DADOS/PROVA: o número é protagonista, cresce até o valor real; o cartão nunca fica pequeno.
+- CONTINUIDADE: o próximo elemento entra antes do anterior sair (6–10 quadros), por movimento; nunca dissolver tela inteira por mais de 6 quadros nem deixar quadro vazio/escuro entre planos.
+- RITMO (medido): pausa de leitura ≈0,8 s + 1 s a cada 3 palavras visíveis; mais de 5 s sem informação nova reprova; informação entra QUANDO é dita.
+- FECHO: logo oficial + chamada entram junto da última frase; o vídeo termina ≤ 2 s depois da última palavra.
 - ÁREA SEGURA (medida): nenhum texto nos 10% de cima, nos 18% de baixo, a menos de 5% das laterais nem na coluna de botões à direita (45–85% da altura). Fonte mínima 36 px; títulos ≥ 90 px.
-- Texto: títulos ≤ 6 palavras, hierarquia clara, palavra-chave na cor de destaque; benefício concreto e comprovado pelo material; nada de clichê; CTA com verbo + destino.
-- Fidelidade: materiais reais sem distorção nem recorte de informação; NUNCA inventar preço, desconto, dado, funcionalidade ou característica (o sistema confere os números da copy contra os FATOS); não destacar valores em R$.`;
-
-/**
- * Números da copy conferidos contra os FATOS (medido, sem IA): número que não está nos fatos = possível dado inventado;
- * sequência longa de dígitos = provável código interno/SKU (não deve aparecer, salvo se a ideia for sobre ele).
- */
-export function copyNumbersCheck(copy: { hook?: string; cta?: string; scenes: readonly { headline: string; voice: string }[] }, facts: readonly string[]): { unknown: string[]; codes: string[] } {
-  const norm = (t: string) => t.replace(/\s+/g, "").replace(/,/g, ".").toLowerCase();
-  const factText = norm(facts.join(" "));
-  const text = [copy.hook ?? "", copy.cta ?? "", ...copy.scenes.flatMap((x) => [x.headline, x.voice])].join(" ");
-  const nums = [...new Set([...text.matchAll(/\d+(?:[.,]\d+)*%?/g)].map((m) => m[0]))];
-  const unknown = nums.filter((n) => !factText.includes(norm(n).replace(/%$/, "")));
-  const codes = nums.filter((n) => /^\d{5,}$/.test(n));
-  return { unknown, codes };
-}
+- TEXTO VISÍVEL (medido nos quadros): nenhuma palavra cortada por máscara/borda parada na tela, nenhuma palavra incompleta, nenhum código interno/SKU/número de modelo/identificador; títulos ≤ 6 palavras; CTA com verbo + destino.
+- Fidelidade: materiais reais sem distorção, sem redesenhar produto; NUNCA inventar preço, desconto, dado, funcionalidade ou característica.`;
 
 function header(b: ProgrammaticBrief) {
+  const p = b.brand.profile ?? {};
+  const c = b.concept;
   return [
-    `Você é diretor(a) de arte, redator(a) e motion designer sênior de agência e escreve o anúncio como código Remotion (React/TSX). Vertical 1080×1920, 30 fps, ${b.seconds} s, para ${b.brand.name}${b.segment ? ` (${b.segment})` : ""}. Responda só o JSON do schema. Não execute comandos.`,
-    `IDEIA: ${b.idea.title}. MENSAGEM: ${b.idea.message}. CHAMADA: ${b.idea.cta}.${b.idea.audience ? ` PÚBLICO: ${b.idea.audience}.` : ""}${b.idea.approach ? ` ABORDAGEM: ${b.idea.approach}.` : ""}`,
-    `MARCA: ${b.brand.tone}. Cores: ${Object.entries(b.brand.palette).map(([k, v]) => `${k} ${v}`).join(", ")}.${b.brand.site ? ` Site: ${b.brand.site}.` : ""}`,
-    `FATOS (só estes): ${b.facts.join(" | ")}`,
-    `MATERIAIS REAIS (public/, miniaturas anexas): ${b.materials.map((m) => `${m.file} [${m.kind} ${m.width}×${m.height}] ${m.label}${m.evidence ? ` — prova: ${m.evidence}` : ""}`).join(" | ")}`,
-    b.lessons?.length ? `A MARCA JÁ REPROVOU: ${b.lessons.join(" | ")}` : "",
-    `ÁUDIO: ${b.narration ? "COM narração (voz local): escreva a locução de cada cena (frases completas, naturais, como gente fala; total ≈ " + Math.round(b.seconds * 2.3) + " palavras)." : "SEM narração: o texto da tela carrega a mensagem; dê tempo de leitura."} Não use <Audio> (a trilha e a voz são mixadas depois).`,
-    KIT_GUIDE,
+    `Você é a equipe criativa sênior de uma agência — diretor(a) de criação, diretor(a) de arte, motion designer, redator(a) publicitário(a) e editor(a) — e entrega o anúncio como código Remotion (React/TSX). Vertical 1080×1920, 30 fps, ≈${b.seconds} s, para ${b.brand.name}${b.segment ? ` (${b.segment})` : ""}. Responda só o JSON do schema. Não execute comandos.`,
+    `IDEIA: ${b.idea.title}. MENSAGEM: ${b.idea.message}. CHAMADA: ${b.idea.cta}.${b.idea.objective ? ` OBJETIVO COMERCIAL: ${b.idea.objective}.` : ""}${b.idea.audience ? ` PÚBLICO: ${b.idea.audience}.` : ""}${b.idea.approach ? ` ABORDAGEM PEDIDA: ${b.idea.approach}.` : ""}${b.idea.narrative ? ` ESTRUTURA SUGERIDA: ${b.idea.narrative}.` : ""}`,
+    c ? `CONCEITO ESCOLHIDO PELO DIRETOR CRIATIVO (execute-o — não troque por outro): "${c.name}"${c.language ? ` (${c.language})` : ""} — ${c.idea}${c.hook ? ` | gancho: ${c.hook}` : ""}${c.story ? ` | história: ${c.story}` : ""}${c.reveal ? ` | revelação: ${c.reveal}` : ""}${c.closing ? ` | fecho: ${c.closing}` : ""}${c.visualDevice ? ` | recurso visual: ${c.visualDevice}` : ""}.` : "",
+    `MARCA ${b.brand.name}: tom ${b.brand.tone || "não informado (use o estilo e as notas abaixo)"}${p.positioning ? `; posicionamento: ${p.positioning}` : ""}${p.audience ? `; público da marca: ${p.audience}` : ""}${p.style?.length ? `; estilo: ${p.style.join(", ").toLowerCase()}` : ""}${p.typography ? `; tipografia: ${p.typography}` : ""}${p.intensity ? `; intensidade comercial: ${p.intensity.toLowerCase()}` : ""}${p.imageStyles?.length ? `; imagem: ${p.imageStyles.join(", ").toLowerCase().replace(/_/g, " ")}` : ""}.`,
+    p.notes ? `DIRETRIZES DA MARCA: ${p.notes.replace(/\s+/g, " ").slice(0, 900)}` : "",
+    p.preferred?.length || p.forbidden?.length ? `PADRÕES: prefira ${tr(p.preferred, PREFERRED_PT).join(", ") || "—"}; evite ${tr(p.forbidden, FORBIDDEN_PT).join(", ") || "—"}.` : "",
+    `PALETA: ${Object.entries(b.brand.palette).map(([k, v]) => `${k} ${v}`).join(", ")}.${b.brand.design ? ` Design: fonte "${b.brand.design.font}" (FONT do kit), tinta ${b.brand.design.ink}, papel ${b.brand.design.paper}, destaque ${b.brand.design.accent} (COLORS do kit).` : ""}${b.brand.site ? ` Site: ${b.brand.site}.` : ""}${p.logoBackground ? ` LOGO: ${p.logoBackground}.` : ""}`,
+    `FATOS PARA O CONSUMIDOR (só estes): ${b.facts.join(" | ")}`,
+    b.internal?.codes.length ? `INTERNO (nunca na tela nem na fala): códigos ${b.internal.codes.join(", ")}${b.internal.notes?.length ? `; ${b.internal.notes.join("; ")}` : ""}.` : "",
+    `MATERIAIS REAIS PREPARADOS (public/, miniaturas anexas): ${b.materials.map((m) => `${m.file} [${m.kind} ${m.width}×${m.height}${m.print ? ", estampa medida" : ""}] ${m.label}${m.evidence ? ` — prova: ${m.evidence}` : ""}`).join(" | ")}`,
+    b.references?.length ? `REFERÊNCIAS DA MARCA (inspiram, não copie): ${b.references.join(" | ")}` : "",
+    b.lessons?.length ? `A MARCA JÁ REPROVOU (recorrente): ${b.lessons.join(" | ")}` : "",
+    b.script?.length ? `ROTEIRO FIXO (use EXATAMENTE estas falas, uma por plano, nesta ordem): ${b.script.map((x, i) => `plano ${i + 1}: "${x.voice}"${x.headline ? ` (título sugerido: ${x.headline})` : ""}`).join(" | ")}` : "",
+    b.motionReferences?.length ? `REFERÊNCIAS PROFISSIONAIS ESCOLHIDAS (decupagens de vídeos reais — ADAPTE a estrutura, o ritmo, a linguagem de câmera e de tipografia à marca e aos materiais; não copie textos, marcas nem imagens):\n${b.motionReferences.map((r) => `### ${r.title}\n${r.text}`).join("\n\n")}` : "",
+    b.missing?.length ? `AUSENTE NO CADASTRO (use alternativa coerente, nunca invente): ${b.missing.join("; ")}.` : "",
+    `ÁUDIO: ${b.narration ? `COM narração (voz local): locução por plano, frases naturais (total ≈ ${Math.round(b.seconds * 2.3)} palavras).` : "SEM narração: o texto da tela carrega a mensagem; dê tempo de leitura."}${b.music?.mode === "choose" ? ` MÚSICA: escolha em "music" a faixa da biblioteca que combina com o objetivo, o segmento, o ritmo e a marca (ou "compor" com o clima): ${(b.music.catalog ?? []).map((t) => `${t.id} — ${t.title} (${t.mood}${t.bpm ? `, ${t.bpm} bpm` : ""})`).join("; ")}.` : b.music?.mode === "fixed" ? ` MÚSICA definida pelo cliente: ${b.music.fixed} (em "music" repita a escolha).` : ` SEM música (em "music" use "nenhuma").`}`,
+    RECIPES_GUIDE,
+    b.skills?.text ?? "",
     QUALITY_RULES,
   ].filter(Boolean).join("\n");
 }
 
-export function storyboardPrompt(b: ProgrammaticBrief): string {
+const DIRECTION_FIELDS = `para CADA plano: intent (intenção comercial), hero (elemento protagonista), start (composição inicial), progression (o que muda até o fim do plano), camera (movimento de câmera), elements (movimento dos elementos), typography (coreografia tipográfica), enter e exit (como entra e sai), continuity (o que liga ao próximo), rhythm (duração e batida), transition (tipo), sound (relação com fala, música e efeitos)`;
+
+/** ETAPA 1 — direção audiovisual plano a plano + composição ANIMADA (não quadros estáticos). */
+export function directionPrompt(b: ProgrammaticBrief): string {
   return `${header(b)}
 
-ETAPA 1/3 — ESTRATÉGIA + STORYBOARD (sem animar). Em "copy": público, dor, benefício provado pelo material, gancho e, por cena, título da tela${b.narration ? " e locução" : ""}. Em "files": src/video/Video.tsx exportando \`export const SCENES = <4 a 6>\`, \`export const DURATION_IN_FRAMES = SCENES * 10\` e \`export const Video: React.FC\` com, em <Sequence from={i*10} durationInFrames={10}>, o QUADRO-CHAVE ESTÁTICO final de cada cena (composição, escala, camadas e tipografia definitivas). Em "rationale": por cena, elemento dominante, enquadramento, movimento pretendido dentro da cena e como ela se emenda na próxima.`;
+ETAPA 1/2 — DIREÇÃO AUDIOVISUAL + ANIMAÇÃO. Planeje como VÍDEO: o que acontece DURANTE cada plano, não como ele aparece num instante. Um plano por frase da locução (copy.scenes), 4 a 7 planos.
+Em "direction": o conceito em uma frase e os planos — ${DIRECTION_FIELDS}.
+Em "copy": público, dor, benefício provado pelo material, gancho e, por plano, título da tela${b.narration ? " e locução" : ""}.
+Em "files": src/video/Video.tsx ANIMADO e completo (exporta DURATION_IN_FRAMES e Video), usando SCENE_TIMES/DURATION_SECONDS do timing e as RECEITAS (prefira-as ao código cru). Em "components": as receitas/componentes usados. Em "skillsApplied": cada técnica das competências aplicada e em que plano. Em "music": a escolha e o motivo. Em "critique": "". Em "rationale": as decisões de direção em poucas linhas.`;
 }
 
-export function critiquePrompt(b: ProgrammaticBrief, storyboardCode: string): string {
+/** ETAPA 2 — crítica audiovisual da PRÉVIA ANIMADA (quadros ao longo do tempo) + correção. */
+export function critiquePrompt(b: ProgrammaticBrief, code: string, preview: { times: string; measured: readonly string[] }): string {
   return `${header(b)}
 
-ETAPA 2/3 — A imagem anexa é o SEU storyboard renderizado (um quadro-chave por cena). Critique com rigor de agência (gancho nos 1,5 s iniciais, composição, uso do quadro, hierarquia, escala, legibilidade, área segura, variedade, demonstração real do produto/sistema, cartões só de texto, força comercial, fidelidade) e escreva a crítica no começo de "rationale" (prefixo "CRÍTICA:"), com o problema de cada cena. Depois devolva o storyboard CORRIGIDO (todos os arquivos, mesmo contrato) e a copy final.
+ETAPA 2/2 — A imagem "PRÉVIA" anexa é o SEU vídeo renderizado com os tempos reais da fala: quadros no início, meio e fim de cada plano e ao redor de cada transição, com o segundo carimbado (${preview.times}). Você vê quadros, não o vídeo contínuo: julgue o MOVIMENTO pela mudança entre quadros vizinhos do mesmo plano e a CONTINUIDADE pelos quadros da transição.
+MEDIÇÕES DO SISTEMA NOS QUADROS DA PRÉVIA: ${preview.measured.length ? preview.measured.join(" | ") : "nenhum problema medido"}.
+Critique com rigor de diretor(a) de criação: movimento (há câmera/elementos se movendo com propósito em todo plano?), ritmo, continuidade e transições, composição e ocupação do quadro, legibilidade, sobreposições, enquadramento, progressão narrativa, valorização do produto/sistema, aderência ao conceito e à marca, cara de "slides". Em "critique": os problemas por plano, com o tempo. Depois CORRIJA: devolva TODOS os arquivos, "direction" atualizada, "components", "skillsApplied", "music" e a copy final (mude a copy só se for indispensável — a locução já foi gravada).
 
-STORYBOARD ATUAL:
-${storyboardCode}`;
+CÓDIGO ATUAL:
+${code}`;
 }
 
+/** CORREÇÃO DIRIGIDA (até 2): problemas medidos no render final e/ou achados da revisão editorial. */
+export function correctionPrompt(b: ProgrammaticBrief, code: string, problems: readonly string[], round: number, origin: string): string {
+  return `${header(b)}
+
+CORREÇÃO DIRIGIDA ${round}/${PROGRAMMATIC_BUDGET.corrections} (${origin}) — problemas encontrados no vídeo renderizado:
+${problems.map((x) => `- ${x}`).join("\n")}
+Corrija na etapa responsável (composição, movimento, texto, ritmo) e mantenha o resto: mesma copy e mesmos materiais; os tempos vêm do SCENE_TIMES. Texto cortado/sobreposto/fora da área segura: reposicione ou reduza o texto, nunca a fonte. Tela estática: revele a informação seguinte quando ela é dita (câmera ao ponto citado), sem movimento decorativo. Devolva TODOS os arquivos e os demais campos; em "critique" diga o que mudou.
+
+CÓDIGO ATUAL:
+${code}`;
+}
+
+/** Compatibilidade (refação de versões e reajuste de tempos): mesmo cabeçalho + o pedido de animação. */
 export function animationPrompt(b: ProgrammaticBrief, approvedCode: string, rationale: string, sceneTimes?: { scene: number; start: number; end: number; voice?: string }[]): string {
   const times = sceneTimes?.length
-    ? `TEMPOS REAIS DA LOCUÇÃO (a cena i começa quando a fala dela começa — respeite exatamente): ${sceneTimes.map((t) => `cena ${t.scene + 1}: ${t.start.toFixed(2)}–${t.end.toFixed(2)} s${t.voice ? ` "${t.voice}"` : ""}`).join(" | ")}.`
-    : `Distribua as cenas em ${b.seconds} s pelo peso de leitura.`;
+    ? `TEMPOS REAIS DA LOCUÇÃO: ${sceneTimes.map((t) => `plano ${t.scene + 1}: ${t.start.toFixed(2)}–${t.end.toFixed(2)} s${t.voice ? ` "${t.voice}"` : ""}`).join(" | ")} (o sistema os grava em SCENE_TIMES).`
+    : `Distribua os planos em ${b.seconds} s pelo peso de leitura.`;
   return `${header(b)}
 
-ETAPA 3/3 — ANIME o storyboard aprovado (imagem anexa + código abaixo), mantendo a direção de arte de cada quadro-chave. ${times} Video.tsx com \`export const DURATION_IN_FRAMES = ${Math.round(b.seconds * 30)}\`, \`export const SCENE_TIMES = [{ start: <s>, end: <s> }, …]\` (segundos, uma por cena${sceneTimes?.length ? ", iguais aos tempos acima" : ""}) — TODOS os tempos de cena derivam dele (from = Math.round(start * 30)) — e \`export const Video: React.FC\`. Aplique as regras de CONTINUIDADE e MOVIMENTO DENTRO DA CENA acima. Dentro de cada cena, as informações entram QUANDO são ditas (use os tempos da fala). A ÚLTIMA CENA traz CTA + marca junto da última frase e acaba ≤ 2 s depois dela. Cenas de DADO/PROVA: o cartão real ampliado ocupa ≥ 60% da altura útil (sem metade de baixo vazia), a câmera vai até o número citado e ele reage (destaque, contagem, desenho).
+ANIMAÇÃO: ${times} Video.tsx exporta DURATION_IN_FRAMES e Video, com os tempos de ../lib/vorix/timing (ou, em código antigo, export const SCENE_TIMES). Mantenha a direção de arte.
 
 STORYBOARD APROVADO:
 ${rationale.slice(0, 3000)}
 ${approvedCode}`;
 }
+/** @deprecated nome antigo da etapa 1 (mantido para provas e testes antigos). */
+export const storyboardPrompt = directionPrompt;
 
 const str = { type: "string" } as const;
+const shotProps = ["intent", "hero", "start", "progression", "camera", "elements", "typography", "enter", "exit", "continuity", "rhythm", "transition", "sound"] as const;
+const shotSchema = { type: "object", additionalProperties: false, required: [...shotProps, "seconds"], properties: { ...Object.fromEntries(shotProps.map((k) => [k, str])), seconds: { type: "number" } } } as const;
 export const programmaticSchema = {
-  type: "object", additionalProperties: false, required: ["files", "rationale", "copy"],
+  type: "object", additionalProperties: false, required: ["files", "rationale", "copy", "direction", "components", "skillsApplied", "music", "critique"],
   properties: {
     files: { type: "array", minItems: 1, maxItems: 8, items: { type: "object", additionalProperties: false, required: ["path", "content"], properties: { path: str, content: str } } },
     rationale: str,
+    critique: str,
     copy: { type: "object", additionalProperties: false, required: ["audience", "pain", "benefit", "hook", "scenes", "cta"], properties: {
       audience: str, pain: str, benefit: str, hook: str, cta: str,
       scenes: { type: "array", minItems: 1, maxItems: 8, items: { type: "object", additionalProperties: false, required: ["headline", "voice"], properties: { headline: str, voice: str } } },
     } },
+    direction: { type: "object", additionalProperties: false, required: ["concept", "shots"], properties: {
+      concept: str,
+      shots: { type: "array", minItems: 1, maxItems: 8, items: shotSchema },
+    } },
+    components: { type: "array", items: str },
+    skillsApplied: { type: "array", items: { type: "object", additionalProperties: false, required: ["id", "where"], properties: { id: str, where: str } } },
+    music: { type: "object", additionalProperties: false, required: ["choice", "mood", "reason"], properties: { choice: str, mood: { type: "string", enum: ["elegant", "pop", "cinematic"] }, reason: str } },
   },
 } as const;
 
-export type ProgrammaticOutput = { files: { path: string; content: string }[]; rationale: string; copy: { audience: string; pain: string; benefit: string; hook: string; cta: string; scenes: { headline: string; voice: string }[] } };
+export type ShotDirection = Record<(typeof shotProps)[number], string> & { seconds?: number };
 
 /**
- * Conhecimento EFETIVAMENTE entregue à IA em cada chamada do fluxo programático (registrado no consumo).
- * As Skills curadas (assets/video-skills: iArt MIT, receitas Shotcraft Apache) NÃO são instaladas neste fluxo — por
- * isso `skillReads` fica vazio: ler pastas era o maior consumo (432 mil tokens/geração). O que entra é o guia compacto
- * do kit (APIs reais do Shotcraft/Onda) + as regras de qualidade (avaliações humanas + o que o QG mede).
+ * JUIZ VISUAL (antes × depois): uma correção só fica se não PIORAR o vídeo. Avalia as duas pranchas da prévia, nos
+ * mesmos tempos, em composição, movimento, criatividade e força comercial — independente dos alertas técnicos.
  */
-export const PROMPT_KNOWLEDGE = {
-  skillsInstalled: 0,
-  blocks: [
-    { id: "kit", source: "assets/video-kit (Shotcraft Apache-2.0 + Onda MIT): imports, utilitários e componentes reais", chars: KIT_GUIDE.length },
-    { id: "qualidade", source: "regras gerais da Vorix: avaliações humanas das provas + medições do Quality Gate", chars: QUALITY_RULES.length },
-  ],
+export const judgeSchema = {
+  type: "object", additionalProperties: false, required: ["better", "antes", "depois", "reason"],
+  properties: {
+    better: { type: "string", enum: ["antes", "depois", "empate"] },
+    antes: { type: "object", additionalProperties: false, required: ["composicao", "movimento", "criativa", "comercial"], properties: { composicao: { type: "number" }, movimento: { type: "number" }, criativa: { type: "number" }, comercial: { type: "number" } } },
+    depois: { type: "object", additionalProperties: false, required: ["composicao", "movimento", "criativa", "comercial"], properties: { composicao: { type: "number" }, movimento: { type: "number" }, criativa: { type: "number" }, comercial: { type: "number" } } },
+    reason: str,
+  },
 } as const;
+export type JudgeOutput = { better: "antes" | "depois" | "empate"; antes: Record<"composicao" | "movimento" | "criativa" | "comercial", number>; depois: Record<"composicao" | "movimento" | "criativa" | "comercial", number>; reason: string };
+export function judgePrompt(b: ProgrammaticBrief, motivo: string): string {
+  return `Você é diretor(a) de criação e julga DUAS versões do mesmo anúncio vertical de ${b.brand.name} (${b.idea.title}). Imagem 1 = ANTES; imagem 2 = DEPOIS (${motivo}). Os quadros estão nos MESMOS tempos (segundo carimbado). Notas de 0 a 10 para composição (ocupação, hierarquia, enquadramento do produto), movimento (câmera/elementos com propósito, continuidade), criativa (conceito, surpresa, acabamento de agência) e comercial (valoriza o produto, clareza, chamada). Uma versão que só eliminou um alerta técnico mas ficou mais pobre visualmente é PIOR. Diga qual é melhor (ou empate) e por quê, em uma frase. Responda só o JSON.`;
+}
+export type ProgrammaticOutput = {
+  files: { path: string; content: string }[]; rationale: string; critique?: string;
+  copy: { audience: string; pain: string; benefit: string; hook: string; cta: string; scenes: { headline: string; voice: string }[] };
+  direction?: { concept: string; shots: ShotDirection[] }; components?: string[]; skillsApplied?: { id: string; where: string }[];
+  music?: { choice: string; mood: "elegant" | "pop" | "cinematic"; reason: string };
+};
+
+/** Conhecimento EFETIVAMENTE entregue à IA (registrado no consumo de cada vídeo). */
+export function promptKnowledge(b?: ProgrammaticBrief) {
+  return {
+    skillsInstalled: b?.skills?.selected.length ?? 0,
+    skills: (b?.skills?.selected ?? []).map((s) => ({ id: s.id, chars: s.chars, source: s.source })),
+    blocks: [
+      { id: "receitas", source: "assets/video-kit/src/lib/vorix/recipes.tsx (Onda MIT + Shotcraft Apache-2.0, calibrados no vertical) + prancha do catálogo", chars: RECIPES_GUIDE.length },
+      { id: "qualidade", source: "regras gerais da Vorix: avaliações humanas + medições do Quality Gate", chars: QUALITY_RULES.length },
+      ...(b?.skills ? [{ id: "competencias", source: "assets/video-skills (extraídas por contexto) + cartões Vorix", chars: b.skills.text.length }] : []),
+    ],
+    catalogSheet: Boolean(b?.catalogSheet),
+  };
+}
+/** @deprecated forma antiga (sem briefing). */
+export const PROMPT_KNOWLEDGE = promptKnowledge();
+
+/** Números da copy conferidos contra os FATOS (medido, sem IA): número fora dos fatos e provável código interno. */
+export function copyNumbersCheck(copy: { hook?: string; cta?: string; scenes: readonly { headline: string; voice: string }[] }, facts: readonly string[]): { unknown: string[]; codes: string[] } {
+  const norm = (t: string) => t.replace(/\s+/g, "").replace(/,/g, ".").toLowerCase();
+  const factText = norm(facts.join(" "));
+  const text = [copy.hook ?? "", copy.cta ?? "", ...copy.scenes.flatMap((x) => [x.headline, x.voice])].join(" ");
+  // Contagem regressiva ("3, 2, 1") é recurso narrativo, não dado: sai da conferência (só a sequência descendente ≤ 10).
+  const countdown = new Set<string>();
+  // Qualquer separador curto entre os números ("3, 2, 1", "3 · 2 · 1", "3… 2… 1").
+  for (const m of text.matchAll(/\b(10|[1-9])\b(?:[^\p{L}\d]{1,4}(?:10|[1-9])\b){1,9}/gu)) {
+    const seq = m[0].match(/\d+/g)!.map(Number);
+    if (seq.length >= 2 && seq.every((n, i) => i === 0 || n === seq[i - 1]! - 1)) seq.forEach((n) => countdown.add(String(n)));
+  }
+  const nums = [...new Set([...text.matchAll(/\d+(?:[.,]\d+)*%?/g)].map((m) => m[0]))].filter((n) => !countdown.has(n));
+  const unknown = nums.filter((n) => !factText.includes(norm(n).replace(/%$/, "")));
+  const codes = nums.filter((n) => /^\d{5,}$/.test(n));
+  return { unknown, codes };
+}
 
 /** Consumo separando o que veio do cache do que foi processado de fato. */
 export type CallUsage = { stage: string; ms: number; inputTokens: number; cachedInputTokens: number; outputTokens: number };
-export function usageSummary(calls: readonly CallUsage[]) {
+export function usageSummary(calls: readonly CallUsage[], brief?: ProgrammaticBrief) {
   const input = calls.reduce((a, c) => a + c.inputTokens, 0), cached = calls.reduce((a, c) => a + c.cachedInputTokens, 0), output = calls.reduce((a, c) => a + c.outputTokens, 0);
-  return { knowledge: PROMPT_KNOWLEDGE, calls: calls.length, inputTokens: input, cachedInputTokens: cached, processedInputTokens: input - cached, outputTokens: output, aiMs: calls.reduce((a, c) => a + c.ms, 0), withinBudget: calls.length <= PROGRAMMATIC_BUDGET.creativeCalls + PROGRAMMATIC_BUDGET.compileFixes && input <= PROGRAMMATIC_BUDGET.inputTokens };
+  const max = PROGRAMMATIC_BUDGET.creativeCalls + PROGRAMMATIC_BUDGET.compileFixes + PROGRAMMATIC_BUDGET.corrections;
+  return { knowledge: promptKnowledge(brief), calls: calls.length, inputTokens: input, cachedInputTokens: cached, processedInputTokens: input - cached, outputTokens: output, aiMs: calls.reduce((a, c) => a + c.ms, 0), withinBudget: calls.length <= max && input <= PROGRAMMATIC_BUDGET.inputTokens };
 }
 
 /** Tempos das cenas a partir da locução alinhada (palavras do roteiro com tempo), com folga mínima por cena. */
@@ -156,9 +273,68 @@ export function sceneTimesFromSpeech(sceneVoices: readonly string[], words: read
   return out.map((t) => ({ ...t, start: +t.start.toFixed(2), end: +t.end.toFixed(2) }));
 }
 
+/** Tempos ESTIMADOS (antes da locução existir): pelo número de palavras de cada fala. */
+export function estimatedSceneTimes(sceneVoices: readonly string[], totalSeconds: number): { scene: number; start: number; end: number; voice: string }[] {
+  const weights = sceneVoices.map((v) => Math.max(2, v.split(/\s+/).filter(Boolean).length));
+  const sum = weights.reduce((a, w) => a + w, 0);
+  let t = 0;
+  return sceneVoices.map((voice, scene) => { const d = (weights[scene]! / sum) * totalSeconds; const r = { scene, start: +t.toFixed(2), end: +(t + d).toFixed(2), voice }; t += d; return r; });
+}
+
+/** Conteúdo do módulo de tempos (`../lib/vorix/timing`) gravado pelo sistema antes de cada render. */
+export function timingModule(times: readonly { start: number; end: number }[], seconds: number): string {
+  return `// Gerado pelo sistema: tempos dos planos (segundos), alinhados à fala real quando há locução.\nexport const SCENE_TIMES: readonly { start: number; end: number }[] = ${JSON.stringify(times.map((t) => ({ start: +t.start.toFixed(2), end: +t.end.toFixed(2) })))};\nexport const DURATION_SECONDS = ${+seconds.toFixed(2)};\n`;
+}
+
 /**
- * Fim REAL da fala: última palavra alinhada (o arquivo de voz tem silêncio no fim — usar a duração do arquivo deixava
- * 3,2 s de sobra no fecho, medido na prova do PBC em 01/12). Sem palavras, cai na duração do arquivo.
+ * Quadros da PRÉVIA ANIMADA: em cada plano, logo DEPOIS das entradas (≈0,5 s), no meio e no fim; e 2 quadros dentro de
+ * cada transição (marcados — não são estado final). Máx. 36.
+ */
+export function previewFrames(times: readonly { start: number; end: number }[], fps = 30): number[] {
+  const out = new Set<number>();
+  times.forEach((t, i) => {
+    const d = t.end - t.start;
+    for (const s of [t.start + Math.min(0.55, d * 0.35), t.start + d * 0.62, t.end - Math.min(0.15, d * 0.08)]) out.add(Math.round(s * fps));
+    if (i > 0) for (const s of [t.start + 0.08, t.start + 0.22]) out.add(Math.round(s * fps));
+  });
+  return [...out].sort((a, b) => a - b).slice(0, 36);
+}
+/** Quadros que caem DENTRO de uma transição (para a crítica não ler movimento de entrada como defeito). */
+export function transitionFrames(times: readonly { start: number; end: number }[], frames: readonly number[], fps = 30): number[] {
+  return frames.filter((f) => times.some((t, i) => i > 0 && f / fps >= t.start && f / fps < t.start + 0.3));
+}
+
+/**
+ * TIMELINE DIRIGIDA: a duração vem dos planos (direção) e a fala se encaixa neles, com pausas. Cada fala começa logo
+ * depois do início do seu plano; o plano dura o que a direção pediu, nunca menos que a fala + respiro.
+ */
+export function directedTimeline(lines: readonly { from: number; to: number }[], planned: readonly (number | undefined)[], opts: { lead?: number; minShot?: number; tail?: number; maxTotal?: number } = {}): { shots: { start: number; end: number }[]; placements: { from: number; to: number; at: number }[]; total: number } {
+  const lead = opts.lead ?? 0.18, minShot = opts.minShot ?? 1.2, tail = opts.tail ?? 1.6;
+  const shots: { start: number; end: number }[] = [], placements: { from: number; to: number; at: number }[] = [];
+  let t = 0;
+  lines.forEach((l, i) => {
+    const speech = Math.max(0, l.to - l.from);
+    const want = planned[i] ?? 0;
+    const at = t + (i === 0 ? 0.05 : lead);
+    const last = i === lines.length - 1;
+    const dur = Math.max(minShot, want, at - t + speech + (last ? tail : 0.35));
+    placements.push({ from: l.from, to: l.to, at: +at.toFixed(3) });
+    shots.push({ start: +t.toFixed(2), end: +(t + dur).toFixed(2) });
+    t += dur;
+  });
+  let total = t;
+  if (opts.maxTotal && total > opts.maxTotal && shots.length) {
+    const k = opts.maxTotal / total;
+    // Comprime proporcionalmente só o que excede a fala (nunca corta locução).
+    let acc = 0;
+    shots.forEach((s, i) => { const speechEnd = placements[i]!.at - s.start + (placements[i]!.to - placements[i]!.from) + 0.3; const d = Math.max(speechEnd, (s.end - s.start) * k); placements[i]!.at = +(acc + (placements[i]!.at - s.start)).toFixed(3); s.start = +acc.toFixed(2); s.end = +(acc + d).toFixed(2); acc += d; });
+    total = acc;
+  }
+  return { shots, placements, total: +total.toFixed(2) };
+}
+
+/**
+ * Fim REAL da fala: última palavra alinhada (o arquivo de voz tem silêncio no fim). Sem palavras, cai na duração do arquivo.
  */
 export function lastSpoken(n: { seconds: number; words: readonly { end: number }[] }): number {
   return n.words.length ? Math.max(...n.words.map((w) => w.end)) : n.seconds;

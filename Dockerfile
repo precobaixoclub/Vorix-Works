@@ -32,6 +32,9 @@ COPY --from=build /app/dist ./dist
 COPY --from=build /app/scripts ./scripts
 COPY --from=build /app/db ./db
 COPY --from=build /app/config ./config
+# F3: biblioteca musical original e prévias de voz (ouvir antes de escolher no Bolsão).
+COPY assets/music-library ./assets/music-library
+COPY assets/voice-previews ./assets/voice-previews
 # FFmpeg oficial do runtime Linux (drawtext com harfbuzz, versão fixa + sha256) — o binário Linux do
 # pacote `ffmpeg-static` não tem o filtro drawtext que o renderizador de vídeo usa.
 RUN sh ./scripts/install-ffmpeg-linux.sh /opt/vorix/ffmpeg

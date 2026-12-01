@@ -10,6 +10,9 @@ export const PRONUNCIATION_MIN_COVERAGE = 0.85;
 
 /** Como o reconhecimento escreve nomes que a voz fala certo (a grafia do Whisper não é a da marca). */
 export const PRONUNCIATION_ALIAS: Readonly<Record<string, string>> = { kabum: "cabum", shopee: "chopi", club: "clube" };
+/** Fala coloquial do roteiro × o que o Whisper escreve (ouve "tá" e escreve "está"): mesma palavra dita. */
+export const COLLOQUIAL_ALIAS: Readonly<Record<string, string>> = { "tá": "está", ta: "está", "tô": "estou", to: "estou", pra: "para", pro: "para", "cê": "você", "né": "não", "tamo": "estamos", "tão": "estão" };
+export const SPEECH_ALIAS: Readonly<Record<string, string>> = { ...COLLOQUIAL_ALIAS, ...PRONUNCIATION_ALIAS };
 
 /**
  * Índices das falas mal pronunciadas: palavras ouvidas dentro do trecho de cada fala (com folga de 0,15 s)

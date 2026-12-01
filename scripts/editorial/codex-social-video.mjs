@@ -1,7 +1,8 @@
 import { spawn } from "node:child_process";
-import { chown, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { chown, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { addToReviewQueue, reviewSkipIds } from "./creative-pipeline.mjs";
+import { parseCodexEvents } from "./codex-events.mjs";
 import { categoryReviewOutcome, categoryReviewPrompt, conceptImagePrompt, conceptImageSchema, directorPrompt, directorSchema, avoidRepeatedTemplates, directorSchemaWith, dropInventedFigures, ensureClosingCta, tameScreenRegions, fidelityReviewOutcome, fidelityReviewPrompt, fidelityReviewSchema, redoPrompt, redoSchema, redoSchemaFor, reviewCategory, reviewSchemaFor, scopedReason, targetSecondsFor, toDraft } from "./video-director.mjs";
 
 /**
@@ -68,11 +69,17 @@ async function codex(jobDir, { prompt, schema, images = [], timeout = 240000, ge
     "--cd", jobDir, "--json", "--output-schema", schemaFile, ...images.flatMap((path) => ["--image", path]), "-"];
   const started = Date.now();
   const events = await processOutput("runuser", args, generate ? prompt : `${prompt}\nNão gere imagens e não execute comandos.`, timeout);
-  const last = events.split("\n").flatMap((line) => {
-    try { const event = JSON.parse(line); return event.type === "item.completed" && event.item?.type === "agent_message" ? [event.item.text] : []; } catch { return []; }
-  }).at(-1);
-  if (!last) throw new Error("O Codex não devolveu resposta");
-  return { output: JSON.parse(last), ms: Date.now() - started };
+  // Consumo REAL (tokens do `turn.completed`); antes só a resposta era lida e os tokens se perdiam.
+  const parsed = parseCodexEvents(events);
+  if (!parsed.text) throw new Error("O Codex não devolveu resposta");
+  const ms = Date.now() - started;
+  return { output: JSON.parse(parsed.text), ms, usage: { ms, model: "gpt-6.2-sol", ...parsed.usage } };
+}
+
+/** Soma o consumo das chamadas do Codex de uma peça (vai no rascunho → `usage` da versão). */
+function addUsage(total, usage) {
+  if (!usage) return total;
+  return { calls: total.calls + 1, inputTokens: total.inputTokens + usage.inputTokens, cachedInputTokens: total.cachedInputTokens + usage.cachedInputTokens, outputTokens: total.outputTokens + usage.outputTokens, aiMs: total.aiMs + usage.ms, model: usage.model };
 }
 
 async function jobDirectory(prefix) {
@@ -249,6 +256,61 @@ function slotFor() {
   return `${tomorrow}T${VIDEO_HOUR}:00`;
 }
 
+/** Marcas com o fluxo programático ligado (arquivo no piloto; ausente = nenhuma, comportamento atual). */
+async function programmaticEnabled(workspaceId) {
+  try { return (JSON.parse(await readFile(new URL("programmatic-workspaces.json", basedir), "utf8")).workspaces ?? []).includes(workspaceId); } catch { return false; }
+}
+
+async function runProgrammatic({ jobDir, workspaceId, selection, idea, materials, operations, settings }) {
+  const host = await import(new URL("programmatic-video-host.mjs", basedir).href);
+  const { programmaticSchema } = await import(new URL("lib/programmatic-brief.js", basedir).href);
+  const { parseAudio } = { parseAudio: (a) => a ?? { narration: "auto", voice: "auto", music: { mode: "auto" } } };
+  const audioSettings = parseAudio(selection.audio);
+  const narration = audioSettings.narration !== "off";
+  // Voz automática pela marca/ideia (mesma regra do domínio): Alex para tom técnico/direto, Dora como padrão.
+  const tone = `${selection.brandStyle?.tone ?? ""}`.toLowerCase();
+  const voice = audioSettings.voice !== "auto" ? audioSettings.voice : /(tecnolog|direto|técnic|gestão)/.test(tone) ? "pm_alex" : "pf_dora";
+  let music = audioSettings.music;
+  if (music.mode === "upload") {
+    const track = (selection.clientMusic ?? []).find((t) => t.id === music.clientTrackId);
+    music = track ? { mode: "upload", objectKey: track.objectKey, license: track.license } : { mode: "auto" };
+  }
+  const work = join(jobDir, "programatico");
+  // Materiais em resolução real (só desta empresa) → pasta do job.
+  const keys = materials.filter((m) => m.objectKey).slice(0, 8);
+  const bytes = keys.length ? await callContainer({ workspaceId, action: "video_material_bytes", keys: keys.map((m) => m.objectKey) }) : { files: [] };
+  const local = [];
+  await mkdir(join(jobDir, "materiais"), { recursive: true });
+  for (const [i, m] of keys.entries()) {
+    const file = bytes.files.find((f) => f.key === m.objectKey);
+    if (!file) continue;
+    const ext = m.objectKey.match(/\.[a-z0-9]+$/i)?.[0] ?? ".png";
+    const path = join(jobDir, "materiais", `M${i + 1}${ext}`);
+    await writeFile(path, Buffer.from(file.data, "base64"));
+    const kind = m.kind === "video" ? "screen_recording" : m.role === "product_photo" ? "product" : "image";
+    local.push({ id: `M${i + 1}`, path, kind, label: m.label ?? m.role ?? "material", width: m.width, height: m.height });
+  }
+  const brief = {
+    brand: { name: selection.brand, tone: selection.brandStyle?.tone ?? "", palette: Object.fromEntries((selection.brandStyle?.colors ?? []).map((c, i) => [typeof c === "string" ? `cor${i + 1}` : c.name ?? `cor${i + 1}`, typeof c === "string" ? c : c.hex ?? c.value]).filter(([, v]) => typeof v === "string")) },
+    idea: { title: idea.title, message: idea.keyMessage, cta: idea.cta, ...(idea.visualDirection ? { approach: idea.visualDirection.slice(0, 400) } : {}) },
+    facts: [idea.keyMessage, idea.caption].filter(Boolean).map((t) => String(t).slice(0, 600)),
+    materials: [], seconds: Math.max(12, Math.min(20, settings.targetDurationSeconds ?? 15)), narration,
+    ...(selection.lessons?.length ? { lessons: selection.lessons.slice(0, 5) } : {}),
+  };
+  const ask = async (stage, prompt, images) => {
+    const r = await codex(jobDir, { prompt, schema: programmaticSchema, images, timeout: 900000 });
+    operations.push({ step: `programático: ${stage}`, engine: "codex", durationMs: r.ms, tokens: r.usage ? { input: r.usage.inputTokens, cached: r.usage.cachedInputTokens, output: r.usage.outputTokens } : undefined });
+    return { output: r.output, usage: { inputTokens: r.usage?.inputTokens ?? 0, cachedInputTokens: r.usage?.cachedInputTokens ?? 0, outputTokens: r.usage?.outputTokens ?? 0 } };
+  };
+  const result = await host.produceIdeaVideo({ jobDir: work, brief, materials: local, ask, voice, log: (m, d) => log({ workspace: workspaceId, idea: idea.externalId, step: `programático: ${m}`, detail: d ? JSON.stringify(d).slice(0, 300) : undefined }) });
+  if (!result.ok) return { status: "failed", error: `programático bloqueado em ${result.blocked.stage}: ${result.blocked.reason}`.slice(0, 600) };
+  const mp4 = await host.packageForQueue(work, result);
+  const uploaded = await callContainer({ workspaceId, action: "video_upload_media", ideaId: idea.id, data: (await readFile(mp4)).toString("base64") });
+  const draft = host.programmaticDraft(result, { audio: { ...audioSettings, music }, voice });
+  const queued = await callContainer({ workspaceId, action: "video_queue", ideaId: idea.id, updatedAt: idea.updatedAt, materials: [{ objectKey: uploaded.objectKey, role: "generated_motion", label: "composição programática (render isolado)" }], settings: { ...settings, targetDurationSeconds: result.seconds, captions: false }, draft });
+  return waitVersion(workspaceId, queued.versionId);
+}
+
 async function runWorkspace(workspaceId) {
   const slot = slotFor();
   const selection = await callContainer({ workspaceId, action: "video_select", date: slot.slice(0, 10), skipIdeaIds: reviewSkipIds(await readReviewQueue(), workspaceId), ...(onlyIdea ? { onlyIdea } : {}) });
@@ -272,6 +334,10 @@ async function runWorkspace(workspaceId) {
       selection.narration = !speech;
       const settings = { targetDurationSeconds: targetSecondsFor(idea, { speech }), editing: "dinamico", transitions: "moderadas", captions: true, music: Boolean(selection.musicAvailable) };
       const queueMaterials = materials.map(({ objectKey, role, label }) => ({ objectKey, role, label }));
+      if (!speech && await programmaticEnabled(workspaceId)) {
+        // FLUXO PROGRAMÁTICO (consolidação 30/11): IA escreve a composição; render isolado; worker fecha o áudio e o QG.
+        status = await runProgrammatic({ jobDir, workspaceId, selection, idea, materials, operations, settings });
+      } else {
       if (speech && status?.stage !== "awaiting_draft") {
         // Gravação com fala: o worker transcreve primeiro; o Codex escolhe as frases pelos ids.
         const queued = await callContainer({ workspaceId, action: "video_queue", ideaId: idea.id, updatedAt: idea.updatedAt, materials: queueMaterials, settings, draft: null });
@@ -283,10 +349,12 @@ async function runWorkspace(workspaceId) {
       // Versão só de transcrição: as tentativas de plano partem dela (a fala não é transcrita de novo).
       const transcribed = status?.stage === "awaiting_draft" ? status : undefined;
       let correction;
+      let planUsage = { calls: 0, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, aiMs: 0 };
       for (let round = 0; round < 2; round += 1) {
         const brief = selection.creativeBrief;
-        const { output, ms } = await codex(jobDir, { prompt: directorPrompt({ selection, materials, sentences: transcribed?.sentences ?? [], targetSeconds: settings.targetDurationSeconds, correction, aiMotion: transcribed ? undefined : selection.motion }), schema: brief || selection.narration ? directorSchemaWith(brief?.schema, { voiceover: Boolean(selection.narration) }) : directorSchema, images });
-        operations.push({ step: round ? "plano (correção)" : "plano", engine: "codex", durationMs: ms });
+        const { output, ms, usage: callUsage } = await codex(jobDir, { prompt: directorPrompt({ selection, materials, sentences: transcribed?.sentences ?? [], targetSeconds: settings.targetDurationSeconds, correction, aiMotion: transcribed ? undefined : selection.motion }), schema: brief || selection.narration ? directorSchemaWith(brief?.schema, { voiceover: Boolean(selection.narration) }) : directorSchema, images });
+        operations.push({ step: round ? "plano (correção)" : "plano", engine: "codex", durationMs: ms, tokens: callUsage ? { input: callUsage.inputTokens, cached: callUsage.cachedInputTokens, output: callUsage.outputTokens } : undefined });
+        planUsage = addUsage(planUsage, callUsage);
         if (brief && output.direction && !direction) {
           // Diretor Criativo: o backend confere a escolha (filmagem inexistente, repetição, linguagem pedida).
           const checked = await callContainer({ workspaceId, action: "creative_direction", raw: output.direction, footage: brief.footage, recentConcepts: brief.recentConcepts, requestedLanguages: brief.requestedLanguages }).catch(() => undefined);
@@ -303,6 +371,7 @@ async function runWorkspace(workspaceId) {
           }
         }
         let draft = toDraft(output);
+        draft.usage = planUsage;
         const facts = dropInventedFigures(draft, [idea.title, idea.keyMessage, idea.caption, idea.visualDirection, idea.cta].filter(Boolean).join(" "));
         const framed = tameScreenRegions(draft, materials, { narrated: Boolean(selection.narration) });
         if (ensureClosingCta(draft, idea.cta, selection.brand)) framed.notes.push("cartão final recebeu a chamada da pauta");
@@ -333,10 +402,13 @@ async function runWorkspace(workspaceId) {
         correction = `${status.error ?? ""} ${(status.warnings ?? []).join("; ")}`.trim().slice(0, 900);
         log({ workspace: workspaceId, idea: idea.externalId, step: "plano recusado", detail: correction });
       }
+      }
     }
     if (status.status !== "ready_for_review") throw new Error(`QUALITY_GATE: ${status.error ?? status.message ?? `vídeo ${status.status}`} ${(status.gate?.failures ?? []).join("; ")}`.trim());
     // Revisão editorial (até 1 ajuste). Inconclusiva ou reprovada: revisão manual, nunca agenda sozinha.
     let review = await editorialReview(jobDir, selection, status, operations);
+    // Composição programática: o ajuste automático por rascunho não se aplica — vai para a revisão manual com o motivo.
+    if (status.draft?.programmatic && review.verdict === "revise") review = { ...review, verdict: "reject", findings: [...(review.findings ?? []), `ajuste pedido: ${review.revisionRequest ?? ""}`] };
     if (review.verdict === "revise" && review.revisionRequest) {
       materials = withSourcePreviews(materials, status);
       const pictures = await writeImages(jobDir, materials);

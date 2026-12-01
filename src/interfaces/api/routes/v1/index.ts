@@ -1,4 +1,5 @@
 import { buildVideoProjectsService, registerVideoProjectsRoutes } from "./video-projects.route.js";
+import { InMemoryVideoAudioRepository, PostgresVideoAudioRepository, registerVideoAudioRoutes } from "./video-audio.route.js";
 import {PostgresCommercialRuleRepository} from "../../../../infrastructure/storage/postgres/postgres-commercial-rule-repository.js";
 import { registerMarketplaceRoutes } from "./marketplaces.route.js";
 import { buildMarketplaceService } from "../../../../infrastructure/marketplaces/build-marketplace-service.js";
@@ -896,6 +897,12 @@ export async function registerV1Routes(app: FastifyInstance): Promise<void> {
   await registerVideoProjectsRoutes(app, {
     service: buildVideoProjectsService({ pool: app.zunoContainer.pool, objectStorage: app.zunoContainer.objectStorage, videoEngine: app.zunoConfig.videoEngine }),
     workspaceRepository: app.zunoContainer.workspaceRepository,
+  });
+  await registerVideoAudioRoutes(app, {
+    repository: app.zunoContainer.pool ? new PostgresVideoAudioRepository(app.zunoContainer.pool) : new InMemoryVideoAudioRepository(),
+    editorialIdeaRepository: app.zunoContainer.editorialIdeaRepository,
+    workspaceRepository: app.zunoContainer.workspaceRepository,
+    objectStorage: app.zunoContainer.objectStorage,
   });
   await registerEditorialIdeasRoutes(app, {
     editorialIdeaRepository: app.zunoContainer.editorialIdeaRepository,

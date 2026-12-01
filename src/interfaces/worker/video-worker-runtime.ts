@@ -5,7 +5,7 @@
  */
 
 import { hostname, tmpdir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { copyFile, readdir, readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { resolveEffectiveEntitlements } from "../../application/billing/entitlement-use-cases.js";
@@ -24,6 +24,8 @@ import { S3ObjectStorage } from "../../infrastructure/storage/s3-object-storage.
 import { PostgresVideoProjectRepository } from "../../infrastructure/storage/postgres/postgres-video-project-repository.js";
 import { FfmpegEditExecutor, type SceneRenderer } from "../../infrastructure/video-editing/ffmpeg-edit-executor.js";
 import { pathToFileURL } from "node:url";
+import { buildProgrammaticFinishDeps } from "../../infrastructure/video-editing/programmatic-finish-deps.js";
+
 import { analyzeVideo, probeMedia, renderContactSheet, renderSceneContactSheet, runFfmpegCapture } from "../../infrastructure/video-editing/ffmpeg-media-analysis.js";
 import { musicSeed, proceduralMusicArgs } from "../../infrastructure/video-editing/procedural-music.js";
 import { analyzeBeats } from "../../infrastructure/video-editing/audio-analysis.js";
@@ -32,7 +34,9 @@ import { sfxFile } from "../../infrastructure/video-editing/sfx-library.js";
 import type { SfxKind } from "../../application/video-editing/audiovisual-direction.js";
 import { WhisperVideoTranscriber } from "../../infrastructure/video-editing/whisper-video-transcriber.js";
 import { isLocalTtsConfigured, synthesizeLocal } from "../../infrastructure/video-editing/local-tts.js";
-import { assembleVoiceTrack } from "../../infrastructure/video-editing/audio-master.js";
+import { assembleVoiceTrack, masterAudio, processVoice } from "../../infrastructure/video-editing/audio-master.js";
+import { composeScoreFile } from "../../infrastructure/video-editing/score-composer.js";
+import { loadFontMetrics, type FontMetrics } from "../../infrastructure/video-editing/font-metrics.js";
 import { directedSegments, SPEECH_INTENTS, type CampaignKind, type SpeechIntent } from "../../application/video-editing/speech-script.js";
 import { transcriptWords } from "../../application/video-editing/transcript-tools.js";
 import { mispronouncedLines } from "../../application/video-editing/pronunciation-check.js";
@@ -71,6 +75,22 @@ async function loadSceneRenderer(workDir: string): Promise<{ sceneRenderer?: Sce
   }
 }
 
+
+/** Largura real dos glifos para o encaixe da direção por camadas (fontes OFL do repositório; variável = peso padrão + margem). */
+const STAGE_FONT_FILES: Record<string, string> = { Inter: "inter-var.ttf", Manrope: "manrope-var.ttf", "Space Grotesk": "space-grotesk-var.ttf", Archivo: "archivo-var.ttf", "Bricolage Grotesque": "bricolage-var.ttf", Sora: "sora-var.ttf", "DM Sans": "dm-sans-var.ttf", Fraunces: "fraunces-var.ttf", "Playfair Display": "playfair-var.ttf", "DM Serif Display": "dm-serif-display-regular.ttf", "Barlow Condensed": "barlow-condensed-bold.ttf" };
+const stageMetrics = new Map<string, FontMetrics | null>();
+function stageMeasure(family: string, weight: number, text: string, size: number): number {
+  const file = STAGE_FONT_FILES[family] ?? "inter-var.ttf";
+  if (!stageMetrics.has(file)) {
+    const path = join(process.cwd(), "src", "infrastructure", "rendering", "assets", file);
+    const alt = join(process.cwd(), "dist", "infrastructure", "rendering", "assets", file);
+    try { stageMetrics.set(file, loadFontMetrics(existsSync(path) ? path : alt)); } catch { stageMetrics.set(file, null); }
+  }
+  const m = stageMetrics.get(file);
+  if (!m) return text.length * size * 0.58;
+  return m.measure(text, size) * (file.endsWith("-var.ttf") ? 1 + (Math.max(400, weight) - 400) / 400 * 0.1 : 1) * 1.03;
+}
+
 export type VideoWorkerRuntime = { deps: VideoWorkerDeps; workDir: string; close: () => Promise<void> };
 
 export async function createVideoWorkerRuntime(overrides: Partial<VideoWorkerDeps> = {}): Promise<VideoWorkerRuntime> {
@@ -104,12 +124,13 @@ export async function createVideoWorkerRuntime(overrides: Partial<VideoWorkerDep
   const creditAccounting = new CreditAccountingService({ platformBillingRepository: identity.platformBillingRepository, aiProvidersRepository: identity.aiProvidersRepository, idGenerator, resolveEntitlements: (tenantId) => resolveEffectiveEntitlements(identity, tenantId) });
   const planner = new VideoEditPlanningService(new CreditGatedAiGateway({ inner: aiGateway, creditAccounting, now: () => new Date() }));
 
+  const { sceneRenderer } = await loadSceneRenderer(workDir);
   const executor = new FfmpegEditExecutor({
     workRoot: join(workDir, "render"),
     cacheRoot: join(workDir, "cache"),
     ffmpeg: { threads: int(env.VIDEO_RENDER_THREADS, 2), preset: (env.VIDEO_RENDER_PRESET?.trim() as "veryfast" | undefined) || "veryfast" },
     limits: { maxDurationSeconds: int(env.VIDEO_MAX_DURATION_SECONDS, 90) },
-    ...(await loadSceneRenderer(workDir)),
+    ...(sceneRenderer ? { sceneRenderer } : {}),
   });
   const transcriber = new WhisperVideoTranscriber({
     pythonPath: env.MEETINGS_WHISPER_PYTHON?.trim() || "python3",
@@ -145,6 +166,48 @@ export async function createVideoWorkerRuntime(overrides: Partial<VideoWorkerDep
     analyzeBeats: (musicPath) => analyzeBeats(musicPath),
     analyzeRoi: (videoPath, durationSeconds) => analyzeRegionOfInterest(videoPath, { start: 0, duration: durationSeconds }),
     sfxFile: (kind) => sfxFile(join(workDir, "sfx"), kind as SfxKind),
+    // Direção por camadas (F1): Spot inteiro no Remotion, voz em bloco + Whisper, trilha composta e master −14 LUFS.
+    ...(sceneRenderer
+      ? {
+          stage: {
+            ...(isLocalTtsConfigured(env)
+              ? {
+                  speak: async ({ text, out }: { text: string; out: string }) => {
+                    const result = await synthesizeLocal({ engine: "kokoro", voice: env.VIDEO_TTS_VOICE?.trim() || "pf_dora", segments: [{ text, speed: 1, expressiveness: 0.7, pauseAfterMs: 0, lineIndex: 0, emphasis: false }], output: out, env, timeoutMs: 300_000 });
+                    return { duration: result.durationSeconds, words: transcriptWords(await transcriber.transcribe(out, dirname(out))) };
+                  },
+                }
+              : {}),
+            render: async ({ props, output }: { props: Record<string, unknown>; output: string }) => {
+              const started = Date.now();
+              await sceneRenderer.render({ jobDir: dirname(output), outputPath: output, props });
+              return { ms: Date.now() - started };
+            },
+            assembleVoice: async ({ block, runs, seconds, output }: { block: string; runs: { from: number; to: number; at: number }[]; seconds: number; output: string }) => {
+              const raw = `${output.replace(/\.wav$/, "")}-crua.wav`;
+              await assembleVoiceTrack({ lines: runs.map((x) => ({ file: block, at: x.at, from: x.from, to: x.to })), seconds, output: raw });
+              await processVoice(raw, output);
+            },
+            score: async ({ output, seconds, bpm, mood, cuts, speech }: { output: string; seconds: number; bpm: number; mood: "elegant" | "pop" | "cinematic"; cuts: { at: number; kind: string }[]; speech: { from: number; to: number }[] }) => {
+              const events = [{ at: 0.02, kind: "hit" as const, strength: 0.8 }, ...cuts.slice(1).map((c) => ({ at: c.at, kind: (c.kind === "logo" ? "logo" : c.kind === "cut" ? "switch" : "whoosh") as "logo" | "switch" | "whoosh", strength: c.kind === "logo" ? 0.9 : 0.5 }))];
+              const sections = cuts.map((c, i) => ({ from: c.at, to: cuts[i + 1]?.at ?? seconds, energy: i === 0 ? 0.55 : c.kind === "logo" ? 0.85 : 0.5 + 0.3 * (i / cuts.length), kind: (c.kind === "logo" ? "outro" : i < 1 ? "intro" : "body") as "outro" | "intro" | "body" }));
+              await composeScoreFile(output, { bpm, seconds, mood, sections, events, tailSeconds: 0.3, seed: 7, ...(speech.length ? { duck: { intervals: speech, depthDb: 11 } } : {}) });
+            },
+            master: async ({ video, music, voice, output }: { video: string; music?: string; voice?: string; output: string }) => {
+              if (!music && !voice) { await copyFile(video, output); return undefined; }
+              if (!music) {
+                const silent = `${output}.silencio.wav`;
+                await runFfmpegCapture(["-y", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", "120", silent], { timeoutMs: 60_000 });
+                return masterAudio({ video, music: silent, voice, output });
+              }
+              return masterAudio({ video, music, ...(voice ? { voice } : {}), output });
+            },
+            measure: stageMeasure,
+          },
+        }
+      : {}),
+    // Fluxo PROGRAMÁTICO: o MP4 vem renderizado do contêiner isolado do piloto; aqui só áudio e controle.
+    programmatic: buildProgrammaticFinishDeps({ storage, transcriber }),
     // Locução com voz local (Kokoro, sem API paga): uma fala por arquivo, dirigida pela intenção de cada fala.
     ...(isLocalTtsConfigured(env)
       ? {

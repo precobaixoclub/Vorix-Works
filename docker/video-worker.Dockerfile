@@ -62,6 +62,8 @@ RUN cd motion-graphics && npm ci --omit=dev && npm cache clean --force
 COPY motion-graphics/src ./motion-graphics/src
 COPY motion-graphics/render.mjs ./motion-graphics/render.mjs
 COPY src/infrastructure/rendering/assets ./src/infrastructure/rendering/assets
+# Fluxo programático: biblioteca musical original (trilha "biblioteca") — o kit da composição fica no piloto.
+COPY assets/music-library ./assets/music-library
 RUN chown -R node:node /app/motion-graphics \
     && su node -s /bin/sh -c "cd /app/motion-graphics && node --input-type=module -e \"import('@remotion/renderer').then((m) => m.ensureBrowser())\""
 RUN mkdir -p /data/whisper-cache /data/video-work && chown -R node:node /data

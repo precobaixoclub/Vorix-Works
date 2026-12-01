@@ -19,13 +19,19 @@ export type Brand = {
 export type Common = { assetBase: string; brand: Brand; motion?: MotionProps; emotion?: string; safe?: Safe; timeline?: Record<string, number> };
 
 const FONT_FILES: Record<string, string> = { "Barlow Condensed": "barlow-condensed-bold.ttf", "DM Serif Display": "dm-serif-display-regular.ttf", Geist: "geist-regular.ttf" };
+/** Biblioteca tipográfica OFL (variáveis: todos os pesos num arquivo) — escolhida pela direção por camadas. */
+const VARIABLE_FONTS: Record<string, { file: string; weight: string; stretch?: string }> = {
+  Inter: { file: "inter-var.ttf", weight: "100 900" }, Manrope: { file: "manrope-var.ttf", weight: "200 800" }, "Space Grotesk": { file: "space-grotesk-var.ttf", weight: "300 700" },
+  Archivo: { file: "archivo-var.ttf", weight: "100 900", stretch: "62% 125%" }, "Bricolage Grotesque": { file: "bricolage-var.ttf", weight: "200 800", stretch: "75% 100%" },
+  Sora: { file: "sora-var.ttf", weight: "100 800" }, "DM Sans": { file: "dm-sans-var.ttf", weight: "100 1000" }, Fraunces: { file: "fraunces-var.ttf", weight: "100 900" }, "Playfair Display": { file: "playfair-var.ttf", weight: "400 900" },
+};
 
 /** Fontes da marca (TTF do repositório) carregadas antes do primeiro quadro. */
 export function useFonts(assetBase: string) {
   const [handle] = useState(() => delayRender("fontes"));
   useEffect(() => {
-    Promise.all(Object.entries(FONT_FILES).map(async ([family, file]) => {
-      const face = new FontFace(family, `url(${assetBase}/fonts/${file})`);
+    Promise.all([...Object.entries(FONT_FILES).map(([family, file]) => [family, file, {}] as const), ...Object.entries(VARIABLE_FONTS).map(([family, v]) => [family, v.file, { weight: v.weight, ...(v.stretch ? { stretch: v.stretch } : {}) }] as const)].map(async ([family, file, descriptors]) => {
+      const face = new FontFace(family, `url(${assetBase}/fonts/${file})`, descriptors as FontFaceDescriptors);
       await face.load();
       (document.fonts as unknown as { add(item: FontFace): void }).add(face);
     })).then(() => continueRender(handle), () => continueRender(handle));

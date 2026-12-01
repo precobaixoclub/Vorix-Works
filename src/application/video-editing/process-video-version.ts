@@ -9,7 +9,7 @@
  * - A pasta local da versão é apagada ao final, com sucesso ou falha.
  */
 
-import { mkdir, rm } from "node:fs/promises";
+import { mkdir, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { VideoEditPlan } from "../../domain/video-editing/video-edit-plan.js";
 import type { VideoEditExecutor } from "../ports/video-edit-executor.port.js";
@@ -23,6 +23,8 @@ import { alignScriptToAsr } from "./word-alignment.js";
 import { PRONUNCIATION_ALIAS } from "./pronunciation-check.js";
 import { validateVideoEditPlan } from "../../domain/video-editing/video-edit-plan.js";
 import { evaluateVideoQualityGate, type GateAnalysis } from "./video-quality-gate.js";
+import { renderStage, stageInputFromDraft, type StageDraftPayload, type StageProductionDeps } from "./stage-production.js";
+import { finishProgrammatic, type FinishDeps, type ProgrammaticPayload } from "./programmatic/programmatic-finish.js";
 
 export type MediaFacts = { durationSeconds?: number; width?: number; height?: number; hasAudio: boolean };
 
@@ -59,6 +61,16 @@ export type VideoWorkerDeps = {
   /** Biblioteca de trilhas licenciadas; ausente = sem trilha. */
   pickMusic?: (project: VideoProject, destinationDir: string) => Promise<{ fileName: string; durationSeconds: number } | undefined>;
   log?: (message: string, details?: Record<string, unknown>) => void;
+  /**
+   * Direção POR CAMADAS (Reestruturação F1): voz em bloco, render do Spot inteiro (Remotion), voz montada, trilha
+   * composta e master. Ausente = rascunhos com `stage` são recusados com mensagem clara (os demais seguem iguais).
+   */
+  stage?: Pick<StageProductionDeps, "speak" | "render" | "assembleVoice" | "score" | "master" | "measure">;
+  /**
+   * Fechamento do fluxo PROGRAMÁTICO (consolidação 30/11): o MP4 chega renderizado do contêiner isolado do piloto;
+   * aqui só voz tratada, trilha, ducking, master e Quality Gate. Ausente = rascunhos `programmatic` são recusados.
+   */
+  programmatic?: FinishDeps;
 };
 
 const RETRYABLE_AI = new Set(["rate_limited", "timeout", "provider_unavailable", "internal_error"]);
@@ -184,6 +196,86 @@ export async function processNextVideoVersion(deps: VideoWorkerDeps): Promise<{ 
       return extra;
     };
 
+    // Direção por camadas: o vídeo inteiro sai do Spot (timeline única), com a copy e a direção do dossiê do piloto.
+    const programmatic = (version.draft as { programmatic?: ProgrammaticPayload } | undefined)?.programmatic;
+    if (programmatic) {
+      if (!deps.programmatic) throw new Error("o rascunho é uma composição programática, mas o fechamento não está disponível neste worker");
+      const source = materials.find((m) => m.kind === "video" && m.role === "generated_motion");
+      if (!source) return await finish({ status: "failed", stage: "rendering", error: "Composição programática sem o vídeo renderizado." });
+      progress("rendering", 40, "Mixando voz e trilha");
+      const started = Date.now();
+      const usage = { calls: programmatic.usage?.calls ?? 0, inputTokens: programmatic.usage?.inputTokens ?? 0, outputTokens: programmatic.usage?.outputTokens ?? 0, costUsd: 0, ...(programmatic.usage?.model ? { model: programmatic.usage.model } : {}) };
+      let done;
+      try { done = await finishProgrammatic(programmatic, join(dir, "sources", source.fileName), (name) => join(dir, name), deps.programmatic, { tenantId: project.tenantId, workspaceId: project.workspaceId }); }
+      catch (error) { return await finish({ status: "failed", stage: "rendering", usage, error: `Fechamento da composição bloqueado: ${error instanceof Error ? error.message : String(error)}`.slice(0, 600) }); }
+      const output = done.output;
+      const renderMs = Date.now() - started;
+      progress("verifying", 92, "Conferindo a qualidade");
+      const facts = await deps.probe(output);
+      const analysis = await deps.analyze(output, facts.hasAudio);
+      const total = facts.durationSeconds ?? programmatic.seconds;
+      const summary = { planId: version.id, version: 1, mode: "create", aspect: "9:16", width: 1080, height: 1920, fps: 30, durationSeconds: total, assets: [], clips: [], ...(done.master ? { music: { assetId: "SCORE", gainDb: 0, fadeInSeconds: 0, fadeOutSeconds: 0 } } : {}), strategy: "programmatic", prompt: version.request } as unknown as VideoEditPlan;
+      const technical = evaluateVideoQualityGate({ plan: summary, probe: { exists: true, sizeBytes: (await stat(output)).size, durationSeconds: facts.durationSeconds ?? null, video: facts.width && facts.height ? { codec: "h264", width: facts.width, height: facts.height, fps: 30 } : undefined, audio: facts.hasAudio ? { codec: "aac" } : undefined }, analysis, compilerWarnings: [], requestedDurationSeconds: programmatic.seconds, brandHasLogo: false });
+      const checks = [...technical.checks.filter((c) => c.id !== "logo"), ...done.checks];
+      const failures = [...technical.failures, ...done.failures];
+      const gate = { status: failures.length === 0 ? "ready_for_review" as const : "needs_revision" as const, checks, failures };
+      const posterPath = join(dir, "poster.jpg");
+      await deps.poster(output, posterPath);
+      const outputKey = `${project.tenantId}/${project.workspaceId}/video-${version.id}.mp4`;
+      const posterKey = `${project.tenantId}/${project.workspaceId}/video-${version.id}.jpg`;
+      await deps.uploadFile(outputKey, output, "video/mp4");
+      await deps.uploadFile(posterKey, posterPath, "image/jpeg");
+      if (deps.contactSheet) {
+        const sheetPath = join(dir, "sheet.jpg");
+        await deps.contactSheet(output, sheetPath, summary).then(() => deps.uploadFile(videoSheetKey(project.tenantId, project.workspaceId, version.id), sheetPath, "image/jpeg")).catch((error) => log("prancha não gerada", { versionId: version.id, message: error instanceof Error ? error.message : String(error) }));
+      }
+      const draft = { ...version.draft!, programmatic: { ...programmatic, finish: { master: done.master, music: done.music, heardCoverage: done.heardCoverage, notes: done.notes } } } as unknown as NonNullable<typeof version.draft>;
+      const ready = gate.status === "ready_for_review";
+      log("versão pronta (programática)", { versionId: version.id, gate: gate.status, renderMs });
+      return await finish({ status: ready ? "ready_for_review" : "needs_revision", stage: "done", progress: 100, message: ready ? "Pronto para revisão (aprovação técnica; a comercial é da pessoa)" : `O controle de qualidade encontrou problemas: ${failures.join("; ").slice(0, 300)}`, gate, draft, usage, warnings: [...(programmatic.notes ?? []), ...done.notes].slice(0, 20), outputKey, posterKey, renderMs });
+    }
+
+    const stageDraft = (version.draft as { stage?: StageDraftPayload } | undefined)?.stage;
+    if (stageDraft) {
+      if (!deps.stage) throw new Error("o rascunho usa a direção por camadas, mas o executor do Spot não está disponível neste worker");
+      progress("rendering", 25, "Produzindo o vídeo dirigido por camadas");
+      const output = join(dir, "final.mp4");
+      const started = Date.now();
+      const input = stageInputFromDraft(stageDraft, {
+        workDir: join(dir, "sources"), output,
+        files: materials.filter((m) => (m.kind === "video" || m.kind === "image") && m.role !== "logo").map((m) => ({ id: m.id, fileName: m.fileName, kind: m.kind === "video" ? "video" as const : "image" as const, width: m.width ?? 1080, height: m.height ?? 1920 })),
+        logoFile: brand.logo?.fileName, logoAspect: brand.logo?.width && brand.logo.height ? brand.logo.width / brand.logo.height : undefined,
+      });
+      const produced = await renderStage(input, stageDraft.dossier, { ...deps.stage, log: (message, details) => log(`stage: ${message}`, { versionId: version.id, ...details }) });
+      const totals = produced.dossier.usage.totals;
+      // Consumo REAL: chamadas e tokens do Codex registrados no dossiê pelo piloto (antes a versão ficava com 0).
+      const usage = { calls: totals.calls, inputTokens: totals.inputTokens, outputTokens: totals.outputTokens, costUsd: 0, ...(produced.dossier.usage.calls[0]?.model ? { model: produced.dossier.usage.calls[0].model } : {}) };
+      const draft = { ...version.draft!, stage: { ...stageDraft, dossier: produced.dossier } } as unknown as NonNullable<typeof version.draft>;
+      if (!produced.ok) return await finish({ status: "failed", stage: "rendering", usage, draft, error: `Direção por camadas bloqueada: ${produced.dossier.blocked ?? "motivo desconhecido"}`.slice(0, 600) });
+      const renderMs = Date.now() - started;
+      progress("verifying", 92, "Conferindo a qualidade");
+      const facts = await deps.probe(output);
+      const analysis = await deps.analyze(output, facts.hasAudio);
+      const total = produced.dossier.timeline?.total ?? facts.durationSeconds ?? 0;
+      // Plano-resumo para o controle técnico (formato, duração, pretos, áudio); a peça em si é avaliada na revisão.
+      const summary = { planId: version.id, version: 1, mode: "create", aspect: "9:16", width: 1080, height: 1920, fps: 30, durationSeconds: total, assets: [], clips: [], ...(stageDraft.audio.music || stageDraft.audio.narration ? { music: { assetId: "SCORE", gainDb: 0, fadeInSeconds: 0, fadeOutSeconds: 0 } } : {}), logo: { assetId: "LOGO", placement: "end", startSeconds: Math.max(0, total - 2.4), durationSeconds: 2.4 }, strategy: produced.dossier.direction?.concepts[produced.dossier.direction.chosen]?.name ?? "stage", prompt: version.request } as unknown as VideoEditPlan;
+      const gate = evaluateVideoQualityGate({ plan: summary, probe: { exists: true, sizeBytes: (await stat(output)).size, durationSeconds: facts.durationSeconds ?? null, video: facts.width && facts.height ? { codec: "h264", width: facts.width, height: facts.height, fps: 30 } : undefined, audio: facts.hasAudio ? { codec: "aac" } : undefined }, analysis, compilerWarnings: produced.dossier.timeline?.notes ?? [], requestedDurationSeconds: project.settings.targetDurationSeconds, brandHasLogo: Boolean(logoMaterialId) });
+      const posterPath = join(dir, "poster.jpg");
+      await deps.poster(output, posterPath);
+      const outputKey = `${project.tenantId}/${project.workspaceId}/video-${version.id}.mp4`;
+      const posterKey = `${project.tenantId}/${project.workspaceId}/video-${version.id}.jpg`;
+      await deps.uploadFile(outputKey, output, "video/mp4");
+      await deps.uploadFile(posterKey, posterPath, "image/jpeg");
+      if (deps.contactSheet) {
+        const sheetPath = join(dir, "sheet.jpg");
+        await deps.contactSheet(output, sheetPath, summary).then(() => deps.uploadFile(videoSheetKey(project.tenantId, project.workspaceId, version.id), sheetPath, "image/jpeg")).catch((error) => log("prancha não gerada", { versionId: version.id, message: error instanceof Error ? error.message : String(error) }));
+      }
+      const voiceOk = produced.dossier.voice ? produced.dossier.voice.validation.ok : true;
+      const ready = gate.status === "ready_for_review" && voiceOk;
+      log("versão pronta (camadas)", { versionId: version.id, gate: gate.status, renderMs, voice: voiceOk });
+      return await finish({ status: ready ? "ready_for_review" : "needs_revision", stage: "done", progress: 100, message: ready ? "Pronto para revisão" : !voiceOk ? `Locução reprovada: ${produced.dossier.voice!.validation.issues.join("; ").slice(0, 200)}` : "O controle de qualidade encontrou problemas", gate, draft, usage, warnings: (produced.dossier.timeline?.notes ?? []).slice(0, 20), outputKey, posterKey, renderMs });
+    }
+
     // Locução: grava as falas ANTES do plano — a duração de cada fala guia a duração da sua cena.
     const voiceover = version.draft ? voiceoverLines(version.draft) : [];
     let narration: { lines: VoiceoverLine[]; takes: { file: string; seconds: number; from?: number; to?: number }[] } | undefined;
@@ -224,6 +316,9 @@ export async function processNextVideoVersion(deps: VideoWorkerDeps): Promise<{ 
       const parent = version.parentVersionId ? await deps.repository.getVersion(scope, version.parentVersionId) : undefined;
       if (version.parentVersionId && !parent?.plan) throw new Error("versão de origem sem plano");
       outcome = planFromPresetDraft(parent?.plan ? { ...request, request: parent.plan.prompt } : request, version.draft, parent?.plan ? { plan: parent.plan, reason: version.request } : undefined);
+      // Consumo REAL do Codex informado pelo piloto (o worker não chama IA paga neste caminho).
+      const pilotUsage = version.draft?.usage;
+      if (pilotUsage) outcome.usage = { ...outcome.usage, calls: outcome.usage.calls + pilotUsage.calls, inputTokens: outcome.usage.inputTokens + pilotUsage.inputTokens, outputTokens: outcome.usage.outputTokens + pilotUsage.outputTokens, ...(pilotUsage.model ? { model: pilotUsage.model } : {}) };
     } else if (version.parentVersionId) {
       const parent = await deps.repository.getVersion(scope, version.parentVersionId);
       if (!parent?.plan || !parent.draft) throw new Error("versão de origem sem plano");

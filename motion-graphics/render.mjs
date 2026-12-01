@@ -150,6 +150,8 @@ async function prepareProps(jobDir, props, base) {
   // Spot: fotos por id ({ src, w, h, ... }) e o recorte da estampa (PNG com transparência, sem reamostrar).
   else if (inputProps.photos && typeof inputProps.photos === "object") inputProps.photos = Object.fromEntries(await Promise.all(Object.entries(inputProps.photos).map(async ([id, photo]) => [id, { ...photo, src: url(await fitted(jobDir, photo.src, MAX_SIDE.photos)) }])));
   if (inputProps.cutout?.src) inputProps.cutout = { ...inputProps.cutout, src: url(inputProps.cutout.src) };
+  // Spot com demonstração de interface: gravações de tela por id ({ src, w, h }), servidas sem reamostrar.
+  if (inputProps.videos && typeof inputProps.videos === "object") inputProps.videos = Object.fromEntries(Object.entries(inputProps.videos).map(([id, video]) => [id, { ...video, src: url(video.src) }]));
   return inputProps;
 }
 

@@ -75,7 +75,7 @@ const draftSchema = z
     sfx: z.enum(["auto", "none"]).optional(),
     strategy: z.string().min(1).max(60),
     rationale: z.string().max(900),
-    scenes: z.array(sceneSchema).min(1).max(14),
+    scenes: z.array(sceneSchema).max(14),
     captions: z.boolean(),
     music: z.enum(["none", "subtle", "present"]),
     logo: z.enum(["none", "end", "corner"]),
@@ -92,8 +92,23 @@ const draftSchema = z
         intent: z.enum(SPEECH_INTENTS).optional(),
       }).strict()).min(1).max(12),
     }).strict().optional(),
+    /**
+     * Direção POR CAMADAS (Reestruturação F1): dossiê (copy + direção do Codex), materiais medidos, marca e áudio.
+     * Com ela, o worker produz o vídeo inteiro pelo Spot (timeline única) em vez de montar `scenes`.
+     */
+    stage: z.record(z.string(), z.unknown()).optional(),
+    /**
+     * Composição PROGRAMÁTICA (consolidação 30/11): o piloto entrega o MP4 já renderizado no contêiner isolado (com a
+     * locução crua numa faixa de áudio) + relatório; o worker faz trilha, ducking, master e Quality Gate.
+     */
+    programmatic: z.record(z.string(), z.unknown()).optional(),
+    /** Consumo REAL das chamadas do Codex que produziram este rascunho (piloto) — vai para `usage` da versão. */
+    usage: z.object({ calls: z.number().int().min(0), inputTokens: z.number().min(0), cachedInputTokens: z.number().min(0), outputTokens: z.number().min(0), aiMs: z.number().min(0), model: z.string().max(60).optional() }).strict().optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((draft, ctx) => {
+    if (!draft.stage && !draft.programmatic && draft.scenes.length < 1) ctx.addIssue({ code: "custom", path: ["scenes"], message: "o rascunho precisa de ao menos uma cena" });
+  });
 
 export type VideoEditDraft = z.infer<typeof draftSchema>;
 export type VideoEditDraftScene = z.infer<typeof sceneSchema>;

@@ -808,6 +808,9 @@ async function videoAction(workspace, brandConfig) {
       ...(resume ? { resume: { projectId: resume.project_id, versionId: resume.version_id, status: resume.status, stage: resume.stage } } : { materials }),
       brandStyle: { name: workspace.name, tone: identity?.toneOfVoice ?? identity?.tone, colors: Array.isArray(identity?.colors) ? identity.colors.slice(0, 6) : undefined },
       businessKind: creative.businessKind, musicAvailable: engine.musicLibraryAvailable,
+      // F3: áudio escolhido na ideia (ou automático). A decisão final (narração/voz) é tomada no piloto pelo material.
+      audio: await db.query("select settings from video_idea_audio_settings where tenant_id=$1 and workspace_id=$2 and idea_id=$3", [tenantId, workspaceId, idea.id]).then((r) => r.rows[0]?.settings ?? null).catch(() => null),
+      clientMusic: await db.query("select id, object_key, title, rights_statement from client_music_tracks where tenant_id=$1 and workspace_id=$2 and deleted_at is null", [tenantId, workspaceId]).then((r) => r.rows.map((x) => ({ id: x.id, objectKey: x.object_key, title: x.title, license: `música do cliente — ${x.rights_statement}` }))).catch(() => []),
       // Movimento por IA: só informado ao diretor quando liberado para a marca, com custo e saldo do mês.
       motion: await videoMotionStatus().catch(() => ({ enabled: false })),
       recentStrategies: strategies.map((row) => row.strategy).filter(Boolean),
@@ -843,6 +846,32 @@ async function videoAction(workspace, brandConfig) {
     const { service } = await videoMotionModules();
     const decided = await service.decide(scope, String(request.id), { approved: request.approved === true, findings: Array.isArray(request.findings) ? request.findings.map(String).slice(0, 10) : [], reviewer: "codex" });
     return { id: decided.id, status: decided.status, clipObjectKey: decided.clipObjectKey ?? null };
+  }
+
+  if (mode === "video_material_bytes") {
+    // Materiais em resolução real para o preparo isolado (fluxo programático). Só chaves DESTA empresa.
+    requireCondition(Array.isArray(request.keys) && request.keys.length >= 1 && request.keys.length <= 12, "Materiais inválidos");
+    const files = [];
+    let total = 0;
+    for (const key of request.keys) {
+      requireCondition(typeof key === "string" && classifyObjectKeyOwner(key)?.workspaceId === workspaceId, "Material fora do workspace");
+      const bytes = await keyBytes(key);
+      total += bytes.length;
+      requireCondition(total <= 120 * 1024 * 1024, "Materiais grandes demais para o preparo");
+      files.push({ key, data: bytes.toString("base64") });
+    }
+    return { files };
+  }
+
+  if (mode === "video_upload_media") {
+    // Composição programática renderizada no contêiner isolado (MP4) → storage DESTA empresa (chave de 3 níveis).
+    requireCondition(typeof request.data === "string" && typeof request.ideaId === "string", "Upload de mídia inválido");
+    const bytes = Buffer.from(request.data, "base64");
+    requireCondition(bytes.length > 1000 && bytes.length <= 80 * 1024 * 1024, "Mídia vazia ou grande demais (máx. 80 MB)");
+    requireCondition(bytes.subarray(4, 8).toString("latin1") === "ftyp", "A mídia precisa ser MP4");
+    const key = `${tenantId}/${workspaceId}/programmatic-${createHash("sha256").update(bytes).digest("hex").slice(0, 24)}.mp4`;
+    await c.objectStorage.put({ key, body: bytes, contentType: "video/mp4" });
+    return { objectKey: key, sha256: createHash("sha256").update(bytes).digest("hex") };
   }
 
   if (mode === "video_upload") {

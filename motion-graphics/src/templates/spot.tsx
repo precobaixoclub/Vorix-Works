@@ -1,7 +1,8 @@
 import React from "react";
-import { AbsoluteFill, Img, Sequence, interpolate, spring, useCurrentFrame, useVideoConfig } from "remotion";
+import { AbsoluteFill, Freeze, Img, OffthreadVideo, Sequence, interpolate, spring, useCurrentFrame, useVideoConfig } from "remotion";
 import { easeInOut, luminance, progress, type Common } from "../lib/theme";
 import { resolveMotion, safeBox } from "../lib/motion";
+import { StageScene, StageTransition, type StageLayerProps, type StageSources } from "./stage";
 import { bandFrame, clampRect, frame as framing, imageTransform, lerpRect, lumaUnder, toScreen, type Frac, type Shot as Framing } from "../lib/camera";
 
 /**
@@ -16,7 +17,11 @@ export type SpotPhoto = { src: string; w: number; h: number; print?: Frac; name?
 export type SpotCutout = { src: string; w: number; h: number; elements: Frac[]; /** Altura do traço (0–1) ao longo da largura: a ponta de luz segue a linha ao desenhar. */ trace?: number[] };
 export type SpotText = { text: string; role: "headline" | "kicker" | "label" | "cta" | "body" | "caption" };
 export type SpotTransition = "cut" | "color_wipe" | "mask_reveal" | "iris_print" | "match_print" | "dissolve" | "slide_up" | "morph";
-export type SpotShotKind = "hook_type" | "type_mask" | "editorial_split" | "print_assemble" | "trace_draw" | "fullbleed" | "macro" | "bands" | "variant_cycle" | "countdown" | "type_card" | "logo_resolve";
+export type SpotShotKind = "hook_type" | "type_mask" | "editorial_split" | "print_assemble" | "trace_draw" | "fullbleed" | "macro" | "bands" | "variant_cycle" | "countdown" | "type_card" | "logo_resolve"
+  // Demonstração de INTERFACE (gravação real de tela): aparelho, foco num elemento, varredura do gráfico real, frase sobre a tela.
+  | "ui_device" | "ui_focus" | "chart_trace" | "type_over_ui" | "stage";
+/** Gravação real de tela (vertical) usada pelos planos de interface. */
+export type SpotVideo = { src: string; w: number; h: number };
 export type SpotShot = {
   kind: SpotShotKind;
   from: number;
@@ -42,12 +47,31 @@ export type SpotShot = {
   focus?: boolean;
   /** Cartão final: fotos em cartões no rodapé. */
   strip?: string[];
+  /** Planos de interface: gravação, segundo de início na gravação e se o quadro fica congelado. */
+  video?: string;
+  sourceStart?: number;
+  freeze?: boolean;
+  /**
+   * Regiões MEDIDAS na gravação (frações 0–1 do quadro da gravação, vindas do DOM no momento da captura): a câmera
+   * percorre a sequência (ui_focus/chart_trace); a primeira é a do gráfico na varredura.
+   */
+  regions?: Frac[];
+  /** Curiosidade: o 1º elemento medido fica ESCONDIDO (desfocado, com "?") — revelado num plano seguinte. */
+  conceal?: boolean;
+  /** Continuidade de câmera: a região (no quadro DESTE plano) onde o plano anterior da mesma página terminou. */
+  fromRegion?: Frac;
+  /** Direção por camadas (F1): plano do pipeline novo — camadas por cima (ou sem base), câmera do quadro e transição própria. */
+  stage?: boolean;
+  layers?: StageLayerProps[];
+  background?: { kind: string; colors: string[]; material: string | null };
+  stageCamera?: { move: string; amount: number };
 };
 export type SpotLanguage = "editorial" | "graphic" | "cinematic";
 export type SpotProps = Common & {
   language: SpotLanguage;
   shots: SpotShot[];
   photos: Record<string, SpotPhoto>;
+  videos?: Record<string, SpotVideo>;
   cutout?: SpotCutout;
   logo?: string;
   logoAspect?: number;
@@ -548,7 +572,8 @@ const HookType: ShotRender = ({ ctx, shot, D }) => {
   // O texto do gancho nunca cruza o traço: vai para baixo da estampa (no fim da câmera) ou para o topo.
   const end = photo ? cameraAt(ctx, photo, shot, 1) : undefined;
   const pr = photo?.print && end ? toScreen(photo.print, end, ctx.W, ctx.H) : undefined;
-  const below = pr ? Math.min(ctx.H, pr.y + pr.h) + 40 : ctx.H * 0.6;
+  // Sem foto (gancho só tipográfico): o texto ocupa o centro óptico da tela.
+  const below = pr ? Math.min(ctx.H, pr.y + pr.h) + 40 : photo ? ctx.H * 0.6 : ctx.H * 0.36;
   const top = below + 300 < ctx.box.bottom ? below : ctx.box.top + 10;
   return (
     <AbsoluteFill style={{ background: shot.field ?? ctx.p.palette.dark, overflow: "hidden" }}>
@@ -714,7 +739,168 @@ const EditorialSplit: ShotRender = ({ ctx, shot, D }) => {
   );
 };
 
-const RENDER: Record<SpotShotKind, ShotRender> = { hook_type: HookType, type_mask: TypeMask, editorial_split: EditorialSplit, trace_draw: TraceDraw, countdown: Countdown, print_assemble: PrintAssemble, fullbleed: Fullbleed, macro: Fullbleed, bands: Bands, variant_cycle: VariantCycle, type_card: TypeCard, logo_resolve: LogoResolve };
+// ---------------------------------------------------------------------------------------------
+// Demonstração de interface (gravação REAL de tela): aparelho, foco num elemento medido, varredura do gráfico
+// ---------------------------------------------------------------------------------------------
+
+/** A gravação no tempo certo (ou congelada no 1º quadro do trecho). */
+const Screen: React.FC<{ ctx: Ctx; shot: SpotShot; style: React.CSSProperties }> = ({ ctx, shot, style }) => {
+  const video = ctx.p.videos?.[shot.video ?? ""];
+  if (!video) return null;
+  const el = <OffthreadVideo src={video.src} startFrom={Math.round((shot.sourceStart ?? 0) * ctx.fps)} muted style={{ ...style, objectFit: "fill" }} />;
+  return shot.freeze ? <Freeze frame={0}>{el}</Freeze> : el;
+};
+
+type Placement = { left: number; top: number; scale: number };
+
+/** Celular inteiro (tela da gravação dentro do aparelho), centrado um pouco acima do meio. */
+function deviceFit(ctx: Ctx, video: SpotVideo): Placement & { screenW: number; screenH: number } {
+  // Aparelho grande (menos vazio em volta): 80% da altura.
+  const screenH = ctx.H * 0.8;
+  const scale = screenH / video.h;
+  const screenW = video.w * scale;
+  return { left: (ctx.W - screenW) / 2, top: ctx.H * 0.47 - screenH / 2, scale, screenW, screenH };
+}
+
+/** Onde a gravação fica para que a REGIÃO ocupe o alvo (largura ~90% da tela, centro em 42% da altura). */
+function regionFit(ctx: Ctx, video: SpotVideo, r: Frac): Placement & { target: Frac } {
+  // Legibilidade no celular: o elemento ocupa quase toda a largura (94%) e até 56% da altura.
+  const maxW = ctx.W * 0.94, maxH = ctx.H * 0.56;
+  const rw = r.w * video.w, rh = r.h * video.h;
+  const scale = Math.min(maxW / rw, maxH / rh);
+  const target = { x: (ctx.W - rw * scale) / 2, y: ctx.H * 0.42 - (rh * scale) / 2, w: rw * scale, h: rh * scale };
+  return { left: target.x - r.x * video.w * scale, top: target.y - r.y * video.h * scale, scale, target };
+}
+
+const mix = (a: number, b: number, t: number) => a + (b - a) * t;
+
+/** Caminho da câmera: aparelho → região 1 → região 2… (entra em 16 quadros; troca de região em 14). */
+function focusPath(ctx: Ctx, shot: SpotShot, video: SpotVideo, f: number, D: number) {
+  const fit = deviceFit(ctx, video);
+  // Mesma página do plano anterior: a câmera parte de onde ele terminou (a dissolvência vira movimento contínuo).
+  const whole: Placement & { target: Frac } = shot.fromRegion ? regionFit(ctx, video, shot.fromRegion) : { left: fit.left, top: fit.top, scale: fit.scale, target: { x: fit.left, y: fit.top, w: fit.screenW, h: fit.screenH } };
+  const regions = shot.regions?.length ? shot.regions : [{ x: 0, y: 0, w: 1, h: 1 }];
+  const stops = regions.map((r) => regionFit(ctx, video, r));
+  const n = stops.length;
+  let from = whole, to = stops[0]!, t = progress(f, 0, 24, ctx.m.inOut), index = 0;
+  for (let k = 1; k < n; k += 1) {
+    const at = Math.round((D * k) / n);
+    if (f >= at) { from = stops[k - 1]!; to = stops[k]!; t = progress(f, at, at + 22, ctx.m.inOut); index = k; }
+  }
+  // Escala interpolada em log (aproximação sem "pulo"); posição e moldura acompanham.
+  const scale = Math.exp(mix(Math.log(from.scale), Math.log(to.scale), t));
+  const target = { x: mix(from.target.x, to.target.x, t), y: mix(from.target.y, to.target.y, t), w: mix(from.target.w, to.target.w, t), h: mix(from.target.h, to.target.h, t) };
+  return { left: mix(from.left, to.left, t), top: mix(from.top, to.top, t), scale, target, settled: t >= 1, index, segmentStart: index ? Math.round((D * index) / n) : 0, segmentEnd: Math.round((D * (index + 1)) / n) };
+}
+
+/** Textos do plano de interface: título no alto (segue a fala) e rótulo junto do elemento. */
+const UiTexts: React.FC<{ ctx: Ctx; shot: SpotShot; target?: Frac; labelAt?: number }> = ({ ctx, shot, target, labelAt = 0 }) => {
+  const f = useCurrentFrame();
+  const headline = shot.texts?.find((t) => t.role === "headline");
+  const label = shot.texts?.find((t) => t.role === "label" || t.role === "kicker");
+  const lp = progress(f, labelAt, labelAt + 12, ctx.m.out);
+  // O rótulo é o TÍTULO do momento: grande, no alto, acima do elemento em foco (nunca por cima do texto da página).
+  // Faixa fixa no alto durante o plano todo: a câmera troca de elemento e o título não pousa em cima da página.
+  const labelTop = Math.max(ctx.box.top + 20, ctx.H * 0.1);
+  void target;
+  return (
+    <>
+      {headline ? (
+        <div style={{ position: "absolute", left: ctx.box.left, width: ctx.box.width, top: ctx.box.top }}>
+          <Lines ctx={{ ...ctx, p: { ...ctx.p, language: "graphic" } }} text={headline} start={2} end={shot.frames} ink={ctx.p.palette.light} align="center" maxWidth={ctx.box.width} spoken={shot.words} />
+        </div>
+      ) : null}
+      {label && lp > 0 ? (
+        <div style={{ position: "absolute", left: 0, right: 0, top: labelTop, display: "flex", justifyContent: "center", opacity: lp, transform: `translateY(${(1 - lp) * 18}px)` }}>
+          <div style={{ fontFamily: ctx.p.brand.display, fontSize: 112, lineHeight: 1, letterSpacing: "0.005em", textTransform: "uppercase", color: ctx.p.palette.dark, background: ctx.p.palette.accent, padding: "14px 34px 6px", borderRadius: 14, boxShadow: `0 18px 50px rgba(0,0,0,0.45)`, clipPath: `inset(0 ${(1 - lp) * 100}% 0 0)` }}>{label.text.replace(/\*/g, "")}</div>
+        </div>
+      ) : null}
+    </>
+  );
+};
+
+/** Fundo da marca com brilho suave atrás do aparelho (profundidade). */
+const UiField: React.FC<{ ctx: Ctx; shot: SpotShot }> = ({ ctx, shot }) => (
+  <AbsoluteFill style={{ background: `radial-gradient(circle at 50% 46%, ${ctx.p.palette.accent}2e 0%, ${shot.field ?? ctx.p.palette.dark} 58%)` }} />
+);
+
+/** Gravação dentro do celular, entrando em profundidade (giro 3D leve) e com avanço lento de câmera. */
+const UiDevice: ShotRender = ({ ctx, shot, D }) => {
+  const f = useCurrentFrame();
+  const video = ctx.p.videos?.[shot.video ?? ""];
+  if (!video) return null;
+  const fit = deviceFit(ctx, video);
+  // Entrada calma (0,8 s): o olho acompanha o aparelho antes da leitura.
+  const enter = progress(f, 0, 24, ctx.m.out);
+  const drift = progress(f, 0, D, easeInOut);
+  const bezel = 18;
+  return (
+    <AbsoluteFill style={{ overflow: "hidden", perspective: 2400 }}>
+      <UiField ctx={ctx} shot={shot} />
+      <div style={{ position: "absolute", left: fit.left - bezel, top: fit.top - bezel, width: fit.screenW + bezel * 2, height: fit.screenH + bezel * 2, borderRadius: 74, background: "#050608", boxShadow: `0 60px 120px rgba(0,0,0,0.55), 0 0 0 2px ${ctx.p.palette.accent}40`, transform: `translateY(${(1 - enter) * 120}px) rotateY(${(1 - enter) * -8}deg) scale(${1 + drift * 0.045})`, transformOrigin: "50% 60%" }}>
+        <div style={{ position: "absolute", left: bezel, top: bezel, width: fit.screenW, height: fit.screenH, borderRadius: 58, overflow: "hidden", background: "#000" }}>
+          <Screen ctx={ctx} shot={shot} style={{ width: fit.screenW, height: fit.screenH }} />
+        </div>
+      </div>
+      <UiTexts ctx={ctx} shot={shot} />
+    </AbsoluteFill>
+  );
+};
+
+/** A câmera entra no elemento MEDIDO da gravação; o resto escurece (holofote) e o rótulo aparece junto dele. */
+const UiFocus: ShotRender = ({ ctx, shot, D }) => {
+  const f = useCurrentFrame();
+  const video = ctx.p.videos?.[shot.video ?? ""];
+  if (!video) return null;
+  const cam = focusPath(ctx, shot, video, f, D);
+  const spot = progress(f, 10, 24, ctx.m.out) * (cam.index > 0 ? progress(f, cam.segmentStart + 8, cam.segmentStart + 20, ctx.m.out) : 1);
+  const scanning = shot.kind === "chart_trace" && cam.index === 0;
+  const scan = scanning ? progress(f, 18, Math.max(30, cam.segmentEnd - 6), easeInOut) : 0;
+  const t = cam.target;
+  return (
+    <AbsoluteFill style={{ overflow: "hidden" }}>
+      <UiField ctx={ctx} shot={shot} />
+      <div style={{ position: "absolute", left: cam.left, top: cam.top, width: video.w * cam.scale, height: video.h * cam.scale, borderRadius: 24, overflow: "hidden" }}>
+        <Screen ctx={ctx} shot={shot} style={{ width: video.w * cam.scale, height: video.h * cam.scale }} />
+      </div>
+      {/* Holofote: o entorno escurece; a moldura de destaque segue a região. */}
+      <div style={{ position: "absolute", left: t.x - 14, top: t.y - 14, width: t.w + 28, height: t.h + 28, borderRadius: 22, boxShadow: `0 0 0 4000px rgba(5,9,24,${0.74 * spot})`, outline: `3px solid ${ctx.p.palette.accent}`, outlineOffset: 0, opacity: 1 }} />
+      {shot.conceal && cam.index === 0 ? (
+        // Curiosidade: o elemento fica escondido (desfocado) com um "?" pulsando — a resposta vem no plano seguinte.
+        <div style={{ position: "absolute", left: t.x, top: t.y, width: t.w, height: t.h, borderRadius: 18, overflow: "hidden", backdropFilter: "blur(16px)", WebkitBackdropFilter: "blur(16px)", background: `${ctx.p.palette.dark}66`, display: "flex", alignItems: "center", justifyContent: "center" }}>
+          <div style={{ fontFamily: ctx.p.brand.display, fontSize: Math.min(t.h * 0.9, 220), lineHeight: 1, color: ctx.p.palette.accent, transform: `scale(${1 + 0.06 * Math.sin(f / 5)})`, textShadow: `0 0 40px ${ctx.p.palette.accent}88` }}>?</div>
+        </div>
+      ) : null}
+      {scanning && scan > 0 && scan < 1 ? (
+        <>
+          <div style={{ position: "absolute", left: t.x, top: t.y, width: t.w * scan, height: t.h, background: `${ctx.p.palette.accent}22`, mixBlendMode: "screen" }} />
+          <div style={{ position: "absolute", left: t.x + t.w * scan - 2, top: t.y - 8, width: 4, height: t.h + 16, background: ctx.p.palette.accent, boxShadow: `0 0 24px 8px ${ctx.p.palette.accent}aa` }} />
+        </>
+      ) : null}
+      <UiTexts ctx={ctx} shot={shot} target={cam.settled ? t : undefined} labelAt={shot.kind === "chart_trace" ? Math.max(24, cam.segmentStart + 18) : 20} />
+    </AbsoluteFill>
+  );
+};
+
+/** Frase grande por cima da interface desfocada (virada de ideia sem sair da tela). */
+const TypeOverUi: ShotRender = ({ ctx, shot }) => {
+  const video = ctx.p.videos?.[shot.video ?? ""];
+  const headline = shot.texts?.find((t) => t.role === "headline");
+  return (
+    <AbsoluteFill style={{ background: ctx.p.palette.dark, overflow: "hidden" }}>
+      {/* A página REAL reconhecível (leve desfoque, escurecida no alto) — o gancho mostra a oferta, não um fundo vazio. */}
+      {video ? <div style={{ position: "absolute", left: 0, right: 0, top: ctx.H * 0.12, height: ctx.H * 0.88, filter: "blur(2.5px) brightness(0.72)" }}><Screen ctx={ctx} shot={shot} style={{ width: ctx.W, height: ctx.W * (video.h / video.w) }} /></div> : null}
+      <div style={{ position: "absolute", left: 0, right: 0, top: 0, height: ctx.H * 0.5, background: `linear-gradient(to bottom, ${ctx.p.palette.dark} 0%, ${ctx.p.palette.dark}ee 45%, transparent 100%)` }} />
+      {headline ? (
+        <div style={{ position: "absolute", left: ctx.box.left, width: ctx.box.width, top: ctx.H * 0.1 }}>
+          <Lines ctx={{ ...ctx, p: { ...ctx.p, language: "graphic" } }} text={headline} start={0} end={shot.frames} ink={ctx.p.palette.light} align="center" maxWidth={ctx.box.width} scaleIn spoken={shot.words} />
+        </div>
+      ) : null}
+    </AbsoluteFill>
+  );
+};
+
+const RENDER: Record<SpotShotKind, ShotRender> = { stage: () => null, ui_device: UiDevice, ui_focus: UiFocus, chart_trace: UiFocus, type_over_ui: TypeOverUi, hook_type: HookType, type_mask: TypeMask, editorial_split: EditorialSplit, trace_draw: TraceDraw, countdown: Countdown, print_assemble: PrintAssemble, fullbleed: Fullbleed, macro: Fullbleed, bands: Bands, variant_cycle: VariantCycle, type_card: TypeCard, logo_resolve: LogoResolve };
 
 // ---------------------------------------------------------------------------------------------
 // Transições coordenadas (a ENTRADA de um plano por cima da saída do anterior)
@@ -805,6 +991,7 @@ export const Spot: React.FC<SpotProps> = (props) => {
   const { width: W, height: H, fps, durationInFrames } = useVideoConfig();
   const ctx: Ctx = { p: props, W, H, fps, box: safeBox(props.safe, W, H), m: resolveMotion(props.motion) };
   const shots = props.shots;
+  const sources: StageSources = { videos: props.videos ?? {}, photos: props.photos ?? {}, logo: props.logo, logoAspect: props.logoAspect, accent: props.palette.accent, dark: props.palette.dark };
   return (
     <AbsoluteFill style={{ background: props.palette.dark }}>
       {shots.map((original, i) => {
@@ -842,7 +1029,15 @@ export const Spot: React.FC<SpotProps> = (props) => {
         }
         return (
           <Sequence key={i} from={shot.from} durationInFrames={Math.max(1, D)} layout="none">
-            <ShotLayer ctx={ctx} shot={shot} D={D}><Render ctx={ctx} shot={shot} D={D} /></ShotLayer>
+            {shot.stage ? (
+              <StageTransition kind={shot.transition ?? "cut"} frames={shot.transitionFrames ?? 0} accent={props.palette.accent}>
+                <StageScene shot={{ from: shot.from, frames: shot.frames, background: shot.background ?? { kind: "color", colors: [props.palette.dark], material: null }, layers: shot.layers ?? [], camera: shot.stageCamera ?? { move: "none", amount: 0 }, transition: shot.transition ?? "cut", transitionFrames: shot.transitionFrames ?? 0 }} D={D} src={sources}>
+                  {shot.kind !== "stage" ? <Render ctx={ctx} shot={shot} D={D} /> : null}
+                </StageScene>
+              </StageTransition>
+            ) : (
+              <ShotLayer ctx={ctx} shot={shot} D={D}><Render ctx={ctx} shot={shot} D={D} /></ShotLayer>
+            )}
           </Sequence>
         );
       })}

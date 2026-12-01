@@ -1,0 +1,106 @@
+{
+ "version": 1,
+ "generatedBy": "scripts/video/build-music-library.mjs",
+ "tracks": [
+  {
+   "id": "elegante-suave",
+   "title": "Elegante suave",
+   "mood": "elegant",
+   "bpm": 84,
+   "seconds": 40,
+   "file": "elegante-suave.mp3",
+   "preview": "elegante-suave.mp3",
+   "license": "Composição original Vorix (obra própria, gerada pelo compositor da Vorix, sem amostras de terceiros): uso comercial livre em anúncios e redes sociais (Instagram, Facebook, TikTok, YouTube), sem atribuição, para os clientes da Vorix."
+  },
+  {
+   "id": "elegante-luz",
+   "title": "Elegante com brilho",
+   "mood": "elegant",
+   "bpm": 96,
+   "seconds": 40,
+   "file": "elegante-luz.mp3",
+   "preview": "elegante-luz.mp3",
+   "license": "Composição original Vorix (obra própria, gerada pelo compositor da Vorix, sem amostras de terceiros): uso comercial livre em anúncios e redes sociais (Instagram, Facebook, TikTok, YouTube), sem atribuição, para os clientes da Vorix."
+  },
+  {
+   "id": "pop-alegre",
+   "title": "Pop alegre",
+   "mood": "pop",
+   "bpm": 120,
+   "seconds": 40,
+   "file": "pop-alegre.mp3",
+   "preview": "pop-alegre.mp3",
+   "license": "Composição original Vorix (obra própria, gerada pelo compositor da Vorix, sem amostras de terceiros): uso comercial livre em anúncios e redes sociais (Instagram, Facebook, TikTok, YouTube), sem atribuição, para os clientes da Vorix."
+  },
+  {
+   "id": "pop-groove",
+   "title": "Pop com groove",
+   "mood": "pop",
+   "bpm": 108,
+   "seconds": 40,
+   "file": "pop-groove.mp3",
+   "preview": "pop-groove.mp3",
+   "license": "Composição original Vorix (obra própria, gerada pelo compositor da Vorix, sem amostras de terceiros): uso comercial livre em anúncios e redes sociais (Instagram, Facebook, TikTok, YouTube), sem atribuição, para os clientes da Vorix."
+  },
+  {
+   "id": "pop-energia",
+   "title": "Energia de oferta",
+   "mood": "pop",
+   "bpm": 128,
+   "seconds": 40,
+   "file": "pop-energia.mp3",
+   "preview": "pop-energia.mp3",
+   "license": "Composição original Vorix (obra própria, gerada pelo compositor da Vorix, sem amostras de terceiros): uso comercial livre em anúncios e redes sociais (Instagram, Facebook, TikTok, YouTube), sem atribuição, para os clientes da Vorix."
+  },
+  {
+   "id": "cinema-tensao",
+   "title": "Cinema — tensão e revelação",
+   "mood": "cinematic",
+   "bpm": 92,
+   "seconds": 40,
+   "file": "cinema-tensao.mp3",
+   "preview": "cinema-tensao.mp3",
+   "license": "Composição original Vorix (obra própria, gerada pelo compositor da Vorix, sem amostras de terceiros): uso comercial livre em anúncios e redes sociais (Instagram, Facebook, TikTok, YouTube), sem atribuição, para os clientes da Vorix."
+  },
+  {
+   "id": "cinema-epico",
+   "title": "Cinema — épico",
+   "mood": "cinematic",
+   "bpm": 100,
+   "seconds": 40,
+   "file": "cinema-epico.mp3",
+   "preview": "cinema-epico.mp3",
+   "license": "Composição original Vorix (obra própria, gerada pelo compositor da Vorix, sem amostras de terceiros): uso comercial livre em anúncios e redes sociais (Instagram, Facebook, TikTok, YouTube), sem atribuição, para os clientes da Vorix."
+  },
+  {
+   "id": "tech-pulso",
+   "title": "Tecnologia — pulso",
+   "mood": "pop",
+   "bpm": 112,
+   "seconds": 40,
+   "file": "tech-pulso.mp3",
+   "preview": "tech-pulso.mp3",
+   "license": "Composição original Vorix (obra própria, gerada pelo compositor da Vorix, sem amostras de terceiros): uso comercial livre em anúncios e redes sociais (Instagram, Facebook, TikTok, YouTube), sem atribuição, para os clientes da Vorix."
+  },
+  {
+   "id": "calmo-confianca",
+   "title": "Calmo e confiante",
+   "mood": "elegant",
+   "bpm": 76,
+   "seconds": 40,
+   "file": "calmo-confianca.mp3",
+   "preview": "calmo-confianca.mp3",
+   "license": "Composição original Vorix (obra própria, gerada pelo compositor da Vorix, sem amostras de terceiros): uso comercial livre em anúncios e redes sociais (Instagram, Facebook, TikTok, YouTube), sem atribuição, para os clientes da Vorix."
+  },
+  {
+   "id": "celebracao",
+   "title": "Celebração",
+   "mood": "pop",
+   "bpm": 124,
+   "seconds": 40,
+   "file": "celebracao.mp3",
+   "preview": "celebracao.mp3",
+   "license": "Composição original Vorix (obra própria, gerada pelo compositor da Vorix, sem amostras de terceiros): uso comercial livre em anúncios e redes sociais (Instagram, Facebook, TikTok, YouTube), sem atribuição, para os clientes da Vorix."
+  }
+ ]
+}

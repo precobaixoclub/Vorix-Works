@@ -10,6 +10,8 @@ export type VideoSettings = {
   transitions: "suaves" | "moderadas" | "marcantes";
   captions: boolean;
   music: boolean;
+  /** Presente nos vídeos feitos pelo piloto a partir de uma pauta do Bolsão (aprovação e ajustes pelo WhatsApp). */
+  origin?: { kind: string; ideaId?: string };
 };
 
 export type VideoEngineStatus = { enabled: boolean; musicLibraryAvailable: boolean; limits: { maxMaterials: number; maxVideos: number; maxRequestChars: number } };

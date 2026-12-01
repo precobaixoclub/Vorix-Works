@@ -271,6 +271,9 @@ function VideoProjectPanel({ projectId }: { projectId: string }) {
   if (project.error) return <p className="rounded-xl bg-destructive/10 px-4 py-3 text-sm text-destructive">Não foi possível abrir este vídeo.</p>;
   if (!project.data || !selected) return <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Carregando…</p>;
   const ratio = project.data.aspect.replace(":", "/");
+  // Vídeo do piloto (pauta do Bolsão): aprovação e ajustes são pelo WhatsApp do aprovador da marca — a refação
+  // inteligente sabe qual etapa refazer. Pedir alteração aqui levaria o pedido a outro caminho (a API recusa).
+  const fromPilot = project.data.settings.origin?.kind === "editorial_pilot";
   const publishHref = selected.videoUrl ? createHref(workspace.id, "pronto", new URLSearchParams({ media: selected.videoUrl, source: `video-${selected.id}` })) : undefined;
 
   return (
@@ -304,7 +307,7 @@ function VideoProjectPanel({ projectId }: { projectId: string }) {
           <div className="flex flex-wrap items-center gap-2">
             <span className={cn("rounded-full px-2.5 py-1 text-xs font-medium", selected.status === "approved" || selected.status === "ready_for_review" ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300" : selected.status === "failed" || selected.status === "needs_revision" ? "bg-destructive/10 text-destructive" : "bg-muted text-muted-foreground")}>{STATUS_LABEL[selected.status]}</span>
             {ACTIVE_STATUSES.includes(selected.status) ? <Button variant="secondary" size="sm" disabled={busy} onClick={() => void run(() => cancelVideoVersion(workspace.id, selected.id))}>Cancelar</Button> : null}
-            {selected.status === "ready_for_review" ? <Button size="sm" loading={busy} onClick={() => void run(() => approveVideoVersion(workspace.id, selected.id))}><CheckCircle2 className="mr-1 h-4 w-4" aria-hidden="true" /> Aprovar versão</Button> : null}
+            {selected.status === "ready_for_review" && !fromPilot ? <Button size="sm" loading={busy} onClick={() => void run(() => approveVideoVersion(workspace.id, selected.id))}><CheckCircle2 className="mr-1 h-4 w-4" aria-hidden="true" /> Aprovar versão</Button> : null}
             {selected.status === "approved" && publishHref ? <Link href={publishHref} className="inline-flex min-h-9 items-center rounded-lg bg-primary px-3 text-sm font-medium text-primary-foreground">Publicar ou agendar</Link> : null}
             {selected.videoUrl ? <a href={selected.videoUrl} download className="inline-flex min-h-9 items-center gap-1.5 rounded-lg px-3 text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground"><Download className="h-4 w-4" aria-hidden="true" /> Baixar MP4</a> : null}
           </div>
@@ -320,6 +323,12 @@ function VideoProjectPanel({ projectId }: { projectId: string }) {
           ) : null}
           {selected.rationale ? <p className="text-sm text-muted-foreground"><span className="font-medium text-foreground">Ideia da edição:</span> {selected.rationale}</p> : null}
 
+          {fromPilot ? (
+            <Card className="p-4" data-testid="pilot-whatsapp-note">
+              <p className="text-sm font-medium text-foreground">Aprovação e ajustes pelo WhatsApp</p>
+              <p className="mt-1 text-sm text-muted-foreground">Este vídeo veio de uma pauta do Bolsão. Responda no WhatsApp do aprovador da marca: <strong>1</strong> para aprovar ou <strong>2</strong> seguido do motivo para pedir ajuste. A refação muda só o que foi pedido, e a nova versão volta para aprovação.</p>
+            </Card>
+          ) : (
           <Card className="p-4">
             <Label htmlFor="video-change">Pedir alteração</Label>
             <div className="mt-2 flex gap-2">
@@ -331,6 +340,7 @@ function VideoProjectPanel({ projectId }: { projectId: string }) {
             </div>
             {active ? <p className="mt-2 text-xs text-muted-foreground">Aguarde a versão em produção terminar para pedir outra alteração.</p> : null}
           </Card>
+          )}
           {error ? <p className="rounded-xl bg-destructive/10 px-4 py-3 text-sm text-destructive">{error}</p> : null}
         </div>
 

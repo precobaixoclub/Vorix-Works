@@ -205,6 +205,37 @@ test("trecho parado: final congelado é medido; cena com deriva lenta não", asy
   assert.equal(longestStill([99, ...Array(300).fill(0.3)], 30).seconds, 0, "deriva lenta contínua conta como movimento");
 });
 
+test("correção externa: código que quebra no render volta UMA vez à IA com o erro; infraestrutura não gasta tentativa", async () => {
+  const { correctProgrammaticVideo } = await import("../dist/application/video-editing/programmatic/programmatic-production.js");
+  const brief = { brand: { name: "X", tone: "t", palette: {} }, idea: { title: "a", message: "b", cta: "c" }, facts: [], materials: [], seconds: 8, narration: false };
+  const code = `import React from "react";\nexport const DURATION_IN_FRAMES = 240;\nexport const Video: React.FC = () => null;`;
+  const out = { files: [{ path: "src/video/Video.tsx", content: code }], rationale: "r", copy: { audience: "a", pain: "p", benefit: "b", hook: "h", cta: "c", scenes: [{ headline: "H", voice: "" }] } };
+  const input = { brief, files: out.files, copy: out.copy, sceneTimes: [{ start: 0, end: 8 }], findings: ["controle técnico: pausa longa"], round: 2, origin: "controle técnico" };
+  const run = async (results) => {
+    const seen = [];
+    let n = 0;
+    const r = await correctProgrammaticVideo(input, {
+      ask: async (stage, prompt) => { seen.push({ stage, prompt }); return { output: out, usage: { inputTokens: 1000, cachedInputTokens: 0, outputTokens: 100 } }; },
+      renderPreview: async () => ({ ok: true, sheet: "p.jpg" }),
+      renderFinal: async () => results[Math.min(n++, results.length - 1)],
+    });
+    return { r, seen };
+  };
+  const good = { ok: true, video: "v.mp4", luma: { fps: 30, values: Array(240).fill(80) } };
+  const crash = { ok: false, kind: "code", error: "TypeError: Cannot read properties of undefined (reading 'start')" };
+  const retried = await run([crash, good]);
+  assert.equal(retried.r.ok, true);
+  assert.deepEqual(retried.seen.map((s) => s.stage), ["correcao-2", "correcao-2-erro"]);
+  assert.match(retried.seen[1].prompt, /QUEBROU NO RENDER: TypeError: Cannot read properties of undefined \(reading 'start'\)/);
+  assert.equal(retried.r.calls.length, 2);
+  const twice = await run([crash, crash, good]);
+  assert.equal(twice.r.ok, false, "no máximo uma nova tentativa");
+  assert.equal(twice.seen.length, 2);
+  const infra = await run([{ ok: false, kind: "infra", error: "ENOMEM" }, good]);
+  assert.equal(infra.r.ok, false);
+  assert.equal(infra.seen.length, 1, "falha de infraestrutura não volta à IA");
+});
+
 test("correção dirigida: problema MEDIDO vai para a IA com os segundos exatos; fica a versão melhor; correção pior é descartada", async () => {
   const { produceProgrammaticVideo } = await import("../dist/application/video-editing/programmatic/programmatic-production.js");
   const brief = { brand: { name: "X", tone: "t", palette: {} }, idea: { title: "a", message: "b", cta: "c" }, facts: [], materials: [], seconds: 8, narration: false };

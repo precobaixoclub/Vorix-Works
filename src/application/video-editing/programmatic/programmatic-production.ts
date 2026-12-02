@@ -394,15 +394,26 @@ export async function correctProgrammaticVideo(input: { brief: ProgrammaticBrief
   const calls: CallUsage[] = [];
   const now = ports.now ?? Date.now;
   const t0 = now();
-  const prompt = correctionPrompt(input.brief, codeOf(input.files), input.findings, input.round, input.origin);
-  const r = await ports.ask(`correcao-${input.round}`, prompt, [...(ports.catalogSheet ? [ports.catalogSheet] : []), ...(ports.materialThumbs ?? [])]);
-  calls.push({ stage: `correcao-${input.round}`, ms: now() - t0, ...r.usage });
-  try { await ports.record?.(`correcao-${input.round}-${input.origin.replace(/\W+/g, "-")}`, { prompt, output: r.output, usage: r.usage }); } catch { /* opcional */ }
-  const out: ProgrammaticOutput = { ...r.output, copy: { ...r.output.copy, scenes: input.copy.scenes.map((s, i) => ({ headline: r.output.copy.scenes[i]?.headline ?? s.headline, voice: s.voice })) } };
-  const st = checkComposition(out.files);
-  if (!st.ok) return { ok: false, reason: `análise estática: ${st.issues.join("; ")}`, usage: usageSummary(calls, input.brief), calls };
   const seconds = input.sceneTimes.at(-1)?.end ?? input.brief.seconds;
-  const rendered = await ports.renderFinal(out.files, { seconds, sceneTimes: input.sceneTimes });
+  const images = [...(ports.catalogSheet ? [ports.catalogSheet] : []), ...(ports.materialThumbs ?? [])];
+  let out!: ProgrammaticOutput;
+  let rendered!: FinalRender | RenderFailure;
+  let codeError: string | undefined;
+  // Código da correção que não compila/roda: volta UMA vez à IA com o erro exato (02/12: a correção 2 caiu num
+  // "reading 'start'" e era descartada sem nova chance, levando junto o ajuste das pausas pedido pelo controle técnico).
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    const findings = codeError ? [...input.findings, `O CÓDIGO DA SUA CORREÇÃO ANTERIOR QUEBROU NO RENDER: ${codeError}. Corrija esse erro; mantenha a mesma quantidade de cenas e os tempos de cena (timing) existentes.`] : input.findings;
+    const prompt = correctionPrompt(input.brief, codeOf(input.files), findings, input.round, input.origin);
+    const stage = attempt === 1 ? `correcao-${input.round}` : `correcao-${input.round}-erro`;
+    const r = await ports.ask(stage, prompt, images);
+    calls.push({ stage, ms: now() - t0, ...r.usage });
+    try { await ports.record?.(`${stage}-${input.origin.replace(/\W+/g, "-")}`, { prompt, output: r.output, usage: r.usage }); } catch { /* opcional */ }
+    out = { ...r.output, copy: { ...r.output.copy, scenes: input.copy.scenes.map((s, i) => ({ headline: r.output.copy.scenes[i]?.headline ?? s.headline, voice: s.voice })) } };
+    const st = checkComposition(out.files);
+    rendered = st.ok ? await ports.renderFinal(out.files, { seconds, sceneTimes: input.sceneTimes }) : { ok: false, error: `análise estática: ${st.issues.join("; ")}`, kind: "code" };
+    if (rendered.ok || rendered.kind === "infra") break;
+    codeError = rendered.error.slice(0, 600);
+  }
   if (!rendered.ok) return { ok: false, reason: rendered.error.slice(0, 300), usage: usageSummary(calls, input.brief), calls };
   const rv = reviewRender(rendered, { seconds, ...(input.narration ? { words: input.narration.words } : {}), sceneTimes: input.sceneTimes, text: textCtx(input.brief, out.copy) });
   return { ok: true, video: rendered.video, code: out.files, out, ...(rv.review ? { review: rv.review } : {}), dips: rv.dips, measured: rv.measured, usage: usageSummary(calls, input.brief), calls };

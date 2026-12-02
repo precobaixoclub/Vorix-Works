@@ -113,10 +113,16 @@ test("contagem regressiva não é dado; faixa vazia de 40% medida quando persist
 test("timeline dirigida: planos com a duração da direção, fala encaixada com pausas, nunca cortada; teto respeitado", async () => {
   const { directedTimeline, transitionFrames, previewFrames } = await import(`${P}/programmatic-brief.js`);
   const lines = [{ from: 0, to: 1.5 }, { from: 1.7, to: 3.2 }, { from: 3.4, to: 5 }];
-  const t = directedTimeline(lines, [3, 4, 4]);
-  assert.deepEqual(t.shots.map((s) => +(s.end - s.start).toFixed(2)), [3, 4, 4], "a direção manda na duração");
-  assert.equal(t.total, 11);
-  assert.deepEqual(t.placements.map((p) => p.at), [0.05, 3.18, 7.18], "cada fala entra logo depois do início do seu plano");
+  const t = directedTimeline(lines, [2.2, 2.4, 4]);
+  assert.deepEqual(t.shots.map((s) => +(s.end - s.start).toFixed(2)), [2.2, 2.4, 4], "a direção manda na duração (dentro do limite de pausa)");
+  assert.equal(t.total, 8.6);
+  assert.deepEqual(t.placements.map((p) => p.at), [0.05, 2.38, 4.78], "cada fala entra logo depois do início do seu plano");
+  // Plano de suspense longo sobre frase curta: a sobra depois da fala para em 1,0 s (pausa entre frases ≤ 1,4 s no
+  // controle técnico); o último plano mantém o pedido (o fecho não tem fala depois).
+  const long = directedTimeline(lines, [3, 4, 4]);
+  assert.deepEqual(long.shots.map((s) => +(s.end - s.start).toFixed(2)), [2.55, 2.68, 4]);
+  const gaps = long.placements.slice(1).map((p, i) => +(p.at - (long.placements[i].at + (lines[i].to - lines[i].from)) + 0.1).toFixed(2));
+  assert.ok(gaps.every((g) => g <= 1.4), `pausas entre frases ${gaps.join(", ")} s`);
   const tight = directedTimeline(lines, [0.5, undefined, 1]);
   assert.ok(tight.shots.every((s, i) => s.end - s.start >= lines[i].to - lines[i].from), "plano nunca menor que a fala");
   const capped = directedTimeline(lines, [6, 6, 6], { maxTotal: 10 });
@@ -144,10 +150,13 @@ test("juiz visual: crítica pior é descartada (fica a direção); roteiro fixo 
   assert.match(finalCode, /direcao/, "o juiz disse que a crítica piorou: fica a versão da direção");
   assert.ok(r.notes.some((n) => /juiz: a crítica PIOROU/.test(n)));
   assert.deepEqual(r.copy.scenes.map((s) => s.voice), ["um dois", "tres quatro"], "roteiro fixo");
-  assert.equal(respaced.length, 1); assert.equal(respaced[0].total, 9, "4 s + 5 s pedidos pela direção");
-  assert.deepEqual(r.sceneTimes.map((s) => [s.start, s.end]), [[0, 4], [4, 9]]);
+  // 4 s pedidos sobre 0,7 s de fala deixariam 3 s de silêncio entre as frases: o plano para em fala + 1,0 s (1,75 s);
+  // o último plano (fecho, sem fala depois) mantém os 5 s pedidos.
+  assert.equal(respaced.length, 1); assert.equal(respaced[0].total, 6.75, "1,75 s (limite de pausa) + 5 s pedidos pela direção");
+  assert.deepEqual(r.sceneTimes.map((s) => [s.start, s.end]), [[0, 1.75], [1.75, 6.75]]);
   assert.equal(r.narration.audio, "voz-respaced.wav");
-  assert.ok(r.narration.words[2].start > 4, "a 2ª fala começa dentro do 2º plano");
+  assert.ok(r.narration.words[2].start > 1.75, "a 2ª fala começa dentro do 2º plano");
+  assert.ok(r.narration.words[2].start - r.narration.words[1].end <= 1.4, "pausa entre frases dentro do controle técnico");
 });
 
 test("obstrução do produto nos quadros: bloco preto da prova C reprova; degradê, rótulo pequeno e texto encostado não; logo sobre a estampa reprova", async () => {

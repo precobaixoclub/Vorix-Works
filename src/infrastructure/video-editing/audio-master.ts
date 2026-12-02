@@ -7,7 +7,9 @@
 
 import { runFfmpegCapture } from "./ffmpeg-media-analysis.js";
 
-const VOICE_CHAIN = "highpass=f=80,acompressor=threshold=-18dB:ratio=3:attack=5:release=90:makeup=3,equalizer=f=3000:t=q:w=1:g=2";
+// O limitador no FIM (−1 dBFS, sem reajuste de nível): compensação (+3 dB) e presença (+2 dB) sobre uma voz crua perto
+// de 0 dBFS clipavam o arquivo tratado (02/12: 111 amostras no limite e o vídeo barrado no controle técnico).
+export const VOICE_CHAIN = "highpass=f=80,acompressor=threshold=-18dB:ratio=3:attack=5:release=90:makeup=3,equalizer=f=3000:t=q:w=1:g=2,alimiter=limit=0.89:level=0";
 
 /**
  * Voz tratada num arquivo PRÓPRIO: a mixagem usa este arquivo e a revisão mede ESTE arquivo — o equilíbrio

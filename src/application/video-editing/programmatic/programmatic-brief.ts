@@ -361,15 +361,19 @@ export function transitionFrames(times: readonly { start: number; end: number }[
  * TIMELINE DIRIGIDA: a duração vem dos planos (direção) e a fala se encaixa neles, com pausas. Cada fala começa logo
  * depois do início do seu plano; o plano dura o que a direção pediu, nunca menos que a fala + respiro.
  */
-export function directedTimeline(lines: readonly { from: number; to: number }[], planned: readonly (number | undefined)[], opts: { lead?: number; minShot?: number; tail?: number; maxTotal?: number } = {}): { shots: { start: number; end: number }[]; placements: { from: number; to: number; at: number }[]; total: number } {
+export function directedTimeline(lines: readonly { from: number; to: number }[], planned: readonly (number | undefined)[], opts: { lead?: number; minShot?: number; tail?: number; maxTotal?: number; maxSlack?: number } = {}): { shots: { start: number; end: number }[]; placements: { from: number; to: number; at: number }[]; total: number } {
   const lead = opts.lead ?? 0.18, minShot = opts.minShot ?? 1.2, tail = opts.tail ?? 1.6;
+  // Sobra MÁXIMA depois da fala num plano que não é o último: silêncio entre frases = sobra + margens do recorte (0,10 s)
+  // + entrada do plano seguinte (lead). Com 1,0 s fica em ~1,3 s, dentro do limite do controle (1,4 s entre frases).
+  // 02/12: planos de suspense de 4 s sobre frases de 1,5 s deixavam pausas de até 2,6 s e o vídeo era barrado.
+  const maxSlack = opts.maxSlack ?? 1.0;
   const shots: { start: number; end: number }[] = [], placements: { from: number; to: number; at: number }[] = [];
   let t = 0;
   lines.forEach((l, i) => {
     const speech = Math.max(0, l.to - l.from);
-    const want = planned[i] ?? 0;
-    const at = t + (i === 0 ? 0.05 : lead);
     const last = i === lines.length - 1;
+    const at = t + (i === 0 ? 0.05 : lead);
+    const want = last ? planned[i] ?? 0 : Math.min(planned[i] ?? 0, at - t + speech + maxSlack);
     const dur = Math.max(minShot, want, at - t + speech + (last ? tail : 0.35));
     placements.push({ from: l.from, to: l.to, at: +at.toFixed(3) });
     shots.push({ start: +t.toFixed(2), end: +(t + dur).toFixed(2) });

@@ -31,6 +31,10 @@ export type ProgrammaticBrief = {
   /** Guia de linguagem MEDIDO nos materiais (material-assessment.ts → languageGuide). */
   materialGuide?: string;
   references?: string[];
+  /** Referências VISUAIS anexas às chamadas criativas (imagens e quadros de vídeos em ordem temporal): rótulo de cada arquivo. */
+  referenceFrames?: string[];
+  /** Emojis 3D do kit (public/emoji/<nome>.png, Noto, Apache-2.0) disponíveis para a composição. */
+  emojis?: string[];
   /** Música: `choose` = a IA escolhe da biblioteca (ou pede composição); `fixed` = escolha do cliente no Bolsão. */
   music?: { mode: "choose" | "fixed" | "none"; catalog?: MusicTrack[]; fixed?: string };
   /** Competências selecionadas (texto já extraído) e o registro do que foi entregue. */
@@ -47,6 +51,10 @@ export type ProgrammaticBrief = {
   excerpt?: boolean;
 };
 
+/** Tipos de efeito que o worker tem na biblioteca própria (mixSfx). */
+export const SFX_KINDS = ["impact", "impact_soft", "whoosh", "whoosh_soft", "pop", "click", "soft_click", "tick", "reveal", "shimmer", "riser"] as const;
+export type SfxCue = { scene: number; offset: number; kind: (typeof SFX_KINDS)[number]; gainDb: number };
+
 export const PROGRAMMATIC_BUDGET = { creativeCalls: 2, compileFixes: 1, corrections: 2, inputTokens: 320_000 } as const;
 
 const FORBIDDEN_PT: Record<string, string> = { NO_GRADIENTS: "sem degradês chamativos", NO_EMOJI: "sem emoji", NO_THICK_BORDERS: "sem bordas grossas", NO_STRONG_SHADOWS: "sem sombras fortes", NO_ROUNDED_CARDS: "sem cartões arredondados", NO_ALL_CAPS: "sem frases inteiras em caixa alta" };
@@ -54,7 +62,7 @@ const PREFERRED_PT: Record<string, string> = { HAIRLINE_DIVIDERS: "filetes finos
 const tr = (xs: readonly string[] | undefined, map: Record<string, string>) => (xs ?? []).map((x) => map[x] ?? x.toLowerCase().replace(/_/g, " "));
 
 /** Guia das RECEITAS do kit (o que importar, para que serve cada uma, propriedades) — vai com a prancha do catálogo. */
-export const RECIPES_GUIDE = `KIT — RECEITAS VERTICAIS DA VORIX (prefira-as; escreva à mão só o que nenhuma cobrir). A prancha "CATÁLOGO" anexa mostra cada uma em 3 momentos.
+export const RECIPES_GUIDE = `KIT — RECEITAS VERTICAIS DA VORIX (ferramentas à disposição, NÃO obrigação: use quando servirem ao filme; escreva seu próprio React/TSX quando o anúncio pedir algo que elas não fazem — animações, cenas e elementos próprios são bem-vindos; não há quantidade mínima de componentes). A prancha "CATÁLOGO" anexa mostra cada uma em 3 momentos.
 Imports permitidos: "react", "remotion", "../lib/vorix/recipes", "../lib/vorix/timing", "../lib/vorix/materials" e, se precisar de algo cru, "../lib/onda/registry/components/<nome>/<Nome>", "../lib/shotcraft/Look" (springAt, stagger, glow, Sheen, Dust, GridFloor, TextReveal, LOOKS), "../lib/shotcraft/Polish" (EASE, ramp, Grain, Vignette, SpeedBlur, softShadow), "../lib/shotcraft/Motion" (E, seg, lerp). NÃO use PageCam/PageCam2D (são horizontais): use CameraMove.
 TEMPO (direção manda, a fala se encaixa): declare em direction.shots[i].seconds a duração que o plano PRECISA (suspense, câmera, revelação, leitura, batida) — o sistema posiciona a locução dentro dos planos, com pausas, e grava SCENE_TIMES. import { SCENE_TIMES, DURATION_SECONDS } from "../lib/vorix/timing"; export const DURATION_IN_FRAMES = Math.round(DURATION_SECONDS * 30); plano i = <Shot start={SCENE_TIMES[i].start} end={SCENE_TIMES[i].end} enter=… exit=…>. Nunca escreva tempos absolutos de plano à mão (o sistema reescreve SCENE_TIMES com a fala real). Dentro do plano, at/dur são SEGUNDOS desde o início do plano; useShot() dá { t, dur }; useProgress(at, dur, EASE.out) dá 0→1.
 RECEITAS (import { … } from "../lib/vorix/recipes"):
@@ -107,11 +115,13 @@ function header(b: ProgrammaticBrief) {
     b.materialGuide ? `LINGUAGEM COMPATÍVEL COM OS MATERIAIS (medida nos pixels, não suposição):
 ${b.materialGuide}` : "",
     b.references?.length ? `REFERÊNCIAS DA MARCA (inspiram, não copie): ${b.references.join(" | ")}` : "",
+    b.referenceFrames?.length ? `REFERÊNCIAS VISUAIS ANEXAS (arquivos cujo nome contém "ref-"; ABRA e OLHE cada uma antes de criar): ${b.referenceFrames.join(" | ")}. Nos vídeos, a prancha mostra quadros em ordem temporal (esquerda→direita, cima→baixo): leia composição, progressão, movimento, transições, tipografia e ritmo. Inspire-se na LINGUAGEM; não copie textos, logos nem layouts.` : "",
+    b.emojis?.length ? `EMOJIS 3D DO KIT (opcionais; use só quando reforçarem a fala ou a emoção do plano, animados com mola/escala/rotação e sombra — nunca decoração solta): <Img src={staticFile("emoji/NOME.png")} /> com NOME em: ${b.emojis.join(", ")}.` : "",
     b.lessons?.length ? `A MARCA JÁ REPROVOU (recorrente): ${b.lessons.join(" | ")}` : "",
     b.script?.length ? `ROTEIRO FIXO (use EXATAMENTE estas falas, uma por plano, nesta ordem): ${b.script.map((x, i) => `plano ${i + 1}: "${x.voice}"${x.headline ? ` (título sugerido: ${x.headline})` : ""}`).join(" | ")}` : "",
     b.motionReferences?.length ? `REFERÊNCIAS PROFISSIONAIS ESCOLHIDAS (decupagens de vídeos reais — ADAPTE a estrutura, o ritmo, a linguagem de câmera e de tipografia à marca e aos materiais; não copie textos, marcas nem imagens):\n${b.motionReferences.map((r) => `### ${r.title}\n${r.text}`).join("\n\n")}` : "",
     b.missing?.length ? `AUSENTE NO CADASTRO (use alternativa coerente, nunca invente): ${b.missing.join("; ")}.` : "",
-    `ÁUDIO: ${b.narration ? `COM narração (voz local): locução por plano, frases naturais (total ≈ ${Math.round(b.seconds * 2.3)} palavras).` : "SEM narração: o texto da tela carrega a mensagem; dê tempo de leitura."}${b.music?.mode === "choose" ? ` MÚSICA: escolha em "music" a faixa da biblioteca que combina com o objetivo, o segmento, o ritmo e a marca (ou "compor" com o clima): ${(b.music.catalog ?? []).map((t) => `${t.id} — ${t.title} (${t.mood}${t.bpm ? `, ${t.bpm} bpm` : ""})`).join("; ")}.` : b.music?.mode === "fixed" ? ` MÚSICA definida pelo cliente: ${b.music.fixed} (em "music" repita a escolha).` : ` SEM música (em "music" use "nenhuma").`}`,
+    `ÁUDIO: ${b.narration ? `COM narração (voz local): locução por plano, frases naturais (total ≈ ${Math.round(b.seconds * 2.3)} palavras).` : "SEM narração: o texto da tela carrega a mensagem; dê tempo de leitura."}${b.music?.mode === "choose" ? ` MÚSICA: escolha em "music" a faixa da biblioteca que combina com o objetivo, o segmento, o ritmo e a marca (ou "compor" com o clima): ${(b.music.catalog ?? []).map((t) => `${t.id} — ${t.title} (${t.mood}${t.bpm ? `, ${t.bpm} bpm` : ""})`).join("; ")}.` : b.music?.mode === "fixed" ? ` MÚSICA definida pelo cliente: ${b.music.fixed} (em "music" repita a escolha).` : ` SEM música (em "music" use "nenhuma").`} EFEITOS SONOROS (em "sfx", decisão SUA): até 10 efeitos sincronizados com o que acontece na tela — impact (revelação, preço, marca), whoosh/whoosh_soft (passagem, entrada rápida), pop (emoji, selo, número aparecendo), click/soft_click (toque, botão, cursor), tick (contagem, item de lista), reveal/shimmer (destaque, brilho), riser (tensão antes de um impacto, ~1 s antes). Cada efeito: scene (índice do plano, 0 = primeiro), offset (segundos depois do início do plano), kind, gainDb (−18 discreto … −3 forte; a fala precisa continuar clara). Use [] se o filme não pedir efeitos.`,
     RECIPES_GUIDE,
     b.skills?.text ?? "",
     QUALITY_RULES,
@@ -127,7 +137,7 @@ export function directionPrompt(b: ProgrammaticBrief): string {
 ETAPA 1/2 — DIREÇÃO AUDIOVISUAL + ANIMAÇÃO. Planeje como VÍDEO: o que acontece DURANTE cada plano, não como ele aparece num instante. Um plano por frase da locução (copy.scenes), 4 a 7 planos.
 Em "direction": o conceito em uma frase e os planos — ${DIRECTION_FIELDS}.
 Em "copy": público, dor, benefício provado pelo material, gancho e, por plano, título da tela${b.narration ? " e locução" : ""}.
-Em "files": src/video/Video.tsx ANIMADO e completo (exporta DURATION_IN_FRAMES e Video), usando SCENE_TIMES/DURATION_SECONDS do timing e as RECEITAS (prefira-as ao código cru). Em "components": as receitas/componentes usados. Em "skillsApplied": cada técnica das competências aplicada e em que plano. Em "music": a escolha e o motivo. Em "critique": "". Em "rationale": as decisões de direção em poucas linhas.`;
+Em "files": src/video/Video.tsx ANIMADO e completo (exporta DURATION_IN_FRAMES e Video), usando SCENE_TIMES/DURATION_SECONDS do timing. Componha com total liberdade de código (React/TSX + Remotion): receitas, Onda e Shotcraft quando servirem, código próprio quando o filme pedir — o objetivo é o melhor anúncio, não usar bibliotecas. Em "components": o que você usou (receitas, componentes ou "código próprio: …"). Em "sfx": os efeitos sonoros sincronizados. Em "skillsApplied": cada técnica das competências aplicada e em que plano. Em "music": a escolha e o motivo. Em "critique": "". Em "rationale": as decisões de direção em poucas linhas.`;
 }
 
 /** ETAPA 2 — crítica audiovisual da PRÉVIA ANIMADA (quadros ao longo do tempo) + correção. */
@@ -136,7 +146,7 @@ export function critiquePrompt(b: ProgrammaticBrief, code: string, preview: { ti
 
 ETAPA 2/2 — A imagem "PRÉVIA" anexa é o SEU vídeo renderizado com os tempos reais da fala: quadros no início, meio e fim de cada plano e ao redor de cada transição, com o segundo carimbado (${preview.times}). Você vê quadros, não o vídeo contínuo: julgue o MOVIMENTO pela mudança entre quadros vizinhos do mesmo plano e a CONTINUIDADE pelos quadros da transição.
 MEDIÇÕES DO SISTEMA NOS QUADROS DA PRÉVIA: ${preview.measured.length ? preview.measured.join(" | ") : "nenhum problema medido"}.
-Critique com rigor de diretor(a) de criação: movimento (há câmera/elementos se movendo com propósito em todo plano?), ritmo, continuidade e transições, composição e ocupação do quadro, legibilidade, sobreposições, enquadramento, progressão narrativa, valorização do produto/sistema, aderência ao conceito e à marca, cara de "slides". Em "critique": os problemas por plano, com o tempo. Depois CORRIJA: devolva TODOS os arquivos, "direction" atualizada, "components", "skillsApplied", "music" e a copy final (mude a copy só se for indispensável — a locução já foi gravada).
+Critique com rigor de diretor(a) de criação: movimento (há câmera/elementos se movendo com propósito em todo plano?), ritmo, continuidade e transições, composição e ocupação do quadro, legibilidade, sobreposições, enquadramento, progressão narrativa, valorização do produto/sistema, aderência ao conceito e à marca, cara de "slides". Em "critique": os problemas por plano, com o tempo. Depois CORRIJA: devolva TODOS os arquivos, "direction" atualizada, "components", "skillsApplied", "music", "sfx" (ressincronizados com o novo corte) e a copy final (mude a copy só se for indispensável — a locução já foi gravada).
 
 CÓDIGO ATUAL:
 ${code}`;
@@ -174,7 +184,7 @@ const str = { type: "string" } as const;
 const shotProps = ["intent", "hero", "start", "progression", "camera", "elements", "typography", "enter", "exit", "continuity", "rhythm", "transition", "sound"] as const;
 const shotSchema = { type: "object", additionalProperties: false, required: [...shotProps, "seconds"], properties: { ...Object.fromEntries(shotProps.map((k) => [k, str])), seconds: { type: "number" } } } as const;
 export const programmaticSchema = {
-  type: "object", additionalProperties: false, required: ["files", "rationale", "copy", "direction", "components", "skillsApplied", "music", "critique"],
+  type: "object", additionalProperties: false, required: ["files", "rationale", "copy", "direction", "components", "skillsApplied", "music", "critique", "sfx"],
   properties: {
     files: { type: "array", minItems: 1, maxItems: 8, items: { type: "object", additionalProperties: false, required: ["path", "content"], properties: { path: str, content: str } } },
     rationale: str,
@@ -190,8 +200,24 @@ export const programmaticSchema = {
     components: { type: "array", items: str },
     skillsApplied: { type: "array", items: { type: "object", additionalProperties: false, required: ["id", "where"], properties: { id: str, where: str } } },
     music: { type: "object", additionalProperties: false, required: ["choice", "mood", "reason"], properties: { choice: str, mood: { type: "string", enum: ["elegant", "pop", "cinematic"] }, reason: str } },
+    sfx: { type: "array", maxItems: 12, items: { type: "object", additionalProperties: false, required: ["scene", "offset", "kind", "gainDb"], properties: { scene: { type: "integer" }, offset: { type: "number" }, kind: { type: "string", enum: [...SFX_KINDS] }, gainDb: { type: "number" } } } },
   },
 } as const;
+
+/**
+ * Efeitos da IA → instantes ABSOLUTOS da versão (puro, testado): ancorados no início do plano, então acompanham os tempos
+ * finais (correção, timeline dirigida, refação). Descarta o que cai fora do vídeo ou de um plano inexistente; volume entre
+ * −24 e −2 dB; no máximo 12 (limite do worker).
+ */
+export function resolveSfx(cues: readonly SfxCue[] | undefined, sceneTimes: readonly { start: number; end: number }[] | undefined, seconds: number): { at: number; kind: SfxCue["kind"]; gainDb: number }[] {
+  if (!cues?.length || !sceneTimes?.length) return [];
+  return cues.flatMap((c) => {
+    const t = sceneTimes[Math.trunc(c.scene)];
+    if (!t || !(SFX_KINDS as readonly string[]).includes(c.kind)) return [];
+    const at = +(t.start + Math.max(0, Math.min(c.offset, t.end - t.start))).toFixed(3);
+    return at < seconds - 0.05 ? [{ at, kind: c.kind, gainDb: +Math.max(-24, Math.min(-2, Number.isFinite(c.gainDb) ? c.gainDb : -8)).toFixed(1) }] : [];
+  }).sort((a, b) => a.at - b.at).slice(0, 12);
+}
 
 export type ShotDirection = Record<(typeof shotProps)[number], string> & { seconds?: number };
 
@@ -264,6 +290,8 @@ export type ProgrammaticOutput = {
   copy: { audience: string; pain: string; benefit: string; hook: string; cta: string; scenes: { headline: string; voice: string }[] };
   direction?: { concept: string; shots: ShotDirection[] }; components?: string[]; skillsApplied?: { id: string; where: string }[];
   music?: { choice: string; mood: "elegant" | "pop" | "cinematic"; reason: string };
+  /** Efeitos sonoros decididos pela IA, ancorados no PLANO (início do plano + offset): seguem a versão final mesmo se os tempos mudarem. */
+  sfx?: SfxCue[];
   /** Modo plano: o plano que gerou ESTA saída (a versão escolhida leva o seu plano; um plano descartado não vaza). */
   familyPlan?: unknown;
 };

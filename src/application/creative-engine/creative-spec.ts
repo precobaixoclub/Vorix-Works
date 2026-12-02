@@ -160,7 +160,7 @@ export function chooseComposition(input: ChooseCompositionInput): CompositionCho
 export type CreativeSpec = {
   workspaceId: string;
   brand: string;
-  brandIdentity?: Pick<BrandIdentity, "colors" | "notes">;
+  brandIdentity?: Pick<BrandIdentity, "colors" | "notes"> & BrandText;
   visualDirection?: string;
   presentation?: "fashion_campaign";
   objective?: string;
@@ -250,7 +250,7 @@ export function buildCreativeSpec(input: BuildCreativeSpecInput): CreativeSpec {
   return {
     workspaceId: input.workspaceId,
     brand: input.brand.name,
-    ...(brandIdentity ? { brandIdentity: { colors: brandIdentity.colors, notes: brandIdentity.notes } } : {}),
+    ...(brandIdentity ? { brandIdentity: { colors: brandIdentity.colors, notes: brandIdentity.notes, ...brandTextOf(brandIdentity) } } : {}),
     ...(visualDirection ? { visualDirection } : {}),
     ...(input.brand.presentation ? { presentation: input.brand.presentation } : {}),
     objective: input.idea.objective,
@@ -282,10 +282,36 @@ export function buildCreativeSpec(input: BuildCreativeSpecInput): CreativeSpec {
   };
 }
 
+/** Texto estratégico da marca (Perfil da Marca / Clara): posicionamento, público, tom e diferenciais REAIS. */
+export type BrandText = { positioning?: string; targetAudience?: string; toneOfVoice?: string; differentiators?: string[]; businessDescription?: string };
+const clip = (v: unknown, max: number) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, max) : "");
+/** Extrai o texto estratégico do objeto de identidade (o backend junta o texto da Clara a ele). Puro, testado. */
+export function brandTextOf(identity: unknown): BrandText {
+  const x = (identity ?? {}) as Record<string, unknown>;
+  const diffs = Array.isArray(x.differentiators) ? x.differentiators.map((d) => clip(d, 160)).filter(Boolean).slice(0, 6) : clip(x.differentiators, 400) ? [clip(x.differentiators, 400)] : [];
+  const out: BrandText = {};
+  if (clip(x.positioning, 400)) out.positioning = clip(x.positioning, 400);
+  if (clip(x.targetAudience, 400)) out.targetAudience = clip(x.targetAudience, 400);
+  if (clip(x.toneOfVoice ?? x.tone, 240)) out.toneOfVoice = clip(x.toneOfVoice ?? x.tone, 240);
+  if (diffs.length) out.differentiators = diffs;
+  if (clip(x.businessDescription, 400)) out.businessDescription = clip(x.businessDescription, 400);
+  return out;
+}
+
 export function sceneArtDirection(spec: Pick<CreativeSpec, "brandIdentity" | "visualDirection">): string[] {
   const colors = spec.brandIdentity?.colors ?? [];
   const notes = spec.brandIdentity?.notes?.trim();
+  const t: BrandText = spec.brandIdentity ?? {};
+  // Perfil da Marca na CRIAÇÃO da imagem (02/12: só chegava ao conceito): quem é a marca, para quem fala e como fala.
+  const strategy = [
+    t.businessDescription ? `negócio: ${t.businessDescription}` : "",
+    t.positioning ? `posicionamento: ${t.positioning}` : "",
+    t.targetAudience ? `público: ${t.targetAudience}` : "",
+    t.toneOfVoice ? `tom: ${t.toneOfVoice}` : "",
+    t.differentiators?.length ? `diferenciais reais: ${t.differentiators.join(" | ")}` : "",
+  ].filter(Boolean);
   return [
+    ...(strategy.length ? [`Marca (a cena precisa parecer desta marca e falar com este público): ${strategy.join("; ")}.`] : []),
     ...(colors.length ? [`Paleta da marca (respeite a hierarquia e o uso indicado no nome da cor): ${colors.map(({ name, hex, role }) => `${name} ${hex} (${role})`).join(", ")}.`] : []),
     ...(notes ? [`Perfil da marca: ${notes}`] : []),
     ...(spec.visualDirection ? [`Direção visual da pauta: ${spec.visualDirection}`] : []),

@@ -10,7 +10,7 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chown, cp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -18,7 +18,7 @@ const lib = (name) => import(new URL(`lib/${name}`, import.meta.url).href).catch
 const { produceProgrammaticVideo, correctProgrammaticVideo } = await lib("programmatic-production.js");
 const { redoProgrammaticVideo } = await lib("programmatic-redo.js");
 const { compositionPath } = await lib("composition-check.js");
-const { timingModule } = await lib("programmatic-brief.js");
+const { timingModule, resolveSfx } = await lib("programmatic-brief.js");
 const { buildSkillPack } = await lib("skill-pack.js");
 
 /** Motor de IA registrado no consumo da versão (Claude no audiovisual quando VORIX_VIDEO_ENGINE=claude). */
@@ -82,6 +82,26 @@ export async function isolatedRun({ name, mounts, args, env = {}, timeoutMs = 90
   return { ms: Date.now() - t0, code: r.code, result, stderr: r.stderr.slice(-3000) };
 }
 
+/**
+ * Referências visuais da marca → imagens que a IA OLHA: imagem = a própria; vídeo = prancha com 8 quadros em ordem
+ * temporal (ffmpeg num contêiner isolado, sem rede). refs: [{ path, kind: "image"|"video", label }]. Falha = segue sem ela.
+ */
+export async function referenceFrames(dir, refs, log = () => undefined) {
+  const out = [];
+  await mkdir(dir, { recursive: true }); await own(dir);
+  for (const [i, r] of refs.slice(0, 4).entries()) {
+    const name = `ref-${i + 1}.jpg`;
+    if (r.kind !== "video") { if (/\.(jpe?g|png|webp)$/i.test(r.path)) { await cp(r.path, join(dir, `ref-${i + 1}${r.path.match(/\.[a-z0-9]+$/i)[0]}`)); out.push({ path: join(dir, `ref-${i + 1}${r.path.match(/\.[a-z0-9]+$/i)[0]}`), label: r.label }); } continue; }
+    const src = join(dir, `ref-${i + 1}-src${r.path.match(/\.[a-z0-9]+$/i)?.[0] ?? ".mp4"}`);
+    await cp(r.path, src); await own(src);
+    const script = `const {spawnSync}=require("node:child_process");const F="/opt/vorix/ffmpeg/ffmpeg";const p=spawnSync(F,["-hide_banner","-i","/job/src"],{encoding:"utf8"});const m=/Duration: ([0-9]+):([0-9]+):([0-9.]+)/.exec(p.stderr||"");const d=m?(+m[1])*3600+(+m[2])*60+(+m[3]):8;const step=Math.max(0.2,d/8);const r=spawnSync(F,["-y","-hide_banner","-i","/job/src","-vf","fps=1/"+step.toFixed(3)+",scale=270:-2,tile=4x2:padding=6:color=white","-frames:v","1","-q:v","4","/out/${name}"],{encoding:"utf8"});console.log(JSON.stringify({ok:r.status===0,seconds:d,error:r.status===0?undefined:String(r.stderr).slice(-300)}))`;
+    const res = await isolatedRun({ name: "referencia", mounts: [{ host: src, at: "/job/src" }, { host: dir, at: "/out", rw: true }], args: ["-e", script], timeoutMs: 120_000, memory: "1g" });
+    if (res.result?.ok && existsSync(join(dir, name))) out.push({ path: join(dir, name), label: `${r.label} (vídeo de ${Math.round(res.result.seconds)} s: 8 quadros em ordem)` });
+    else log("referência não lida", `${r.label}: ${res.result?.error ?? res.stderr.slice(-200)}`);
+  }
+  return out;
+}
+
 /** Volume do cache do Whisper (somente leitura na locução), descoberto pelo nome do compose. */
 async function whisperVolume() {
   const r = await exec("docker", ["volume", "ls", "--format", "{{.Name}}"], { timeoutMs: 30_000 });
@@ -93,7 +113,7 @@ async function whisperVolume() {
  * materials: [{ id, path (arquivo local), kind: image|product|logo|screen_recording, label, width?, height?, capture? }]
  * ask(stage, prompt, imagePaths) → { output, usage } (Codex do piloto, schema programmaticSchema).
  */
-async function setupJob({ jobDir, brief, materials, ask, askPlan, familySheet, judge, assess, voice = "pf_dora", log = () => undefined }) {
+async function setupJob({ jobDir, brief, materials, ask, askPlan, familySheet, judge, assess, voice = "pf_dora", log = () => undefined, referenceImages = [] }) {
   await rm(jobDir, { recursive: true, force: true });
   const dirs = { in: join(jobDir, "in"), prep: join(jobDir, "prep"), kit: join(jobDir, "kit"), out: join(jobDir, "out"), speak: join(jobDir, "speak"), boards: join(jobDir, "storyboards") };
   for (const d of Object.values(dirs)) await mkdir(d, { recursive: true, mode: 0o755 });
@@ -113,6 +133,9 @@ async function setupJob({ jobDir, brief, materials, ask, askPlan, familySheet, j
   await mkdir(join(dirs.kit, "public", "fonts"), { recursive: true });
   for (const f of FONTS) await cp(join(FONTS_DIR, f), join(dirs.kit, "public", "fonts", f));
   await cp(join(dirs.prep, "public"), join(dirs.kit, "public"), { recursive: true });
+  // Emojis 3D (Noto, Apache-2.0) do kit: disponíveis em public/emoji para a composição usar quando quiser.
+  const emojis = existsSync(join(KIT_DIR, "emoji")) ? (await readdir(join(KIT_DIR, "emoji"))).filter((f) => f.endsWith(".png")) : [];
+  if (emojis.length) { await mkdir(join(dirs.kit, "public", "emoji"), { recursive: true }); for (const f of emojis) await cp(join(KIT_DIR, "emoji", f), join(dirs.kit, "public", "emoji", f)); }
   const design = brief.brand.design ?? {};
   const kitBrand = { name: brief.brand.name, palette: brief.brand.palette, ...(brief.brand.site ? { site: brief.brand.site } : {}), ...(design.font ? { font: design.font } : {}), ...(design.ink ? { ink: design.ink } : {}), ...(design.paper ? { paper: design.paper } : {}), ...(design.accent ? { accent: design.accent } : {}) };
   await writeFile(join(dirs.kit, "src", "lib", "vorix", "materials.ts"), `// Materiais REAIS preparados para este job (gerado).\nexport const MATERIALS = ${JSON.stringify(prepared.materials, null, 1)} as const;\nexport const BRAND = ${JSON.stringify(kitBrand, null, 1)} as const;\n`);
@@ -121,7 +144,9 @@ async function setupJob({ jobDir, brief, materials, ask, askPlan, familySheet, j
   // Competências do CONTEXTO (Skills extraídas + cartões Vorix) e catálogo visual das receitas.
   const skills = brief.skills ?? await skillPackFor(baseBrief).catch((e) => { log("competências indisponíveis", String(e?.message ?? e)); return undefined; });
   const catalogSheet = existsSync(CATALOG_SHEET) ? CATALOG_SHEET : undefined;
-  const fullBrief = { ...baseBrief, ...(skills ? { skills: { text: skills.text, selected: skills.selected } } : {}), catalogSheet: Boolean(catalogSheet) };
+  const refs = referenceImages.filter((r) => r?.path && existsSync(r.path)).slice(0, 4);
+  const fullBrief = { ...baseBrief, ...(skills ? { skills: { text: skills.text, selected: skills.selected } } : {}), catalogSheet: Boolean(catalogSheet),
+    ...(emojis.length ? { emojis: emojis.map((f) => f.replace(/\.png$/, "")) } : {}), ...(refs.length ? { referenceFrames: refs.map((r) => `${basename(r.path)} = ${r.label}`) } : {}) };
   // Dossiê da geração: prompts, saídas, prévias, críticas, correções e código (fica no job; o piloto publica).
   const dossier = join(jobDir, "dossie");
   await mkdir(dossier, { recursive: true });
@@ -144,7 +169,8 @@ async function setupJob({ jobDir, brief, materials, ask, askPlan, familySheet, j
     materialThumbs: thumbs,
     ...(catalogSheet ? { catalogSheet } : {}),
     log,
-    ask: async (stage, prompt, images) => ask(stage, prompt, images),
+    // Referências VISUAIS vão junto das chamadas que CRIAM (direção e crítica); correções e juízes não precisam delas.
+    ask: async (stage, prompt, images) => ask(stage, prompt, /^(direcao|critica)/.test(stage) ? [...(images ?? []), ...refs.map((r) => r.path)] : images),
     ...(askPlan ? { askPlan: async (stage, prompt, images) => askPlan(stage, prompt, images) } : {}),
     ...(familySheet && existsSync(familySheet) ? { familySheet } : {}),
     record: async (name, data) => { await writeFile(join(dossier, `${name.replace(/[^\w.-]+/g, "-")}.json`), JSON.stringify(data, null, 1)); },
@@ -258,6 +284,12 @@ export const audioShaOf = (p) => createHash("sha256").update(canonical({ audio: 
 /** Motor e versão do modelo de voz que o worker usa hoje (speakScript → Kokoro). Entram na identidade do áudio. */
 export const NARRATION_ENGINE = { engine: "kokoro", model: "kokoro-v1.0.onnx+voices-v1.0/kokoro-onnx-0.6.1" };
 
+/** Efeitos da versão: os da IA (ancorados no plano, resolvidos nos tempos finais) + os do modo plano (já absolutos). */
+export function versionSfx(result) {
+  const fromAi = resolveSfx(result.sfxCues, result.sceneTimes, result.seconds);
+  return [...fromAi, ...(result.sfx ?? []).filter((e) => !fromAi.some((x) => Math.abs(x.at - e.at) < 0.25))].sort((a, b) => a.at - b.at).slice(0, 12);
+}
+
 export async function fileSha(path) { return createHash("sha256").update(await readFile(path)).digest("hex"); }
 
 export async function listFiles(dir) { return existsSync(dir) ? readdir(dir) : []; }
@@ -299,6 +331,7 @@ export function programmaticDraft(result, { audio, voice, redo, extra, sourceSha
     programmatic: {
       v: 1, seconds: result.seconds, audio: { narration: Boolean(result.narration), voice, music: audio.music, ...(audio.musicGainDb !== undefined ? { musicGainDb: audio.musicGainDb } : {}), ...(audio.sfx?.length ? { sfx: audio.sfx } : {}) },
       ...(result.narration ? { narration: { script: result.narration.script, seconds: result.narration.seconds, words: result.narration.words, coverage: result.narration.coverage ?? 0, voice, engine: result.narration.engine ?? NARRATION_ENGINE.engine, model: result.narration.model ?? NARRATION_ENGINE.model } } : {}),
+      ...(result.sfxCues?.length ? { sfxCues: result.sfxCues } : {}),
       sceneTimes: result.sceneTimes, transitions: { dips: result.transitions.dips, measured: result.transitions.measured, ...(result.transitions.longestStill ? { longestStill: result.transitions.longestStill } : {}) },
       ...(result.review ? { review: result.review } : {}),
       ...(result.copyCheck ? { copyCheck: result.copyCheck } : {}),
@@ -344,6 +377,8 @@ export function applyMusicChange(prevAudio, change) {
 export function redoDraft(previousDraft, redo, reason) {
   const prev = previousDraft.programmatic;
   let audio = applyMusicChange(prev.audio, redo.music);
+  // Efeitos da IA acompanham os tempos da NOVA versão (ancorados no plano); sem pistas, mantém os anteriores.
+  if (prev.sfxCues?.length) { const sfx = resolveSfx(prev.sfxCues, redo.sceneTimes ?? prev.sceneTimes, redo.seconds ?? prev.seconds); audio = { ...audio, ...(sfx.length ? { sfx } : {}) }; if (!sfx.length) delete audio.sfx; }
   if (redo.narrationOff) audio = { ...audio, narration: false };
   if (redo.voice) audio = { ...audio, voice: redo.voice };
   const narration = redo.narrationOff ? undefined : redo.narration ? { script: redo.narration.script, seconds: redo.narration.seconds, words: redo.narration.words, coverage: redo.narration.coverage ?? prev.narration?.coverage ?? 0, voice: redo.voice ?? prev.narration?.voice } : prev.narration;

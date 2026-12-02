@@ -325,7 +325,8 @@ async function brandLibrary() {
   const guidance = (row, max = 280) => [row.ai_instructions, row.usage_rule].filter(Boolean).join(" ").replace(/\s+/g, " ").trim().slice(0, max);
   const isReference = (row) => ["video_referencia", "referencia_visual", "campanha"].includes(row.material_type) || /refer[eê]ncia/i.test(guidance(row));
   return {
-    references: rows.filter(isReference).slice(0, 8).map((row) => ({ name: `${row.kind === "video" ? "vídeo" : "imagem"} "${String(row.name).slice(0, 60)}"`, guidance: guidance(row) || undefined })),
+    // A chave e o tipo vão junto: o vídeo do Claude OLHA a referência (imagem ou quadros do vídeo), não só o nome.
+    references: rows.filter(isReference).slice(0, 8).map((row) => ({ name: `${row.kind === "video" ? "vídeo" : "imagem"} "${String(row.name).slice(0, 60)}"`, guidance: guidance(row) || undefined, ...(row.key ? { key: row.key, kind: row.kind === "video" ? "video" : "image" } : {}) })),
     // Captura cadastrada leva a orientação da marca (ex.: recortes medidos de cada elemento) — o diretor não chuta coordenadas.
     screens: new Map(rows.filter((row) => row.key && ["screenshot_site", "screenshot_app"].includes(row.material_type)).map((row) => [row.key, `${String(row.name).slice(0, 70)}${guidance(row) ? ` — ${guidance(row, 480)}` : ""}`])),
     videos: rows.filter((row) => row.kind === "video" && row.key && !isReference(row) && ["video_produto", "video_institucional", "gravacao_tela", null].includes(row.material_type ?? null))
@@ -749,6 +750,16 @@ async function videoMaterials(idea, creative, modules) {
       const bytes = await ownedBytes(capture.url);
       const meta = await sharp(bytes).metadata();
       materials.push({ objectKey: key, kind: "image", role: "screenshot", label: `${capture.candidate.name}${capture.meta.feature ? ` (${capture.meta.feature})` : ""}`, width: meta.width, height: meta.height, thumb: await thumbnail(bytes) });
+    }
+  }
+  if (!materials.length && creative.businessKind !== "physical_products" && libraryScreens.size) {
+    // Telas REAIS cadastradas na Biblioteca ("Screenshot do site/app"), para site/plataforma que não é "software" (ex.:
+    // comparador de preços): sem isso a pauta sem anexo chegava ao vídeo só com a gravação (02/12: 1 material).
+    for (const [key, name] of [...libraryScreens].slice(0, 4)) {
+      const bytes = await keyBytes(key).catch(() => undefined);
+      if (!bytes) continue;
+      const meta = await sharp(bytes).metadata();
+      materials.push({ objectKey: key, kind: "image", role: "screenshot", label: `captura real: ${name}`, width: meta.width, height: meta.height, thumb: await thumbnail(bytes) });
     }
   }
   if (materials.length < VIDEO_MAX_MATERIALS) {

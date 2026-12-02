@@ -14,7 +14,7 @@
  */
 import { spawn } from "node:child_process";
 import { appendFile, chown, copyFile, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
-import { extname, join } from "node:path";
+import { basename, extname, join } from "node:path";
 
 export const CLAUDE = {
   home: "/var/lib/vorix-claude",
@@ -100,7 +100,8 @@ export async function claudeAsk({ prompt, schema, images = [], timeout = 600000,
     await mkdir(join(dir, "entrada"));
     const files = [];
     for (const [i, path] of images.entries()) {
-      const name = `entrada/imagem-${i + 1}${extname(path).toLowerCase() || ".jpg"}`;
+      // Mantém o nome (ex.: ref-1.jpg = referência, sheet = prévia): o texto da instrução cita os arquivos pelo nome.
+      const name = `entrada/${String(i + 1).padStart(2, "0")}-${basename(path, extname(path)).replace(/[^a-zA-Z0-9_-]+/g, "-").slice(0, 40)}${extname(path).toLowerCase() || ".jpg"}`;
       await copyFile(path, join(dir, name));
       files.push(name);
     }

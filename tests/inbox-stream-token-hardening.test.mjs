@@ -379,3 +379,13 @@ test("GET /inbox/avatars/:kind/:id sem storage de mídia configurado responde 40
   assert.equal(response.statusCode, 404);
   await app.close();
 });
+
+test("token do sino (purpose=notification_stream) sobrevive à verificação do JWT — sem isto o SSE de notificações caía em 401 e reconectava a cada 6 s", async () => {
+  const jwt = new JsonWebTokenJwtAdapter(TEST_SECRET);
+  const token = jwt.sign({ userId: "u1", tenantId: "t1", role: "owner", sessionId: "s1", isPlatformAdmin: false, purpose: "notification_stream" }, 60);
+  const result = jwt.verify(token);
+  assert.equal(result.valid, true);
+  assert.equal(result.payload.purpose, "notification_stream");
+  assert.equal(isPrincipalAuthorizedForRequest(result.payload, { isStreamRoute: false, isNotificationStreamRoute: true, tokenSource: "query" }), true);
+  assert.equal(isPrincipalAuthorizedForRequest(result.payload, { isStreamRoute: false, isNotificationStreamRoute: false, tokenSource: "header" }), false, "nunca autentica outra rota");
+});

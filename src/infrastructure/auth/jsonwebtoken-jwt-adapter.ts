@@ -16,7 +16,7 @@ export class JsonWebTokenJwtAdapter implements JwtPort {
       if (typeof decoded !== "object" || decoded === null) return { valid: false, reason: "invalid" };
       const { userId, tenantId, role, sessionId, isPlatformAdmin, purpose, messageId, avatarKind, avatarTargetId } = decoded as Partial<JwtAccessTokenPayload>;
       if (!userId || !tenantId || !role || !sessionId) return { valid: false, reason: "invalid" };
-      const safePurpose = purpose === "inbox_stream" || purpose === "inbox_media" || purpose === "inbox_avatar" ? purpose : undefined;
+      const safePurpose = purpose === "inbox_stream" || purpose === "inbox_media" || purpose === "inbox_avatar" || purpose === "notification_stream" ? purpose : undefined;
       return {
         valid: true,
         payload: {

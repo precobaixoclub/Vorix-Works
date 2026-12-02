@@ -460,10 +460,17 @@ export class SocialPostService {
     for (const destination of destinations) byPost.set(destination.publicationId, [...(byPost.get(destination.publicationId) ?? []), destination]);
     const accounts = new Map((await this.deps.repository.listAccounts({ tenantId: input.tenantId, workspaceId: input.workspaceId })).map((account) => [account.id, account]));
     const views: SocialPostView[] = [];
-    for (const [postId, items] of byPost) {
-      const detail = await this.deps.publicationRepository.getDetail(postId);
-      if (!detail || detail.plan.tenantId !== input.tenantId || detail.plan.workspaceId !== input.workspaceId) continue;
-      views.push(this.toView(detail, items, accounts));
+    // Detalhes em lotes pequenos (cada um já dispara 13 consultas em paralelo): um por vez deixava
+    // o calendário em ~1 s; lotes de 4 cabem no pool sem disputar com o resto da API.
+    const entries = [...byPost];
+    for (let start = 0; start < entries.length; start += 4) {
+      const batch = entries.slice(start, start + 4);
+      const details = await Promise.all(batch.map(([postId]) => this.deps.publicationRepository.getDetail(postId)));
+      batch.forEach(([, items], index) => {
+        const detail = details[index];
+        if (!detail || detail.plan.tenantId !== input.tenantId || detail.plan.workspaceId !== input.workspaceId) return;
+        views.push(this.toView(detail, items, accounts));
+      });
     }
     return views.sort((left, right) => (left.scheduledAt ?? left.createdAt).localeCompare(right.scheduledAt ?? right.createdAt));
   }

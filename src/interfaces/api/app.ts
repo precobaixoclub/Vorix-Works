@@ -68,6 +68,9 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     credentials: true,
     // Exportação de reunião: o navegador precisa ler o nome do arquivo.
     exposedHeaders: ["Content-Disposition"],
+    // Sem isto o navegador guarda a pré-verificação por só 5 s e quase toda chamada do painel vira
+    // duas idas ao servidor (OPTIONS + a chamada). 2 h é o teto do Chrome.
+    maxAge: 7200,
   });
 
   await app.register(cookie);

@@ -55,18 +55,14 @@ export async function getBillingOverview(deps: BillingOverviewUseCaseDeps, tenan
     addons.push({ addonCode: item.addonCode, name: addon?.name ?? item.addonCode, quantity: item.quantity, subscriptionItemId: item.id });
   }
 
-  const consumption: BillingOverviewConsumption[] = [];
-  for (const resource of PLAN_LIMIT_RESOURCES) {
-    consumption.push({ resource, ...(await getLimit(deps, { tenantId, resource })) });
-  }
-
-  let paymentMethod: PaymentMethodSnapshot | undefined;
-  if (subscription?.providerCustomerId) {
-    const result = await deps.billingProvider.getPaymentMethod({ providerCustomerId: subscription.providerCustomerId });
-    if (result.ok) paymentMethod = result.paymentMethod;
-  }
-
-  const recentInvoices = await deps.invoiceRepository.listByTenant(tenantId, 12);
+  // Leituras independentes em paralelo (antes, uma após a outra: ~1 s só nesta tela).
+  const [consumption, paymentMethod, recentInvoices] = await Promise.all([
+    Promise.all(PLAN_LIMIT_RESOURCES.map(async (resource): Promise<BillingOverviewConsumption> => ({ resource, ...(await getLimit(deps, { tenantId, resource })) }))),
+    subscription?.providerCustomerId
+      ? deps.billingProvider.getPaymentMethod({ providerCustomerId: subscription.providerCustomerId }).then((result): PaymentMethodSnapshot | undefined => (result.ok ? result.paymentMethod : undefined))
+      : Promise.resolve(undefined),
+    deps.invoiceRepository.listByTenant(tenantId, 12),
+  ]);
 
   let trialDaysRemaining: number | null = null;
   if (subscription?.trialEnd && (subscription.status === "trial" || subscription.status === "trial_expired")) {

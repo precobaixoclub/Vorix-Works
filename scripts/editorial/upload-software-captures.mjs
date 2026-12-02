@@ -34,7 +34,7 @@ try {
     const asset = await c.assetLibraryRepository.registerAsset({
       libraryId: library.id, kind: "reference", name, tags, materialType: publicSite ? "screenshot_site" : "screenshot_app", usagePriority: "automatic",
       aiInstructions: publicSite
-        ? `${capture.label}. Página pública real do site da marca${capture.sourceUrl ? ` (${new URL(capture.sourceUrl).pathname})` : ""}${payload.note ? ` — ${payload.note}` : ""}. Usar só por composição — nunca redesenhar nem alterar textos, nomes ou preços.`
+        ? `${capture.label}. Página pública real do site da marca${capture.sourceUrl ? ` (${new URL(capture.sourceUrl).pathname})` : ""}${payload.note ? ` — ${payload.note}` : ""}. Usar só por composição — nunca redesenhar nem alterar o conteúdo da página.`
         : `${capture.label}. Tela real do produto (ambiente de demonstração, sem dados de cliente). Usar só por composição — nunca redesenhar.`,
       storageRef: { provider: "s3", objectKey: key, metadata: { contentType, width: String(capture.width), height: String(capture.height) } },
     });

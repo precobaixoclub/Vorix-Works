@@ -1,6 +1,6 @@
 import { buildCreativeSpec, buildImageInstruction, type CreativeSpec } from "./creative-spec.js";
 import { captureFeatureScore, classifyReference, resolveReferencesForMode, type BusinessKind, type ClassifiedReference, type ReferenceCandidate, type ResolvedReferences } from "./reference-roles.js";
-import { classifyVisualIntent, ideaText, type SoftwareFeature, type VisualIntentDecision, type VisualMode } from "./visual-intent.js";
+import { classifyVisualIntent, ideaCoreText, ideaText, type SoftwareFeature, type VisualIntentDecision, type VisualMode } from "./visual-intent.js";
 import type { VisualFingerprint } from "./visual-variety.js";
 
 /**
@@ -137,7 +137,9 @@ export function planEditorialCreative(input: PlanEditorialCreativeInput): Editor
   if (decision.mode === "software" && !references.some((reference) => reference.role === "software_capture")) {
     const keywords = decision.feature?.feature.keywords;
     const pool = (input.libraryCaptures ?? []).map((candidate) => classifyReference(candidate, input.businessKind)).filter((reference) => reference.role === "software_capture");
-    const resolvedPool = resolveReferencesForMode("software", pool, { featureKeywords: keywords, ideaText: ideaText(input.idea) });
+    // Qual tela da funcionalidade: pelo conteúdo da pauta, não pelo bloco fixo do prompt (02/12/2026: o bloco do Rumo ao
+    // Altar cita "Essencial, Premium, Master" e a pauta da capa recebia a tela de planos).
+    const resolvedPool = resolveReferencesForMode("software", pool, { featureKeywords: keywords, ideaText: ideaCoreText(input.idea) });
     if (resolvedPool.primary) {
       references = [...references, resolvedPool.primary, ...resolvedPool.variants];
       autoSelected.push({ id: resolvedPool.primary.id, reason: `Captura real da Biblioteca escolhida para "${decision.feature?.feature.label ?? "a funcionalidade da pauta"}".` });
@@ -166,7 +168,7 @@ export function planEditorialCreative(input: PlanEditorialCreativeInput): Editor
   decision = classifyVisualIntent({ businessKind: input.businessKind, idea: { ...input.idea, objective: input.idea.commercialObjective }, references, explicitMode: input.explicitMode ?? decision.mode, softwareFeatures: input.softwareFeatures });
   const primaryProduct = references.find((reference) => reference.role === "product_photo")?.productCode;
   const resolved = resolveReferencesForMode(decision.mode, references, {
-    productCode: primaryProduct, featureKeywords: decision.feature?.feature.keywords, featureLabel: decision.feature?.feature.label, ideaText: ideaText(input.idea),
+    productCode: primaryProduct, featureKeywords: decision.feature?.feature.keywords, featureLabel: decision.feature?.feature.label, ideaText: decision.mode === "software" ? ideaCoreText(input.idea) : ideaText(input.idea),
   });
   if (themeGap) {
     resolved.missing = [

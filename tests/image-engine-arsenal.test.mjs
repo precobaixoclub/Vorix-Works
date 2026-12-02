@@ -206,3 +206,20 @@ test("vídeo: cartela final que entra sob a fala da chamada vale como fecho — 
   const longo = reviewPacing({ motion: [99, ...Array(10 * fps - 1).fill(1), ...Array(6 * fps).fill(0.05)], fps, seconds: 16, words: [{ start: 0.3, end: 9 }, { start: 10.2, end: 14.8 }] });
   assert.equal(longo.pauses.at(-1).ok, false);
 });
+
+test("pauta da capa recebe a tela da CAPA, mesmo com o bloco fixo do prompt citando os planos", async () => {
+  const { planEditorialCreative } = await import("../dist/application/creative-engine/plan-editorial-creative.js");
+  const note = "Página pública real do site da marca — Páginas públicas reais do Rumo ao Altar: demonstração oficial com casal fictício (Ana & Bruno). Usar só por composição — nunca redesenhar nem alterar o conteúdo da página.";
+  const cap = (id, label, feature, keywords) => ({ id, source: "brand_library", materialType: "screenshot_site", name: `Captura real — ${label}`, tags: [`feature:${feature}`, "form:desktop", ...keywords], notes: `${label}. ${note}`, form: "desktop" });
+  const libraryCaptures = [
+    cap("planos", "Planos e preços (Essencial, Premium e Master)", "planos", ["plano", "planos", "essencial", "premium", "master", "pagamento unico", "ativacao"]),
+    cap("capa", "Capa do site do casal (demonstração)", "site_capa", ["capa", "nome", "nomes", "casal", "previa", "contagem"]),
+  ];
+  const plan = planEditorialCreative({
+    workspaceId: "w", brandName: "Rumo ao Altar", businessKind: "software", softwareFeatures: RA_FEATURES, ideaReferences: [], libraryCaptures, history: [], allowAi: true,
+    idea: { id: "i", format: "single_image", title: "A próxima capa pode ter o nome de vocês.", keyMessage: "IMAGINA O NOME DE VOCÊS AQUI?", concept: "Coloca o público na capa de um site real.",
+      creativePrompt: `${RA_BOILERPLATE} Criação/prévia gratuitas, publicação após escolha e pagamento do plano. Essencial, Premium e Master.` },
+  });
+  assert.equal(plan.decision.feature.feature.key, "site_capa");
+  assert.equal(plan.screens[0].transmitted.find((item) => item.role === "software_capture").id, "capa");
+});

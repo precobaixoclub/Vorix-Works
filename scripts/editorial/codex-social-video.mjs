@@ -3,6 +3,7 @@ import { chown, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:f
 import { isAbsolute, join, relative, sep } from "node:path";
 import { addToReviewQueue, reviewSkipIds } from "./creative-pipeline.mjs";
 import { parseCodexEvents } from "./codex-events.mjs";
+import { claudeAsk } from "./claude-ask.mjs";
 import { categoryReviewOutcome, categoryReviewPrompt, conceptImagePrompt, conceptImageSchema, directorPrompt, directorSchema, avoidRepeatedTemplates, directorSchemaWith, dropInventedFigures, ensureClosingCta, tameScreenRegions, fidelityReviewOutcome, fidelityReviewPrompt, fidelityReviewSchema, redoPrompt, redoSchema, redoSchemaFor, reviewCategory, reviewSchemaFor, scopedReason, targetSecondsFor, toDraft } from "./video-director.mjs";
 
 /**
@@ -78,6 +79,17 @@ async function codex(jobDir, { prompt, schema, images = [], timeout = 240000, ge
   return { output: JSON.parse(parsed.text), ms, usage: { ms, model: "gpt-6.2-sol", ...parsed.usage } };
 }
 
+/**
+ * MOTOR DO AUDIOVISUAL: VORIX_VIDEO_ENGINE=claude → conceito, composição, juiz, julgamento, revisão e refação do vídeo
+ * pelo Claude (claude-ask.mjs, usuário/credencial/configuração próprios). Geração de IMAGEM (generate) segue no Codex.
+ * Ausente = Codex em tudo (comportamento anterior).
+ */
+const ENGINE = process.env.VORIX_VIDEO_ENGINE === "claude" ? "claude" : "codex";
+async function ai(jobDir, options) {
+  if (ENGINE === "claude" && !options.generate) return claudeAsk(options);
+  return codex(jobDir, options);
+}
+
 /** Soma o consumo das chamadas do Codex de uma peça (vai no rascunho → `usage` da versão). */
 function addUsage(total, usage) {
   if (!usage) return total;
@@ -120,7 +132,7 @@ async function waitVersion(workspaceId, versionId, timeoutMs = 30 * 60000) {
 async function conceptImages(jobDir, workspaceId, selection, operations) {
   const materials = [];
   for (let index = 1; index <= 2; index += 1) {
-    const { output, ms } = await codex(jobDir, { prompt: conceptImagePrompt({ selection, index, total: 2 }), schema: conceptImageSchema, generate: true, timeout: 300000 });
+    const { output, ms } = await ai(jobDir, { prompt: conceptImagePrompt({ selection, index, total: 2 }), schema: conceptImageSchema, generate: true, timeout: 300000 });
     if (!isAbsolute(output.image ?? "")) throw new Error("Caminho da imagem gerada inválido");
     const asset = await realpath(output.image);
     const path = relative(await realpath(generatedDir), asset);
@@ -167,15 +179,15 @@ async function editorialReview(jobDir, selection, status, operations) {
     const category = reviewCategory({ businessKind: selection.businessKind, materials: selection.materials ?? [], sentences: status.sentences ?? [] });
     const aiMotion = Boolean(status.draft?.scenes?.some((scene) => scene.modality === "ai_motion"));
     const concept = Boolean(selection.direction?.length);
-    const { output, ms } = await codex(jobDir, { prompt: categoryReviewPrompt({ selection, plan: status.plan, gate: status.gate, category, aiMotion, direction: selection.direction }), schema: reviewSchemaFor(category, { aiMotion, concept }), images: [sheet], timeout: 180000 });
+    const { output, ms } = await ai(jobDir, { prompt: categoryReviewPrompt({ selection, plan: status.plan, gate: status.gate, category, aiMotion, direction: selection.direction }), schema: reviewSchemaFor(category, { aiMotion, concept }), images: [sheet], timeout: 180000 });
     const outcome = categoryReviewOutcome(output, { category, aiMotion, concept });
-    operations.push({ step: `revisão editorial v${status.number}`, engine: "codex", durationMs: ms, outcome: outcome.verdict });
+    operations.push({ step: `revisão editorial v${status.number}`, engine: ENGINE, durationMs: ms, outcome: outcome.verdict });
     // Registro completo (critérios reprovados, nota e mínimo da categoria): a mensagem de erro corta em 600 caracteres.
     log({ idea: selection.idea?.externalId, step: `revisão editorial v${status.number}`, verdict: outcome.verdict, category, commercialScore: outcome.commercialScore, minScore: outcome.minScore,
       originalityScore: outcome.originalityScore, failed: Object.entries(output ?? {}).filter(([, value]) => value === false).map(([key]) => key), scope: outcome.scope, revisionRequest: outcome.revisionRequest, findings: outcome.findings });
     return outcome;
   } catch (error) {
-    operations.push({ step: `revisão editorial v${status.number}`, engine: "codex", outcome: "failed", detail: error.message.slice(0, 200) });
+    operations.push({ step: `revisão editorial v${status.number}`, engine: ENGINE, outcome: "failed", detail: error.message.slice(0, 200) });
     return { verdict: "inconclusive", findings: [error.message.slice(0, 200)] };
   }
 }
@@ -237,7 +249,7 @@ async function applyAiMotion(jobDir, workspaceId, selection, materials, queueMat
     await writeFile(sheet, Buffer.from(generated.fidelitySheet, "base64"), { mode: 0o644 });
     let review = { approved: false, findings: ["revisão de fidelidade indisponível"] };
     try {
-      const { output } = await codex(jobDir, { prompt: fidelityReviewPrompt({ label: photo.label }), schema: fidelityReviewSchema, images: [original, sheet], timeout: 180000 });
+      const { output } = await ai(jobDir, { prompt: fidelityReviewPrompt({ label: photo.label }), schema: fidelityReviewSchema, images: [original, sheet], timeout: 180000 });
       review = fidelityReviewOutcome(output);
     } catch (error) { review = { approved: false, findings: [error.message.slice(0, 200)] }; }
     const decided = await callContainer({ workspaceId, action: "video_motion_decide", id: generated.id, approved: review.approved, findings: review.findings });
@@ -283,8 +295,8 @@ async function fetchSources(jobDir, workspaceId, sources) {
 }
 
 const programmaticAsk = (jobDir, operations, schema) => async (stage, prompt, images) => {
-  const r = await codex(jobDir, { prompt, schema, images, timeout: 900000 });
-  operations.push({ step: `programático: ${stage}`, engine: "codex", durationMs: r.ms, tokens: r.usage ? { input: r.usage.inputTokens, cached: r.usage.cachedInputTokens, output: r.usage.outputTokens } : undefined });
+  const r = await ai(jobDir, { prompt, schema, images, timeout: 900000 });
+  operations.push({ step: `programático: ${stage}`, engine: ENGINE, durationMs: r.ms, tokens: r.usage ? { input: r.usage.inputTokens, cached: r.usage.cachedInputTokens, output: r.usage.outputTokens } : undefined });
   return { output: r.output, usage: { inputTokens: r.usage?.inputTokens ?? 0, cachedInputTokens: r.usage?.cachedInputTokens ?? 0, outputTokens: r.usage?.outputTokens ?? 0 } };
 };
 
@@ -325,8 +337,8 @@ async function runProgrammatic({ jobDir, workspaceId, selection, idea, materials
   if (conceptFile) { try { ({ concept, conceptRecord } = JSON.parse(await readFile(conceptFile, "utf8"))); operations.push({ step: "programático: conceito (reaproveitado da comparação)", outcome: concept?.name }); } catch { /* ainda não existe: gera e grava */ } }
   if (!concept && selection.creativeBrief?.prompt && selection.creativeBrief?.schema) {
     try {
-      const { output, ms, usage } = await codex(jobDir, { prompt: `${selection.creativeBrief.prompt}\nO vídeo será composto por código (Remotion) com fotos/capturas reais, câmera, tipografia cinética, recortes e transições por movimento — sem filmagem nova.`, schema: selection.creativeBrief.schema, timeout: 600000 });
-      operations.push({ step: "programático: conceito (Diretor Criativo)", engine: "codex", durationMs: ms, tokens: usage ? { input: usage.inputTokens, cached: usage.cachedInputTokens, output: usage.outputTokens } : undefined });
+      const { output, ms, usage } = await ai(jobDir, { prompt: `${selection.creativeBrief.prompt}\nO vídeo será composto por código (Remotion) com fotos/capturas reais, câmera, tipografia cinética, recortes e transições por movimento — sem filmagem nova.`, schema: selection.creativeBrief.schema, timeout: 600000 });
+      operations.push({ step: "programático: conceito (Diretor Criativo)", engine: ENGINE, durationMs: ms, tokens: usage ? { input: usage.inputTokens, cached: usage.cachedInputTokens, output: usage.outputTokens } : undefined });
       const checked = await callContainer({ workspaceId, action: "creative_direction", raw: output, footage: false, recentConcepts: selection.creativeBrief.recentConcepts, requestedLanguages: selection.creativeBrief.requestedLanguages }).catch(() => undefined);
       if (checked?.direction) {
         const d = checked.direction;
@@ -349,15 +361,15 @@ async function runProgrammatic({ jobDir, workspaceId, selection, idea, materials
   // Juiz visual (antes × depois): mesmo Codex, schema próprio — uma correção nunca deixa o vídeo pior.
   const { judgeSchema } = await import(new URL("lib/programmatic-brief.js", basedir).href);
   const judge = async (stage, prompt, images) => {
-    const r = await codex(jobDir, { prompt, schema: judgeSchema, images, timeout: 300000 });
-    operations.push({ step: `programático: ${stage}`, engine: "codex", durationMs: r.ms, outcome: r.output?.better });
+    const r = await ai(jobDir, { prompt, schema: judgeSchema, images, timeout: 300000 });
+    operations.push({ step: `programático: ${stage}`, engine: ENGINE, durationMs: r.ms, outcome: r.output?.better });
     return { output: r.output, usage: { inputTokens: r.usage?.inputTokens ?? 0, cachedInputTokens: r.usage?.cachedInputTokens ?? 0, outputTokens: r.usage?.outputTokens ?? 0 } };
   };
   // Julgamento ABSOLUTO de publicabilidade (5 camadas) — além da comparação antes × depois.
   const { assessSchema } = await import(new URL("lib/programmatic-brief.js", basedir).href);
   const assess = async (stage, prompt, images) => {
-    const r = await codex(jobDir, { prompt, schema: assessSchema, images, timeout: 300000 });
-    operations.push({ step: `programático: ${stage}`, engine: "codex", durationMs: r.ms, outcome: r.output?.publicavel ? "publicável" : "não publicável" });
+    const r = await ai(jobDir, { prompt, schema: assessSchema, images, timeout: 300000 });
+    operations.push({ step: `programático: ${stage}`, engine: ENGINE, durationMs: r.ms, outcome: r.output?.publicavel ? "publicável" : "não publicável" });
     return { output: r.output, usage: { inputTokens: r.usage?.inputTokens ?? 0, cachedInputTokens: r.usage?.cachedInputTokens ?? 0, outputTokens: r.usage?.outputTokens ?? 0 } };
   };
   const result = await host.produceIdeaVideo({ jobDir: work, brief, materials: local, ask, judge, assess, voice, log: log2, measuredCorrections: 1 });
@@ -439,8 +451,8 @@ async function runWorkspace(workspaceId) {
       let planUsage = { calls: 0, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, aiMs: 0 };
       for (let round = 0; round < 2; round += 1) {
         const brief = selection.creativeBrief;
-        const { output, ms, usage: callUsage } = await codex(jobDir, { prompt: directorPrompt({ selection, materials, sentences: transcribed?.sentences ?? [], targetSeconds: settings.targetDurationSeconds, correction, aiMotion: transcribed ? undefined : selection.motion }), schema: brief || selection.narration ? directorSchemaWith(brief?.schema, { voiceover: Boolean(selection.narration) }) : directorSchema, images });
-        operations.push({ step: round ? "plano (correção)" : "plano", engine: "codex", durationMs: ms, tokens: callUsage ? { input: callUsage.inputTokens, cached: callUsage.cachedInputTokens, output: callUsage.outputTokens } : undefined });
+        const { output, ms, usage: callUsage } = await ai(jobDir, { prompt: directorPrompt({ selection, materials, sentences: transcribed?.sentences ?? [], targetSeconds: settings.targetDurationSeconds, correction, aiMotion: transcribed ? undefined : selection.motion }), schema: brief || selection.narration ? directorSchemaWith(brief?.schema, { voiceover: Boolean(selection.narration) }) : directorSchema, images });
+        operations.push({ step: round ? "plano (correção)" : "plano", engine: ENGINE, durationMs: ms, tokens: callUsage ? { input: callUsage.inputTokens, cached: callUsage.cachedInputTokens, output: callUsage.outputTokens } : undefined });
         planUsage = addUsage(planUsage, callUsage);
         if (brief && output.direction && !direction) {
           // Diretor Criativo: o backend confere a escolha (filmagem inexistente, repetição, linguagem pedida).
@@ -448,7 +460,7 @@ async function runWorkspace(workspaceId) {
           if (checked?.direction) {
             direction = checked;
             selection.direction = checked.videoLines;
-            operations.push({ step: "direção criativa", operation: "creative_direction", engine: "codex (na chamada do plano)", outcome: checked.direction.decision,
+            operations.push({ step: "direção criativa", operation: "creative_direction", engine: `${ENGINE} (na chamada do plano)`, outcome: checked.direction.decision,
               detail: `${checked.record.name} (${checked.record.language})${checked.direction.warnings.length ? ` · ${checked.direction.warnings.join("; ")}` : ""}`.slice(0, 300) });
             if (checked.direction.decision !== "codex" && round === 0) {
               // O plano executou um conceito descartado: refaz UMA vez executando o escolhido (só neste caso há chamada extra).
@@ -528,8 +540,8 @@ async function runWorkspace(workspaceId) {
       const base = status;
       const sentences = base.sentences ?? [];
       const result = await reviseWithScope(workspaceId, base.versionId, { reason: review.revisionRequest, scope: review.scope, from: "revisao" }, operations, async (correction) => {
-        const { output, ms } = await codex(jobDir, { prompt: `${directorPrompt({ selection: { ...selection, creativeBrief: undefined }, materials, sentences, targetSeconds: targetSecondsFor(idea, { speech: sentences.length > 0 }) })}${direction ? `\n\n${direction.videoLines.join("\n")}` : ""}\n\nRASCUNHO ATUAL (JSON do motor): ${JSON.stringify(base.draft)}\nAJUSTE PEDIDO PELA REVISÃO (${review.scope}): ${review.revisionRequest}\n${review.scope === "abrangente" ? "Ajuste abrangente: pode reorganizar ritmo, ordem e composição." : "Ajuste pontual: mude só o que foi pedido e mantenha o resto IDÊNTICO."}${correction ? `\nCORREÇÃO: ${correction}` : ""}\nDevolva o rascunho completo.`, schema: selection.narration ? directorSchemaWith(undefined, { voiceover: true }) : directorSchema, images: pictures });
-        operations.push({ step: "ajuste da revisão", engine: "codex", durationMs: ms });
+        const { output, ms } = await ai(jobDir, { prompt: `${directorPrompt({ selection: { ...selection, creativeBrief: undefined }, materials, sentences, targetSeconds: targetSecondsFor(idea, { speech: sentences.length > 0 }) })}${direction ? `\n\n${direction.videoLines.join("\n")}` : ""}\n\nRASCUNHO ATUAL (JSON do motor): ${JSON.stringify(base.draft)}\nAJUSTE PEDIDO PELA REVISÃO (${review.scope}): ${review.revisionRequest}\n${review.scope === "abrangente" ? "Ajuste abrangente: pode reorganizar ritmo, ordem e composição." : "Ajuste pontual: mude só o que foi pedido e mantenha o resto IDÊNTICO."}${correction ? `\nCORREÇÃO: ${correction}` : ""}\nDevolva o rascunho completo.`, schema: selection.narration ? directorSchemaWith(undefined, { voiceover: true }) : directorSchema, images: pictures });
+        operations.push({ step: "ajuste da revisão", engine: ENGINE, durationMs: ms });
         // As mesmas travas da 1ª versão (29/11: o ajuste repetiu a lupa em cenas seguidas e caiu no controle técnico).
         const revised = toDraft(output);
         const notes = guardDraft(revised, { materials, idea, selection });
@@ -643,15 +655,15 @@ async function redoWorkspace(workspaceId) {
     const sheet = await sheetFile(jobDir, previous, "reprovado.jpg");
     const materials = Object.values(previous.draft?.scenes ?? []).map((scene) => scene.materialId).filter((id, index, all) => id !== "CARD" && all.indexOf(id) === index).map((id) => ({ id, kind: "image", role: "material" }));
     let output;
-    const first = await codex(jobDir, { prompt: redoPrompt({ job, previousDraft: previous.draft, materials }), schema: redoSchemaFor({ voiceover: Boolean(previous.draft?.voiceover) }), images: sheet ? [sheet] : [] });
+    const first = await ai(jobDir, { prompt: redoPrompt({ job, previousDraft: previous.draft, materials }), schema: redoSchemaFor({ voiceover: Boolean(previous.draft?.voiceover) }), images: sheet ? [sheet] : [] });
     output = first.output;
-    operations.push({ step: "refação (plano)", engine: "codex", durationMs: first.ms });
+    operations.push({ step: "refação (plano)", engine: ENGINE, durationMs: first.ms });
     let firstDraft = toDraft(output.draft);
     guardDraft(firstDraft, { idea: job.idea, selection: { brand: job.brand } });
     const result = await reviseWithScope(workspaceId, previous.versionId, { reason: job.reason, scope: output.scope, justification: output.scopeJustification, from: "cliente" }, operations, async (correction) => {
       if (!correction) return firstDraft;
-      const again = await codex(jobDir, { prompt: `${redoPrompt({ job, previousDraft: previous.draft, materials })}\nCORREÇÃO: ${correction}`, schema: redoSchemaFor({ voiceover: Boolean(previous.draft?.voiceover) }), images: sheet ? [sheet] : [] });
-      operations.push({ step: "refação (correção do escopo)", engine: "codex", durationMs: again.ms });
+      const again = await ai(jobDir, { prompt: `${redoPrompt({ job, previousDraft: previous.draft, materials })}\nCORREÇÃO: ${correction}`, schema: redoSchemaFor({ voiceover: Boolean(previous.draft?.voiceover) }), images: sheet ? [sheet] : [] });
+      operations.push({ step: "refação (correção do escopo)", engine: ENGINE, durationMs: again.ms });
       output = again.output;
       const revised = toDraft(again.output.draft);
       guardDraft(revised, { idea: job.idea, selection: { brand: job.brand } });

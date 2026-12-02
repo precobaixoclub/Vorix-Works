@@ -1,0 +1,46 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { claudeArgs, claudeOutput, claudePrompt, claudeUsage } from "../scripts/editorial/claude-ask.mjs";
+
+const schema = { type: "object", properties: { a: { type: "string" } }, required: ["a"] };
+
+test("claudeArgs: saída por schema, só leitura, sem comandos/escrita/rede/MCP/sessão", () => {
+  const args = claudeArgs({ schema, maxTurns: 7 });
+  assert.equal(args[0], "-p");
+  assert.equal(args[args.indexOf("--json-schema") + 1], JSON.stringify(schema));
+  assert.equal(args[args.indexOf("--allowedTools") + 1], "Read");
+  for (const tool of ["Bash", "Edit", "Write", "WebFetch", "WebSearch"]) assert.ok(args[args.indexOf("--disallowedTools") + 1].split(",").includes(tool));
+  for (const flag of ["--strict-mcp-config", "--no-session-persistence"]) assert.ok(args.includes(flag));
+  assert.equal(args[args.indexOf("--permission-mode") + 1], "dontAsk");
+  assert.equal(args[args.indexOf("--max-turns") + 1], "7");
+  assert.ok(!args.includes("--model"));
+  assert.deepEqual(claudeArgs({ schema, model: "opus" }).slice(-2), ["--model", "opus"]);
+  // A instrução vai pelo stdin: nenhum argumento carrega o texto do pedido nem a credencial.
+  assert.ok(!args.some((a) => /sk-ant-/.test(a)));
+  assert.throws(() => claudeArgs({}), /schema/);
+});
+
+test("claudePrompt: imagens viram arquivos a abrir com a leitura; sem imagens, sem lista", () => {
+  const withImages = claudePrompt("Avalie.", ["entrada/imagem-1.jpg", "entrada/imagem-2.png"]);
+  assert.match(withImages, /^Avalie\./);
+  assert.match(withImages, /- entrada\/imagem-1\.jpg\n- entrada\/imagem-2\.png/);
+  assert.match(withImages, /não execute comandos/i);
+  assert.doesNotMatch(claudePrompt("Avalie."), /IMAGENS ANEXAS/);
+});
+
+test("claudeOutput: usa structured_output; erro explícito em falha, limite e resposta vazia", () => {
+  const ok = JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "{\"a\":\"x\"}", structured_output: { a: "y" } });
+  assert.deepEqual(claudeOutput(`aviso\n${ok}\n`).output, { a: "y" });
+  const onlyText = JSON.stringify({ subtype: "success", is_error: false, result: "{\"a\":\"z\"}" });
+  assert.deepEqual(claudeOutput(onlyText).output, { a: "z" });
+  assert.throws(() => claudeOutput(JSON.stringify({ subtype: "error_max_turns", is_error: true, result: "" })), /error_max_turns/);
+  assert.throws(() => claudeOutput(JSON.stringify({ subtype: "success", is_error: true, result: "Claude AI usage limit reached" })), /usage limit/);
+  assert.throws(() => claudeOutput(JSON.stringify({ subtype: "success", is_error: false, result: "texto solto" })), /objeto pedido/);
+  assert.throws(() => claudeOutput("não é json"), /sem resposta JSON/);
+});
+
+test("claudeUsage: mesmo formato do Codex (entrada inclui cache; cached = leitura do cache)", () => {
+  const usage = claudeUsage({ usage: { input_tokens: 10, cache_creation_input_tokens: 1000, cache_read_input_tokens: 5000, output_tokens: 300 }, modelUsage: { "claude-sonnet-5-5": {} } }, 1234);
+  assert.deepEqual(usage, { ms: 1234, model: "claude-sonnet-5-5", inputTokens: 6010, cachedInputTokens: 5000, outputTokens: 300 });
+  assert.equal(claudeUsage({}, 1).model, "claude");
+});

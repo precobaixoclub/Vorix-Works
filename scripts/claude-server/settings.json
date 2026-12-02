@@ -1,0 +1,34 @@
+{
+  "permissions": {
+    "defaultMode": "dontAsk",
+    "deny": [
+      "WebFetch",
+      "WebSearch",
+      "Read(//etc/**)",
+      "Read(//root/**)",
+      "Read(//opt/**)",
+      "Read(//home/**)",
+      "Read(//srv/**)",
+      "Read(//proc/**)",
+      "Read(//var/lib/docker/**)",
+      "Read(//var/lib/vorix-codex/**)",
+      "Read(//var/lib/vorix-claude/.claude/**)",
+      "Edit(//var/lib/vorix-claude/.claude/**)",
+      "Edit(//etc/**)",
+      "Edit(//opt/**)"
+    ]
+  },
+  "sandbox": {
+    "enabled": true,
+    "failIfUnavailable": true,
+    "allowUnsandboxedCommands": false,
+    "filesystem": {
+      "denyRead": ["/etc/vorix-claude", "/root", "/opt", "/home", "/srv", "/var/lib/docker", "/var/lib/vorix-codex", "/var/lib/vorix-claude/.claude", "/var/log"]
+    },
+    "network": { "allowedDomains": [] }
+  },
+  "env": {
+    "DISABLE_AUTOUPDATER": "1",
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"
+  }
+}

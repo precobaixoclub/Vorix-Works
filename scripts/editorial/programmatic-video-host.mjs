@@ -21,6 +21,8 @@ const { compositionPath } = await lib("composition-check.js");
 const { timingModule } = await lib("programmatic-brief.js");
 const { buildSkillPack } = await lib("skill-pack.js");
 
+/** Motor de IA registrado no consumo da versão (Claude no audiovisual quando VORIX_VIDEO_ENGINE=claude). */
+export const AI_MODEL = process.env.VORIX_VIDEO_ENGINE === "claude" ? (process.env.VORIX_CLAUDE_MODEL || "claude") : "gpt-6.2-sol";
 export const IMAGE = process.env.VORIX_VIDEO_IMAGE || "zuno-video-worker:latest";
 const KIT_DIR = process.env.VORIX_VIDEO_KIT || (existsSync(join(here, "video-kit")) ? join(here, "video-kit") : resolve(here, "..", "..", "assets", "video-kit"));
 const FONTS_DIR = existsSync(join(KIT_DIR, "public", "fonts")) ? join(KIT_DIR, "public", "fonts") : resolve(here, "..", "..", "src", "infrastructure", "rendering", "assets");
@@ -291,7 +293,7 @@ export function programmaticDraft(result, { audio, voice, redo, extra, sourceSha
   return {
     schemaVersion: 1, strategy: "programmatic", rationale: String(result.copy?.benefit ?? "composição programática").slice(0, 900), scenes: [], captions: false,
     music: audio.music.mode === "none" ? "none" : "present", logo: "none", warnings: (result.notes ?? []).map((n) => String(n).slice(0, 240)).slice(0, 10),
-    usage: { calls: result.usage.calls, inputTokens: result.usage.inputTokens, cachedInputTokens: result.usage.cachedInputTokens, outputTokens: result.usage.outputTokens, aiMs: result.usage.aiMs, model: "gpt-6.2-sol" },
+    usage: { calls: result.usage.calls, inputTokens: result.usage.inputTokens, cachedInputTokens: result.usage.cachedInputTokens, outputTokens: result.usage.outputTokens, aiMs: result.usage.aiMs, model: AI_MODEL },
     programmatic: {
       v: 1, seconds: result.seconds, audio: { narration: Boolean(result.narration), voice, music: audio.music, ...(audio.musicGainDb !== undefined ? { musicGainDb: audio.musicGainDb } : {}), ...(audio.sfx?.length ? { sfx: audio.sfx } : {}) },
       ...(result.narration ? { narration: { script: result.narration.script, seconds: result.narration.seconds, words: result.narration.words, coverage: result.narration.coverage ?? 0, voice, engine: result.narration.engine ?? NARRATION_ENGINE.engine, model: result.narration.model ?? NARRATION_ENGINE.model } } : {}),
@@ -348,7 +350,7 @@ export function redoDraft(previousDraft, redo, reason) {
   return {
     ...previousDraft,
     warnings: (redo.notes ?? []).map((n) => String(n).slice(0, 240)).slice(0, 10),
-    usage: { calls: redo.usage.calls, inputTokens: redo.usage.inputTokens, cachedInputTokens: redo.usage.cachedInputTokens, outputTokens: redo.usage.outputTokens, aiMs: redo.usage.aiMs, model: "gpt-6.2-sol" },
+    usage: { calls: redo.usage.calls, inputTokens: redo.usage.inputTokens, cachedInputTokens: redo.usage.cachedInputTokens, outputTokens: redo.usage.outputTokens, aiMs: redo.usage.aiMs, model: AI_MODEL },
     music: audio.music.mode === "none" ? "none" : "present",
     programmatic: {
       ...rest, audio, ...(narration ? { narration } : {}),

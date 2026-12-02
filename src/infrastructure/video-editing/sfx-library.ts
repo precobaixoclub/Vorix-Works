@@ -38,7 +38,8 @@ export async function sfxFile(dir: string, kind: SfxKind): Promise<string> {
   await mkdir(dir, { recursive: true });
   const file = join(dir, `${SFX_LIBRARY_VERSION}-${kind}.wav`);
   if (existsSync(file)) return file;
-  const temp = `${file}.${process.pid}.tmp.wav`;
+  // Nome temporário ÚNICO por chamada (02/12: dois "tick" no mesmo vídeo geravam o mesmo .<pid>.tmp e o 2º rename falhava).
+  const temp = `${file}.${process.pid}-${Math.random().toString(36).slice(2, 10)}.tmp.wav`;
   const result = await runFfmpegCapture(["-y", "-f", "lavfi", "-i", `${recipe.source}:${recipe.source.startsWith("anoisesrc") ? "r" : "s"}=48000:d=${recipe.seconds}`, "-af", `${recipe.filter},aresample=48000,aformat=channel_layouts=stereo,alimiter=limit=0.8`, "-t", String(recipe.seconds), temp], { timeoutMs: 30_000 });
   if (result.exitCode !== 0) throw new Error(`efeito ${kind} não gerado: ${result.stderr.slice(-200)}`);
   await rename(temp, file);

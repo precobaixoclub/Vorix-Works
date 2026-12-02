@@ -63,3 +63,18 @@ test("Codex: posicionamento, público, tom e diferenciais chegam à CRIAÇÃO da
   assert.ok(lines.some((l) => /Perfil da marca: Neon escuro/.test(l)), "as notas continuam");
   assert.deepEqual(sceneArtDirection({ brandIdentity: { colors: [], notes: "só notas" } }), ["Perfil da marca: só notas"], "sem texto estratégico, nada muda");
 });
+
+test("efeitos repetidos: compatível com o worker no ar (variante irmã, mesmo momento); o worker corrigido gera cada tipo uma vez", async () => {
+  const host = await import("../scripts/editorial/programmatic-video-host.mjs");
+  const events = [{ at: 0.3, kind: "tick", gainDb: -12 }, { at: 1.3, kind: "tick", gainDb: -12 }, { at: 9.4, kind: "impact", gainDb: -6 }, { at: 16.8, kind: "impact", gainDb: -6 }, { at: 17, kind: "riser", gainDb: -14 }, { at: 18, kind: "riser", gainDb: -14 }];
+  assert.deepEqual(host.uniqueSfxKinds(events).map((e) => `${e.kind}@${e.at}`), ["tick@0.3", "soft_click@1.3", "impact@9.4", "impact_soft@16.8", "riser@17"]);
+  const { sfxFile } = await import("../dist/infrastructure/video-editing/sfx-library.js");
+  const { mkdtemp, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const dir = await mkdtemp(join(tmpdir(), "sfx-"));
+  try {
+    const files = await Promise.all([sfxFile(dir, "tick"), sfxFile(dir, "tick"), sfxFile(dir, "tick")]);
+    assert.equal(new Set(files).size, 1, "três pedidos simultâneos do mesmo tipo não colidem");
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});

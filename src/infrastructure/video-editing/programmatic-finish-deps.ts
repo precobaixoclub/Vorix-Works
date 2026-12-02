@@ -58,7 +58,10 @@ export function buildProgrammaticFinishDeps(input: { storage?: Pick<ObjectStorag
     musicBed: async ({ music, seconds, output, speech, offsetDb, startAt }) => { await renderMusicBed({ music, seconds, output, duck: { intervals: speech, depthDb: 11 }, offsetDb, ...(startAt ? { startAt } : {}) }); },
     mixSfx: async ({ bed, events, seconds, output, dir }) => {
       // Cada efeito atrasado até o seu instante e somado à trilha (amix sem normalizar: a trilha mantém o nível).
-      const files = await Promise.all(events.map((e) => sfxFile(dir, e.kind)));
+      // Um arquivo por TIPO (gerado uma vez), reutilizado por todos os efeitos daquele tipo.
+      const byKind = new Map<string, string>();
+      for (const kind of new Set(events.map((e) => e.kind))) byKind.set(kind, await sfxFile(dir, kind));
+      const files = events.map((e) => byKind.get(e.kind)!);
       const inputs = files.flatMap((f) => ["-i", f]);
       const chains = events.map((e, i) => `[${i + 1}:a]aformat=sample_rates=48000:channel_layouts=stereo,volume=${(e.gainDb ?? -6).toFixed(1)}dB,adelay=${Math.round(e.at * 1000)}|${Math.round(e.at * 1000)}[s${i}]`);
       const mix = `[0:a]${events.map((_, i) => `[s${i}]`).join("")}amix=inputs=${events.length + 1}:normalize=0:duration=first[m]`;

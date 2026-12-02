@@ -51,3 +51,6 @@ signup-test.json
 zuno-fase2.tgz
 zuno-credit-gate.tgz
 zuno-ai-settings.tgz
+
+# Trabalho local da campanha PBC 24 s (capturas, renders, provas)
+.pbc24/

@@ -18,6 +18,9 @@ export type AudioMeasures = {
   speechLoudness?: { voice: number; music: number };
 };
 
+/** Verificações de áudio do fechamento (objetivas e subjetivas) — o worker resume quais falharam/ficaram manuais. */
+export const AUDIO_CHECK_IDS: ReadonlySet<string> = new Set(["loudness", "audio-present", "audio-absent", "narration-absent", "narration-alignment", "narration-intelligibility", "audio-clipping", "audio-silence", "speech-pauses", "speech-sync", "speech-order", "voice-music", "voice-naturalness", "mix-quality"]);
+
 export const AUDIO_LIMITS = {
   /** Pausa dentro da frase (sem pontuação antes) acima disto soa travada. */
   pauseInSentence: 0.75,

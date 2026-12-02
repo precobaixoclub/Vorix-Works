@@ -28,6 +28,8 @@ export type ProgrammaticBrief = {
   segment?: string;
   /** Lições da marca (reprovações recorrentes) — curtas. */
   lessons?: string[];
+  /** Guia de linguagem MEDIDO nos materiais (material-assessment.ts → languageGuide). */
+  materialGuide?: string;
   references?: string[];
   /** Música: `choose` = a IA escolhe da biblioteca (ou pede composição); `fixed` = escolha do cliente no Bolsão. */
   music?: { mode: "choose" | "fixed" | "none"; catalog?: MusicTrack[]; fixed?: string };
@@ -102,6 +104,8 @@ function header(b: ProgrammaticBrief) {
     `FATOS PARA O CONSUMIDOR (só estes): ${b.facts.join(" | ")}`,
     b.internal?.codes.length ? `INTERNO (nunca na tela nem na fala): códigos ${b.internal.codes.join(", ")}${b.internal.notes?.length ? `; ${b.internal.notes.join("; ")}` : ""}.` : "",
     `MATERIAIS REAIS PREPARADOS (public/, miniaturas anexas): ${b.materials.map((m) => `${m.file} [${m.kind} ${m.width}×${m.height}${m.print ? ", estampa medida" : ""}] ${m.label}${m.evidence ? ` — prova: ${m.evidence}` : ""}`).join(" | ")}`,
+    b.materialGuide ? `LINGUAGEM COMPATÍVEL COM OS MATERIAIS (medida nos pixels, não suposição):
+${b.materialGuide}` : "",
     b.references?.length ? `REFERÊNCIAS DA MARCA (inspiram, não copie): ${b.references.join(" | ")}` : "",
     b.lessons?.length ? `A MARCA JÁ REPROVOU (recorrente): ${b.lessons.join(" | ")}` : "",
     b.script?.length ? `ROTEIRO FIXO (use EXATAMENTE estas falas, uma por plano, nesta ordem): ${b.script.map((x, i) => `plano ${i + 1}: "${x.voice}"${x.headline ? ` (título sugerido: ${x.headline})` : ""}`).join(" | ")}` : "",

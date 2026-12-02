@@ -111,3 +111,20 @@ test("Codex enxuto: só para etapas de JSON, nunca desliga o que a geração de 
   const pilot = readFileSync("scripts/editorial/codex-social-video.mjs", "utf8");
   assert.doesNotMatch(pilot, /codex-lean/, "o piloto ainda não usa (aguarda a comparação de qualidade aprovada)");
 });
+
+test("pacote de pautas: vagas cobrem primeiro o que o Bolsão menos usa; checagem acusa repetição com o existente", async () => {
+  const { diversitySlots, checkIdeaPack, ideaPackPrompt } = await import("../dist/application/creative-engine/idea-pack.js");
+  const existing = Array.from({ length: 6 }, (_, i) => ({ externalId: `V-${i}`, title: `Vitrine ${i}`, approach: "Vitrine de estampa", concept: "Estampa no peito, cores no site.", narrativeStructure: "Capa · De perto · Cores", creativePrompt: "P", targetAudience: "x" }));
+  const slots = diversitySlots(6, existing, { lines: ["prontas", "personalizadas"], audiences: ["a", "b", "c"] });
+  assert.equal(slots.length, 6);
+  assert.notEqual(slots[0].approach, "demonstracao", "a abordagem que o Bolsão já satura não vem primeiro");
+  assert.equal(new Set(slots.map((s) => s.approach)).size, 6, "nenhuma abordagem repetida no pacote");
+  assert.deepEqual([...new Set(slots.map((s) => s.line))].sort(), ["personalizadas", "prontas"]);
+  assert.equal(new Set(slots.map((s) => s.language)).size, 6, "as 6 linguagens aparecem (o defeito só alternava 2)");
+  assert.deepEqual([...new Set(slots.map((s) => s.format))].sort(), ["carousel", "single_image", "video"], "formatos variados");
+  const p = ideaPackPrompt({ brandName: "X", intelligence: "i", facts: ["f"], materials: "m", slots, existingTitles: ["Vitrine 0"], forbidden: ["preço"] });
+  assert.match(p, /UMA POR VAGA/); assert.match(p, /\[1\] linha=prontas/);
+  const copy = { ...existing[0], slot: 1, format: "single_image", cta: "c", title: "Vitrine 0 de novo" };
+  const r = checkIdeaPack([copy], slots, existing);
+  assert.ok(r.clashesWithExisting.length >= 1, "a cópia de uma pauta existente é acusada");
+});

@@ -26,6 +26,7 @@ import { validateVideoEditPlan } from "../../domain/video-editing/video-edit-pla
 import { evaluateVideoQualityGate, type GateAnalysis } from "./video-quality-gate.js";
 import { renderStage, stageInputFromDraft, type StageDraftPayload, type StageProductionDeps } from "./stage-production.js";
 import { finishProgrammatic, type FinishDeps, type ProgrammaticPayload } from "./programmatic/programmatic-finish.js";
+import { AUDIO_CHECK_IDS } from "./programmatic/audio-review.js";
 
 export type MediaFacts = { durationSeconds?: number; width?: number; height?: number; hasAudio: boolean };
 
@@ -242,7 +243,9 @@ export async function processNextVideoVersion(deps: VideoWorkerDeps): Promise<{ 
       }
       // Elos da trava de publicação: a fonte que ESTE fechamento usou e o MP4 final que ele gerou (bytes, não declaração).
       const sha = async (file: string) => createHash("sha256").update(await readFile(file)).digest("hex");
-      const draft = { ...version.draft!, programmatic: { ...programmatic, finish: { master: done.master, finalAudio: done.finalAudio, music: done.music, heardCoverage: done.heardCoverage, notes: done.notes, sourceSha: await sha(sourcePath), finalSha: await sha(output) } } } as unknown as NonNullable<typeof version.draft>;
+      const draft = { ...version.draft!, programmatic: { ...programmatic, finish: { master: done.master, finalAudio: done.finalAudio, music: done.music, heardCoverage: done.heardCoverage, notes: done.notes, sourceSha: await sha(sourcePath), finalSha: await sha(output),
+        // Resumo da avaliação OBJETIVA do áudio final (a trava exige que exista e que nada tenha falhado).
+        audioReview: { failed: done.checks.filter((c) => AUDIO_CHECK_IDS.has(c.id) && c.status === "fail").map((c) => c.id), manual: done.checks.filter((c) => AUDIO_CHECK_IDS.has(c.id) && c.status === "manual").map((c) => c.id) } } } } as unknown as NonNullable<typeof version.draft>;
       const ready = gate.status === "ready_for_review";
       log("versão pronta (programática)", { versionId: version.id, gate: gate.status, renderMs });
       return await finish({ status: ready ? "ready_for_review" : "needs_revision", stage: "done", progress: 100, message: ready ? "Pronto para revisão (aprovação técnica; a comercial é da pessoa)" : `O controle de qualidade encontrou problemas: ${failures.join("; ").slice(0, 300)}`, gate, draft, plan: summary, usage, warnings: [...(programmatic.notes ?? []), ...done.notes].slice(0, 20), outputKey, posterKey, renderMs });

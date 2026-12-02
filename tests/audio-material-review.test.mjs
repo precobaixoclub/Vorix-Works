@@ -102,10 +102,14 @@ test("materiais: medidas de pixel reais detectam a mesma base e a região que mu
 
 test("voz independente do motor: só o que o motor obedece é enviado; o resto fica registrado como NÃO aplicado", async () => {
   const { planSynthesis, chooseEngine, applyPronunciations, durationPolicy, VOICE_ENGINES } = await import("../dist/application/video-editing/voice-engine.js");
+  // Kokoro pedido EXPLICITAMENTE com emoção/instrução: não há motor instalado que obedeça → só com allowDegrade.
+  assert.throws(() => planSynthesis([{ text: "x", emotion: "orgulho" }], { engine: "kokoro", voice: "pf_dora" }), /VOZ_DEGRADADA/);
   const plan = planSynthesis([
     { text: "A CMKV faz a sua.", speed: 1.3, pauseAfter: 1.5, emotion: "orgulho", instruction: "fale sorrindo" },
     { text: "Link na bio.", speed: 0.95, pauseAfter: 0.2 },
-  ], { engine: "kokoro", voice: "pf_dora", pronunciations: [{ term: "CMKV", say: "cê eme cá vê" }], continuous: true });
+  ], { engine: "kokoro", voice: "pf_dora", pronunciations: [{ term: "CMKV", say: "cê eme cá vê" }], continuous: true, allowDegrade: true });
+  assert.deepEqual(plan.fallback.lost.sort(), ["emotion", "style_instruction"], "o que foi perdido fica registrado");
+  assert.equal(plan.model, "kokoro-v1.0.onnx+voices-v1.0/kokoro-onnx-0.6.1");
   assert.equal(plan.engine, "kokoro"); assert.equal(plan.mode, "blocks");
   assert.equal(plan.requests[0].text, "A cê eme cá vê faz a sua.");
   assert.equal(plan.requests[0].speed, 1.1); assert.equal(plan.requests[0].pauseAfter, 0.8);
@@ -113,10 +117,18 @@ test("voz independente do motor: só o que o motor obedece é enviado; o resto f
   const na = plan.notApplied.map((x) => x.control).sort();
   assert.deepEqual(na, ["continuous", "emotion", "pause", "speed", "style_instruction"]);
   assert.equal(plan.requests[1].speed, 0.95); assert.notEqual(plan.requests[0].cacheKey, plan.requests[1].cacheKey);
-  // Motor avaliado mas NÃO instalado → fallback controlado e registrado (nada é ativado por engano).
-  const fb = planSynthesis([{ text: "oi", instruction: "animada" }], { engine: "qwen3-tts", voice: "x" });
-  assert.equal(fb.engine, "kokoro"); assert.equal(fb.fallback.from, "qwen3-tts"); assert.match(fb.fallback.why, /não instalado/);
-  assert.ok(VOICE_ENGINES.filter((e) => !e.installed).every((e) => ["qwen3-tts", "voxcpm2"].includes(e.id)));
+  // Motor expressivo NÃO instalado: nunca troca em silêncio por um que perde a interpretação pedida.
+  assert.throws(() => planSynthesis([{ text: "oi", instruction: "animada" }], { engine: "qwen3-tts-1.7b-voicedesign", voice: "x" }), /VOZ_DEGRADADA.*perderia style_instruction/);
+  const fb = planSynthesis([{ text: "oi" }], { engine: "qwen3-tts-1.7b-voicedesign", voice: "x" });
+  assert.equal(fb.engine, "kokoro"); assert.deepEqual(fb.fallback.lost, []); assert.match(fb.fallback.why, /não instalado/);
+  assert.ok(VOICE_ENGINES.filter((e) => !e.installed).every((e) => /^(qwen3-tts-|voxcpm2)/.test(e.id)), "nada novo ativado");
+  assert.ok(VOICE_ENGINES.find((e) => e.id === "qwen3-tts-0.6b-customvoice").controls.every((c) => c !== "style_instruction"), "0.6B: instrução não declarada até a escuta provar");
+  // Cache: outra versão de modelo, outra semente ou outra pausa = outro áudio.
+  const { speechCacheKey } = await import("../dist/application/video-editing/voice-engine.js");
+  const k = speechCacheKey("kokoro", "pf_dora", { text: "a" });
+  assert.notEqual(k, speechCacheKey("kokoro", "pf_dora", { text: "a" }, "kokoro-v1.1"));
+  assert.notEqual(k, speechCacheKey("kokoro", "pf_dora", { text: "a", seed: 1 }));
+  assert.notEqual(k, speechCacheKey("kokoro", "pf_dora", { text: "a", pauseAfter: 0.3 }));
   assert.throws(() => chooseEngine("kokoro", { lang: "pt-BR" }, []), /nenhum motor/);
   assert.equal(applyPronunciations("CMKV, CMKVX e cmkv", [{ term: "CMKV", say: "cê eme cá vê" }]), "cê eme cá vê, CMKVX e cmkv", "só a palavra inteira");
   assert.equal(durationPolicy(16, 18).action, "reescrever_mais_curto", "nunca esticar o vídeo para caber a fala");
@@ -125,4 +137,22 @@ test("voz independente do motor: só o que o motor obedece é enviado; o resto f
   const brief = { brand: { name: "X" }, idea: { title: "t", message: "m" }, facts: [], materials: [{ id: "M1", what: "foto" }], seconds: { min: 15, max: 20 }, narration: true };
   assert.match(studioPrompt(brief), /Kokoro 82M.*velocidade por bloco \(0,85–1,1\)/);
   assert.match(studioPrompt({ ...brief, voiceEngine: "piper" }), /Piper.*\(0,7–1,4\)/);
+});
+
+test("guia de linguagem dos materiais entra no diretor e no plano de cenas (homologação)", async () => {
+  const { assessMaterials, languageGuide } = await import(MA);
+  const img = (id, o = {}) => ({ id, width: 1440, height: 1920, sharpness: 800, borderStd: 80, dhash: "0f0f0f0f0f0f0f0f", subjectFill: 0.86, ...o });
+  const chest = { x: 0.33, y: 0.21, w: 0.37, h: 0.22 };
+  const a = assessMaterials([img("a"), img("b"), img("c")], [{ a: "a", b: "b", region: chest, outsideDiff: 0.001 }, { a: "b", b: "c", region: chest, outsideDiff: 0.001 }]);
+  const g = languageGuide(a);
+  assert.match(g, /FILMAGEM: nenhuma — não simule/); assert.match(g, /troca 2D: não chame de parallax/); assert.match(g, /NÃO compense com dezenas de efeitos genéricos/);
+  const sw = languageGuide(assessMaterials([img("x", { dhash: "ff00ff00ff00ff00" })], []), { screenRecordings: 2 });
+  assert.match(sw, /DEMONSTRAÇÃO DE SOFTWARE: 2 gravação/);
+  const withVideo = languageGuide(assessMaterials([img("x")], [], [{ id: "v", width: 1080, height: 1920, seconds: 8 }]));
+  assert.match(withVideo, /use-os como protagonistas/);
+  const { directionPrompt } = await import("../dist/application/video-editing/programmatic/programmatic-brief.js");
+  const { familyPlanPrompt } = await import("../dist/application/video-editing/programmatic/family-plan.js");
+  const brief = { brand: { name: "X", tone: "", palette: {} }, idea: { title: "t", message: "m", cta: "c" }, facts: [], materials: [], seconds: 15, narration: false, materialGuide: g };
+  assert.match(directionPrompt(brief), /LINGUAGEM COMPATÍVEL COM OS MATERIAIS \(medida nos pixels/);
+  assert.match(familyPlanPrompt(brief, { family: "moda" }, { kind: "direcao" }), /LINGUAGEM COMPATÍVEL COM OS MATERIAIS \(medida\)/);
 });

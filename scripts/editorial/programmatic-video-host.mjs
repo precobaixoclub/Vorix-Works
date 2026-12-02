@@ -250,7 +250,9 @@ export async function redoIdeaVideo({ jobDir, brief, materials, ask, previous, p
 
 // Mesmo algoritmo de `audioSha` (publication-guard.ts) — o teste confere que os dois dão o mesmo hash.
 const canonical = (v) => v === undefined || v === null ? "null" : Array.isArray(v) ? `[${v.map(canonical).join(",")}]` : typeof v === "object" ? `{${Object.keys(v).sort().filter((k) => v[k] !== undefined).map((k) => `${JSON.stringify(k)}:${canonical(v[k])}`).join(",")}}` : JSON.stringify(v);
-export const audioShaOf = (p) => createHash("sha256").update(canonical({ audio: p.audio ?? null, narration: p.narration ? { script: p.narration.script ?? "", voice: p.narration.voice ?? "" } : null })).digest("hex");
+export const audioShaOf = (p) => createHash("sha256").update(canonical({ audio: p.audio ?? null, narration: p.narration ? { script: p.narration.script ?? "", voice: p.narration.voice ?? "", engine: p.narration.engine ?? "", model: p.narration.model ?? "" } : null })).digest("hex");
+/** Motor e versão do modelo de voz que o worker usa hoje (speakScript → Kokoro). Entram na identidade do áudio. */
+export const NARRATION_ENGINE = { engine: "kokoro", model: "kokoro-v1.0.onnx+voices-v1.0/kokoro-onnx-0.6.1" };
 
 export async function fileSha(path) { return createHash("sha256").update(await readFile(path)).digest("hex"); }
 
@@ -292,7 +294,7 @@ export function programmaticDraft(result, { audio, voice, redo, extra, sourceSha
     usage: { calls: result.usage.calls, inputTokens: result.usage.inputTokens, cachedInputTokens: result.usage.cachedInputTokens, outputTokens: result.usage.outputTokens, aiMs: result.usage.aiMs, model: "gpt-6.2-sol" },
     programmatic: {
       v: 1, seconds: result.seconds, audio: { narration: Boolean(result.narration), voice, music: audio.music, ...(audio.musicGainDb !== undefined ? { musicGainDb: audio.musicGainDb } : {}), ...(audio.sfx?.length ? { sfx: audio.sfx } : {}) },
-      ...(result.narration ? { narration: { script: result.narration.script, seconds: result.narration.seconds, words: result.narration.words, coverage: result.narration.coverage ?? 0, voice } } : {}),
+      ...(result.narration ? { narration: { script: result.narration.script, seconds: result.narration.seconds, words: result.narration.words, coverage: result.narration.coverage ?? 0, voice, engine: result.narration.engine ?? NARRATION_ENGINE.engine, model: result.narration.model ?? NARRATION_ENGINE.model } } : {}),
       sceneTimes: result.sceneTimes, transitions: { dips: result.transitions.dips, measured: result.transitions.measured, ...(result.transitions.longestStill ? { longestStill: result.transitions.longestStill } : {}) },
       ...(result.review ? { review: result.review } : {}),
       ...(result.copyCheck ? { copyCheck: result.copyCheck } : {}),
@@ -301,7 +303,7 @@ export function programmaticDraft(result, { audio, voice, redo, extra, sourceSha
       // Para a REFAÇÃO reaproveitar (sem refazer storyboard/crítica): código, copy completa e o briefing com as FONTES.
       code: result.code, fullCopy: result.copy,
       // Veredito ABSOLUTO (com o hash do código julgado): sem ele — ou com outro código — nada é agendado sozinho.
-      ...(result.evaluation ? { evaluation: verdictFor(result, { audio: { narration: Boolean(result.narration), voice, music: audio.music, ...(audio.musicGainDb !== undefined ? { musicGainDb: audio.musicGainDb } : {}), ...(audio.sfx?.length ? { sfx: audio.sfx } : {}) }, narration: result.narration ? { script: result.narration.script, voice } : null }, sourceSha) } : {}),
+      ...(result.evaluation ? { evaluation: verdictFor(result, { audio: { narration: Boolean(result.narration), voice, music: audio.music, ...(audio.musicGainDb !== undefined ? { musicGainDb: audio.musicGainDb } : {}), ...(audio.sfx?.length ? { sfx: audio.sfx } : {}) }, narration: result.narration ? { script: result.narration.script, voice, engine: result.narration.engine ?? NARRATION_ENGINE.engine, model: result.narration.model ?? NARRATION_ENGINE.model } : null }, sourceSha) } : {}),
       ...(redo ? { brief: redo.brief, sources: redo.sources } : {}),
       // EVIDÊNCIA da execução: direção plano a plano, componentes importados × executados, competências entregues e
       // declaradas, conceito do Diretor Criativo, música (quem decidiu), correções e o dossiê no storage da empresa.

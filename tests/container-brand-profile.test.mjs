@@ -207,3 +207,23 @@ test("Perfil da Marca é POR WORKSPACE: dois workspaces do mesmo tenant têm per
   assert.equal((await container.resolveBrandProfile(wsB.id)).positioning, "Posicionamento B atualizado");
   assert.equal((await container.resolveBrandProfile(wsB.id)).businessDescription, "Negócio B", "campos não editados de B preservados");
 });
+
+test("identidade visual da Clara: tenant com VÁRIAS marcas não vaza a logo/cores de uma para a outra; com uma só, o registro antigo segue valendo", async () => {
+  const container = buildApiContainer();
+  const tenantId = "tenant-varias-marcas";
+  const a = await container.workspaceRepository.create({ tenantId, name: "Marca A" });
+  const b = await container.workspaceRepository.create({ tenantId, name: "Marca B" });
+  for (const ws of [a, b]) await container.clara.create({ module: "BrandContext", title: "Marca", payload: { clientId: tenantId, workspaceId: ws.id, brandName: ws.name, positioning: `Posicionamento real de ${ws.name}.` }, audit: audit("teste") });
+  // Registro ANTIGO, do tenant (sem workspaceId), com a logo de outra marca — o caso real encontrado em 02/12/2026.
+  await container.clara.create({ module: "IdentityContext", title: "Identidade visual", payload: { clientId: tenantId, colors: ["#4338CA"], imageStyle: "estilo de outra marca", logoUri: "https://cdn.example.com/outra-marca/logo.png" }, audit: audit("teste") });
+  for (const ws of [a, b]) {
+    const p = await container.resolveBrandProfile(ws.id);
+    assert.equal(p.brandColors, undefined, `${ws.name} não recebe as cores da identidade do tenant`);
+    assert.equal(p.visualIdentityNotes, undefined);
+  }
+  await container.clara.create({ module: "IdentityContext", title: "Identidade visual", payload: { clientId: tenantId, workspaceId: b.id, colors: ["#C9A227"], imageStyle: "preto e dourado", logoUri: "https://cdn.example.com/b/logo.png" }, audit: audit("teste") });
+  assert.deepEqual((await container.resolveBrandProfile(b.id)).brandColors, ["#C9A227"], "B usa a SUA identidade");
+  assert.equal((await container.resolveBrandProfile(a.id)).brandColors, undefined, "A continua sem a identidade de B");
+  const src = (await import("node:fs")).readFileSync("src/interfaces/api/di/container.ts", "utf8");
+  assert.match(src, /const payload = \{ clientId: tenantId, workspaceId, colors,/, "a identidade nova nasce por workspace");
+});

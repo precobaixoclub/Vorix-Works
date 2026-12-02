@@ -265,13 +265,14 @@ test("régua absoluta: 7,9 em qualquer camada não é publicável", async () => 
 });
 
 test("trava de publicação: veredito preso à versão julgada (código, render, fonte, áudio, MP4 final); todos os caminhos passam por ela", async () => {
-  const { publicationGuard, publishBlock, versionPublishBlock, codeSha, audioSha } = await import(`${P}/publication-guard.js`);
+  const { publicationGuard, publishBlock, versionPublishBlock, codeSha, audioSha, humanReviewRequired } = await import(`${P}/publication-guard.js`);
   const code = [{ path: "src/video/Video.tsx", content: "a" }], sceneTimes = [{ start: 0, end: 2 }];
   const audio = { narration: true, voice: "pf_dora", music: { mode: "library", trackId: "t1", startAt: 1.5 }, sfx: [{ at: 1, kind: "whoosh" }] };
-  const narration = { script: "Tem ideia que merece sair.", voice: "pf_dora" };
+  const narration = { script: "Tem ideia que merece sair.", voice: "pf_dora", engine: "kokoro", model: "kokoro-v1.0" };
   const base = { code, sceneTimes, audio, narration };
   const ev = { publishable: true, minLayer: 8, codeSha: codeSha(code, sceneTimes), renderSha: "r1", sourceSha: "s1", audioSha: audioSha(base) };
-  const ok = { ...base, evaluation: ev, finish: { sourceSha: "s1", finalSha: "f1" } };
+  const review = { failed: [], manual: ["voice-naturalness", "mix-quality"] };
+  const ok = { ...base, evaluation: ev, finish: { sourceSha: "s1", finalSha: "f1", audioReview: review } };
   assert.equal(publishBlock(ok), null);
   assert.equal(publishBlock(ok, { finalSha: "f1" }), null);
   assert.equal(publishBlock(undefined), null, "vídeo não programático não muda");
@@ -294,9 +295,13 @@ test("trava de publicação: veredito preso à versão julgada (código, render,
     "veredito antigo sem áudio": { ...ok, evaluation: { ...ev, audioSha: undefined } },
     "veredito sem render": { ...ok, evaluation: { ...ev, renderSha: undefined } },
     "fonte não veio do render julgado": { ...ok, evaluation: { ...ev, sourceSha: undefined } },
-    "fechou outra fonte (material/parâmetro trocado)": { ...ok, finish: { sourceSha: "s2", finalSha: "f1" } },
+    "fechou outra fonte (material/parâmetro trocado)": { ...ok, finish: { sourceSha: "s2", finalSha: "f1", audioReview: review } },
+    "outra versão do modelo de voz": { ...ok, narration: { ...narration, model: "kokoro-v1.1" } },
+    "outro motor de voz": { ...ok, narration: { ...narration, engine: "qwen3-tts-1.7b-voicedesign" } },
+    "avaliação objetiva do áudio não executada": { ...ok, finish: { sourceSha: "s1", finalSha: "f1" } },
+    "áudio final reprovado na medição": { ...ok, finish: { sourceSha: "s1", finalSha: "f1", audioReview: { failed: ["audio-clipping"], manual: [] } } },
     "sem fechamento registrado": { ...ok, finish: undefined },
-    "fechamento sem final": { ...ok, finish: { sourceSha: "s1" } },
+    "fechamento sem final": { ...ok, finish: { sourceSha: "s1", audioReview: review } },
   };
   for (const [name, bad] of Object.entries(cases)) {
     assert.ok(publishBlock(bad), `deveria bloquear: ${name}`);
@@ -310,6 +315,12 @@ test("trava de publicação: veredito preso à versão julgada (código, render,
   assert.ok(versionPublishBlock({}, { sourceKeys: ["tenant/ws/programmatic-0123456789abcdef01234567.mp4"] }));
   assert.ok(versionPublishBlock(null, { sourceKeys: ["tenant/ws/programmatic-0123456789abcdef01234567.mp4"] }));
   assert.equal(publicationGuard({ strategy: "programmatic" }, "run").action, "block");
+  // Voz e mixagem: subjetivo = aprovação humana obrigatória (vídeo sem áudio não precisa).
+  assert.match(humanReviewRequired(ok), /aprovação humana/);
+  assert.equal(humanReviewRequired({ ...ok, audio: { narration: false, music: { mode: "none" } }, narration: undefined }), null);
+  const beSrc = readFileSync("scripts/editorial/codex-social-backend.mjs", "utf8");
+  const hr = beSrc.indexOf("const humanAudio = humanReviewRequired(version.draft?.programmatic);");
+  assert.ok(hr > 0 && hr < beSrc.indexOf("c.social.posts.create", hr) && /whatsapp_approval_rules/.test(beSrc.slice(hr, hr + 600)), "sem regra de aprovação ligada, vídeo com áudio não segue direto");
   // Nenhum ponto do piloto que agenda fica sem a trava antes, e o backend confere de novo ANTES de guardar mídia ou criar o post.
   const src = readFileSync("scripts/editorial/codex-social-video.mjs", "utf8");
   const calls = [...src.matchAll(/action: [^,]*"video_schedule"/g)].map((m) => m.index);
@@ -324,6 +335,7 @@ test("trava de publicação: veredito preso à versão julgada (código, render,
   // O worker registra os elos medidos nos bytes (não declarados pelo pacote).
   const worker = readFileSync("src/application/video-editing/process-video-version.ts", "utf8");
   assert.match(worker, /sourceSha: await sha\(sourcePath\), finalSha: await sha\(output\)/);
+  assert.ok(worker.includes('audioReview: { failed: done.checks.filter((c) => AUDIO_CHECK_IDS.has(c.id) && c.status === "fail")'), "o worker registra a avaliação objetiva do áudio (medida)");
 });
 
 test("rascunho do vídeo: veredito ligado ao render julgado e ao áudio declarado; refação e correção nunca herdam", async () => {
@@ -338,14 +350,15 @@ test("rascunho do vídeo: veredito ligado ao render julgado e ao áudio declarad
   assert.deepEqual(d.audio.sfx, audio.sfx); assert.equal(d.audio.music.startAt, 1.5);
   assert.equal(d.evaluation.audioSha, audioSha(d), "host e trava calculam o mesmo hash do áudio");
   assert.equal(audioShaOf(JSON.parse(JSON.stringify(d))), audioSha(d), "o hash sobrevive ao armazenamento (JSON)");
-  const finished = { ...d, finish: { sourceSha: "s1", finalSha: "f1" } };
+  const finished = { ...d, finish: { sourceSha: "s1", finalSha: "f1", audioReview: { failed: [], manual: [] } } };
+  assert.equal(d.narration.engine, "kokoro"); assert.match(d.narration.model, /kokoro-v1\.0/);
   assert.equal(publishBlock(finished, { finalSha: "f1" }), null);
   assert.ok(publishBlock({ ...finished, code: [{ ...code[0], content: "y" }] }), "outro código não herda o veredito");
   assert.ok(publishBlock(programmaticDraft({ ...result, evaluation: undefined }, { audio, voice: "v", sourceSha: "s1" }).programmatic));
   // Empacotado de OUTRO render (ex.: correção externa sobre o mesmo resultado): a fonte não recebe o carimbo.
   const other = programmaticDraft({ ...result, packagedRenderSha: "r2" }, { audio, voice: "v", sourceSha: "s1" }).programmatic;
   assert.equal(other.evaluation.sourceSha, undefined);
-  assert.ok(publishBlock({ ...other, finish: { sourceSha: "s1", finalSha: "f1" } }));
+  assert.ok(publishBlock({ ...other, finish: { sourceSha: "s1", finalSha: "f1", audioReview: { failed: [], manual: [] } } }));
   assert.equal(verdictFor({ evaluation: { publishable: true, minLayer: 8 }, packagedRenderSha: undefined }, { audio: {} }, "s").sourceSha, undefined, "sem renderSha não há elo");
   // REFAÇÃO só de música / só de voz / só de texto da locução: antes herdava o veredito (mesmo código); agora não.
   const previousDraft = { strategy: "programmatic", programmatic: finished };
@@ -438,7 +451,7 @@ test("estúdio de campanha: clichê, número inventado, material inexistente e v
   const { checkStudio, studioReady, speechSeconds, syllables, studioPrompt, STUDIO_AXES } = await import(`${P}/campaign-studio.js`);
   const brief = { brand: { name: "X" }, idea: { title: "t", message: "m" }, facts: ["faz camiseta com a arte do cliente"], materials: [{ id: "M1", what: "foto" }], seconds: { min: 15, max: 20 }, narration: true };
   assert.match(studioPrompt(brief), /NÃO CADASTRADO/, "perfil vazio fica explícito, não vira invenção");
-  const r = (name, language, idea) => ({ name, insight: "", idea, promise: "", language, hook: "", device: name, brand_fit: "", differentiator: "nenhum", risk: "", materials: ["M1"] });
+  const r = (name, language, idea) => ({ name, insight: "", idea, promise: "", language, hook: "", device: name, film: `${name} ${idea}`, brand_fit: "", differentiator: "nenhum", risk: "", materials: ["M1"] });
   const beat = (o) => ({ seconds: 4, show: "a peça", say: "", write: "", hear: "", feel: "", why: "", ...o });
   const good = { audience: "", tension: "", routes: [r("bilhete", "storytelling", "guardado na gaveta"), r("troca", "motion_design", "estampa muda"), r("conversa", "emocional", "pergunta do vizinho")], chosen: 0, why: "", key_moment: "", cta: "Manda sua arte", missing: [],
     script: [beat({ say: "Sabe aquele desenho que ficou na gaveta?" }), beat({ write: "ele lembra de você" }), beat({ say: "Tira de lá. Manda pra gente que volta vestindo alguém." }), beat({ write: "Manda sua arte" })],
@@ -459,10 +472,16 @@ test("estúdio de campanha: clichê, número inventado, material inexistente e v
   assert.ok(checkStudio({ ...good, voice: { ...good.voice, blocks: [{ ...good.voice.blocks[0], speed: 1.5 }] } }, brief).blocking.some((x) => /sintetizador/.test(x)));
   assert.ok(checkStudio({ ...good, script: [beat({ say: "a ideia vira camiseta agora", write: "ideia vira camiseta" }), ...good.script] }, { ...brief, seconds: { min: 15, max: 21 } }).warnings.some((x) => /repete a fala/.test(x)));
   assert.equal(syllables("camiseta"), 4); assert.ok(speechSeconds(good.voice.blocks) > 3 && speechSeconds(good.voice.blocks) < 8);
-  assert.ok(!STUDIO_AXES.includes("so_desta_marca") && ["relevancia_marca", "adequacao_publico", "diferenciais_reais", "originalidade", "impacto", "persuasao", "viabilidade", "narrativa"].every((k) => STUDIO_AXES.includes(k)));
+  assert.ok(!STUDIO_AXES.includes("so_desta_marca") && ["gancho", "originalidade", "curiosidade", "identificacao", "desejo", "persuasao", "narrativa", "potencial_audiovisual", "relevancia_marca", "viabilidade"].every((k) => STUDIO_AXES.includes(k)));
+  // Três conceitos de verdade: variação do mesmo (ou mesma linguagem nos três) bloqueia antes do júri.
+  const same = { ...good, routes: [good.routes[0], { ...good.routes[0], name: "b", language: "motion_design" }, good.routes[2]] };
+  assert.ok(checkStudio(same, brief).blocking.some((x) => /variações do mesmo/.test(x)));
+  assert.ok(checkStudio({ ...good, routes: good.routes.map((r) => ({ ...r, language: "editorial" })) }, brief).blocking.some((x) => /mesma linguagem/.test(x)));
+  // Uma linha comercial por filme: a outra fica explicitamente fora.
+  assert.match(studioPrompt({ ...brief, line: { name: "Estampas prontas", message: "m", avoid: "personalização" } }), /LINHA COMERCIAL DESTE FILME: Estampas prontas.*NÃO trate de personalização/);
   assert.match(studioPrompt({ ...brief, brand: { name: "X", intelligence: "Posicionamento [CONFIRMADO pela empresa]: p" } }), /CONFIRMADO pela empresa/);
   const j = { ...Object.fromEntries(STUDIO_AXES.map((k) => [k, { score: 8, note: "" }])), best_route: 0, generic_test: "", cliches: "", verdict: "produzir", fix: [] };
   assert.equal(studioReady(j, []).ready, true); assert.equal(studioReady({ ...j, fala_natural: { score: 6.9, note: "soa IA" } }, []).ready, false);
   assert.equal(studioReady(j, ["clichê"]).ready, false); assert.equal(studioReady(undefined, []).ready, false);
-  assert.equal(studioReady({ ...j, diferenciais_reais: { score: 6.5, note: "" } }, []).ready, false, "régua 7 em TODOS os eixos (não foi afrouxada)");
+  assert.equal(studioReady({ ...j, desejo: { score: 6.5, note: "" } }, []).ready, false, "régua 7 em TODOS os eixos (não foi afrouxada)");
 });

@@ -103,3 +103,23 @@ export function assessMaterials(images: readonly ImageFeatures[], pairs: readonl
   if (tight / Math.max(1, images.length) > 0.8) shoots.push("planos abertos (corpo inteiro e ambiente) para variar a escala: hoje quase tudo é plano fechado igual");
   return { images: images.length, videos: videos.length, resolution: { belowVertical, minWidth: Math.min(...images.map((i) => i.width)) }, sharpness: { soft }, duplicates: dups, sharedBase, cutout, distinctScenes, motionHeadroom: { ok: motionOk, tight: images.filter((i) => fits(i) < L.motionScale).map((i) => i.id) }, framing: { tight, loose: images.length - tight }, capabilities, language: { recommended, avoid }, shoots };
 }
+
+export type MaterialKinds = { screenRecordings?: number; uiScreens?: number; footage?: number };
+/**
+ * GUIA DE LINGUAGEM para o diretor audiovisual, derivado da medição (nunca do desejo): quando usar motion design,
+ * filmagem, tipografia cinética, fotos em camadas, demonstração real de software — e quando o material LIMITA a peça.
+ * Regra explícita: não compensar material repetitivo com dezenas de efeitos genéricos.
+ */
+export function languageGuide(a: MaterialAssessment, k: MaterialKinds = {}): string {
+  const lines: string[] = [];
+  const footage = (k.footage ?? 0) + a.videos;
+  if (footage) lines.push(`FILMAGEM: ${footage} vídeo(s) real(is) — use-os como protagonistas (pessoa, uso, movimento real); o grafismo serve a eles.`);
+  else lines.push("FILMAGEM: nenhuma — não simule pessoas, uso, bastidor nem fabricação; o movimento vem do design.");
+  if (k.screenRecordings) lines.push(`DEMONSTRAÇÃO DE SOFTWARE: ${k.screenRecordings} gravação(ões) de tela — mostre a interface real funcionando (zoom no que importa, cursor/realce), nunca uma interface inventada.`);
+  else if (k.uiScreens) lines.push(`DEMONSTRAÇÃO DE SOFTWARE: só ${k.uiScreens} captura(s) estática(s) — anime a interface real por partes (realce, zoom), sem fingir uso ao vivo.`);
+  if (a.sharedBase.length) lines.push(`FOTOS EM CAMADAS: ${a.sharedBase.reduce((n, g) => n + g.ids.length, 0)} foto(s) com a MESMA base — o elemento que muda (região ${Math.round(a.sharedBase[0]!.region.w * 100)}%×${Math.round(a.sharedBase[0]!.region.h * 100)}% do quadro) pode ser trocado/desenhado/animado sobre a base real. É troca 2D: não chame de parallax nem de "cena nova".`);
+  lines.push(`MOTION DESIGN E TIPOGRAFIA CINÉTICA: ${a.distinctScenes <= 4 ? "principal linguagem possível (poucas cenas reais) — use ritmo, cor e palavra com intenção, um recurso por ideia" : "apoio à montagem entre as cenas reais"}.`);
+  lines.push(`CÂMERA: ${a.motionHeadroom.ok.length ? `${a.motionHeadroom.ok.length} imagem(ns) aguentam zoom de 1,15× sem perder nitidez` : "nenhuma imagem aguenta zoom forte sem perder nitidez — movimento de câmera curto e lento, ou recorte em quadro menor"}.`);
+  if (a.distinctScenes <= Math.max(2, a.images / 4)) lines.push(`LIMITE DO MATERIAL: ${a.images} imagem(ns) mas só ${a.distinctScenes} cena(s) realmente diferente(s). NÃO compense com dezenas de efeitos genéricos: menos planos, cada um com função; declare em "missing" o que fotografar/filmar.`);
+  return lines.join("\n");
+}

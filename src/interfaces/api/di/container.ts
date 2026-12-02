@@ -1117,8 +1117,12 @@ export function buildApiContainer(config?: ApiConfig): ApiContainer {
     const forWorkspace = <TPayload>(records: typeof brandRecords): TPayload | undefined =>
       records.find((record) => (record.payload as { workspaceId?: string }).workspaceId === workspaceId)?.payload as TPayload | undefined;
     const brand = forWorkspace<{ brandName?: string; positioning?: string; toneOfVoice?: string }>(brandRecords);
-    // Identidade visual (cores/estilo) segue derivada da logo no nível do tenant (`ensureHouseIdentityContext`) — fora do escopo desta correção por-workspace.
-    const identity = identityRecords[0]?.payload as { colors?: string[]; imageStyle?: string; logoUri?: string } | undefined;
+    // Identidade visual derivada da logo: só a DESTE workspace (o registro antigo do tenant vazava a logo/cores de
+    // outra marca do mesmo tenant).
+    const legacyIdentity = identityRecords.filter((record) => !(record.payload as { workspaceId?: string }).workspaceId);
+    const singleWorkspace = legacyIdentity.length > 0 && (await repositories.workspaceRepository.listByTenant(clientId).catch(() => [])).length === 1;
+    const identity = forWorkspace<{ colors?: string[]; imageStyle?: string; logoUri?: string }>(identityRecords)
+      ?? (singleWorkspace ? legacyIdentity[0]?.payload as { colors?: string[]; imageStyle?: string; logoUri?: string } | undefined : undefined);
     const business = forWorkspace<{ description?: string }>(businessRecords);
     const audience = forWorkspace<{ targetAudience?: string }>(audienceRecords);
     const workspaceProducts = productRecords.filter((record) => (record.payload as { workspaceId?: string }).workspaceId === workspaceId);
@@ -1392,7 +1396,20 @@ export function buildApiContainer(config?: ApiConfig): ApiContainer {
   // consulta os dois; com ambos os registros seed, os três (Sofia/Bianca/Pedro) passam pelo gate
   // de contexto da Clara.
   const ensureHouseIdentityContext = async (tenantId: string, workspaceId: string): Promise<void> => {
-    const existing = await clara.list({ clientId: tenantId, module: "IdentityContext", status: "active" });
+    // POR WORKSPACE (02/12/2026): antes havia UM registro por tenant, sobrescrito com a logo do workspace da vez
+    // (pingue-pongue entre marcas, uma chamada de visão a cada troca) e lido por TODAS as marcas do tenant. Agora cada
+    // workspace tem o seu (payload.workspaceId); o registro antigo do tenant (sem workspaceId) não é mais lido nem escrito.
+    const all = await clara.list({ clientId: tenantId, module: "IdentityContext", status: "active" });
+    let existing = all.filter((record) => (record.payload as { workspaceId?: string }).workspaceId === workspaceId);
+    // Registro antigo (sem workspaceId) só pode ser herdado quando o tenant tem UM workspace — aí não há outra marca
+    // para vazar; é migrado no lugar (ganha o workspaceId) sem nova chamada de visão. Com vários workspaces, ignorado.
+    if (!existing.length) {
+      const legacy = all.filter((record) => !(record.payload as { workspaceId?: string }).workspaceId);
+      if (legacy.length && (await repositories.workspaceRepository.listByTenant(tenantId).catch(() => [])).length === 1) {
+        await clara.update({ id: legacy[0]!.id, patch: { workspaceId } as never, audit: { actor: { id: "system", type: "system" as const }, reason: "Identidade visual migrada para o workspace (tenant com um único workspace)." } });
+        existing = [legacy[0]!];
+      }
+    }
     const logoUrl = await findLogoAssetUrl(workspaceId);
     // `logoUri` já guarda a URL usada da última vez — se bate com a atual (ou não há logo ainda),
     // não há nada novo a refletir. Evita rechamar a visão computacional a cada geração depois que
@@ -1421,7 +1438,7 @@ export function buildApiContainer(config?: ApiConfig): ApiContainer {
       }
     }
 
-    const payload = { clientId: tenantId, colors, fonts: ["Inter"], imageStyle, visualGuidelines, logoUri: logoUrl };
+    const payload = { clientId: tenantId, workspaceId, colors, fonts: ["Inter"], imageStyle, visualGuidelines, logoUri: logoUrl };
     const audit = { actor: { id: "system", type: "system" as const }, reason: logoUrl ? "Bootstrap automático a partir da logo cadastrada em Materiais." : "Bootstrap automático do tenant interno para geração real de imagem (sem logo cadastrada ainda)." };
     if (existing.length > 0) {
       await clara.update({ id: existing[0].id, patch: payload, audit });

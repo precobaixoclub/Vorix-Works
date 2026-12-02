@@ -16,7 +16,7 @@ import { applyProductMemory, buildCreativeMemory, feedbackEventsFromRows, memory
 import { verifyApprovedArt } from "./dist/application/creative-engine/publication-guard.js";
 import { briefFromIdea, directionImageLines, directionRecord, directionVideoLines, materialInventory, preferredArchetypes, recentConceptsFrom, selectCreativeDirection } from "./dist/application/creative-engine/creative-director.js";
 import { catalogPhotoSignals } from "./dist/infrastructure/media/creative/catalog-photo-signals.js";
-import { versionPublishBlock } from "./dist/application/video-editing/programmatic/publication-guard.js";
+import { versionPublishBlock, humanReviewRequired } from "./dist/application/video-editing/programmatic/publication-guard.js";
 import { mergeBrandText } from "./dist/application/knowledge/brand-intelligence.js";
 import { dHash, sha256Prefix, siteCaptureScore } from "./dist/infrastructure/media/creative/image-analysis.js";
 
@@ -1039,6 +1039,13 @@ async function videoAction(workspace, brandConfig) {
   // SOMENTE APROVAÇÃO (campanha de prova): o post é só o veículo do pedido no WhatsApp — nunca agenda nem publica.
   // Exige a regra de aprovação ligada (sem ela o post nasceria agendado) e confere o estado depois de criar.
   const approvalOnly = request.approvalOnly === true;
+  // Voz/mixagem são subjetivas: vídeo programático com áudio só segue com APROVAÇÃO HUMANA (regra do WhatsApp ligada ou
+  // pedido "somente aprovação"). Sem a regra, o post nasceria agendado sem ninguém ouvir — bloqueado.
+  const humanAudio = humanReviewRequired(version.draft?.programmatic);
+  if (humanAudio && !approvalOnly) {
+    const { rows: [audioRule] } = await db.query(`select enabled, approver_phone from whatsapp_approval_rules where tenant_id=$1 and workspace_id=$2`, [tenantId, workspaceId]);
+    requireCondition(audioRule?.enabled === true && Boolean(audioRule.approver_phone), `${humanAudio} — ligue a aprovação pelo WhatsApp desta marca ou envie só para aprovação`);
+  }
   if (approvalOnly) {
     requireCondition(request.publishNow !== true, "Somente aprovação nunca publica agora");
     const { rows: [rule] } = await db.query(`select enabled, approver_phone from whatsapp_approval_rules where tenant_id=$1 and workspace_id=$2`, [tenantId, workspaceId]);

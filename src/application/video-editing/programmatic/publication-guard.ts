@@ -25,17 +25,25 @@ function canonical(v: unknown): string {
   if (typeof v === "object") return `{${Object.keys(v as object).sort().filter((k) => (v as Record<string, unknown>)[k] !== undefined).map((k) => `${JSON.stringify(k)}:${canonical((v as Record<string, unknown>)[k])}`).join(",")}}`;
   return JSON.stringify(v);
 }
-type AudioPart = { audio?: unknown; narration?: { script?: string; voice?: string } | null };
-/** Áudio DECLARADO da versão: tudo o que o fechamento usa para gerar o som do MP4 final. */
-export const audioSha = (p: AudioPart): string => sha(canonical({ audio: p.audio ?? null, narration: p.narration ? { script: p.narration.script ?? "", voice: p.narration.voice ?? "" } : null }));
+type AudioPart = { audio?: unknown; narration?: { script?: string; voice?: string; engine?: string; model?: string } | null };
+/** Áudio DECLARADO da versão: tudo o que o fechamento usa para gerar o som do MP4 final — inclusive o MOTOR e a VERSÃO
+ * do modelo de voz (outro modelo com o mesmo texto é outro áudio). */
+export const audioSha = (p: AudioPart): string => sha(canonical({ audio: p.audio ?? null, narration: p.narration ? { script: p.narration.script ?? "", voice: p.narration.voice ?? "", engine: p.narration.engine ?? "", model: p.narration.model ?? "" } : null }));
 export const fileSha = (bytes: Buffer): string => sha(bytes);
 
 type Programmatic = AudioPart & {
   code?: readonly { path: string; content: string }[];
   sceneTimes?: readonly { start: number; end: number }[];
   evaluation?: PublishVerdict;
-  finish?: { sourceSha?: string; finalSha?: string } | null;
+  finish?: { sourceSha?: string; finalSha?: string; audioReview?: { failed: readonly string[]; manual: readonly string[] } } | null;
 };
+const wantsAudio = (p: Programmatic) => { const a = p.audio as { narration?: boolean; music?: { mode?: string } } | undefined; return Boolean(a?.narration) || (a?.music?.mode !== undefined && a.music.mode !== "none"); };
+
+/** Voz e mixagem são SUBJETIVAS: sem avaliador automático confiável, vídeo com áudio só segue com aprovação humana. */
+export function humanReviewRequired(programmatic: Programmatic | undefined | null): string | null {
+  if (!programmatic || !wantsAudio(programmatic)) return null;
+  return "naturalidade da voz e qualidade da mixagem exigem aprovação humana (sem avaliador automático confiável)";
+}
 
 /**
  * Motivo do bloqueio (null = liberado). `finalSha` = hash dos bytes que vão ser publicados (o backend calcula do
@@ -53,6 +61,9 @@ export function publishBlock(programmatic: Programmatic | undefined | null, ctx:
   const fin = programmatic.finish;
   if (!fin?.sourceSha || fin.sourceSha !== ev.sourceSha) return "o MP4 fechado não saiu do render julgado: NÃO publicável";
   if (!fin.finalSha) return "o arquivo final não foi registrado pelo fechamento: NÃO publicável";
+  // A avaliação OBJETIVA do áudio final não pode ser pulada: sem ela (ou com falha medida), nada segue.
+  if (wantsAudio(programmatic) && !fin.audioReview) return "avaliação objetiva do áudio final não executada: NÃO publicável";
+  if (fin.audioReview?.failed.length) return `áudio final reprovado na medição (${fin.audioReview.failed.join(", ")}): NÃO publicável`;
   if (ctx.finalSha !== undefined && ctx.finalSha !== fin.finalSha) return "o MP4 final mudou depois do fechamento: NÃO publicável";
   return null;
 }

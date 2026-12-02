@@ -389,3 +389,27 @@ test("token do sino (purpose=notification_stream) sobrevive à verificação do 
   assert.equal(isPrincipalAuthorizedForRequest(result.payload, { isStreamRoute: false, isNotificationStreamRoute: true, tokenSource: "query" }), true);
   assert.equal(isPrincipalAuthorizedForRequest(result.payload, { isStreamRoute: false, isNotificationStreamRoute: false, tokenSource: "header" }), false, "nunca autentica outra rota");
 });
+
+test("SSE do sino e da Inbox levam os cabeçalhos CORS — sem eles o navegador bloqueia o EventSource de outra origem e reconecta para sempre", async () => {
+  const { app, jwt } = await buildRealJwtTestApp({ conversationsModuleEnabled: true });
+  const origin = [loadApiConfig({ ZUNO_LOG_LEVEL: "silent", AUTH_MODE: "noop" }).corsOrigin].flat()[0];
+  await app.zunoContainer.workspaceRepository.create({ tenantId: accessPayload().tenantId, name: "W" });
+  await app.listen({ port: 0, host: "127.0.0.1" });
+  const { port } = app.server.address();
+  const { get } = await import("node:http");
+  const headersOf = (path) => new Promise((resolve, reject) => {
+    const req = get({ host: "127.0.0.1", port, path, headers: { origin } }, (res) => { resolve({ status: res.statusCode, headers: res.headers }); req.destroy(); });
+    req.on("error", (error) => { if (error.code !== "ECONNRESET") reject(error); });
+  });
+  try {
+    const notif = jwt.sign({ ...accessPayload(), purpose: "notification_stream" }, 60);
+    const inbox = jwt.sign({ ...accessPayload(), purpose: "inbox_stream" }, 60);
+    for (const path of [`/v1/notifications/stream?workspaceId=ws-1&stream_token=${notif}`, `/v1/inbox/stream?workspaceId=ws-1&stream_token=${inbox}`]) {
+      const res = await headersOf(path);
+      assert.equal(res.status, 200, path);
+      assert.equal(res.headers["content-type"], "text/event-stream", path);
+      assert.equal(res.headers["access-control-allow-origin"], origin, path);
+      assert.equal(res.headers["access-control-allow-credentials"], "true", path);
+    }
+  } finally { await app.close(); }
+});

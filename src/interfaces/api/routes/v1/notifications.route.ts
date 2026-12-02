@@ -60,7 +60,11 @@ export async function registerNotificationRoutes(app: FastifyInstance, deps: Not
     const { workspaceId } = request.query as { workspaceId: string };
 
     reply.hijack();
+    // Os cabeçalhos já decididos pelo Fastify (CORS principalmente) não vão sozinhos numa resposta
+    // sequestrada: sem `Access-Control-Allow-Origin` o navegador derruba o EventSource e o painel
+    // reconectava a cada poucos segundos.
     reply.raw.writeHead(200, {
+      ...(reply.getHeaders() as Record<string, string | number | string[]>),
       "Content-Type": "text/event-stream",
       "Cache-Control": "no-cache, no-transform",
       Connection: "keep-alive",

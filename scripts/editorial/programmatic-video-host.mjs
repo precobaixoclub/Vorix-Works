@@ -328,8 +328,7 @@ export const audioShaOf = (p) => createHash("sha256").update(canonical({ audio: 
 export const NARRATION_ENGINE = { engine: "kokoro", model: "kokoro-v1.0.onnx+voices-v1.0/kokoro-onnx-0.6.1" };
 
 /**
- * Compatibilidade com o worker NO AR (481c5647): ele gera os efeitos em paralelo e dois do MESMO tipo colidem no arquivo
- * temporário. Até o worker corrigido ir ao ar, a repetição usa a variante irmã (mesmo momento e intenção). Puro, testado.
+ * Variante irmã de cada efeito (mantida como utilitário; o worker 525552ae já aceita efeitos repetidos). Puro, testado.
  */
 const SFX_SIBLINGS = { tick: ["soft_click", "click"], click: ["soft_click", "tick"], soft_click: ["click", "tick"], pop: ["click", "soft_click"], impact: ["impact_soft"], impact_soft: ["impact"], whoosh: ["whoosh_soft"], whoosh_soft: ["whoosh"], reveal: ["shimmer"], shimmer: ["reveal"], riser: [] };
 export function uniqueSfxKinds(events) {
@@ -345,7 +344,8 @@ export function uniqueSfxKinds(events) {
 /** Efeitos da versão: os da IA (ancorados no plano, resolvidos nos tempos finais) + os do modo plano (já absolutos). */
 export function versionSfx(result) {
   const fromAi = resolveSfx(result.sfxCues, result.sceneTimes, result.seconds);
-  return uniqueSfxKinds([...fromAi, ...(result.sfx ?? []).filter((e) => !fromAi.some((x) => Math.abs(x.at - e.at) < 0.25))].sort((a, b) => a.at - b.at)).slice(0, 12);
+  // O worker no ar (525552ae) gera cada tipo uma vez: a IA pode repetir o mesmo efeito livremente.
+  return [...fromAi, ...(result.sfx ?? []).filter((e) => !fromAi.some((x) => Math.abs(x.at - e.at) < 0.25))].sort((a, b) => a.at - b.at).slice(0, 12);
 }
 
 export async function fileSha(path) { return createHash("sha256").update(await readFile(path)).digest("hex"); }

@@ -71,10 +71,10 @@ const VORIX_FEATURES = [
 // logo.scale: 0.6–1.6. Sem configuração, vale o que as notas do Perfil da Marca dizem, senão o automático.
 const brands = new Map([
   // Rumo ao Altar (casamento): sem a linguagem "3D tecnológico" — foge do clima romântico da marca.
-  ["workspace-mwmumsxd-fmvh3h", { accounts: ["soc-mwmvbruu-sz6rkd12", "soc-mwmvbryk-dthxstki"], logo: {}, creative: { businessKind: "services", avoidArchetypes: ["concept_3d"] } }],
-  ["workspace-mscc9pi2-jkvwbo", { accounts: ["soc-mwk1mgoy-xhcr2duq", "soc-mwk1my6f-lbham9eo"], logo: { preserveWordmarkContrast: true }, creative: { businessKind: "software", features: VORIX_FEATURES } }],
-  ["workspace-mwmu8kgf-uhe66l", { accounts: ["soc-mwmu9f8k-kj2covm2", "soc-mwmugp3j-hwva5nax"], logo: {}, creative: { businessKind: "unknown" } }],
-  [cmkvWorkspaceId, { accounts: ["soc-mwkwg3lc-zj3g4xyk", "soc-mwmuj7ud-3py2gdyo"], logo: {}, creative: { businessKind: "physical_products", products: cmkvEditorialProducts, productThemes: cmkvProductThemes, blockedProducts: cmkvThirdPartyBrandProducts, presentation: "fashion_campaign" } }],
+  ["workspace-mwmumsxd-fmvh3h", { accounts: ["soc-mwmvbruu-sz6rkd12", "soc-mwmvbryk-dthxstki"], logo: {}, creative: { businessKind: "services", avoidArchetypes: ["concept_3d"] }, site: "https://rumoaoaltar.com.br" }],
+  ["workspace-mscc9pi2-jkvwbo", { accounts: ["soc-mwk1mgoy-xhcr2duq", "soc-mwk1my6f-lbham9eo"], logo: { preserveWordmarkContrast: true }, creative: { businessKind: "software", features: VORIX_FEATURES }, site: "https://vorixworks.com" }],
+  ["workspace-mwmu8kgf-uhe66l", { accounts: ["soc-mwmu9f8k-kj2covm2", "soc-mwmugp3j-hwva5nax"], logo: {}, creative: { businessKind: "unknown" }, site: "https://precobaixoclub.com.br" }],
+  [cmkvWorkspaceId, { accounts: ["soc-mwkwg3lc-zj3g4xyk", "soc-mwmuj7ud-3py2gdyo"], logo: {}, creative: { businessKind: "physical_products", products: cmkvEditorialProducts, productThemes: cmkvProductThemes, blockedProducts: cmkvThirdPartyBrandProducts, presentation: "fashion_campaign" }, site: "https://vorixworks.com/s/cmkv-wears" }],
 ]);
 const timezone = "America/Sao_Paulo";
 const prefix = "codex-editorial-v1";
@@ -328,6 +328,10 @@ async function brandLibrary() {
     // A chave e o tipo vão junto: o vídeo do Claude OLHA a referência (imagem ou quadros do vídeo), não só o nome.
     references: rows.filter(isReference).slice(0, 8).map((row) => ({ name: `${row.kind === "video" ? "vídeo" : "imagem"} "${String(row.name).slice(0, 60)}"`, guidance: guidance(row) || undefined, ...(row.key ? { key: row.key, kind: row.kind === "video" ? "video" : "image" } : {}) })),
     // Captura cadastrada leva a orientação da marca (ex.: recortes medidos de cada elemento) — o diretor não chuta coordenadas.
+    // Referências visuais em IMAGEM: o Codex recebe como "referência de estilo" (luz, clima, acabamento), sem copiar.
+    styleImages: rows.filter((row) => row.key && row.kind !== "video" && row.material_type === "referencia_visual").slice(0, 2).map((row) => ({
+      candidate: { id: `biblioteca:${String(row.key).slice(-24)}`, source: "brand_library", materialType: "referencia_visual", name: String(row.name).slice(0, 80), tags: [], notes: guidance(row) || undefined },
+      url: c.objectStorage.resolvePublicUrl(row.key) })),
     screens: new Map(rows.filter((row) => row.key && ["screenshot_site", "screenshot_app"].includes(row.material_type)).map((row) => [row.key, `${String(row.name).slice(0, 70)}${guidance(row) ? ` — ${guidance(row, 480)}` : ""}`])),
     videos: rows.filter((row) => row.kind === "video" && row.key && !isReference(row) && ["video_produto", "video_institucional", "gravacao_tela", null].includes(row.material_type ?? null))
       .slice(0, 2).map((row) => ({ objectKey: row.key, kind: "video", role: row.material_type === "gravacao_tela" ? "screen_recording" : "footage", label: `${String(row.name).slice(0, 60)}${guidance(row) ? ` — ${guidance(row).slice(0, 220)}` : ""}` })),
@@ -381,6 +385,13 @@ async function planIdea(idea, creative, context) {
     const bytes = await ownedBytes(url);
     if (photo) ideaReferences.push({ id, source: "catalog", productCode: photo.code, variantLabel: variantName(photo.color), ...(await catalogPhotoSignals(bytes, variantName(photo.color))), ...(ideaReferences.some(item => item.productCode === photo.code) ? { explicitRole: "product_variant" } : {}) });
     else ideaReferences.push({ id, source: "idea_upload", siteCaptureScore: await siteCaptureScore(bytes) });
+  }
+  // Referência de ESTILO da Biblioteca da marca quando a pauta não trouxe uma (Configurações › Marca › Materiais).
+  if (!ideaReferences.some((item) => item.explicitRole === "style_reference")) {
+    for (const style of (await brandLibrary().catch(() => ({ styleImages: [] }))).styleImages ?? []) {
+      ideaReferences.push(style.candidate);
+      urls.set(style.candidate.id, style.url);
+    }
   }
   const captureMeta = new Map();
   const libraryCandidates = [];
@@ -829,6 +840,8 @@ async function videoAction(workspace, brandConfig) {
       ...(resume ? { resume: { projectId: resume.project_id, versionId: resume.version_id, status: resume.status, stage: resume.stage } } : { materials }),
       brandStyle: { name: workspace.name, tone: identity?.toneOfVoice ?? identity?.tone, colors: Array.isArray(identity?.colors) ? identity.colors.slice(0, 6) : undefined },
       businessKind: creative.businessKind, musicAvailable: engine.musicLibraryAvailable,
+      // Site da marca: o motor de vídeo pode pedir uma GRAVAÇÃO REAL dele (gravador isolado, só este domínio).
+      ...(brands.get(workspaceId)?.site ? { site: brands.get(workspaceId).site } : {}),
       // F3: áudio escolhido na ideia (ou automático). A decisão final (narração/voz) é tomada no piloto pelo material.
       audio: await db.query("select settings from video_idea_audio_settings where tenant_id=$1 and workspace_id=$2 and idea_id=$3", [tenantId, workspaceId, idea.id]).then((r) => r.rows[0]?.settings ?? null).catch(() => null),
       clientMusic: await db.query("select id, object_key, title, rights_statement from client_music_tracks where tenant_id=$1 and workspace_id=$2 and deleted_at is null", [tenantId, workspaceId]).then((r) => r.rows.map((x) => ({ id: x.id, objectKey: x.object_key, title: x.title, license: `música do cliente — ${x.rights_statement}` }))).catch(() => []),

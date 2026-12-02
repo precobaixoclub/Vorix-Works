@@ -78,3 +78,21 @@ test("efeitos repetidos: compatível com o worker no ar (variante irmã, mesmo m
     assert.equal(new Set(files).size, 1, "três pedidos simultâneos do mesmo tipo não colidem");
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
+
+test("captura sob demanda: receita da IA vira receita do gravador; rede só quando pedida e só 'bridge'", async () => {
+  const host = await import("../scripts/editorial/programmatic-video-host.mjs");
+  const n = { url: null, ms: null, text: null, selector: null, px: null, key: null, label: null, elements: [] };
+  const r = host.recipeFromPlan("https://precobaixoclub.com.br", [
+    { ...n, action: "wait", ms: 99999 }, { ...n, action: "type", selector: "input[name=q]", text: "iphone 16e" }, { ...n, action: "press", key: "Enter", selector: "input[name=q]" },
+    { ...n, action: "mark", label: "resultados", elements: [{ name: "menor preço", text: "R\$" }] }, { ...n, action: "click" }, { ...n, action: "voar" }, { ...n, action: "goto" },
+  ]);
+  assert.equal(r.url, "https://precobaixoclub.com.br");
+  assert.deepEqual(r.steps.map((s) => s.action), ["wait", "type", "press", "mark"], "passo incompleto ou desconhecido é descartado");
+  assert.equal(r.steps[0].ms, 4000);
+  assert.deepEqual(r.steps[3].elements, { menor_pre_o: { text: "R\$" } });
+  assert.equal(host.siteDomain("https://www.precobaixoclub.com.br/x"), "precobaixoclub.com.br");
+  const off = host.sandboxArgs({ id: "x", mounts: [], args: [] }).join(" ");
+  assert.match(off, /--network none/, "sem pedido explícito, nunca há rede");
+  assert.match(host.sandboxArgs({ id: "x", mounts: [], args: [], network: "bridge" }).join(" "), /--network bridge/);
+  assert.throws(() => host.sandboxArgs({ id: "x", mounts: [], args: [], network: "host" }), /rede não permitida/);
+});

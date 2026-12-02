@@ -300,6 +300,28 @@ const programmaticAsk = (jobDir, operations, schema) => async (stage, prompt, im
   return { output: r.output, usage: { inputTokens: r.usage?.inputTokens ?? 0, cachedInputTokens: r.usage?.cachedInputTokens ?? 0, outputTokens: r.usage?.outputTokens ?? 0 } };
 };
 
+const nullable = (type) => ({ type: [type, "null"] });
+/** Decisão + receita de captura do site (schema estrito: todo campo presente, nulo quando não se aplica). */
+const captureSchema = {
+  type: "object", additionalProperties: false, required: ["capture", "reason", "label", "steps"],
+  properties: {
+    capture: { type: "boolean" }, reason: { type: "string" }, label: { type: "string" },
+    steps: { type: "array", maxItems: 16, items: { type: "object", additionalProperties: false, required: ["action", "url", "ms", "text", "selector", "px", "key", "label", "elements"],
+      properties: { action: { type: "string", enum: ["goto", "wait", "mark", "scrollTo", "scrollBy", "type", "press", "click"] }, url: nullable("string"), ms: nullable("number"), text: nullable("string"), selector: nullable("string"), px: nullable("number"), key: nullable("string"), label: nullable("string"),
+        elements: { type: "array", maxItems: 8, items: { type: "object", additionalProperties: false, required: ["name", "text"], properties: { name: { type: "string" }, text: { type: "string" } } } } } } },
+  },
+};
+
+function capturePrompt({ selection, idea, concept, probe, materials }) {
+  return [
+    `Você dirige um anúncio em vídeo vertical de ${selection.brand}. Decida se ESTE filme precisa de uma GRAVAÇÃO NOVA da interface real do site da marca (${selection.site}), feita agora por um gravador automático num celular (432×936 @2,5 = 1080×2340).`,
+    `IDEIA: ${idea.title}. MENSAGEM: ${idea.keyMessage ?? ""}. CHAMADA: ${idea.cta ?? ""}.${concept ? ` CONCEITO ESCOLHIDO: "${concept.name}" — ${concept.idea}${concept.visualDevice ? ` | recurso visual: ${concept.visualDevice}` : ""}.` : ""}`,
+    `MATERIAIS QUE JÁ EXISTEM: ${materials.map((m) => `${m.kind}: ${m.label}`).join(" | ") || "nenhum"}.`,
+    `SONDAGEM DA PÁGINA INICIAL: título "${probe.title ?? ""}"; campos ${JSON.stringify((probe.inputs ?? []).slice(0, 8))}; botões ${JSON.stringify((probe.buttons ?? []).slice(0, 25))}; títulos ${JSON.stringify((probe.headings ?? []).slice(0, 15))}; texto: ${String(probe.text ?? "").slice(0, 900)}`,
+    `Peça a gravação ("capture": true) só se o filme precisar MOSTRAR o site/produto funcionando (busca, resultado, comparação, cadastro, vitrine…) e os materiais existentes não bastarem. Se pedir, escreva a receita em "steps" (até 16 passos, ~10–25 s no total): goto (url, só deste site), wait (ms), type (selector de um campo da sondagem + text), press (key "Enter", selector do campo), click (text visível ou selector), scrollTo (text ou selector), scrollBy (px), mark (label + elements: [{name, text}] para MEDIR os elementos que o filme vai destacar). Comece com um wait de ~1500 ms e marque cada momento-chave. Campos não usados = null; elements = [] quando não for mark. "label": o que a gravação mostra, em poucas palavras. Não invente dados pessoais nem faça compras/cadastros.`,
+  ].join("\n");
+}
+
 /** Publica o DOSSIÊ da geração (pasta local do job) no storage da empresa; devolve as chaves. Nunca derruba a geração. */
 async function uploadDossier(workspaceId, runId, dir) {
   const files = [];
@@ -377,6 +399,25 @@ async function runProgrammatic({ jobDir, workspaceId, selection, idea, materials
   if (built.missing.length) operations.push({ step: "programático: briefing", outcome: "ausências registradas", detail: built.missing.join("; ").slice(0, 300) });
   const work = join(jobDir, "programatico");
   const { keys, local } = await fetchSources(jobDir, workspaceId, built.chosen);
+  // CAPTURA SOB DEMANDA: com o site da marca cadastrado, a IA decide se ESTE filme precisa de uma gravação nova da
+  // interface real (e escreve a receita a partir da sondagem). O gravador roda isolado, só no domínio da marca; a
+  // gravação vira material (e fica no storage da empresa, para a refação). Qualquer falha: segue com o que já existe.
+  if (selection.site) {
+    try {
+      const probe = await host.probeSite(join(jobDir, "sondagem"), selection.site);
+      const { output: plan, ms } = await ai(jobDir, { prompt: capturePrompt({ selection, idea, concept, probe, materials: local }), schema: captureSchema, timeout: 300000 });
+      operations.push({ step: "programático: captura (decisão)", engine: ENGINE, durationMs: ms, outcome: plan.capture ? "gravar" : "não precisa", detail: String(plan.reason ?? "").slice(0, 200) });
+      if (plan.capture && plan.steps?.length) {
+        const recipe = host.recipeFromPlan(selection.site, plan.steps);
+        const shot = await host.captureSite(join(jobDir, "captura"), recipe);
+        const uploaded = await callContainer({ workspaceId, action: "video_upload_media", ideaId: idea.id, data: (await readFile(shot.video)).toString("base64") });
+        const label = `gravação real do site da marca: ${String(plan.label || "navegação").slice(0, 80)}`;
+        keys.push({ objectKey: uploaded.objectKey, kind: "video", role: "screen_recording", label });
+        local.push({ id: `M${local.length + 1}`, path: shot.video, kind: "screen_recording", label, width: shot.capture.width, height: shot.capture.height, capture: shot.capture });
+        operations.push({ step: "programático: captura do site", outcome: `${shot.capture.seconds} s, ${shot.capture.stops?.length ?? 0} marcações`, detail: recipe.steps.map((s) => s.action).join(" → ").slice(0, 200) });
+      }
+    } catch (error) { operations.push({ step: "programático: captura do site", outcome: "failed", detail: String(error.message).slice(0, 200) }); }
+  }
   const ask = programmaticAsk(jobDir, operations, programmaticSchema);
   // Juiz visual (antes × depois): mesmo Codex, schema próprio — uma correção nunca deixa o vídeo pior.
   const { judgeSchema } = await import(new URL("lib/programmatic-brief.js", basedir).href);

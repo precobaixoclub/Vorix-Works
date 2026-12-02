@@ -57,10 +57,12 @@ const lastJson = (text) => { try { return JSON.parse(text.trim().split("\n").fil
 const own = async (path) => { await chown(path, UID, UID).catch(() => undefined); };
 
 /** Argumentos do `docker run` isolado (puro, testado): sem rede, raiz só leitura, sem capacidades, sem segredos. */
-export function sandboxArgs({ id, mounts, args, env = {}, memory = "3g" }) {
+export function sandboxArgs({ id, mounts, args, env = {}, memory = "3g", network = "none" }) {
+  // Rede só para a CAPTURA do site da marca (código confiável da Vorix, domínio travado no próprio gravador).
+  if (!["none", "bridge"].includes(network)) throw new Error(`rede não permitida: ${network}`);
   for (const k of Object.keys(env)) if (!/^[A-Z_]+$/.test(k) || /(SECRET|TOKEN|KEY|PASSWORD|DATABASE|JWT)/.test(k)) throw new Error(`variável não permitida no contêiner isolado: ${k}`);
   for (const m of mounts) if (!m.host || !m.at.startsWith("/") || /(^|\/)\.\.(\/|$)/.test(m.at) || m.at === "/app" || m.at.startsWith("/app/")) throw new Error(`montagem não permitida: ${m.at}`);
-  return ["run", "--rm", "--name", id, "--network", "none", "--read-only", "--tmpfs", "/tmp:rw,exec,size=2g", "--shm-size", "1g",
+  return ["run", "--rm", "--name", id, "--network", network, "--read-only", "--tmpfs", "/tmp:rw,exec,size=2g", "--shm-size", "1g",
     "--cpus", SANDBOX_CPUS, "--memory", memory, "--memory-swap", memory, "--pids-limit", "512", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
     "--user", `${UID}:${UID}`, "-e", "HOME=/tmp", "-e", "HF_HUB_OFFLINE=1", "-e", "TRANSFORMERS_OFFLINE=1",
     ...Object.entries(env).flatMap(([k, v]) => ["-e", `${k}=${v}`]),
@@ -72,9 +74,9 @@ export function sandboxArgs({ id, mounts, args, env = {}, memory = "3g" }) {
 }
 
 /** Um contêiner descartável e isolado. mounts: [{ host, at, rw }]. Devolve a última linha JSON do processo. */
-export async function isolatedRun({ name, mounts, args, env = {}, timeoutMs = 900_000, memory = "3g" }) {
+export async function isolatedRun({ name, mounts, args, env = {}, timeoutMs = 900_000, memory = "3g", network = "none" }) {
   const id = `vorix-sbx-${name}-${Date.now()}`;
-  const flags = sandboxArgs({ id, mounts, args, env, memory });
+  const flags = sandboxArgs({ id, mounts, args, env, memory, network });
   const t0 = Date.now();
   const r = await exec("timeout", [String(Math.ceil(timeoutMs / 1000)), "docker", ...flags], { timeoutMs: timeoutMs + 30_000 });
   await exec("docker", ["rm", "-f", id], { timeoutMs: 30_000 });
@@ -100,6 +102,47 @@ export async function referenceFrames(dir, refs, log = () => undefined) {
     else log("referência não lida", `${r.label}: ${res.result?.error ?? res.stderr.slice(-200)}`);
   }
   return out;
+}
+
+/** Domínio do site da marca (o gravador só abre endereços dele). */
+export const siteDomain = (url) => { try { return new URL(url).hostname.toLowerCase().replace(/^www\./, ""); } catch { return ""; } };
+
+/** Sondagem do site (campos, botões, títulos, texto) — subsídio para a IA escrever a receita de gravação. */
+export async function probeSite(dir, url) {
+  await mkdir(dir, { recursive: true }); await own(dir);
+  const r = await isolatedRun({ name: "sondagem", mounts: [{ host: join(KIT_DIR, "capture.mjs"), at: "/kit/capture.mjs" }], args: ["/kit/capture.mjs", "--probe", url, siteDomain(url)], timeoutMs: 90_000, memory: "2g", network: "bridge" });
+  if (r.result?.ok !== true) throw new Error(`sondagem do site falhou: ${r.result?.error ?? r.stderr.slice(-200)}`);
+  return r.result;
+}
+
+/** GRAVAÇÃO REAL do site (receita da IA) → MP4 + posições medidas. Só o domínio da marca; falha = segue sem ela. */
+export async function captureSite(dir, recipe) {
+  const out = join(dir, "out");
+  await mkdir(out, { recursive: true }); await own(out);
+  await writeFile(join(dir, "receita.json"), JSON.stringify(recipe));
+  const r = await isolatedRun({ name: "captura", mounts: [{ host: join(KIT_DIR, "capture.mjs"), at: "/kit/capture.mjs" }, { host: join(dir, "receita.json"), at: "/job/receita.json" }, { host: out, at: "/out", rw: true }], args: ["/kit/capture.mjs", "/out", "/job/receita.json", siteDomain(recipe.url)], timeoutMs: 240_000, memory: "2g", network: "bridge" });
+  if (r.result?.ok !== true || !existsSync(join(out, "captura.mp4"))) throw new Error(`gravação do site falhou: ${r.result?.error ?? r.stderr.slice(-200)}`);
+  const summary = JSON.parse(await readFile(join(out, "captura.json"), "utf8"));
+  return { video: join(out, "captura.mp4"), capture: { url: summary.url, width: summary.width, height: summary.height, seconds: summary.seconds, stops: summary.stops, actions: summary.actions } };
+}
+
+/** Receita da IA (schema estrito, campos nulos) → receita do gravador. Puro, testado. */
+export function recipeFromPlan(site, steps) {
+  const ACTIONS = new Set(["goto", "wait", "mark", "scrollTo", "scrollBy", "type", "press", "click"]);
+  const out = [];
+  for (const s of (steps ?? []).slice(0, 16)) {
+    if (!ACTIONS.has(s.action)) continue;
+    const x = { action: s.action };
+    if (s.action === "goto") { if (!s.url) continue; x.url = s.url; }
+    if (s.action === "wait") x.ms = Math.max(200, Math.min(4000, Number(s.ms) || 800));
+    if (s.action === "mark") { x.label = String(s.label ?? "momento").slice(0, 60); x.elements = Object.fromEntries((s.elements ?? []).slice(0, 8).filter((e) => e?.name && e?.text).map((e) => [String(e.name).replace(/[^\w-]/g, "_").slice(0, 30), { text: String(e.text).slice(0, 80) }])); }
+    if (s.action === "scrollBy") x.px = Math.max(-2400, Math.min(2400, Number(s.px) || 400));
+    if (["scrollTo", "click"].includes(s.action)) { if (!s.text && !s.selector) continue; if (s.text) x.text = String(s.text).slice(0, 80); if (s.selector) x.selector = String(s.selector).slice(0, 120); if (s.action === "scrollTo") x.ratio = 0.3; }
+    if (s.action === "type") { if (!s.selector || !s.text) continue; x.selector = String(s.selector).slice(0, 120); x.text = String(s.text).slice(0, 60); }
+    if (s.action === "press") { x.key = s.key === "Enter" ? "Enter" : "Enter"; if (s.selector) x.selector = String(s.selector).slice(0, 120); }
+    out.push(x);
+  }
+  return { url: site, viewport: { width: 432, height: 936, scale: 2.5 }, timeoutMs: 180_000, steps: out };
 }
 
 /** Volume do cache do Whisper (somente leitura na locução), descoberto pelo nome do compose. */

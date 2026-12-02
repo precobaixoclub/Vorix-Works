@@ -298,6 +298,61 @@ export function brandTextOf(identity: unknown): BrandText {
   return out;
 }
 
+/**
+ * PLANO DE CORES da marca — a mesma leitura da paleta para o Diretor Criativo, o gerador e o juiz.
+ *
+ * Antes (até 02/12/2026) cada etapa lia a paleta do seu jeito: o gerador recebia só "nome hex (papel)", o Diretor
+ * Criativo não recebia cor nenhuma e propunha "vinho dominante" para o Rumo ao Altar (cujas notas dizem "fundo
+ * sempre claro"), o Codex gerava creme, e o juiz reprovava a hierarquia. Aqui a paleta configurada e as notas viram
+ * papéis concretos: superfície dominante, cor principal, apoio e destaque — com proporção.
+ */
+export type BrandColor = { name: string; hex: string; role?: string };
+export type PalettePlan = { surface: "light" | "dark" | "free"; dominant: BrandColor[]; primary?: BrandColor; support: BrandColor[]; accent: BrandColor[] };
+
+const HEX_RE = /^#[\da-f]{6}$/i;
+function relativeLuminance(hex: string): number {
+  const channel = (start: number) => { const v = parseInt(hex.slice(start, start + 2), 16) / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+  return 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5);
+}
+function saturation(hex: string): number {
+  const [r, g, b] = [1, 3, 5].map((start) => parseInt(hex.slice(start, start + 2), 16) / 255);
+  const max = Math.max(r!, g!, b!), min = Math.min(r!, g!, b!);
+  return max === 0 ? 0 : (max - min) / max;
+}
+
+export function palettePlan(identity: { colors?: ReadonlyArray<{ name?: string; hex?: string; role?: string }>; notes?: string } | undefined): PalettePlan | undefined {
+  const colors: BrandColor[] = (identity?.colors ?? []).filter((c): c is BrandColor => typeof c?.hex === "string" && HEX_RE.test(c.hex) && typeof c.name === "string")
+    .map((c) => ({ name: c.name, hex: c.hex.toUpperCase(), ...(c.role ? { role: String(c.role).toUpperCase() } : {}) }));
+  if (!colors.length) return undefined;
+  const notes = (identity?.notes ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+  const surface: PalettePlan["surface"] = /fundo\s+(?:sempre\s+)?(?:preto|escuro|azul[- ]marinho|grafite)|identidade\s+preta/.test(notes) ? "dark"
+    : /fundo\s+(?:sempre\s+)?(?:claro|branco)|nunca\s+escuro/.test(notes) ? "light" : "free";
+  const accent = colors.filter((c) => c.role === "ACCENT");
+  const primary = colors.find((c) => c.role === "PRIMARY");
+  const rest = colors.filter((c) => !accent.includes(c));
+  const dominant = surface === "dark" ? rest.filter((c) => relativeLuminance(c.hex) < 0.06)
+    : surface === "light" ? rest.filter((c) => relativeLuminance(c.hex) > 0.6)
+      : rest.filter((c) => saturation(c.hex) < 0.2 && c !== primary);
+  const support = rest.filter((c) => !dominant.includes(c) && c !== primary);
+  return { surface, dominant, ...(primary && !dominant.includes(primary) ? { primary } : {}), support, accent };
+}
+
+const colorList = (colors: readonly BrandColor[]) => colors.map((c) => `${c.name} ${c.hex}`).join(", ");
+
+/** O plano em linhas de instrução (mesmo texto para o Diretor Criativo, o gerador e o juiz). */
+export function palettePlanLines(plan: PalettePlan | undefined): string[] {
+  if (!plan) return [];
+  const surfaceRule = plan.surface === "light" ? " — fundo CLARO, nunca escuro" : plan.surface === "dark" ? " — fundo ESCURO, nunca claro" : "";
+  return [
+    "PLANO DE CORES DA MARCA (obrigatório na cena, no fundo e em todo elemento gráfico; é isto que o controle de qualidade confere):",
+    ...(plan.dominant.length ? [`- Fundo e superfícies dominantes (cerca de 55–70% da imagem): ${colorList(plan.dominant)}${surfaceRule}.`] : []),
+    ...(plan.primary ? [`- Cor principal da marca: ${colorList([plan.primary])} — a cor de marca mais reconhecível da peça (em objetos, luz, blocos ou detalhes); nunca some nem é superada pelo destaque.`] : []),
+    ...(plan.support.length ? [`- Apoio (cerca de 20–35%): ${colorList(plan.support)}.`] : []),
+    ...(plan.accent.length ? [`- Destaque pontual (até ~10%, em 1 ou 2 pontos): ${colorList(plan.accent)} — nunca como cor dominante.`] : []),
+    "- Fora desta lista: só tons naturais pequenos (pele, cabelo, folhagem, madeira), sem dominar; nenhuma cor alheia à marca como fundo ou protagonista.",
+  ];
+}
+
 export function sceneArtDirection(spec: Pick<CreativeSpec, "brandIdentity" | "visualDirection">): string[] {
   const colors = spec.brandIdentity?.colors ?? [];
   const notes = spec.brandIdentity?.notes?.trim();
@@ -312,7 +367,7 @@ export function sceneArtDirection(spec: Pick<CreativeSpec, "brandIdentity" | "vi
   ].filter(Boolean);
   return [
     ...(strategy.length ? [`Marca (a cena precisa parecer desta marca e falar com este público): ${strategy.join("; ")}.`] : []),
-    ...(colors.length ? [`Paleta da marca (respeite a hierarquia e o uso indicado no nome da cor): ${colors.map(({ name, hex, role }) => `${name} ${hex} (${role})`).join(", ")}.`] : []),
+    ...(colors.length ? palettePlanLines(palettePlan({ colors, ...(notes ? { notes } : {}) })) : []),
     ...(notes ? [`Perfil da marca: ${notes}`] : []),
     ...(spec.visualDirection ? [`Direção visual da pauta: ${spec.visualDirection}`] : []),
   ];

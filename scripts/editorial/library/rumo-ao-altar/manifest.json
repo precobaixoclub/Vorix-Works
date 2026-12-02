@@ -1,0 +1,276 @@
+{
+  "source": "public_site",
+  "note": "Páginas públicas reais do Rumo ao Altar: demonstração oficial com casal fictício (Ana & Bruno), identificada no próprio site.",
+  "capturedAt": "2026-12-02T22:19:32.084Z",
+  "captures": [
+    {
+      "file": "ra-capa.jpg",
+      "feature": "site_capa",
+      "label": "Capa do site do casal (demonstração)",
+      "form": "desktop",
+      "keywords": [
+        "capa",
+        "nome",
+        "nomes",
+        "casal",
+        "site do casamento",
+        "pagina",
+        "previa",
+        "contagem",
+        "contador",
+        "data do casamento"
+      ],
+      "width": 2560,
+      "height": 1600,
+      "devicePixelRatio": 2,
+      "focus": {
+        "x": 0,
+        "y": 428,
+        "w": 1696,
+        "h": 1112
+      },
+      "sourceUrl": "https://rumoaoaltar.com.br/site/demo"
+    },
+    {
+      "file": "ra-capa-celular.jpg",
+      "feature": "site_capa",
+      "label": "Capa do site do casal no celular (demonstração)",
+      "form": "mobile",
+      "keywords": [
+        "capa",
+        "nomes",
+        "casal",
+        "celular",
+        "convidado",
+        "abrir",
+        "navegador",
+        "previa"
+      ],
+      "width": 780,
+      "height": 1688,
+      "devicePixelRatio": 2,
+      "sourceUrl": "https://rumoaoaltar.com.br/site/demo"
+    },
+    {
+      "file": "ra-modelos.jpg",
+      "feature": "modelos",
+      "label": "Escolha do modelo do site (Clássico, Minimalista, Moderno)",
+      "form": "desktop",
+      "keywords": [
+        "modelo",
+        "modelos",
+        "estilo",
+        "visual",
+        "template",
+        "classico",
+        "minimalista",
+        "moderno",
+        "escolh"
+      ],
+      "width": 2560,
+      "height": 1600,
+      "devicePixelRatio": 2,
+      "sourceUrl": "https://rumoaoaltar.com.br/demo"
+    },
+    {
+      "file": "ra-historia.jpg",
+      "feature": "historia",
+      "label": "Seção da história do casal",
+      "form": "desktop",
+      "keywords": [
+        "historia",
+        "contar",
+        "narrativa",
+        "conheceram",
+        "trajetoria"
+      ],
+      "width": 2560,
+      "height": 1600,
+      "devicePixelRatio": 2,
+      "sourceUrl": "https://rumoaoaltar.com.br/site/demo"
+    },
+    {
+      "file": "ra-grande-dia.jpg",
+      "feature": "evento",
+      "label": "Cerimônia e recepção (data e locais)",
+      "form": "desktop",
+      "keywords": [
+        "cerimonia",
+        "recepcao",
+        "local",
+        "locais",
+        "endereco",
+        "grande dia",
+        "informacoes"
+      ],
+      "width": 2560,
+      "height": 1600,
+      "devicePixelRatio": 2,
+      "sourceUrl": "https://rumoaoaltar.com.br/site/demo"
+    },
+    {
+      "file": "ra-presentes.jpg",
+      "feature": "presentes",
+      "label": "Lista de presentes com Pix",
+      "form": "desktop",
+      "keywords": [
+        "presente",
+        "presentes",
+        "lista de presentes",
+        "pix",
+        "presentear",
+        "cota"
+      ],
+      "width": 2560,
+      "height": 1600,
+      "devicePixelRatio": 2,
+      "sourceUrl": "https://rumoaoaltar.com.br/site/demo/presentes"
+    },
+    {
+      "file": "ra-presentes-celular.jpg",
+      "feature": "presentes",
+      "label": "Lista de presentes no celular",
+      "form": "mobile",
+      "keywords": [
+        "presente",
+        "presentes",
+        "pix",
+        "celular",
+        "convidado"
+      ],
+      "width": 780,
+      "height": 1688,
+      "devicePixelRatio": 2,
+      "sourceUrl": "https://rumoaoaltar.com.br/site/demo/presentes"
+    },
+    {
+      "file": "ra-album.jpg",
+      "feature": "fotos",
+      "label": "Álbum colaborativo dos convidados",
+      "form": "desktop",
+      "keywords": [
+        "album",
+        "fotos",
+        "foto",
+        "memorias",
+        "colaborativ",
+        "telao"
+      ],
+      "width": 2560,
+      "height": 1600,
+      "devicePixelRatio": 2,
+      "sourceUrl": "https://rumoaoaltar.com.br/site/demo/fotos"
+    },
+    {
+      "file": "ra-fotos-enviar-celular.jpg",
+      "feature": "fotos",
+      "label": "Envio de fotos pelo celular (QR Code)",
+      "form": "mobile",
+      "keywords": [
+        "qr",
+        "qr code",
+        "enviar",
+        "envio",
+        "fotos",
+        "escaneia",
+        "celular"
+      ],
+      "width": 780,
+      "height": 1688,
+      "devicePixelRatio": 2,
+      "sourceUrl": "https://rumoaoaltar.com.br/site/demo/fotos/enviar"
+    },
+    {
+      "file": "ra-mensagem-celular.jpg",
+      "feature": "mensagens",
+      "label": "Mensagem dos convidados",
+      "form": "mobile",
+      "keywords": [
+        "mensagem",
+        "mensagens",
+        "recado",
+        "carinho",
+        "palavras"
+      ],
+      "width": 780,
+      "height": 1688,
+      "devicePixelRatio": 2,
+      "sourceUrl": "https://rumoaoaltar.com.br/site/demo/mensagem"
+    },
+    {
+      "file": "ra-acoes.jpg",
+      "feature": "acoes",
+      "label": "Ações da festa (rifa com Pix)",
+      "form": "desktop",
+      "keywords": [
+        "acoes",
+        "acao",
+        "rifa",
+        "brincadeira",
+        "festa",
+        "interativ"
+      ],
+      "width": 2560,
+      "height": 1600,
+      "devicePixelRatio": 2,
+      "sourceUrl": "https://rumoaoaltar.com.br/site/demo/acoes"
+    },
+    {
+      "file": "ra-mesa-celular.jpg",
+      "feature": "mesas",
+      "label": "Consulta de mesa pelo convidado",
+      "form": "mobile",
+      "keywords": [
+        "mesa",
+        "mesas",
+        "check-in",
+        "salao",
+        "recepcao"
+      ],
+      "width": 780,
+      "height": 1688,
+      "devicePixelRatio": 2,
+      "sourceUrl": "https://rumoaoaltar.com.br/site/demo/consultar-mesa"
+    },
+    {
+      "file": "ra-planos.jpg",
+      "feature": "planos",
+      "label": "Planos e preços (Essencial, Premium e Master)",
+      "form": "desktop",
+      "keywords": [
+        "plano",
+        "planos",
+        "essencial",
+        "premium",
+        "master",
+        "pagamento unico",
+        "mensalidade",
+        "ativacao",
+        "ativar"
+      ],
+      "width": 2560,
+      "height": 1600,
+      "devicePixelRatio": 2,
+      "sourceUrl": "https://rumoaoaltar.com.br/precos"
+    },
+    {
+      "file": "ra-criar-site.jpg",
+      "feature": "criar",
+      "label": "Criar o site grátis",
+      "form": "desktop",
+      "keywords": [
+        "criar",
+        "gratis",
+        "gratuit",
+        "comecar",
+        "cadastro",
+        "primeiro passo",
+        "sem pagar"
+      ],
+      "width": 2560,
+      "height": 1600,
+      "devicePixelRatio": 2,
+      "sourceUrl": "https://rumoaoaltar.com.br/criar-site"
+    }
+  ]
+}

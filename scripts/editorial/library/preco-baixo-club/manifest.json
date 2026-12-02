@@ -1,0 +1,134 @@
+{
+  "source": "public_site",
+  "note": "Páginas públicas reais do Preço Baixo Club (preços da data da captura).",
+  "capturedAt": "2026-12-02T22:20:55.518Z",
+  "captures": [
+    {
+      "file": "pbc-home.jpg",
+      "feature": "busca_ofertas",
+      "label": "Página inicial com busca e ofertas",
+      "form": "desktop",
+      "keywords": [
+        "busca",
+        "buscar",
+        "pesquis",
+        "ofertas",
+        "produto",
+        "comparar"
+      ],
+      "width": 2560,
+      "height": 1600,
+      "devicePixelRatio": 2,
+      "sourceUrl": "https://precobaixoclub.com.br/"
+    },
+    {
+      "file": "pbc-home-celular.jpg",
+      "feature": "busca_ofertas",
+      "label": "Busca e ofertas no celular",
+      "form": "mobile",
+      "keywords": [
+        "busca",
+        "pesquis",
+        "celular",
+        "ofertas"
+      ],
+      "width": 780,
+      "height": 1688,
+      "devicePixelRatio": 2,
+      "sourceUrl": "https://precobaixoclub.com.br/"
+    },
+    {
+      "file": "pbc-oferta.jpg",
+      "feature": "oferta_produto",
+      "label": "Página do produto com preço, desconto e loja",
+      "form": "desktop",
+      "keywords": [
+        "preco",
+        "oferta",
+        "desconto",
+        "loja",
+        "marketplace",
+        "ver oferta",
+        "mercado livre"
+      ],
+      "width": 2560,
+      "height": 1600,
+      "devicePixelRatio": 2,
+      "focus": {
+        "x": 1289,
+        "y": 363,
+        "w": 1189,
+        "h": 772
+      },
+      "sourceUrl": "https://precobaixoclub.com.br/produto/celular-samsung-galaxy-s26-ultra-5g-256gb-12gb-ram-camera-quadrupla-tela-grande-de-6-9-bra-5865"
+    },
+    {
+      "file": "pbc-oferta-celular.jpg",
+      "feature": "oferta_produto",
+      "label": "Página do produto no celular",
+      "form": "mobile",
+      "keywords": [
+        "preco",
+        "oferta",
+        "celular",
+        "ver oferta"
+      ],
+      "width": 780,
+      "height": 1688,
+      "devicePixelRatio": 2,
+      "sourceUrl": "https://precobaixoclub.com.br/produto/celular-samsung-galaxy-s26-ultra-5g-256gb-12gb-ram-camera-quadrupla-tela-grande-de-6-9-bra-5865"
+    },
+    {
+      "file": "pbc-historico.jpg",
+      "feature": "historico",
+      "label": "Histórico de preço do produto",
+      "form": "desktop",
+      "keywords": [
+        "historico",
+        "grafico",
+        "menor preco",
+        "maior preco",
+        "variacao",
+        "tendencia"
+      ],
+      "width": 2560,
+      "height": 1600,
+      "devicePixelRatio": 2,
+      "sourceUrl": "https://precobaixoclub.com.br/produto/celular-samsung-galaxy-s26-ultra-5g-256gb-12gb-ram-camera-quadrupla-tela-grande-de-6-9-bra-5865"
+    },
+    {
+      "file": "pbc-categoria.jpg",
+      "feature": "categorias",
+      "label": "Ofertas por categoria",
+      "form": "desktop",
+      "keywords": [
+        "categoria",
+        "categorias",
+        "filtro",
+        "explorar",
+        "descobrir"
+      ],
+      "width": 2560,
+      "height": 1600,
+      "devicePixelRatio": 2,
+      "sourceUrl": "https://precobaixoclub.com.br/filtro?grupo=celulares"
+    },
+    {
+      "file": "pbc-canais.jpg",
+      "feature": "canais",
+      "label": "Canais de ofertas",
+      "form": "desktop",
+      "keywords": [
+        "canal",
+        "canais",
+        "telegram",
+        "grupo",
+        "comunidade"
+      ],
+      "width": 2560,
+      "height": 1600,
+      "devicePixelRatio": 2,
+      "sourceUrl": "https://precobaixoclub.com.br/canais"
+    }
+  ]
+}

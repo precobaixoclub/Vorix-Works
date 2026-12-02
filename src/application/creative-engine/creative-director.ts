@@ -177,7 +177,8 @@ export type RecentConcept = { name: string; language?: string; idea?: string };
 
 export type CreativeBriefInput = {
   medium: CreativeMedium;
-  brand: { name: string; positioning?: string; tone?: string; audience?: string };
+  /** `palette`: linhas do PLANO DE CORES da marca (creative-spec.palettePlanLines) — os conceitos nascem dentro dele. */
+  brand: { name: string; positioning?: string; tone?: string; audience?: string; palette?: readonly string[] };
   idea: { title: string; objective?: string; concept?: string; keyMessage?: string; cta?: string; audience?: string };
   briefing: BriefingClassification;
   inventory: MaterialInventory;
@@ -217,6 +218,9 @@ export function creativeBriefLines(input: CreativeBriefInput): string[] {
   return [
     `DIREÇÃO CRIATIVA AUTÔNOMA — você CRIA a campanha (não preenche um modelo). O cliente disse o que quer comunicar; o conceito, a linguagem e a encenação são decisão sua, fundamentada.`,
     `Marca: ${input.brand.name}${input.brand.positioning ? ` — ${input.brand.positioning}` : ""}${input.brand.tone ? ` · tom: ${input.brand.tone}` : ""}${input.brand.audience ?? input.idea.audience ? ` · público: ${input.brand.audience ?? input.idea.audience}` : ""}.`,
+    // Paleta: a liberdade é de conceito e encenação, não de cor — os 3 conceitos usam o plano da marca (02/12/2026:
+    // o Diretor propôs "vinho dominante" para uma marca de "fundo sempre claro" e a peça foi reprovada).
+    ...(input.brand.palette?.length ? [...input.brand.palette, "Os 3 conceitos seguem este plano de cores: não proponha fundo, luz ou cor dominante fora dele."] : []),
     `Pauta: ${input.idea.title}${input.idea.keyMessage ? ` — ${input.idea.keyMessage}` : ""}${input.idea.objective ? ` · objetivo: ${input.idea.objective}` : ""}${input.idea.cta ? ` · chamada: ${input.idea.cta}` : ""}.`,
     `Intenção do cliente: ${briefing.intent}`,
     ...list("OBRIGATÓRIO (cumpra à risca):", briefing.required),

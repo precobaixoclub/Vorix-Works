@@ -324,7 +324,23 @@ export function copyNumbersCheck(copy: { hook?: string; cta?: string; scenes: re
     const seq = m[0].match(/\d+/g)!.map(Number);
     if (seq.length >= 2 && seq.every((n, i) => i === 0 || n === seq[i - 1]! - 1)) seq.forEach((n) => countdown.add(String(n)));
   }
-  const nums = [...new Set([...text.matchAll(/\d+(?:[.,]\d+)*%?/g)].map((m) => m[0]))].filter((n) => !countdown.has(n));
+  // Numeração dos itens ("1, 2, 3", "1/3 · 2/3 · 3/3") também é recurso narrativo: só a sequência COMPLETA de 1 até N,
+  // com N até o número de cenas. Número solto ("3 cores", "2 anos") continua conferido. (02/12/2026: "Três estampas
+  // prontas em três batidas" reprovado por numerar as estampas.)
+  // Cada número da sequência precisa estar no TÍTULO de uma cena diferente ("1" na 1ª estampa, "2" na 2ª…): "1 desconto
+  // e 2 lojas" numa frase não é numeração.
+  const headlineHas = copy.scenes.map((scene) => new Set([...scene.headline.matchAll(/\b(10|[1-9])\b(?![.,]\d)/g)].map((m) => Number(m[1]))));
+  const top = Math.max(0, ...headlineHas.flatMap((set) => [...set]));
+  const enumeration = new Set<string>();
+  const taken = new Set<number>();
+  const assigned = top >= 2 && top <= copy.scenes.length && Array.from({ length: top }, (_, i) => i + 1).every((n) => {
+    const scene = headlineHas.findIndex((set, index) => set.has(n) && !taken.has(index));
+    if (scene < 0) return false;
+    taken.add(scene);
+    return true;
+  });
+  if (assigned) for (let n = 1; n <= top; n += 1) enumeration.add(String(n));
+  const nums = [...new Set([...text.matchAll(/\d+(?:[.,]\d+)*%?/g)].map((m) => m[0]))].filter((n) => !countdown.has(n) && !enumeration.has(n));
   const unknown = nums.filter((n) => !factText.includes(norm(n).replace(/%$/, "")));
   const codes = nums.filter((n) => /^\d{5,}$/.test(n));
   return { unknown, codes };

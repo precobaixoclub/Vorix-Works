@@ -8,7 +8,7 @@ import { parseManualEditorialIdea } from "./dist/domain/editorial/editorial-idea
 import { hasPermission } from "./dist/domain/identity/identity.model.js";
 import { classifyObjectKeyOwner, parseOwnedObjectUrl, signForExternalPublication } from "./dist/shared/utils/object-url-signing.js";
 import { PRODUCT_THEME_DEMANDS, planEditorialCreative, rankProductsForIdea, rotationOrder, screensForIdea } from "./dist/application/creative-engine/plan-editorial-creative.js";
-import { COMPOSITION_ARCHETYPES } from "./dist/application/creative-engine/creative-spec.js";
+import { COMPOSITION_ARCHETYPES, palettePlan, palettePlanLines } from "./dist/application/creative-engine/creative-spec.js";
 import { redactSecrets } from "./dist/application/creative-engine/creative-trace.js";
 import { rankIdeasForSlot } from "./dist/application/creative-engine/editorial-calendar.js";
 import { matchesRejectedPiece, redoScopeViolations, resolveRedoScope, scopedText } from "./dist/application/creative-engine/redo-scope.js";
@@ -62,6 +62,30 @@ const VORIX_FEATURES = [
   { key: "reunioes_analise", label: "Gravação e análise de reuniões", keywords: ["reuniao", "reunioes", "gravacao", "gravador", "transcricao", "resumo", "decisoes", "ata"] },
   { key: "editor_site", label: "Editor de site e loja da Vorix", keywords: ["pagina", "site", "landing page", "editor do site", "pagina publicada", "navegacao", "clique"] },
 ];
+// Rumo ao Altar e Preço Baixo Club também são plataformas digitais: as pautas pedem a tela REAL (capa com os nomes
+// do casal, presentes, planos; oferta, histórico de preço). Sem estas funcionalidades o motor de imagem nunca
+// recebia as capturas da Biblioteca e o Codex desenhava interface inventada — reprovada no Quality Gate (02/12/2026).
+// As chaves batem com a etiqueta feature: das capturas em scripts/editorial/library/<marca>/manifest.json.
+const RUMO_AO_ALTAR_FEATURES = [
+  { key: "site_capa", label: "Capa do site do casal", keywords: ["capa", "nomes", "nome de voces", "contagem regressiva", "contador", "previa do site", "site de voces"] },
+  { key: "modelos", label: "Modelos de site", keywords: ["modelo", "modelos", "estilo", "classico", "minimalista", "moderno", "template"] },
+  { key: "historia", label: "História do casal no site", keywords: ["historia", "nossa historia"] },
+  { key: "evento", label: "Cerimônia e recepção", keywords: ["cerimonia", "recepcao", "local do casamento", "endereco"] },
+  { key: "presentes", label: "Lista de presentes com Pix", keywords: ["presente", "lista de presentes", "pix"] },
+  { key: "fotos", label: "Fotos e álbum (QR Code)", keywords: ["foto", "album", "qr code"] },
+  { key: "mensagens", label: "Mensagens dos convidados", keywords: ["mensagem", "mensagens", "recado"] },
+  { key: "acoes", label: "Ações da festa", keywords: ["acoes da festa", "rifa", "brincadeira"] },
+  { key: "mesas", label: "Mesas e check-in", keywords: ["mesa", "mesas", "check-in"] },
+  { key: "planos", label: "Planos e ativação", keywords: ["plano", "planos", "mensalidade", "pagamento unico", "ativacao", "ativar", "essencial", "premium", "master"] },
+  { key: "criar", label: "Criar o site grátis", keywords: ["gratis", "gratuit", "comecar", "criar o site", "criacao", "cadastro", "programar"] },
+];
+const PRECO_BAIXO_CLUB_FEATURES = [
+  { key: "busca_ofertas", label: "Busca de produtos e ofertas", keywords: ["busca", "buscar", "pesquis", "barra de busca", "modelo exato"] },
+  { key: "oferta_produto", label: "Oferta do produto (preço, desconto e loja)", keywords: ["ver oferta", "card de oferta", "desconto", "marketplace", "na loja", "clique"] },
+  { key: "historico", label: "Histórico de preço e comparação de ofertas", keywords: ["historico", "grafico", "menor preco", "maior preco", "tendencia", "diferenca", "compar", "ofertas disponiveis", "variacao", "ranking"] },
+  { key: "categorias", label: "Ofertas por categoria", keywords: ["categoria", "categorias", "descobrir", "explorar"] },
+  { key: "canais", label: "Canais de ofertas", keywords: ["canal", "canais", "telegram", "grupo de ofertas"] },
+];
 // Por workspace: contas IG+FB e, opcionalmente, como aplicar a logo nesta marca.
 // creative.businessKind decide o modo das pautas (produto físico / software / conceitual); creative.products
 // são os produtos do catálogo liberados para pautas automáticas (rodízio); creative.features, o que o
@@ -71,9 +95,9 @@ const VORIX_FEATURES = [
 // logo.scale: 0.6–1.6. Sem configuração, vale o que as notas do Perfil da Marca dizem, senão o automático.
 const brands = new Map([
   // Rumo ao Altar (casamento): sem a linguagem "3D tecnológico" — foge do clima romântico da marca.
-  ["workspace-mwmumsxd-fmvh3h", { accounts: ["soc-mwmvbruu-sz6rkd12", "soc-mwmvbryk-dthxstki"], logo: {}, creative: { businessKind: "services", avoidArchetypes: ["concept_3d"] }, site: "https://rumoaoaltar.com.br" }],
+  ["workspace-mwmumsxd-fmvh3h", { accounts: ["soc-mwmvbruu-sz6rkd12", "soc-mwmvbryk-dthxstki"], logo: {}, creative: { businessKind: "software", features: RUMO_AO_ALTAR_FEATURES, avoidArchetypes: ["concept_3d"] }, site: "https://rumoaoaltar.com.br" }],
   ["workspace-mscc9pi2-jkvwbo", { accounts: ["soc-mwk1mgoy-xhcr2duq", "soc-mwk1my6f-lbham9eo"], logo: { preserveWordmarkContrast: true }, creative: { businessKind: "software", features: VORIX_FEATURES }, site: "https://vorixworks.com" }],
-  ["workspace-mwmu8kgf-uhe66l", { accounts: ["soc-mwmu9f8k-kj2covm2", "soc-mwmugp3j-hwva5nax"], logo: {}, creative: { businessKind: "unknown" }, site: "https://precobaixoclub.com.br" }],
+  ["workspace-mwmu8kgf-uhe66l", { accounts: ["soc-mwmu9f8k-kj2covm2", "soc-mwmugp3j-hwva5nax"], logo: {}, creative: { businessKind: "software", features: PRECO_BAIXO_CLUB_FEATURES }, site: "https://precobaixoclub.com.br" }],
   [cmkvWorkspaceId, { accounts: ["soc-mwkwg3lc-zj3g4xyk", "soc-mwmuj7ud-3py2gdyo"], logo: {}, creative: { businessKind: "physical_products", products: cmkvEditorialProducts, productThemes: cmkvProductThemes, blockedProducts: cmkvThirdPartyBrandProducts, presentation: "fashion_campaign" }, site: "https://vorixworks.com/s/cmkv-wears" }],
 ]);
 const timezone = "America/Sao_Paulo";
@@ -344,7 +368,7 @@ async function imageBrief(idea, planned, context, library) {
   const identity = context.profile?.identity ?? {};
   const medium = idea.format === "carousel" ? "carousel" : "image";
   const brief = briefFromIdea({
-    medium, brand: { name: context.brandName, positioning: identity.positioning, tone: identity.toneOfVoice ?? identity.tone, audience: identity.targetAudience },
+    medium, brand: { name: context.brandName, positioning: identity.positioning, tone: identity.toneOfVoice ?? identity.tone, audience: identity.targetAudience, palette: palettePlanLines(palettePlan(identity)) },
     idea: { title: idea.title, objective: idea.commercialObjective, concept: idea.concept, keyMessage: idea.keyMessage, cta: idea.cta, audience: idea.targetAudience },
     instructions: [idea.creativePrompt, idea.visualDirection, idea.approach, idea.narrativeStructure],
     inventory: materialInventory({ medium, productPhotos: refs.filter((ref) => ref.role === "product_photo" || ref.role === "product_variant").length, screens: refs.filter((ref) => ref.role === "software_capture").length, logo: true, references: library.references.length }),

@@ -11,5 +11,5 @@ if (!workspaceId || !output) throw new Error("Uso: node scripts/editorial/build-
 const manifest = JSON.parse(await readFile(join(dir, "manifest.json"), "utf8"));
 const captures = [];
 for (const capture of manifest.captures) captures.push({ ...capture, data: (await readFile(join(dir, capture.file))).toString("base64") });
-await writeFile(output, JSON.stringify({ workspaceId, source: manifest.source, captures }));
+await writeFile(output, JSON.stringify({ workspaceId, source: manifest.source, note: manifest.note, captures }));
 console.log(JSON.stringify({ workspaceId, captures: captures.map((capture) => `${capture.file} (${capture.feature}, ${capture.form})`) }));

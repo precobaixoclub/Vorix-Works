@@ -95,6 +95,14 @@ export function reviewPacing(input: { motion: readonly number[]; change1s?: read
     if (endingStart !== undefined && s.at >= endingStart - 0.2 && end >= seconds - 1 / fps - 0.05) {
       return { ...base, kind: s.seconds <= PACING.endingMax ? "encerramento" : "encerramento-prolongado", ok: s.seconds <= PACING.endingMax, allowed: PACING.endingMax };
     }
+    // Cartela final que entra DURANTE a fala da chamada e vai até o fim: a parte falada vale como leitura (até o máximo)
+    // e a sobra depois da última palavra, como encerramento. Antes virava "tela estática excessiva" (02/12/2026: CMKV,
+    // 4,3 s com a locução do CTA por cima). Passou de qualquer um dos limites, continua reprovada.
+    if (lastWord !== undefined && s.at < lastWord - 0.2 && end >= seconds - 1 / fps - 0.05) {
+      const spoken = lastWord - s.at;
+      const ok = spoken <= PACING.readingMax && seconds - lastWord <= PACING.endingMax + 0.3;
+      return { ...base, kind: ok ? "encerramento" : "estatica-excessiva", ok, allowed: round(PACING.readingMax + PACING.endingMax) };
+    }
     if (s.seconds <= PACING.shortHold) return { ...base, kind: "curta", ok: true, allowed: PACING.shortHold };
     if (s.seconds <= reading) return { ...base, kind: "leitura", ok: true, allowed: round(reading) };
     if (speechCover(input.words, s.at, end) >= PACING.speechCoverForHold && s.seconds <= PACING.readingMax) return { ...base, kind: "fala", ok: true, allowed: PACING.readingMax };

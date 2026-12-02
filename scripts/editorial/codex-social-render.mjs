@@ -405,8 +405,11 @@ export async function renderArt(request) {
   // Véu só onde o texto precisa, na intensidade que o contraste exige.
   const surfaceLuminance = hexLuminance(textSurface);
   const fgLum = hexLuminance(textForeground);
-  const veilAlpha = requiredVeilAlpha(textStats, fgLum, surfaceLuminance);
-  const veil = await veilLayer(plan.text.rect, plan.layout, veilAlpha, hexRgb(textSurface), protectedRects);
+  // strongVeil (recomposição de texto ilegível, sem gerar imagem nova): véu firme atrás do texto, protegendo só rostos.
+  // Antes a reprovação por contraste (2,07:1 e 1,82:1 na CMKV, 25–26/11) não tinha recomposição e ia para revisão manual.
+  const strongVeil = request.strongVeil === true;
+  const veilAlpha = strongVeil ? Math.max(requiredVeilAlpha(textStats, fgLum, surfaceLuminance), 0.88) : requiredVeilAlpha(textStats, fgLum, surfaceLuminance);
+  const veil = await veilLayer(plan.text.rect, plan.layout, veilAlpha, hexRgb(textSurface), strongVeil ? protectedRects.filter((area) => area.kind === "face") : protectedRects);
   const withVeil = await sharp(canvas.data, { raw: { width: WIDTH, height: HEIGHT, channels: canvas.info.channels } }).composite([{ input: veil }]).raw().toBuffer({ resolveWithObject: true });
   const finalTextStats = regionStats(withVeil.data, withVeil.info.channels, plan.text.rect);
   const textContrast = contrastRatio(fgLum, fgLum > surfaceLuminance ? finalTextStats.p90 : finalTextStats.p10);

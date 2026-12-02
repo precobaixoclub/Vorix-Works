@@ -24,13 +24,19 @@ try {
     if (existing.some((asset) => asset.name === name && asset.status === "active")) { results.push({ file: capture.file, skipped: "já cadastrada" }); continue; }
     const body = Buffer.from(capture.data, "base64");
     const key = `assets/${workspace.tenantId}/${workspace.id}/captura-${capture.file}`;
-    await c.objectStorage.put({ key, body, contentType: "image/png" });
+    const contentType = /\.jpe?g$/i.test(capture.file) ? "image/jpeg" : "image/png";
+    await c.objectStorage.put({ key, body, contentType });
     const tags = [`feature:${capture.feature}`, `form:${capture.form}`, `dpr:${capture.devicePixelRatio}`,
       ...(capture.focus ? [`focus:${capture.focus.x},${capture.focus.y},${capture.focus.w},${capture.focus.h}`] : []), ...capture.keywords];
+    // Páginas públicas do site da marca (Rumo ao Altar, Preço Baixo Club) entram como captura de site; o
+    // sistema da Vorix (ambiente de demonstração) continua como captura do aplicativo.
+    const publicSite = payload.source === "public_site";
     const asset = await c.assetLibraryRepository.registerAsset({
-      libraryId: library.id, kind: "reference", name, tags, materialType: "screenshot_app", usagePriority: "automatic",
-      aiInstructions: `${capture.label}. Tela real do produto (ambiente de demonstração, sem dados de cliente). Usar só por composição — nunca redesenhar.`,
-      storageRef: { provider: "s3", objectKey: key, metadata: { contentType: "image/png", width: String(capture.width), height: String(capture.height) } },
+      libraryId: library.id, kind: "reference", name, tags, materialType: publicSite ? "screenshot_site" : "screenshot_app", usagePriority: "automatic",
+      aiInstructions: publicSite
+        ? `${capture.label}. Página pública real do site da marca${capture.sourceUrl ? ` (${new URL(capture.sourceUrl).pathname})` : ""}${payload.note ? ` — ${payload.note}` : ""}. Usar só por composição — nunca redesenhar nem alterar textos, nomes ou preços.`
+        : `${capture.label}. Tela real do produto (ambiente de demonstração, sem dados de cliente). Usar só por composição — nunca redesenhar.`,
+      storageRef: { provider: "s3", objectKey: key, metadata: { contentType, width: String(capture.width), height: String(capture.height) } },
     });
     results.push({ file: capture.file, assetId: asset.id });
   }

@@ -368,7 +368,9 @@ test("o piloto reprova fundo saturado e só aprova a arte final após revisar a 
     workspaceId: "ws", brandName: "Preço Baixo Club", brandIdentity, businessKind: "unknown", allowAi: true, history: [], ideaReferences: [],
     idea: IDEA({ title: "Quanto custa cada uso?", keyMessage: "Quanto custa cada uso?", visualDirection: "Calculadora e caderno, sem tênis ou moedas." }),
   });
-  assert.match(planned.instruction, /Preto azulado \(fundo\) #080E23 \(PRIMARY\)/);
+  // Plano de cores (02/12/2026): superfície dominante, apoio e destaque com proporção — não mais "nome hex (papel)".
+  assert.ok(planned.instruction.includes("Fundo e superfícies dominantes (cerca de 55–70% da imagem): Preto azulado (fundo) #080E23 — fundo ESCURO, nunca claro."));
+  assert.ok(planned.instruction.includes("Destaque pontual (até ~10%, em 1 ou 2 pontos): Verde-limão #A8E82B — nunca como cor dominante."));
   assert.match(planned.instruction, /Fundo sempre preto ou azul-marinho muito escuro/);
   assert.match(planned.instruction, /Calculadora e caderno, sem tênis ou moedas/);
 

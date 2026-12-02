@@ -62,15 +62,26 @@ export function ideaText(idea: VisualIntentIdea): string {
   return normalize([idea.title, idea.category, idea.approach, idea.objective, idea.concept, idea.keyMessage, idea.visualDirection, idea.creativePrompt].filter(Boolean).join(" \n "));
 }
 
+/**
+ * Só o que é PRÓPRIO da pauta (sem o prompt criativo). Os prompts dos lotes de pautas repetem um bloco fixo da marca
+ * ("CONCEITO ESPECÍFICO:", "use capturas reais da plataforma", "presentes, fotos QR, mesas…"): lido inteiro, toda pauta
+ * virava "conceitual" (pela palavra "conceito") e casava com as mesmas funcionalidades — 02/12/2026, Rumo ao Altar e
+ * Preço Baixo Club saíram com interface inventada. A intenção é decidida por aqui; o prompt só reforça.
+ */
+export function ideaCoreText(idea: VisualIntentIdea): string {
+  return normalize([idea.title, idea.category, idea.approach, idea.objective, idea.concept, idea.keyMessage, idea.visualDirection].filter(Boolean).join(" \n "));
+}
+
 // Pede para mostrar o produto físico (peça, cor, estampa, coleção, oferta).
 const PRODUCT_INTENT = /\b(camiset\w*|peca|pecas|estampa\w*|colec\w*|modelo|modelos|produto\w*|lancamento\w*|novidade\w*|chegou|vitrine|catalogo|cor|cores|variac\w*|tamanho\w*|tecido|caimento|look|oferta\w*|promoc\w*|desconto|compre|garanta|estoque|kit|sku)\b/;
 // Pede para mostrar o software funcionando.
 const SOFTWARE_INTENT = /\b(tela|telas|interface|sistema|plataforma|painel|dashboard|funcionalidade\w*|recurso\w*|ferramenta|app|aplicativo|como funciona|na pratica|demonstr\w*|veja|mostra\w*|caixa de entrada|inbox|historico|transcric\w*|resumo|gravac\w*|gravador|automac\w*|integrac\w*|whatsapp|crm|funil|kanban|relatorio\w*|agenda)\b/;
 // Só o pedido institucional de verdade. "Conceito", "frase", "tendência"… aparecem na direção visual de
 // pautas de produto ("Conceito western urbano") e não autorizam inventar a peça de uma marca com catálogo.
-const INSTITUTIONAL_INTENT = /\b(institucional|manifesto|valores|missao|proposito|bastidores|data comemorativa|feriado|bem-vindo|boas-vindas|agradec\w*)\b/;
+// "Valores" só no sentido institucional: num comparador de preços "valores diferentes" são PREÇOS (02/12/2026, PBC-NOVO-2026-003).
+const INSTITUTIONAL_INTENT = /\b(institucional|manifesto|nossos valores|valores da (?:marca|empresa)|missao|proposito|bastidores|data comemorativa|feriado|bem-vindo|boas-vindas|agradec\w*)\b/;
 // Mensagem conceitual/institucional explícita.
-const CONCEPT_INTENT = /\b(institucional|manifesto|valores|missao|proposito|reflex\w*|frase|bastidores|cultura|data comemorativa|feriado|tendencia\w*|conceito|inspirac\w*|bem-vindo|boas-vindas|agradec\w*)\b/;
+const CONCEPT_INTENT = /\b(institucional|manifesto|nossos valores|valores da (?:marca|empresa)|missao|proposito|reflex\w*|frase|bastidores|cultura|data comemorativa|feriado|tendencia\w*|conceito|inspirac\w*|bem-vindo|boas-vindas|agradec\w*)\b/;
 
 export function matchSoftwareFeature(text: string, features: readonly SoftwareFeature[] | undefined): FeatureMatch | undefined {
   let best: FeatureMatch | undefined;
@@ -83,10 +94,13 @@ export function matchSoftwareFeature(text: string, features: readonly SoftwareFe
 
 export function classifyVisualIntent(input: VisualIntentInput): VisualIntentDecision {
   const text = ideaText(input.idea);
-  const feature = matchSoftwareFeature(text, input.softwareFeatures);
+  const core = ideaCoreText(input.idea);
+  const showsSystem = SOFTWARE_INTENT.test(core);
+  // Funcionalidade pelo conteúdo da pauta; o prompt só completa quando a pauta já fala do sistema.
+  const feature = matchSoftwareFeature(core, input.softwareFeatures) ?? (showsSystem ? matchSoftwareFeature(text, input.softwareFeatures) : undefined);
   const hasProductReference = input.references.some((reference) => reference.role === "product_photo" || reference.role === "product_variant");
   const captures = input.references.filter((reference) => reference.role === "software_capture");
-  const conceptAsked = CONCEPT_INTENT.test(text);
+  const conceptAsked = CONCEPT_INTENT.test(core);
 
   if (input.explicitMode) {
     return {
@@ -141,7 +155,7 @@ export function classifyVisualIntent(input: VisualIntentInput): VisualIntentDeci
     };
   }
 
-  if (input.businessKind === "software" && !conceptAsked && (feature || SOFTWARE_INTENT.test(text))) {
+  if (input.businessKind === "software" && !conceptAsked && (feature || showsSystem)) {
     return {
       mode: "software",
       source: "content",

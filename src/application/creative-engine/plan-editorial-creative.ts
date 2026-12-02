@@ -178,12 +178,12 @@ export function planEditorialCreative(input: PlanEditorialCreativeInput): Editor
   const screens = screensForIdea(input.idea);
   const seriesKey = screens.length > 1 ? `ideia:${input.idea.id}` : undefined;
   const used: string[] = [];
-  // Software em carrossel: cada tela usa a captura da funcionalidade que mais combina com o próprio
-  // texto (ex.: "a transcrição mostra…" → tela de transcrição), em vez de repetir a mesma tela.
+  // Software em carrossel: cada tela usa a captura que mais combina com o PRÓPRIO texto (ex.: "a transcrição
+  // mostra…" → tela de transcrição; "Defina o visual" → modelos; "Veja a prévia" → capa), entre todas as telas reais
+  // da marca — antes só as da funcionalidade principal, e o carrossel repetia duas capturas em 6 telas (02/12/2026).
   const featureCaptures = decision.mode === "software"
     ? [...references, ...(input.libraryCaptures ?? []).map((candidate) => classifyReference(candidate, input.businessKind))]
-      .filter((reference, index, all) => reference.role === "software_capture" && reference.form !== "mobile" && all.findIndex((other) => other.id === reference.id) === index
-        && (!decision.feature || captureFeatureScore(reference, decision.feature.feature.keywords) > 0))
+      .filter((reference, index, all) => reference.role === "software_capture" && reference.form !== "mobile" && all.findIndex((other) => other.id === reference.id) === index)
     : [];
   // Produto físico em carrossel com cores reais: cada tela destaca uma cor (a capa mantém a cor do rodízio). Repetir a
   // mesma cor em todas as telas foi reprovado pela CMKV (29/11/2026: "sempre a camisa azul como destaque") e deixava

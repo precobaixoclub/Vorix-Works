@@ -59,6 +59,9 @@ export async function produceScreen({ planned, brand, assets, history, render, g
   let logoConfig = brand.logoConfig;
   let layoutRetried = false;
   let generation;
+  // Recomposição de texto (contraste/margem): a MESMA base volta ao renderizador com véu reforçado — sem gerar outra imagem.
+  let keepBase;
+  let strongVeil = false;
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     tried.add(archetype);
     const operation = operationOf(archetype, archetypes);
@@ -67,11 +70,15 @@ export async function produceScreen({ planned, brand, assets, history, render, g
       operation, archetype, transmittedReferenceIds: transmitted.map((item) => item.id), ...(seriesKey ? { seriesKey } : {}),
       revisionContext: { attempt, maxAttempts, spentUsd, budgetUsd, aiAttemptCostUsd },
     };
-    const request = { ...brand, logoConfig, ...screen, presentation: spec.presentation, fidelity, history };
+    const request = { ...brand, logoConfig, ...screen, presentation: spec.presentation, fidelity, history, ...(strongVeil ? { strongVeil: true } : {}) };
     generation = undefined;
     if (AI_OPERATIONS.has(operation)) {
+      const kept = keepBase && keepBase.archetype === archetype ? keepBase : undefined;
+      keepBase = undefined;
       const reusing = Boolean(reuse?.base) && reuse.archetype === archetype && !correction;
-      const generated = reusing
+      const generated = kept
+        ? { base: kept.base, layout: kept.layout, logoPlacement: kept.logoPlacement, protectedAreas: kept.protectedAreas ?? [], costUsd: 0, reused: kept.reused === true, ...(kept.aiReview ? { aiReview: kept.aiReview } : {}) }
+        : reusing
         ? { base: reuse.base, layout: reuse.layout, logoPlacement: reuse.logoPlacement, protectedAreas: reuse.protectedAreas ?? [], costUsd: 0, reused: true, ...(reuse.aiReview ? { aiReview: reuse.aiReview } : {}) }
         : generateAi ? await generateAi({ spec, archetype, instruction: planned.instruction, transmitted, correction }) : undefined;
       if (!generated) {
@@ -122,6 +129,12 @@ export async function produceScreen({ planned, brand, assets, history, render, g
       const message = error instanceof Error ? error.message : String(error);
       attempts.push({ attempt, archetype, outcome: "failed", reason: message });
       if (!/QUALITY_/.test(message)) throw error;
+      // Contraste do texto abaixo de 4,5:1 na composição: a mesma arte, com véu reforçado atrás do texto.
+      if (/QUALITY_CONTRAST/.test(message) && !strongVeil) {
+        strongVeil = true;
+        if (generation) keepBase = generation;
+        continue;
+      }
       // Imagem gerada fora do formato: gera de novo pedindo o retrato, sem trocar a composição.
       if (/QUALITY_ASPECT/.test(message) && AI_OPERATIONS.has(operation)) {
         correction = "A imagem anterior saiu fora do formato. Gere obrigatoriamente em retrato vertical 4:5 (1080 x 1350), nunca quadrada ou horizontal.";
@@ -147,6 +160,11 @@ export async function produceScreen({ planned, brand, assets, history, render, g
     else if (action === "insert_real_capture") archetype = "device_laptop";
     else if (action === "enlarge_capture") archetype = tried.has("ui_focus") ? "browser_window" : "ui_focus";
     else if (action === "replace_logo_variant") logoConfig = { ...(logoConfig ?? {}), treatment: "halo" };
+    else if (action === "recompose_text" && !strongVeil && (result.gate.failures ?? []).some((failure) => failure.code === "TEXT_ILLEGIBLE")) {
+      // Texto ilegível/encostado: recompõe a MESMA arte com véu reforçado atrás do texto (a cena aprovada não muda).
+      strongVeil = true;
+      if (generation) keepBase = generation;
+    }
     else if (action === "regenerate_scene_with_correction") correction = result.revision.correction;
     else if (action === "switch_archetype" && AI_OPERATIONS.has(operation) && !layoutRetried && repeatedLayout(result.gate)) {
       // Cena gerada reprovada só porque a POSIÇÃO do texto repetiu as peças recentes: gera de novo com o texto
@@ -157,7 +175,13 @@ export async function produceScreen({ planned, brand, assets, history, render, g
       correction = `O texto no layout '${repeated}' repetiu a composição das peças recentes da marca. Use obrigatoriamente o layout '${other[0]}' (ou '${other[1]}'), com a área de respiro nessa posição, e uma cena com enquadramento diferente.`;
     }
     else {
-      const next = spec.composition.alternatives.find((id) => !tried.has(id) && (generateAi || operationOf(id, archetypes) === "deterministic_composite"));
+      // Tela quase idêntica a outra do carrossel do mesmo produto (02/12/2026: "4 fotos pra avaliar uma camiseta",
+      // distância 4/64): troca para uma composição que MUDA o enquadramento da peça, não outra foto inteira.
+      const nearIdentical = (result.gate.failures ?? []).some((failure) => failure.code === "REPETITION" && /Quase idêntica|praticamente igual/.test(failure.message ?? ""));
+      const reframe = nearIdentical && spec.mode === "physical_product"
+        ? ["print_detail", "product_studio", "product_editorial", "commercial_bold", "variant_lineup"].find((id) => !tried.has(id) && archetypes[id]?.mode === "physical_product" && archetypes[id]?.operation === "deterministic_composite")
+        : undefined;
+      const next = reframe ?? spec.composition.alternatives.find((id) => !tried.has(id) && (generateAi || operationOf(id, archetypes) === "deterministic_composite"));
       if (!next) break;
       archetype = next;
     }

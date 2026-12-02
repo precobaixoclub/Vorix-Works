@@ -1,0 +1,208 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import sharp from "sharp";
+import { palettePlan, palettePlanLines, COMPOSITION_ARCHETYPES } from "../dist/application/creative-engine/creative-spec.js";
+import { classifyVisualIntent } from "../dist/application/creative-engine/visual-intent.js";
+import { briefFromIdea, materialInventory } from "../dist/application/creative-engine/creative-director.js";
+import { produceScreen } from "../scripts/editorial/creative-pipeline.mjs";
+
+// Motor de IMAGEM (02/12/2026): por que Rumo ao Altar, Preço Baixo Club e CMKV eram barrados no Quality Gate.
+// O juiz fica como está (paleta, logo e tela não repetida são o mínimo); quem melhora é a produção.
+
+// Paletas e notas CONFIGURADAS das marcas (Perfil da Marca), como estão no banco.
+const RA = { colors: [{ hex: "#7E3B45", name: "Rosewood", role: "PRIMARY" }, { hex: "#C98A6A", name: "Rosé-dourado", role: "SECONDARY" }, { hex: "#E9CAC9", name: "Blush", role: "SECONDARY" },
+  { hex: "#F7EBE3", name: "Creme quente", role: "SECONDARY" }, { hex: "#FFFFFF", name: "Branco", role: "SECONDARY" }, { hex: "#C7A06E", name: "Dourado suave", role: "ACCENT" }, { hex: "#6B5048", name: "Taupe quente", role: "NEUTRAL" }],
+  notes: "Estética de convite / editorial de casamento. Paleta quente: creme/blush, rosé-dourado e rosewood; fundo sempre claro (nunca escuro)." };
+const PBC = { colors: [{ hex: "#080E23", name: "Preto azulado (fundo)", role: "PRIMARY" }, { hex: "#0C100C", name: "Carvão esverdeado", role: "SECONDARY" }, { hex: "#00E86F", name: "Verde neon (marca)", role: "SECONDARY" },
+  { hex: "#A8E82B", name: "Verde-limão (destaque)", role: "ACCENT" }, { hex: "#FFC928", name: "Amarelo-dourado", role: "SECONDARY" }, { hex: "#FFFFFF", name: "Branco", role: "SECONDARY" }, { hex: "#063B2C", name: "Verde escuro auxiliar", role: "SECONDARY" }],
+  notes: "Fundo sempre preto ou azul-marinho muito escuro; verde neon e verde-limão como destaque, branco e amarelo/dourado como apoio." };
+const CMKV = { colors: [{ hex: "#0A0A0A", name: "Preto principal", role: "PRIMARY" }, { hex: "#C9A227", name: "Dourado CMKV", role: "ACCENT" }, { hex: "#FFFFFF", name: "Branco", role: "NEUTRAL" },
+  { hex: "#F5F2EB", name: "Off-white", role: "SECONDARY" }, { hex: "#333333", name: "Cinza grafite", role: "SECONDARY" }], notes: "Manter a identidade preta e dourada, sem limitar as cores das roupas." };
+const VORIX = { colors: [{ hex: "#9333EA", name: "Roxo Vorix", role: "PRIMARY" }, { hex: "#B990FC", name: "Lavanda (glow/destaque)", role: "ACCENT" }, { hex: "#0B0F19", name: "Preto tecnológico", role: "SECONDARY" },
+  { hex: "#FFFFFF", name: "Branco", role: "SECONDARY" }, { hex: "#1F2937", name: "Grafite (card)", role: "SECONDARY" }, { hex: "#E5E7EB", name: "Cinza claro", role: "SECONDARY" }],
+  notes: "Utilizando roxo como cor de destaque, combinado com preto, branco e tons de cinza." };
+const names = (colors) => colors.map((c) => c.name);
+
+test("plano de cores: a paleta configurada + as notas viram fundo dominante, cor principal, apoio e destaque", () => {
+  const ra = palettePlan(RA);
+  assert.equal(ra.surface, "light", "Rumo ao Altar: 'fundo sempre claro (nunca escuro)'");
+  assert.deepEqual(names(ra.dominant), ["Blush", "Creme quente", "Branco"]);
+  assert.equal(ra.primary.name, "Rosewood", "o vinho é a cor principal, mas não o fundo");
+  assert.deepEqual(names(ra.accent), ["Dourado suave"]);
+  const raText = palettePlanLines(ra).join("\n");
+  assert.match(raText, /fundo CLARO, nunca escuro/);
+  assert.match(raText, /Cor principal da marca: Rosewood #7E3B45/);
+
+  const pbc = palettePlan(PBC);
+  assert.equal(pbc.surface, "dark");
+  assert.deepEqual(names(pbc.dominant), ["Preto azulado (fundo)", "Carvão esverdeado", "Verde escuro auxiliar"]);
+  assert.equal(pbc.primary, undefined, "a principal do PBC já é o próprio fundo");
+  assert.deepEqual(names(pbc.accent), ["Verde-limão (destaque)"]);
+
+  const cmkv = palettePlan(CMKV);
+  assert.equal(cmkv.surface, "dark", "CMKV: 'identidade preta e dourada' — o off-white não pode dominar (reprovação de 26/11)");
+  assert.deepEqual(names(cmkv.dominant), ["Preto principal", "Cinza grafite"]);
+
+  const vorix = palettePlan(VORIX);
+  assert.equal(vorix.surface, "free");
+  assert.equal(vorix.primary.name, "Roxo Vorix");
+  assert.deepEqual(names(vorix.accent), ["Lavanda (glow/destaque)"], "a lavanda é destaque — nunca supera o roxo (reprovação de 26/11)");
+  assert.match(palettePlanLines(vorix).join("\n"), /nunca some nem é superada pelo destaque/);
+  assert.equal(palettePlan({ colors: [] }), undefined);
+});
+
+test("Diretor Criativo recebe o plano de cores: os 3 conceitos nascem dentro da paleta", () => {
+  const brief = briefFromIdea({
+    medium: "image", brand: { name: "Rumo ao Altar", palette: palettePlanLines(palettePlan(RA)) },
+    idea: { title: "Começar é grátis", keyMessage: "COMEÇAR É GRÁTIS." }, instructions: [],
+    inventory: materialInventory({ medium: "image", productPhotos: 0, screens: 1, logo: true, references: 0 }),
+  });
+  assert.match(brief.prompt, /PLANO DE CORES DA MARCA/);
+  assert.match(brief.prompt, /fundo CLARO, nunca escuro/);
+  assert.match(brief.prompt, /Os 3 conceitos seguem este plano de cores/);
+});
+
+// Funcionalidades das marcas (mesmas chaves de scripts/editorial/codex-social-backend.mjs e das capturas da Biblioteca).
+const RA_FEATURES = [
+  { key: "site_capa", label: "Capa do site do casal", keywords: ["capa", "nomes", "nome de voces", "contagem regressiva", "contador", "previa do site", "site de voces"] },
+  { key: "presentes", label: "Lista de presentes com Pix", keywords: ["presente", "lista de presentes", "pix"] },
+  { key: "planos", label: "Planos e ativação", keywords: ["plano", "planos", "mensalidade", "pagamento unico", "ativacao", "ativar", "essencial", "premium", "master"] },
+];
+// Bloco fixo que os prompts do lote do Rumo ao Altar repetem em TODA pauta.
+const RA_BOILERPLATE = "CONCEITO ESPECÍFICO: ... MARCA: usar capturas reais da plataforma. Respeitar recursos por plano: Essencial (site); Premium (site, RSVP, presentes); Master (fotos QR, telão, check-in e mesas).";
+
+test("intenção pela pauta, não pelo bloco fixo do prompt: 'CONCEITO' no prompt não torna tudo conceitual", () => {
+  const capa = classifyVisualIntent({ businessKind: "software", softwareFeatures: RA_FEATURES, references: [], idea: {
+    title: "Seu nome no topo. O resto é história.", keyMessage: "Você já viu o nome de vocês assim?", concept: "Transformação dos nomes digitados para a capa real do site.", creativePrompt: RA_BOILERPLATE } });
+  assert.equal(capa.mode, "software");
+  assert.equal(capa.feature.feature.key, "site_capa", "a capa — não 'presentes', que só aparece no bloco fixo");
+
+  const planos = classifyVisualIntent({ businessKind: "software", softwareFeatures: RA_FEATURES, references: [], idea: {
+    title: "Pagamento único. Nada de mensalidade.", keyMessage: "SEM MENSALIDADE.", creativePrompt: RA_BOILERPLATE } });
+  assert.equal(planos.feature.feature.key, "planos");
+
+  const emocional = classifyVisualIntent({ businessKind: "software", softwareFeatures: RA_FEATURES, references: [], idea: {
+    title: "O 'sim' merece continuação", keyMessage: "O SIM merece continuação.", concept: "Anel sobre papel de votos.", creativePrompt: RA_BOILERPLATE } });
+  assert.equal(emocional.mode, "conceptual", "pauta emocional segue conceitual: o bloco fixo não inventa funcionalidade");
+  assert.equal(emocional.feature, undefined);
+
+  const institucional = classifyVisualIntent({ businessKind: "software", softwareFeatures: RA_FEATURES, references: [], idea: { title: "Manifesto da marca", keyMessage: "Nossos valores", creativePrompt: "mostre a capa" } });
+  assert.equal(institucional.mode, "conceptual", "pedido institucional da PRÓPRIA pauta continua valendo");
+});
+
+const ARCHETYPES = Object.fromEntries(COMPOSITION_ARCHETYPES.map((item) => [item.id, { operation: item.operation, mode: item.mode }]));
+const gate = (approved, failures = []) => ({ approved, failures, imageSha256: "x" });
+
+test("contraste do texto: a MESMA arte volta ao renderizador com véu reforçado — sem gerar outra imagem", async () => {
+  const renders = [];
+  let generated = 0;
+  const planned = { spec: { mode: "conceptual", composition: { archetype: "concept_scene", alternatives: ["concept_closeup"] }, subject: {}, requiredReferences: [], blockers: [] }, screen: { headline: "h" }, transmitted: [], instruction: "i" };
+  const result = await produceScreen({
+    planned, brand: {}, assets: {}, history: [], archetypes: ARCHETYPES, maxAttempts: 3,
+    generateAi: async () => { generated += 1; return { base: "BASE", layout: "top", logoPlacement: "bottom_right", protectedAreas: [] }; },
+    render: async (request) => {
+      renders.push(request);
+      if (!request.strongVeil) return { image: "a", gate: gate(false, [{ code: "TEXT_ILLEGIBLE", message: "Contraste do texto 2.07:1 (mínimo 4,5:1)." }]), revision: { action: "recompose_text", reason: "texto" } };
+      return { image: "b", gate: gate(true), fingerprint: {}, quality: {} };
+    },
+  });
+  assert.equal(result.ok, true);
+  assert.equal(generated, 1, "a cena aprovada não é gerada de novo");
+  assert.equal(renders[1].strongVeil, true);
+  assert.equal(renders[1].base, "BASE");
+});
+
+test("contraste lançado pelo renderizador (QUALITY_CONTRAST): também recompõe com véu reforçado", async () => {
+  const renders = [];
+  const planned = { spec: { mode: "physical_product", presentation: "fashion_campaign", composition: { archetype: "product_editorial", alternatives: ["fashion_poster"] }, subject: {}, requiredReferences: [], blockers: [] },
+    screen: { headline: "h" }, transmitted: [{ id: "p", role: "product_photo" }], instruction: "i" };
+  const result = await produceScreen({
+    planned, brand: {}, assets: { p: { data: "FOTO" } }, history: [], archetypes: ARCHETYPES, maxAttempts: 3,
+    render: async (request) => {
+      renders.push(request);
+      if (!request.strongVeil) throw new Error("QUALITY_CONTRAST: texto da pauta abaixo de 4,5:1");
+      return { image: "b", gate: gate(true), fingerprint: {}, quality: {} };
+    },
+  });
+  assert.equal(result.ok, true);
+  assert.equal(renders[1].composition.archetype, "product_editorial", "mesma composição, só o véu muda");
+});
+
+test("carrossel do mesmo produto com tela quase idêntica: troca para composição que muda o enquadramento", async () => {
+  const tried = [];
+  const planned = { spec: { mode: "physical_product", presentation: "fashion_campaign", composition: { archetype: "fashion_poster", alternatives: ["product_scene"] }, subject: {}, requiredReferences: [], blockers: [] },
+    screen: { headline: "Gola" }, transmitted: [{ id: "p", role: "product_photo" }], instruction: "i" };
+  const result = await produceScreen({
+    planned, brand: {}, assets: { p: { data: "FOTO" } }, history: [], archetypes: ARCHETYPES, maxAttempts: 3, seriesKey: "ideia:x",
+    render: async (request) => {
+      tried.push(request.composition.archetype);
+      if (request.composition.archetype === "fashion_poster") return { image: "a", gate: gate(false, [{ code: "REPETITION", message: "Tela praticamente igual a outra da mesma série (distância 4/64)." }]), revision: { action: "switch_archetype", reason: "rep" } };
+      return { image: "b", gate: gate(true), fingerprint: {}, quality: {} };
+    },
+  });
+  assert.equal(result.ok, true);
+  assert.deepEqual(tried, ["fashion_poster", "print_detail"], "zoom na estampa — não outra foto inteira (product_scene)");
+});
+
+test("renderizador: véu reforçado leva o texto ao contraste mínimo sobre foto movimentada", async () => {
+  const { renderArt } = await import("../scripts/editorial/codex-social-render.mjs");
+  const svg = (body, w, h) => sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}">${body}</svg>`)).png().toBuffer();
+  // Cena "ruidosa": listras de alto contraste na área de texto.
+  const stripes = Array.from({ length: 60 }, (_, i) => `<rect x="0" y="${i * 23}" width="1080" height="11" fill="${i % 2 ? "#FFFFFF" : "#000000"}"/>`).join("");
+  const base = (await svg(`<rect width="100%" height="100%" fill="#777"/>${stripes}`, 1080, 1350)).toString("base64");
+  const logo = (await svg(`<rect x="20" y="40" width="460" height="120" rx="16" fill="#111"/>`, 500, 200)).toString("base64");
+  const profile = { identity: { colors: [{ name: "Preto", hex: "#0A0A0A", role: "PRIMARY" }, { name: "Dourado", hex: "#C9A227", role: "ACCENT" }], typography: { family: "SANS" } } };
+  const common = { profile, logos: [{ data: logo, variant: "PRIMARY", backgrounds: ["LIGHT", "DARK"] }], headline: "Texto sobre listras", body: "", cta: "", base, layout: "top", logoPlacement: "bottom_right", protectedAreas: [] };
+  const normal = await renderArt(common);
+  const strong = await renderArt({ ...common, strongVeil: true });
+  assert.ok(strong.quality.veilAlpha >= 0.88, `véu ${strong.quality.veilAlpha}`);
+  assert.ok(strong.quality.textContrast >= 4.5, `contraste ${strong.quality.textContrast}`);
+  assert.ok(strong.quality.veilAlpha >= normal.quality.veilAlpha);
+});
+
+test("'valores' (preços) não torna a pauta do comparador institucional; 'nossos valores' continua institucional", () => {
+  const features = [{ key: "historico", label: "Histórico de preço", keywords: ["historico", "compar", "diferenca"] }];
+  const precos = classifyVisualIntent({ businessKind: "software", softwareFeatures: features, references: [], idea: {
+    title: "R$ X de diferença no mesmo produto", category: "Comparação de ofertas", keyMessage: "O mesmo produto pode aparecer com valores diferentes nas ofertas disponíveis." } });
+  assert.equal(precos.mode, "software");
+  assert.equal(precos.feature.feature.key, "historico");
+  const marca = classifyVisualIntent({ businessKind: "software", softwareFeatures: features, references: [], idea: { title: "Nossos valores", keyMessage: "O que nos move" } });
+  assert.equal(marca.mode, "conceptual");
+});
+
+test("carrossel de software: cada tela usa a captura real que combina com o PRÓPRIO texto, entre todas da marca", async () => {
+  const { planEditorialCreative } = await import("../dist/application/creative-engine/plan-editorial-creative.js");
+  const cap = (id, feature, keywords) => ({ id, source: "brand_library", materialType: "screenshot_site", name: `Captura real — ${id}`, tags: [`feature:${feature}`, "form:desktop", ...keywords], notes: id, form: "desktop" });
+  const libraryCaptures = [cap("criar", "criar", ["criar", "conta", "gratis"]), cap("capa", "site_capa", ["capa", "previa", "nomes"]), cap("modelos", "modelos", ["modelo", "visual", "estilo"]), cap("planos", "planos", ["plano", "publicar", "ativacao"])];
+  const plan = planEditorialCreative({
+    workspaceId: "w", brandName: "Rumo ao Altar", businessKind: "software", softwareFeatures: [{ key: "criar", label: "Criar grátis", keywords: ["gratis", "criar"] }],
+    idea: { id: "i", title: "O que já dá para fazer sem ativar o site?", format: "carousel", keyMessage: "Você pode começar grátis antes de contratar.", category: "Criação grátis",
+      carouselScript: [{ headline: "Crie a conta", body: "Tela inicial real" }, { headline: "Defina o visual", body: "Modelos disponíveis" }, { headline: "Veja a prévia", body: "Captura do resultado" }, { headline: "Publique quando decidir", body: "Ativação por plano" }] },
+    ideaReferences: [], libraryCaptures, history: [], allowAi: true,
+  });
+  const used = plan.screens.map((screen) => screen.transmitted.find((item) => item.role === "software_capture")?.id);
+  assert.deepEqual(used, ["criar", "modelos", "capa", "planos"]);
+});
+
+test("vídeo: numeração 1, 2, 3 nos títulos das cenas é recurso narrativo; número em frase continua conferido", async () => {
+  const { copyNumbersCheck } = await import("../dist/application/video-editing/programmatic/programmatic-brief.js");
+  const scenes = (...headlines) => ({ hook: "", cta: "", scenes: headlines.map((headline) => ({ headline, voice: "Escolha a sua." })) });
+  assert.deepEqual(copyNumbersCheck(scenes("1 Estampa leão", "2 Estampa fé", "3 Estampa onça", "Veja no link da bio"), ["Estampas prontas no catálogo"]).unknown, [], "CMKV-FABRICA-2026-011");
+  assert.deepEqual(copyNumbersCheck(scenes("1/3", "2/3", "3/3"), []).unknown, []);
+  assert.deepEqual(copyNumbersCheck(scenes("1 desconto e 2 lojas", "Confira", "Link na bio"), []).unknown, ["1", "2"], "numa frase só, não é numeração");
+  assert.deepEqual(copyNumbersCheck(scenes("1 Estampa", "3 Estampa"), []).unknown, ["1", "3"], "sequência incompleta não é numeração");
+  assert.deepEqual(copyNumbersCheck(scenes("1 Estampa", "2 Estampa", "R$ 60"), []).unknown, ["60"], "o preço continua conferido");
+});
+
+test("vídeo: cartela final que entra sob a fala da chamada vale como fecho — dentro dos limites", async () => {
+  const { reviewPacing } = await import("../dist/application/video-editing/programmatic/render-review.js");
+  const fps = 30;
+  // 0–17,1 s movimento; 17,1–21,4 s parado (4,3 s) com a locução do CTA até 19,8 s (sobra de 1,6 s).
+  const motion = [99, ...Array(Math.round(17.1 * fps) - 1).fill(1), ...Array(Math.round(4.3 * fps)).fill(0.05)];
+  const ok = reviewPacing({ motion, fps, seconds: 21.4, words: [{ start: 0.3, end: 16.9 }, { start: 17.3, end: 19.8 }] });
+  assert.equal(ok.pauses.at(-1).kind, "encerramento");
+  assert.equal(ok.pauses.at(-1).ok, true);
+  // Cartela parada 6 s com fala longa por cima (4,8 s falados): continua reprovada.
+  const longo = reviewPacing({ motion: [99, ...Array(10 * fps - 1).fill(1), ...Array(6 * fps).fill(0.05)], fps, seconds: 16, words: [{ start: 0.3, end: 9 }, { start: 10.2, end: 14.8 }] });
+  assert.equal(longo.pauses.at(-1).ok, false);
+});

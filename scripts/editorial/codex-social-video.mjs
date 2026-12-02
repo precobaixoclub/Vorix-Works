@@ -372,7 +372,7 @@ async function runProgrammatic({ jobDir, workspaceId, selection, idea, materials
   const queueVersion = async (r, { parent, reason } = {}) => {
     const mp4 = await host.packageForQueue(work, r);
     const uploaded = await callContainer({ workspaceId, action: "video_upload_media", ideaId: idea.id, data: (await readFile(mp4)).toString("base64") });
-    const draft = host.programmaticDraft(r, { audio: { ...audioSettings, music }, voice, redo: { brief, sources }, extra: { ...extra, dossier: { runId, files: await uploadDossier(workspaceId, runId, result.dossier) } } });
+    const draft = host.programmaticDraft(r, { audio: { ...audioSettings, music }, voice, redo: { brief, sources }, sourceSha: uploaded.sha256, extra: { ...extra, dossier: { runId, files: await uploadDossier(workspaceId, runId, result.dossier) } } });
     draft.programmatic.sourceKey = uploaded.objectKey;
     const queued = parent
       ? await callContainer({ workspaceId, action: "video_revise", versionId: parent, reason, draft })
@@ -385,7 +385,8 @@ async function runProgrammatic({ jobDir, workspaceId, selection, idea, materials
   const correct = async (findings, round) => {
     const r = await result.correct({ findings, round, origin: "revisão editorial", files: current.code, copy: current.copy, sceneTimes: current.sceneTimes, narration: current.narration });
     if (!r.ok) { operations.push({ step: `programático: correção ${round}`, outcome: "failed", detail: String(r.reason).slice(0, 200) }); return null; }
-    const next = { ...current, video: r.video, code: r.code, rationale: r.out.rationale, direction: r.out.direction ?? current.direction, components: r.out.components ?? current.components, skillsApplied: r.out.skillsApplied ?? current.skillsApplied, critique: r.out.critique, review: r.review ?? current.review, transitions: { ...current.transitions, dips: r.dips, measured: r.measured }, usage: { ...current.usage, calls: current.usage.calls + r.usage.calls, inputTokens: current.usage.inputTokens + r.usage.inputTokens, cachedInputTokens: current.usage.cachedInputTokens + r.usage.cachedInputTokens, outputTokens: current.usage.outputTokens + r.usage.outputTokens, aiMs: current.usage.aiMs + r.usage.aiMs }, corrections: [...(current.corrections ?? []), { round, origin: "revisão editorial", problems: findings, before: findings.length, after: r.review?.problems.length ?? 0, kept: true }], notes: [...(current.notes ?? []), `correção ${round} pela revisão editorial`] };
+    // A correção é OUTRO vídeo: nunca leva o veredito da versão julgada (evaluation fora).
+    const next = { ...current, evaluation: undefined, video: r.video, code: r.code, rationale: r.out.rationale, direction: r.out.direction ?? current.direction, components: r.out.components ?? current.components, skillsApplied: r.out.skillsApplied ?? current.skillsApplied, critique: r.out.critique, review: r.review ?? current.review, transitions: { ...current.transitions, dips: r.dips, measured: r.measured }, usage: { ...current.usage, calls: current.usage.calls + r.usage.calls, inputTokens: current.usage.inputTokens + r.usage.inputTokens, cachedInputTokens: current.usage.cachedInputTokens + r.usage.cachedInputTokens, outputTokens: current.usage.outputTokens + r.usage.outputTokens, aiMs: current.usage.aiMs + r.usage.aiMs }, corrections: [...(current.corrections ?? []), { round, origin: "revisão editorial", problems: findings, before: findings.length, after: r.review?.problems.length ?? 0, kept: true }], notes: [...(current.notes ?? []), `correção ${round} pela revisão editorial`] };
     current = next;
     return queueVersion(next, { parent: (await lastStatus()).versionId, reason: `Correção automática ${round} pela revisão editorial: ${findings.slice(0, 2).join("; ")}`.slice(0, 600) });
   };
@@ -571,7 +572,8 @@ async function runWorkspace(workspaceId) {
  */
 async function publishGuard(status, guardMode) {
   const { publicationGuard } = await import(new URL("lib/publication-guard.js", basedir).href);
-  return publicationGuard(status?.draft?.programmatic, guardMode);
+  // A versão INTEIRA: programática sem metadados bloqueia; o hash do MP4 final é o que o status mede.
+  return publicationGuard(status?.draft, guardMode, { sourceKeys: [status?.programmaticSource, ...(status?.motionSources ?? [])], ...(status?.output?.sha256 ? { finalSha: status.output.sha256 } : {}) });
 }
 
 /**

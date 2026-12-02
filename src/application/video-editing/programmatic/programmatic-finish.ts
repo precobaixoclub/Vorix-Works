@@ -4,6 +4,7 @@
  * (nenhuma / composta / biblioteca / do cliente) + ducking + master −14 LUFS + Quality Gate do fluxo.
  * O Quality Gate só declara o que mede; o resto é rotulado (por construção / crítica da IA / pessoa).
  */
+import { audioChecks, type AudioMeasures } from "./audio-review.js";
 import type { GateCheck } from "../video-quality-gate.js";
 import type { ContentDip } from "./transition-check.js";
 import { MIN_FONT_PX, PACING, type LayoutReview, type PacingReview } from "./render-review.js";
@@ -54,6 +55,8 @@ export type FinishDeps = {
   hear?(video: string): Promise<{ word: string; start: number; end: number }[]>;
   coverage(script: readonly string[], heard: readonly { word: string; start: number; end: number }[]): number;
   speechIntervals(words: readonly { start: number; end: number }[]): { from: number; to: number }[];
+  /** Medições objetivas de áudio (clipagem, silêncios, voz × trilha na fala) — audio-measures.ts. */
+  measureAudio?(input: { voice?: string; music?: string; output: string; seconds: number; speech: readonly { from: number; to: number }[] }): Promise<AudioMeasures>;
 };
 
 export type MasterMeasure = { integratedLufs: number; truePeakDb: number; measuredOn: "final"; reencodes?: number; mixTruePeakDb?: number };
@@ -101,11 +104,17 @@ export async function finishProgrammatic(p: ProgrammaticPayload, video: string, 
     finalAudio.leakCorrelation = await deps.leak(video, output).catch(() => null);
   }
   let heardCoverage: number | undefined;
+  let heard: { word: string; start: number; end: number }[] | undefined;
   if (p.narration && deps.hear) {
-    try { heardCoverage = deps.coverage(p.narration.script.split(/\s+/).filter(Boolean), await deps.hear(output)); }
+    try { heard = await deps.hear(output); heardCoverage = deps.coverage(p.narration.script.split(/\s+/).filter(Boolean), heard); }
     catch (e) { notes.push(`inteligibilidade não medida: ${e instanceof Error ? e.message : String(e)}`); }
   }
-  const checks = programmaticChecks({ p, master, heardCoverage, license, finalAudio });
+  let measures: AudioMeasures | undefined;
+  if (deps.measureAudio && (music || voice)) {
+    try { measures = await deps.measureAudio({ ...(voice ? { voice } : {}), ...(music ? { music } : {}), output, seconds: p.seconds, speech }); }
+    catch (e) { notes.push(`áudio não medido: ${e instanceof Error ? e.message : String(e)}`); }
+  }
+  const checks = [...programmaticChecks({ p, master, heardCoverage, license, finalAudio }), ...audioChecks({ ...(p.narration ? { script: p.narration.script, words: p.narration.words } : {}), ...(heard ? { heard } : {}), ...(p.sceneTimes ? { scenes: p.sceneTimes } : {}), seconds: p.seconds, music: Boolean(music), narration: Boolean(voice), ...(measures ? { m: measures } : {}) })];
   const failures = checks.filter((c) => c.status === "fail").map((c) => `${c.label}: ${c.detail}`);
   return { output, master, finalAudio, music: { mode: p.audio.music.mode, ...(license ? { license } : {}) }, heardCoverage, checks, failures, notes };
 }

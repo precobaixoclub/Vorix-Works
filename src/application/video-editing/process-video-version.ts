@@ -9,7 +9,8 @@
  * - A pasta local da versão é apagada ao final, com sucesso ou falha.
  */
 
-import { mkdir, rm, stat } from "node:fs/promises";
+import { mkdir, readFile, rm, stat } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import type { VideoEditPlan } from "../../domain/video-editing/video-edit-plan.js";
 import type { VideoEditExecutor } from "../ports/video-edit-executor.port.js";
@@ -239,7 +240,9 @@ export async function processNextVideoVersion(deps: VideoWorkerDeps): Promise<{ 
         const sheetPath = join(dir, "sheet.jpg");
         await deps.contactSheet(output, sheetPath, summary).then(() => deps.uploadFile(videoSheetKey(project.tenantId, project.workspaceId, version.id), sheetPath, "image/jpeg")).catch((error) => log("prancha não gerada", { versionId: version.id, message: error instanceof Error ? error.message : String(error) }));
       }
-      const draft = { ...version.draft!, programmatic: { ...programmatic, finish: { master: done.master, finalAudio: done.finalAudio, music: done.music, heardCoverage: done.heardCoverage, notes: done.notes } } } as unknown as NonNullable<typeof version.draft>;
+      // Elos da trava de publicação: a fonte que ESTE fechamento usou e o MP4 final que ele gerou (bytes, não declaração).
+      const sha = async (file: string) => createHash("sha256").update(await readFile(file)).digest("hex");
+      const draft = { ...version.draft!, programmatic: { ...programmatic, finish: { master: done.master, finalAudio: done.finalAudio, music: done.music, heardCoverage: done.heardCoverage, notes: done.notes, sourceSha: await sha(sourcePath), finalSha: await sha(output) } } } as unknown as NonNullable<typeof version.draft>;
       const ready = gate.status === "ready_for_review";
       log("versão pronta (programática)", { versionId: version.id, gate: gate.status, renderMs });
       return await finish({ status: ready ? "ready_for_review" : "needs_revision", stage: "done", progress: 100, message: ready ? "Pronto para revisão (aprovação técnica; a comercial é da pessoa)" : `O controle de qualidade encontrou problemas: ${failures.join("; ").slice(0, 300)}`, gate, draft, plan: summary, usage, warnings: [...(programmatic.notes ?? []), ...done.notes].slice(0, 20), outputKey, posterKey, renderMs });

@@ -129,9 +129,13 @@ test("API: importa só no workspace pedido, reimportar não duplica, outro tenan
   const payload = { workspaceId: ctx.workspaceA.id, pack: pack([idea("VWX-001"), idea("VWX-002")]) };
   const first = await ctx.app.inject({ method: "POST", url: "/editorial-ideas/import", payload });
   assert.equal(first.statusCode, 200);
-  assert.deepEqual(first.json().data, { created: 2, skipped: 0, total: 2 });
+  const { diversity, ...counts } = first.json().data;
+  assert.deepEqual(counts, { created: 2, skipped: 0, total: 2 });
+  // Diversidade do Bolsão: informativa (o lote + as disponíveis), nunca bloqueia a importação.
+  assert.equal(diversity.total, 2); assert.ok(Array.isArray(diversity.recommendations));
   const again = await ctx.app.inject({ method: "POST", url: "/editorial-ideas/import", payload });
-  assert.deepEqual(again.json().data, { created: 0, skipped: 2, total: 2 });
+  const { diversity: _d, ...againCounts } = again.json().data;
+  assert.deepEqual(againCounts, { created: 0, skipped: 2, total: 2 });
   assert.equal((await ctx.app.inject({ method: "GET", url: `/editorial-ideas?workspaceId=${ctx.workspaceA.id}` })).json().data.length, 2);
   assert.equal((await ctx.app.inject({ method: "GET", url: `/editorial-ideas?workspaceId=${ctx.workspaceA2.id}` })).json().data.length, 0, "outro workspace do mesmo tenant não vê as pautas");
   assert.equal((await ctx.app.inject({ method: "GET", url: `/editorial-ideas?workspaceId=${ctx.workspaceB.id}` })).statusCode, 404);

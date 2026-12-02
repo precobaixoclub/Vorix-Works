@@ -15,6 +15,7 @@ import { envelopeCorrelation, masterAudio, processVoice, stripAudio } from "./au
 import { composeScoreFile } from "./score-composer.js";
 import { renderMusicBed, speechIntervals } from "./music-bed.js";
 import { sfxFile } from "./sfx-library.js";
+import { measureAudio } from "./audio-measures.js";
 
 export const MUSIC_LIBRARY_DIR = resolve(process.env.VIDEO_PROGRAMMATIC_MUSIC_DIR?.trim() || join(process.cwd(), "assets", "music-library"));
 let catalogCache: { id: string; file: string; license: string }[] | undefined;
@@ -87,6 +88,7 @@ export function buildProgrammaticFinishDeps(input: { storage?: Pick<ObjectStorag
       },
     } : {}),
     coverage: (script, heard) => alignScriptToAsr(script, heard, SPEECH_ALIAS).coverage,
+    measureAudio,
     speechIntervals,
   };
 }

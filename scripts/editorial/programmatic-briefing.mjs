@@ -98,6 +98,7 @@ export function buildProgrammaticBrief({ selection, idea, ideaFull = {}, profile
   const brief = {
     brand: { name: selection.brand, tone, palette, design, profile: {
       ...(id.positioning ? { positioning: id.positioning } : {}), ...(id.targetAudience ? { audience: id.targetAudience } : {}), ...(id.notes ? { notes: c(id.notes) } : {}),
+      ...(Array.isArray(id.differentiators) && id.differentiators.length ? { differentiators: id.differentiators.slice(0, 12).map((d) => c(d).slice(0, 160)) } : {}),
       ...(id.style ? { style: [id.style.primary, ...(id.style.traits ?? [])].filter(Boolean) } : {}), ...(id.typography ? { typography: typographyText(id.typography) } : {}),
       ...(id.preferredPatterns?.length ? { preferred: id.preferredPatterns } : {}), ...(id.forbiddenPatterns?.length ? { forbidden: id.forbiddenPatterns } : {}),
       ...(id.commercialIntensity ? { intensity: id.commercialIntensity } : {}), ...(id.imageStyles?.length ? { imageStyles: id.imageStyles } : {}), ...(logoBackground ? { logoBackground } : {}),

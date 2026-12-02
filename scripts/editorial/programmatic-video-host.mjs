@@ -7,6 +7,7 @@
  * Só a pasta DESTE job é montada: materiais de outra empresa nunca entram no contêiner.
  */
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { chown, cp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -210,6 +211,8 @@ export async function produceIdeaVideo(input) {
   const job = await setupJob(input);
   if (job.blocked) return job.blocked;
   const result = await produceProgrammaticVideo(job.fullBrief, job.ports, { measuredCorrections: input.measuredCorrections ?? 1, ...(input.assessCorrection === false ? { assessCorrection: false } : {}), ...(input.family ? { family: input.family } : {}) });
+  // Elo 1 da trava: bytes do render produzido a partir do código julgado (o mesmo run, antes de qualquer correção externa).
+  if (result.ok && result.evaluation) result.evaluation = { ...result.evaluation, renderSha: await fileSha(result.video) };
   // A correção por achados EXTERNOS (revisão editorial) volta à mesma etapa, no mesmo kit: o job fica aberto até close().
   const correct = async ({ findings, round, origin, files, copy, sceneTimes, narration }) => {
     const r = await correctProgrammaticVideo({ brief: { ...job.fullBrief, seconds: result.seconds ?? job.fullBrief.seconds }, files, copy, sceneTimes, ...(narration ? { narration } : {}), findings, round, origin }, job.ports);
@@ -245,6 +248,12 @@ export async function redoIdeaVideo({ jobDir, brief, materials, ask, previous, p
   return { ...result, ops: job.ops, prepared: { materials: job.prepared.materials, notes: job.prepared.notes } };
 }
 
+// Mesmo algoritmo de `audioSha` (publication-guard.ts) — o teste confere que os dois dão o mesmo hash.
+const canonical = (v) => v === undefined || v === null ? "null" : Array.isArray(v) ? `[${v.map(canonical).join(",")}]` : typeof v === "object" ? `{${Object.keys(v).sort().filter((k) => v[k] !== undefined).map((k) => `${JSON.stringify(k)}:${canonical(v[k])}`).join(",")}}` : JSON.stringify(v);
+export const audioShaOf = (p) => createHash("sha256").update(canonical({ audio: p.audio ?? null, narration: p.narration ? { script: p.narration.script ?? "", voice: p.narration.voice ?? "" } : null })).digest("hex");
+
+export async function fileSha(path) { return createHash("sha256").update(await readFile(path)).digest("hex"); }
+
 export async function listFiles(dir) { return existsSync(dir) ? readdir(dir) : []; }
 
 /** MP4 final para a fila: vídeo mudo + voz crua como faixa (contêiner confiável e isolado). */
@@ -252,6 +261,8 @@ export async function packageForQueue(jobDir, result) {
   const dir = join(jobDir, "pacote"), out = join(dir, "out");
   await rm(dir, { recursive: true, force: true }); await mkdir(out, { recursive: true }); await own(out);
   await cp(result.video, join(dir, "video.mp4"));
+  // Elo 2: o pacote só herda o veredito se o vídeo empacotado é o render julgado (conferido nos bytes copiados).
+  result.packagedRenderSha = await fileSha(join(dir, "video.mp4"));
   if (result.narration) await cp(result.narration.audio, join(dir, "voice.wav"));
   await writeFile(join(dir, "in.json"), JSON.stringify({ video: "video.mp4", ...(result.narration ? { voice: "voice.wav" } : {}) }));
   const r = await isolatedRun({ name: "pacote", mounts: [{ host: join(dir, "in.json"), at: "/job/in.json" }, { host: join(dir, "video.mp4"), at: "/job/video.mp4" }, ...(result.narration ? [{ host: join(dir, "voice.wav"), at: "/job/voice.wav" }] : []), { host: out, at: "/out", rw: true }], args: ["dist/interfaces/worker/programmatic-tools.js", "mux", "/job/in.json", "/out"], timeoutMs: 180_000 });
@@ -259,8 +270,21 @@ export async function packageForQueue(jobDir, result) {
   return join(out, "programatico.mp4");
 }
 
+/** Veredito com a cadeia de hashes: código julgado, render julgado, fonte enviada (só se empacotada DO render julgado)
+ * e o áudio declarado desta versão. Elo faltando = a trava bloqueia (nunca libera por omissão). */
+export function verdictFor(result, audioPart, sourceSha) {
+  const ev = result.evaluation;
+  const fromJudged = Boolean(ev.renderSha) && result.packagedRenderSha === ev.renderSha;
+  return {
+    publishable: ev.publishable, minLayer: ev.minLayer, reasons: (ev.reasons ?? []).slice(0, 4).map((x) => String(x).slice(0, 240)),
+    ...(ev.codeSha ? { codeSha: ev.codeSha } : {}), ...(ev.renderSha ? { renderSha: ev.renderSha } : {}),
+    ...(fromJudged && typeof sourceSha === "string" ? { sourceSha } : {}),
+    audioSha: audioShaOf(audioPart),
+  };
+}
+
 /** Pacote `draft.programmatic` que o worker fecha (áudio + Quality Gate). Só dados medidos/declarados. */
-export function programmaticDraft(result, { audio, voice, redo, extra }) {
+export function programmaticDraft(result, { audio, voice, redo, extra, sourceSha }) {
   const critique = (result.critique ? String(result.critique).slice(0, 1500) : undefined) ?? /CRÍTICA:([\s\S]{0,600})/.exec(result.rationale ?? "")?.[1]?.trim();
   return {
     schemaVersion: 1, strategy: "programmatic", rationale: String(result.copy?.benefit ?? "composição programática").slice(0, 900), scenes: [], captions: false,
@@ -277,7 +301,7 @@ export function programmaticDraft(result, { audio, voice, redo, extra }) {
       // Para a REFAÇÃO reaproveitar (sem refazer storyboard/crítica): código, copy completa e o briefing com as FONTES.
       code: result.code, fullCopy: result.copy,
       // Veredito ABSOLUTO (com o hash do código julgado): sem ele — ou com outro código — nada é agendado sozinho.
-      ...(result.evaluation ? { evaluation: { publishable: result.evaluation.publishable, minLayer: result.evaluation.minLayer, reasons: (result.evaluation.reasons ?? []).slice(0, 4).map((x) => String(x).slice(0, 240)), ...(result.evaluation.codeSha ? { codeSha: result.evaluation.codeSha } : {}) } } : {}),
+      ...(result.evaluation ? { evaluation: verdictFor(result, { audio: { narration: Boolean(result.narration), voice, music: audio.music, ...(audio.musicGainDb !== undefined ? { musicGainDb: audio.musicGainDb } : {}), ...(audio.sfx?.length ? { sfx: audio.sfx } : {}) }, narration: result.narration ? { script: result.narration.script, voice } : null }, sourceSha) } : {}),
       ...(redo ? { brief: redo.brief, sources: redo.sources } : {}),
       // EVIDÊNCIA da execução: direção plano a plano, componentes importados × executados, competências entregues e
       // declaradas, conceito do Diretor Criativo, música (quem decidiu), correções e o dossiê no storage da empresa.
@@ -317,7 +341,8 @@ export function redoDraft(previousDraft, redo, reason) {
   if (redo.narrationOff) audio = { ...audio, narration: false };
   if (redo.voice) audio = { ...audio, voice: redo.voice };
   const narration = redo.narrationOff ? undefined : redo.narration ? { script: redo.narration.script, seconds: redo.narration.seconds, words: redo.narration.words, coverage: redo.narration.coverage ?? prev.narration?.coverage ?? 0, voice: redo.voice ?? prev.narration?.voice } : prev.narration;
-  const { narration: _n, ...rest } = prev;
+  // A refação NUNCA herda o veredito nem o fechamento da versão anterior: é outra versão, sem julgamento próprio.
+  const { narration: _n, evaluation: _e, finish: _f, ...rest } = prev;
   return {
     ...previousDraft,
     warnings: (redo.notes ?? []).map((n) => String(n).slice(0, 240)).slice(0, 10),

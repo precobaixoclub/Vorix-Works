@@ -146,7 +146,9 @@ test("fechamento: 4 combinações de áudio, música do cliente pela empresa don
   const run = async (audio) => { const m = mk(); const r = await finishProgrammatic({ ...base, audio, narration: audio.narration ? narration : undefined }, "v.mp4", (n) => n, m.deps, owner); return { r, calls: m.calls }; };
   const a = await run({ narration: true, music: { mode: "auto" } });
   assert.deepEqual(a.calls, ["extrai", "trata", "compõe:1", "master:true:true"]);
-  assert.equal(a.r.failures.length, 0); assert.equal(a.r.heardCoverage, 0.9);
+  // A única falha é MEDIDA pela revisão de áudio: "dois" → "tres" tem 1,4 s de silêncio no meio da frase (sem pontuação).
+  assert.equal(a.r.failures.length, 1); assert.match(a.r.failures[0], /^Pausas da fala no tamanho certo: .*1\.4s em 0\.6s \(frase\)/); assert.equal(a.r.heardCoverage, 0.9);
+  assert.equal(a.r.checks.find((x) => x.id === "voice-naturalness").status, "manual", "naturalidade nunca vira nota automática");
   const b = await run({ narration: true, music: { mode: "none" } });
   assert.deepEqual(b.calls, ["extrai", "trata", "master:false:true"]);
   const c = await run({ narration: false, music: { mode: "library", trackId: "t1" } });

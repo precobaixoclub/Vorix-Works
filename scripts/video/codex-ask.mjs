@@ -47,8 +47,10 @@ try {
   const images = [];
   for (const name of (await readdir(join(dir, "imagens")).catch(() => [])).sort()) { const target = join(jobDir, name); await copyFile(join(dir, "imagens", name), target); images.push(target); }
   const started = Date.now();
-  const events = await run("runuser", [...agent, "--ask-for-approval", "never", "exec", ...(/^(minimal|low|medium|high|xhigh)$/.test(process.env.VORIX_CODEX_EFFORT ?? "") ? ["-c", `model_reasoning_effort="${process.env.VORIX_CODEX_EFFORT}"`] : []), "--model", MODEL, "--ephemeral", "--sandbox", "read-only", "--skip-git-repo-check",
-    "--cd", jobDir, "--json", "--output-schema", schemaFile, ...images.flatMap((path) => ["--image", path]), "-"], `${prompt}\nNão gere imagens. Você pode LER arquivos em .agents/skills (cat/sed/ls); não execute nenhum outro comando.`, Number(timeoutArg ?? 600000));
+  // VORIX_CODEX_LEAN=1: perfil enxuto (só JSON; sem ferramentas, sem leitura de skills) — ver codex-lean.mjs.
+  const lean = process.env.VORIX_CODEX_LEAN === "1" ? await (await import("../editorial/codex-lean.mjs")).leanArgs(jobDir) : [];
+  const events = await run("runuser", [...agent, "--ask-for-approval", "never", "exec", ...lean, ...(/^(minimal|low|medium|high|xhigh)$/.test(process.env.VORIX_CODEX_EFFORT ?? "") ? ["-c", `model_reasoning_effort="${process.env.VORIX_CODEX_EFFORT}"`] : []), "--model", MODEL, "--ephemeral", "--sandbox", "read-only", "--skip-git-repo-check",
+    "--cd", jobDir, "--json", "--output-schema", schemaFile, ...images.flatMap((path) => ["--image", path]), "-"], lean.length ? prompt : `${prompt}\nNão gere imagens. Você pode LER arquivos em .agents/skills (cat/sed/ls); não execute nenhum outro comando.`, Number(timeoutArg ?? 600000));
   const parsed = parseCodexEvents(events);
   if (!parsed.text) throw new Error("Codex sem resposta");
   process.stdout.write(JSON.stringify({ output: JSON.parse(parsed.text), usage: { ms: Date.now() - started, model: MODEL, ...parsed.usage, skillReads: parsed.skillReads } }) + "\n");

@@ -16,7 +16,8 @@ import { applyProductMemory, buildCreativeMemory, feedbackEventsFromRows, memory
 import { verifyApprovedArt } from "./dist/application/creative-engine/publication-guard.js";
 import { briefFromIdea, directionImageLines, directionRecord, directionVideoLines, materialInventory, preferredArchetypes, recentConceptsFrom, selectCreativeDirection } from "./dist/application/creative-engine/creative-director.js";
 import { catalogPhotoSignals } from "./dist/infrastructure/media/creative/catalog-photo-signals.js";
-import { publishBlock } from "./dist/application/video-editing/programmatic/publication-guard.js";
+import { versionPublishBlock } from "./dist/application/video-editing/programmatic/publication-guard.js";
+import { mergeBrandText } from "./dist/application/knowledge/brand-intelligence.js";
 import { dHash, sha256Prefix, siteCaptureScore } from "./dist/infrastructure/media/creative/image-analysis.js";
 
 // Loaded on stdin from the host, in the Vorix API container. The renderer has no DB access.
@@ -78,6 +79,12 @@ const brands = new Map([
 const timezone = "America/Sao_Paulo";
 const prefix = "codex-editorial-v1";
 const c = buildApiContainer(loadApiConfig());
+/** Perfil visual + Perfil da Marca em TEXTO (Clara): posicionamento, público, tom, negócio e diferenciais cadastrados
+ * pela empresa entram na identidade que o piloto usa (antes só o perfil visual era lido e esses campos nunca chegavam). */
+async function brandProfileFor(workspaceId, profile) {
+  const text = await c.resolveBrandProfile(workspaceId).catch(() => undefined);
+  return text ? { ...(profile ?? {}), identity: mergeBrandText(profile?.identity, text) } : profile;
+}
 const db = c.pool;
 const mode = request.action;
 const workspaceId = request.workspaceId;
@@ -785,7 +792,7 @@ async function videoAction(workspace, brandConfig) {
     const idea = resume ? eligible.find((item) => item.id === resume.idea_id) : ranking[0]?.idea;
     if (!idea) return { brand: workspace.name, empty: true, videoIdeas: ideas.length };
     const { rows: [brandRow] } = await db.query("select profile from brand_visual_profiles where workspace_id=$1", [workspaceId]);
-    const identity = brandRow?.profile?.identity;
+    const identity = (await brandProfileFor(workspaceId, brandRow?.profile))?.identity;
     const { rows: strategies } = await db.query(`select v.plan->>'strategy' as strategy from video_versions v join video_projects p on p.id=v.project_id
       where p.workspace_id=$1 and v.plan is not null order by v.created_at desc limit 5`, [workspaceId]);
     const memory = await videoBrandMemory(modules.memory).catch(() => undefined);
@@ -822,7 +829,7 @@ async function videoAction(workspace, brandConfig) {
       // BRIEFING COMPLETO do fluxo programático (antes descartado): pauta inteira, perfil da marca, logo oficial,
       // referências e catálogo musical. Só dados DESTA empresa; o piloto separa o que é do consumidor do que é interno.
       ideaFull: { commercialObjective: fullIdea.commercialObjective, targetAudience: fullIdea.targetAudience, concept: fullIdea.concept, narrativeStructure: fullIdea.narrativeStructure, creativePrompt: fullIdea.creativePrompt, category: fullIdea.category },
-      profile: { identity: identity ? { positioning: identity.positioning, targetAudience: identity.targetAudience, toneOfVoice: identity.toneOfVoice ?? identity.tone, notes: identity.notes, style: identity.style, typography: identity.typography, preferredPatterns: identity.preferredPatterns, forbiddenPatterns: identity.forbiddenPatterns, commercialIntensity: identity.commercialIntensity, imageStyles: identity.imageStyles, colors: identity.colors } : null },
+      profile: { identity: identity ? { positioning: identity.positioning, targetAudience: identity.targetAudience, toneOfVoice: identity.toneOfVoice ?? identity.tone, businessDescription: identity.businessDescription, differentiators: identity.differentiators, notes: identity.notes, style: identity.style, typography: identity.typography, preferredPatterns: identity.preferredPatterns, forbiddenPatterns: identity.forbiddenPatterns, commercialIntensity: identity.commercialIntensity, imageStyles: identity.imageStyles, colors: identity.colors } : null },
       logo: await (async () => {
         const logoRef = Array.isArray(identity?.logos) ? [...identity.logos].sort((a, b) => (a.priority ?? 9) - (b.priority ?? 9))[0] : undefined;
         if (!logoRef?.assetId) return null;
@@ -956,6 +963,8 @@ async function videoAction(workspace, brandConfig) {
       ...(needsSentences ? { sentences: buildSentences(Object.entries(project.transcripts).map(([materialId, transcript]) => ({ materialId, transcript }))).map((s) => ({ id: s.id, materialId: s.materialId, start: s.start, end: s.end, text: s.text })) } : {}),
       ...(sourcePreviews ? { sourcePreviews } : {}),
       ...(output ? { output } : {}),
+      // Fontes de render da fila: a trava reconhece um vídeo programático mesmo se o rascunho perdeu os metadados.
+      motionSources: project.materials.filter((m) => m.role === "generated_motion").map((m) => m.objectKey).filter((k) => typeof k === "string"),
       ...(version.draft?.programmatic ? { programmaticSource: (() => {
         const key = version.draft.programmatic.sourceKey ?? project.materials.find((m) => m.role === "generated_motion")?.objectKey;
         return typeof key === "string" && classifyObjectKeyOwner(key)?.workspaceId === workspaceId ? key : undefined;
@@ -984,15 +993,16 @@ async function videoAction(workspace, brandConfig) {
   const { version, project } = await service.pilotVersion(scope, String(request.versionId));
   requireCondition(project.settings.origin?.ideaId === idea.id, "O vídeo não é desta pauta");
   requireCondition(version.status === "ready_for_review" && version.gate?.status === "ready_for_review" && version.outputKey && version.plan, "O vídeo não passou no controle de qualidade");
-  // ÚLTIMA PORTA: vídeo programático sem `publishable: true` para ESTE código nunca é agendado nem publicado (vale para o
-  // piloto, a refação e o "publicar agora"). "Somente aprovação" só cria o pedido à pessoa; "validate" não cria nada.
-  if (mode === "video_schedule" && request.approvalOnly !== true) {
-    const blocked = publishBlock(version.draft?.programmatic);
-    requireCondition(!blocked, blocked ?? "");
-  }
   // Trava: só segue o arquivo EXATO que foi revisado (hash conferido aqui, no backend).
   const bytes = await keyBytes(version.outputKey);
   const sha256 = createHash("sha256").update(bytes).digest("hex");
+  // ÚLTIMA PORTA: vídeo programático (pelo rascunho OU pela fonte na fila) só segue com `publishable: true` ligado a
+  // ESTA versão — código, render julgado, fonte, áudio declarado e os bytes deste MP4 final. Vale para o piloto, a
+  // refação e o "publicar agora". "Somente aprovação" só cria o pedido à pessoa; "validate" não cria nada.
+  if (mode === "video_schedule" && request.approvalOnly !== true) {
+    const blocked = versionPublishBlock(version.draft, { sourceKeys: [version.draft?.programmatic?.sourceKey, ...project.materials.filter((m) => m.role === "generated_motion").map((m) => m.objectKey)], finalSha: sha256 });
+    requireCondition(!blocked, blocked ?? "");
+  }
   requireCondition(typeof request.sha256 === "string" && request.sha256 === sha256, "O vídeo mudou depois da revisão — publicação bloqueada");
   requireCondition(version.plan.aspect === "9:16" && version.plan.durationSeconds >= 5 && version.plan.durationSeconds <= 90, "Vídeo fora do formato do Reels");
   const slot = request.slot;
@@ -1173,7 +1183,7 @@ async function run() {
     const { rows: [brandRow] } = await db.query("select profile from brand_visual_profiles where workspace_id=$1", [workspaceId]);
     const photos = creative.businessKind === "physical_products" ? await catalogPhotos() : [];
     const context = {
-      brandName: workspace.name, profile: brandRow?.profile, used: used.rows, photos, photosByUrl: new Map(photos.map(photo => [photo.url, photo])),
+      brandName: workspace.name, profile: await brandProfileFor(workspaceId, brandRow?.profile), used: used.rows, photos, photosByUrl: new Map(photos.map(photo => [photo.url, photo])),
       requireRealScreen: creative.businessKind === "software" && Boolean(only) &&
         /\b(?:telas?|capturas?|prints?|interfaces?)\s+(?:(?:do|da|de)\s+\w+\s+)?(?:reais?|originais?|verdadeiras?)\b/i.test(String(request.redoReason ?? "").normalize("NFD").replace(/\p{M}/gu, "")),
       captures: creative.businessKind === "software" ? await libraryCaptures() : [], // Peça cancelada (reprovada no WhatsApp) nunca foi ao ar: não conta como repetição — senão a refação reprova

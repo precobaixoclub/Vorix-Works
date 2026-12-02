@@ -1,3 +1,4 @@
+import { diversityReport, diversitySummary } from "../../../../domain/editorial/idea-diversity.js";
 import type { FastifyInstance } from "fastify";
 import type { EditorialIdeaRepositoryPort } from "../../../../application/ports/editorial-idea-repository.port.js";
 import type { WorkspaceRepositoryPort } from "../../../../application/ports/workspace-repository.port.js";
@@ -145,7 +146,11 @@ export async function registerEditorialIdeasRoutes(app: FastifyInstance, deps: E
       throw error;
     }
     const result = await deps.editorialIdeaRepository.importMany({ tenantId: principal.tenantId, workspaceId, ideas });
-    return successEnvelope({ ...result, total: ideas.length }, request.id);
+    // Diversidade do Bolsão (informativa, nunca bloqueia): o lote junto com as pautas ainda disponíveis.
+    const diversity = await deps.editorialIdeaRepository.listByWorkspace(workspaceId)
+      .then((all) => diversitySummary(diversityReport(all.filter((idea) => idea.status === "available"))))
+      .catch(() => undefined);
+    return successEnvelope({ ...result, total: ideas.length, ...(diversity ? { diversity } : {}) }, request.id);
   });
 
   // Modelo de planilha (CSV) no padrão Vorix: baixar, preencher (inclusive com outra IA) e importar.

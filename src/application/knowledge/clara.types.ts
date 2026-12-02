@@ -88,6 +88,17 @@ export type BrandContext = ClaraKnowledgeBase & {
   communicationStyle?: string;
   /** Forma de tratamento ao público (ex.: "você", "tu", "senhor(a)"). */
   audienceAddressForm?: string;
+  // Inteligência publicitária (01/12/2026). Todos opcionais; só o que NÃO cabia em nenhum campo já existente
+  // (proposta de valor = `promise`, argumentos = ProductContext.salesArguments, CTAs = `preferredCtas`, referências =
+  // IdentityContext.visualReferences, regras = PlaybookContext.brandRules, aprendizados = LearningContext).
+  /** Emoções que a comunicação deve provocar (ex.: "orgulho de vestir algo próprio"). */
+  desiredEmotions?: string[];
+  /** Linguagens audiovisuais aceitas/preferidas (ex.: "motion design de produto", "tipografia cinética"). */
+  audiovisualStyles?: string[];
+  /** Preferências de narração: pronúncia de nomes/siglas, tipo de voz, entrega, o que evitar. */
+  narration?: { pronunciations?: Array<{ term: string; say: string }>; voice?: string; delivery?: string; avoid?: string[] };
+  /** Canais comerciais reais (onde a pessoa compra/pede/envia a arte) — a chamada só cita canal cadastrado. */
+  salesChannels?: Array<{ name: string; url?: string; action?: string }>;
 };
 
 export type BusinessContext = ClaraKnowledgeBase & {

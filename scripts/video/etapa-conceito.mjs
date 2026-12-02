@@ -20,7 +20,7 @@ const ask = async (stage, prompt, schema) => {
   return r.output;
 };
 const tiny = { type: "object", additionalProperties: false, required: ["ok"], properties: { ok: { type: "boolean" } } };
-for (const k of [1, 2]) await ask(`custo-fixo-${k}`, "Responda {\"ok\":true}.", tiny);
+if (process.env.VORIX_MEASURE_FIXED === "1") for (const k of [1, 2]) await ask(`custo-fixo-${k}`, "Responda {\"ok\":true}.", tiny);
 const history = [];
 const round = async (label, prompt) => {
   const o = await ask(`estudio-${label}`, prompt, st.studioSchemaFor(brief)); const c = st.checkStudio(o, brief);
@@ -28,6 +28,7 @@ const round = async (label, prompt) => {
   history.push({ label, output: o, check: c, judge: j, ready: st.studioReady(j, c.blocking) }); return history.at(-1);
 };
 let r = await round("1", st.studioPrompt(brief));
-if (!r.ready.ready) await round("2", `${st.studioPrompt(brief)}\n\nREVISÃO ÚNICA. O júri independente e a verificação devolveram o trabalho abaixo. Corrija a causa (pode trocar o caminho escolhido ou a ideia); não defenda o que foi criticado.\nAPONTAMENTOS: ${[...r.check.blocking, ...r.check.warnings, ...r.judge.fix, ...r.ready.reasons].join(" | ")}\nTESTE DA TROCA DE MARCA: ${r.judge.swap_test}\nTRABALHO ANTERIOR: ${JSON.stringify(r.output)}`);
+if (!r.ready.ready) await round("2", `${st.studioPrompt(brief)}\n\nREVISÃO ÚNICA. O júri independente e a verificação devolveram o trabalho abaixo. Corrija a causa (pode trocar o caminho escolhido ou a ideia); não defenda o que foi criticado.\nAPONTAMENTOS: ${[...r.check.blocking, ...r.check.warnings, ...r.judge.fix, ...r.ready.reasons].join(" | ")}\nTESTE DE GENERALIDADE: ${r.judge.generic_test}
+CLICHÊS: ${r.judge.cliches}\nTRABALHO ANTERIOR: ${JSON.stringify(r.output)}`);
 await writeFile(join(out, "conceito.json"), JSON.stringify({ brief, history, calls }, null, 1));
 console.log(JSON.stringify({ ok: true, rounds: history.map((h) => ({ label: h.label, min: h.ready.min, ready: h.ready.ready })), calls: calls.length }));

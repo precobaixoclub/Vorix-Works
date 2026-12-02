@@ -7,7 +7,7 @@ import { existsSync, readdirSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { bundle } from "/app/motion-graphics/node_modules/@remotion/bundler/dist/index.js";
-import { renderMedia, renderStill, selectComposition } from "/app/motion-graphics/node_modules/@remotion/renderer/dist/index.js";
+import { openBrowser, renderMedia, renderStill, selectComposition } from "/app/motion-graphics/node_modules/@remotion/renderer/dist/index.js";
 
 const [mode = "final", frames = ""] = process.argv.slice(2);
 const FFMPEG = "/opt/vorix/ffmpeg/ffmpeg";
@@ -31,18 +31,23 @@ try {
   const layout = [];
   const onBrowserLog = (log) => { const t = String(log?.text ?? ""); if (t.startsWith("VORIX_LAYOUT ") && layout.length < 900) { try { layout.push(JSON.parse(t.slice(13))); } catch { /* amostra ilegível: ignora */ } } };
   const t1 = Date.now();
+  // Paralelismo do render (abas do mesmo navegador), limitado pelas CPUs do contêiner. Padrão 3 (contêiner com 4 CPUs).
+  const parallel = Math.max(1, Math.min(4, Number(process.env.RENDER_CONCURRENCY) || 3));
   if (mode === "preview") {
     // PRÉVIA ANIMADA DE BAIXO CUSTO: quadros escolhidos ao longo do tempo (início/meio/fim de cada plano + cada
     // transição), em 0,4×, com o tempo carimbado e o texto medido em TODO quadro da prévia (probeEvery).
-    const composition = await selectComposition({ serveUrl, id: "Video", chromiumOptions, browserExecutable, inputProps: { probeEvery: true } });
-    const list = frames.split(",").map(Number).filter((n) => Number.isFinite(n)).slice(0, 40);
-    const files = [];
-    for (const f of list) {
-      const frame = Math.min(composition.durationInFrames - 1, Math.max(0, f));
-      const output = `/out/q-${String(frame).padStart(4, "0")}.jpg`;
-      await renderStill({ serveUrl, composition, frame, output, imageFormat: "jpeg", jpegQuality: 82, scale: 0.4, chromiumOptions, browserExecutable, inputProps: { probeEvery: true }, onBrowserLog });
-      files.push({ output, frame });
-    }
+    // UM navegador para a prévia inteira (antes: um navegador aberto e fechado por quadro, até 40 vezes) e quadros em
+    // lotes paralelos; a ordem da prancha segue a lista pedida.
+    const browser = await openBrowser("chrome", { browserExecutable, chromiumOptions });
+    let composition, files;
+    try {
+      composition = await selectComposition({ serveUrl, id: "Video", chromiumOptions, browserExecutable, puppeteerInstance: browser, inputProps: { probeEvery: true } });
+      const list = frames.split(",").map(Number).filter((n) => Number.isFinite(n)).slice(0, 40);
+      files = list.map((f) => { const frame = Math.min(composition.durationInFrames - 1, Math.max(0, f)); return { output: `/out/q-${String(frame).padStart(4, "0")}.jpg`, frame }; });
+      for (let i = 0; i < files.length; i += parallel) {
+        await Promise.all(files.slice(i, i + parallel).map(({ output, frame }) => renderStill({ serveUrl, composition, frame, output, imageFormat: "jpeg", jpegQuality: 82, scale: 0.4, chromiumOptions, browserExecutable, puppeteerInstance: browser, inputProps: { probeEvery: true }, onBrowserLog })));
+      }
+    } finally { await browser.close({ silent: true }).catch(() => undefined); }
     // Prancha: quadros em ordem, sem corte (contain), até 6 por linha, com o segundo de cada quadro.
     const sharp = createRequire("/app/package.json")("sharp");
     const tw = 270, th = 480, cols = Math.min(6, files.length);
@@ -52,12 +57,12 @@ try {
       .jpeg({ quality: 82 }).toFile("/out/sheet.jpg");
     const byT = new Map(layout.map((s) => [s.t, s]));
     writeFileSync("/out/layout.json", JSON.stringify([...byT.values()].sort((a, b) => a.t - b.t)));
-    done({ ok: true, mode, durationInFrames: composition.durationInFrames, frames: files.length, layoutSamples: byT.size, bundleMs, renderMs: Date.now() - t1 });
+    done({ ok: true, mode, durationInFrames: composition.durationInFrames, frames: files.length, layoutSamples: byT.size, bundleMs, renderMs: Date.now() - t1, parallel });
   }
   // Final medido 10×/s (antes 2×/s: defeitos curtos e entradas/saídas passavam entre as amostras).
   const inputProps = { probeStep: 3 };
   const composition = await selectComposition({ serveUrl, id: "Video", chromiumOptions, browserExecutable, inputProps });
-  await renderMedia({ serveUrl, composition, codec: "h264", outputLocation: "/out/video.mp4", concurrency: 1, chromiumOptions, browserExecutable, crf: 18, muted: true, onBrowserLog, inputProps });
+  await renderMedia({ serveUrl, composition, codec: "h264", outputLocation: "/out/video.mp4", concurrency: parallel, chromiumOptions, browserExecutable, crf: 18, muted: true, onBrowserLog, inputProps });
   const byT = new Map(layout.map((s) => [s.t, s]));
   writeFileSync("/out/layout.json", JSON.stringify([...byT.values()].sort((a, b) => a.t - b.t)));
   const renderMs = Date.now() - t1;

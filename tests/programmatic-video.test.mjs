@@ -189,7 +189,7 @@ test("isolamento: todo contêiner do fluxo sai sem rede, só leitura, sem capaci
   const { sandboxArgs } = await import("../scripts/editorial/programmatic-video-host.mjs");
   const a = sandboxArgs({ id: "x", mounts: [{ host: "/var/job/kit", at: "/kit" }, { host: "/var/job/out", at: "/out", rw: true }], args: ["/kit/render.mjs", "final"] });
   const joined = a.join(" ");
-  for (const flag of ["--rm", "--network none", "--read-only", "--cap-drop ALL", "--security-opt no-new-privileges", "--user 1000:1000", "--pids-limit 512", "--memory 3g", "--memory-swap 3g", "--cpus 2"]) assert.ok(joined.includes(flag), `falta ${flag}`);
+  for (const flag of ["--rm", "--network none", "--read-only", "--cap-drop ALL", "--security-opt no-new-privileges", "--user 1000:1000", "--pids-limit 512", "--memory 3g", "--memory-swap 3g", "--cpus 4"]) assert.ok(joined.includes(flag), `falta ${flag}`);
   assert.ok(joined.includes("-v /var/job/kit:/kit:ro") && joined.includes("-v /var/job/out:/out:rw"), "kit só leitura, saída exclusiva");
   assert.ok(!/--env-file|-e [A-Z_]*(SECRET|TOKEN|KEY|PASSWORD|DATABASE)/.test(joined), "nenhum segredo");
   assert.ok(!/docker\.sock|--privileged|--network host|--pid host/.test(joined));

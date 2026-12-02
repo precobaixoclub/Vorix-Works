@@ -40,6 +40,8 @@ export async function skillPackFor(brief) {
   return buildSkillPack(ctx, files);
 }
 const UID = 1000;
+/** CPUs por contêiner isolado (o servidor tem 8; antes 2). O render usa abas paralelas na mesma proporção. */
+const SANDBOX_CPUS = /^[1-8]$/.test(process.env.VORIX_SANDBOX_CPUS ?? "") ? process.env.VORIX_SANDBOX_CPUS : "4";
 
 function exec(cmd, args, { timeoutMs = 900_000, input } = {}) {
   return new Promise((ok) => {
@@ -59,7 +61,7 @@ export function sandboxArgs({ id, mounts, args, env = {}, memory = "3g" }) {
   for (const k of Object.keys(env)) if (!/^[A-Z_]+$/.test(k) || /(SECRET|TOKEN|KEY|PASSWORD|DATABASE|JWT)/.test(k)) throw new Error(`variável não permitida no contêiner isolado: ${k}`);
   for (const m of mounts) if (!m.host || !m.at.startsWith("/") || /(^|\/)\.\.(\/|$)/.test(m.at) || m.at === "/app" || m.at.startsWith("/app/")) throw new Error(`montagem não permitida: ${m.at}`);
   return ["run", "--rm", "--name", id, "--network", "none", "--read-only", "--tmpfs", "/tmp:rw,exec,size=2g", "--shm-size", "1g",
-    "--cpus", "2", "--memory", memory, "--memory-swap", memory, "--pids-limit", "512", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+    "--cpus", SANDBOX_CPUS, "--memory", memory, "--memory-swap", memory, "--pids-limit", "512", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
     "--user", `${UID}:${UID}`, "-e", "HOME=/tmp", "-e", "HF_HUB_OFFLINE=1", "-e", "TRANSFORMERS_OFFLINE=1",
     ...Object.entries(env).flatMap(([k, v]) => ["-e", `${k}=${v}`]),
     ...mounts.flatMap((m) => ["-v", `${m.host}:${m.at}:${m.rw ? "rw" : "ro"}`]),
@@ -132,7 +134,7 @@ async function setupJob({ jobDir, brief, materials, ask, askPlan, familySheet, j
   };
   const render = async (mode, frames = "") => {
     await rm(dirs.out, { recursive: true, force: true }); await mkdir(dirs.out); await own(dirs.out);
-    const r = await isolatedRun({ name: mode, mounts: [{ host: dirs.kit, at: "/kit" }, { host: dirs.out, at: "/out", rw: true }], args: ["/kit/render.mjs", mode, frames], timeoutMs: mode === "final" ? 1_200_000 : 600_000 });
+    const r = await isolatedRun({ name: mode, mounts: [{ host: dirs.kit, at: "/kit" }, { host: dirs.out, at: "/out", rw: true }], args: ["/kit/render.mjs", mode, frames], env: { RENDER_CONCURRENCY: String(Math.max(1, Number(SANDBOX_CPUS) - 1)), OMP_NUM_THREADS: SANDBOX_CPUS }, memory: "5g", timeoutMs: mode === "final" ? 1_200_000 : 600_000 });
     ops.push({ step: `render ${mode}`, ms: r.ms, ok: r.result?.ok === true });
     if (!r.result) return { ok: false, kind: "infra", error: `contêiner sem resposta (código ${r.code}): ${r.stderr.slice(-600)}` };
     return r.result;

@@ -97,3 +97,14 @@ export function quadScale(quad: Quad, sourceWidth: number, sourceHeight: number)
   const right = Math.hypot(quad[2].x - quad[1].x, quad[2].y - quad[1].y);
   return Math.min((top + bottom) / 2 / sourceWidth, (left + right) / 2 / sourceHeight);
 }
+
+/**
+ * VÍDEO (reuso, 03/12/2026): a mesma homografia como `matrix3d` do CSS — leva um elemento de `width`×`height` (com
+ * `transform-origin: 0 0`) para dentro de `quad`. No Remotion, a gravação REAL do site entra na tela de um aparelho em
+ * movimento recalculando o quadrilátero quadro a quadro (o pixel continua sendo a gravação, só a geometria muda).
+ */
+export function quadToCssMatrix3d(quad: Quad, width: number, height: number): string {
+  const h = homography([{ x: 0, y: 0 }, { x: width, y: 0 }, { x: width, y: height }, { x: 0, y: height }], quad);
+  const m = [h[0], h[3], 0, h[6], h[1], h[4], 0, h[7], 0, 0, 1, 0, h[2], h[5], 0, h[8]];
+  return `matrix3d(${m.map((value) => Number(value!.toFixed(9))).join(",")})`;
+}

@@ -2,6 +2,7 @@ import sharp from "sharp";
 import { sha256Prefix, type Rect } from "./image-analysis.js";
 import { quadScale, warpIntoQuad, type Quad } from "./perspective-warp.js";
 import { cutoutProduct, locatePrint, type ProductCutout } from "./product-cutout.js";
+import { composeIntoDevice, type DeviceCompositeEvidence, type DeviceKind } from "./device-screen.js";
 
 /**
  * Composições controladas por arquétipo — montam a BASE da peça (sem texto) com os arquivos
@@ -46,7 +47,7 @@ export type CompositionResult = {
       /** Se a peça entrou recortada, e a qualidade do recorte (o gate reprova recorte com artefato). */
       cutout: { used: boolean; ok: boolean; reasons: string[] } };
     variants?: Array<{ sourceId: string; variantLabel?: string; rect: Rect }>;
-    screen?: { composited: true; captureId: string; captureSha256: string; feature?: string; quad: Quad; legibilityScale: number; renderedTextPx: number; screenRect: Rect };
+    screen?: { composited: true; captureId: string; captureSha256: string; feature?: string; quad: Quad; legibilityScale: number; renderedTextPx: number; screenRect: Rect; device?: DeviceCompositeEvidence["device"] };
   };
 };
 
@@ -449,8 +450,14 @@ async function browserWindow(capture: CaptureInput, box: Rect, tones: BrandTones
   return { layers: [{ input: shadow, left: 0, top: 0 }, { input: frame, left: 0, top: 0 }, { input: clipped, left: 0, top: 0 }], evidence: screenPart.evidence };
 }
 
-export async function composeSoftware(archetype: string, input: { capture: CaptureInput; tones: BrandTones; scene?: Buffer }): Promise<CompositionResult> {
+export async function composeSoftware(archetype: string, input: { capture: CaptureInput; tones: BrandTones; scene?: Buffer; device?: { kind: DeviceKind; region?: Rect; layout?: CompositionResult["layout"] } }): Promise<CompositionResult> {
   const { capture, tones } = input;
+  // Aparelho DA CENA (celular, notebook, tablet, monitor) com a tela real encaixada em perspectiva — decisão do Diretor.
+  if (archetype === "device_scene" && input.scene && input.device) {
+    const base = await fitBase(input.scene, tones);
+    const placed = await composeIntoDevice(base, capture, { kind: input.device.kind, ...(input.device.region ? { region: input.device.region } : {}) });
+    return { base: placed.image, appliedArchetype: "device_scene", layout: input.device.layout ?? "top", labels: [], protectedAreas: [{ kind: "key_object", ...pct(placed.evidence.screenRect) }], evidence: { screen: placed.evidence } };
+  }
   const meta = await sharp(capture.data).metadata();
   const captureW = meta.width ?? 1;
   const captureH = meta.height ?? 1;

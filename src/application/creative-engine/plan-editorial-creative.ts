@@ -110,6 +110,8 @@ export type PlanEditorialCreativeInput = {
 };
 
 export type PlannedScreen = { screen: PlanScreen; spec: CreativeSpec; instruction: string; transmitted: ClassifiedReference[];
+  /** Variante com APARELHO NA CENA (tela real encaixada em perspectiva) — só entra se o Diretor Criativo escolher. */
+  device?: { spec: CreativeSpec; instruction: string };
   /** Versão CONCEITUAL desta tela, usada só se ela for barrada (refaz só esta tela, nunca a peça inteira). */
   rescue?: { spec: CreativeSpec; instruction: string; transmitted: ClassifiedReference[] } };
 
@@ -309,7 +311,14 @@ export function planEditorialCreative(input: PlanEditorialCreativeInput): Editor
     // moldes sem cena deixava slides "meio vazios, com gostinho de quero mais" (RA-NOVA-021, 03/12/2026).
     if (!(allowAi && spec.composition.archetype === "software_scene")) used.push(spec.composition.archetype);
     const rescue = rescueFor(screen);
-    return { screen, spec, instruction: buildImageInstruction(spec, screenReferences.transmitted), transmitted: screenReferences.transmitted, ...(rescue ? { rescue } : {}) };
+    // Aparelho na cena: disponível para toda tela de software com IA; quem decide usar (e qual aparelho) é o Diretor.
+    const deviceArchetype = COMPOSITION_ARCHETYPES.find((item) => item.id === "device_scene");
+    const device = allowAi && decision.mode === "software" && deviceArchetype && screenReferences.primary && !(input.avoidArchetypes ?? []).includes("device_scene")
+      ? (() => { const deviceSpec: CreativeSpec = { ...spec, composition: { ...spec.composition, archetype: deviceArchetype.id, label: deviceArchetype.label, operation: deviceArchetype.operation, textLayout: deviceArchetype.textLayout, intent: deviceArchetype.intent, fallback: "device_laptop",
+        alternatives: ["software_scene", ...spec.composition.alternatives.filter((id) => id !== "software_scene" && id !== deviceArchetype.id)] } };
+        return { spec: deviceSpec, instruction: buildImageInstruction(deviceSpec, screenReferences.transmitted) }; })()
+      : undefined;
+    return { screen, spec, instruction: buildImageInstruction(spec, screenReferences.transmitted), transmitted: screenReferences.transmitted, ...(rescue ? { rescue } : {}), ...(device ? { device } : {}) };
   });
   return { decision, references, resolved, autoSelected, screens: planned, blocked: resolved.missing.some((item) => item.blocking) };
 }

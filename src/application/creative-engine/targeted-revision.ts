@@ -58,7 +58,17 @@ export function planRevision(input: RevisionInput): RevisionPlan {
   if (input.attempt >= input.maxAttempts) {
     return { action: "manual_review", reason: `Limite de ${input.maxAttempts} tentativas atingido sem aprovação. ${reasons}`, estimatedCostUsd: 0 };
   }
-  const usesAi = input.operation === "ai_edit_with_reference" || input.operation === "ai_generation" || input.operation === "ai_scene_with_composite";
+  const usesAi = input.operation === "ai_edit_with_reference" || input.operation === "ai_generation" || input.operation === "ai_scene_with_composite" || input.operation === "ai_device_composite";
+  // Aparelho da cena: a tela real encaixa por construção; o que falha é a CENA (tela verde mal feita, ângulo, algo na frente).
+  if (input.operation === "ai_device_composite" && has(failures, "DEVICE_INTEGRATION", "DEVICE_PERSPECTIVE", "DEVICE_OCCLUSION", "UI_ILLEGIBLE")) {
+    const correction = [
+      has(failures, "DEVICE_INTEGRATION") ? "A tela do aparelho precisa ser UM retângulo inteiro de verde chroma puro (#00FF00), liso, sem reflexos, sem bordas arredondadas exageradas e totalmente dentro do quadro." : "",
+      has(failures, "DEVICE_PERSPECTIVE") ? "Mostre o aparelho mais de frente (ângulo de no máximo ~25°), com a tela bem visível." : "",
+      has(failures, "DEVICE_OCCLUSION") ? "Nada pode ficar na frente da tela (mãos, objetos, reflexos)." : "",
+      has(failures, "UI_ILLEGIBLE") ? "O aparelho precisa ser maior no quadro: a tela deve ocupar entre 30% e 50% da imagem." : "",
+    ].filter(Boolean).join(" ");
+    return { action: "regenerate_scene_with_correction", reason: reasons, correction, estimatedCostUsd: input.aiAttemptCostUsd };
+  }
   if (has(failures, "CUTOUT_ARTIFACT")) {
     return { action: "use_original_photo", reason: `Recorte com artefato — usando a fotografia original inteira, sem recorte. ${reasons}`, estimatedCostUsd: 0 };
   }

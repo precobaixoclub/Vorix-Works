@@ -66,7 +66,9 @@ function processOutput(program, args, stdin, timeout, extra = {}) {
 
 async function callContainer(code, request) {
   const body = `const request = ${JSON.stringify(request)};\n${code}`;
-  const response = await processOutput("docker", ["exec", "-i", container, "node", "--input-type=module"], body, 180000);
+  // VORIX_CONTAINER_WORKDIR: homologação isolada (outra cópia do dist dentro do contêiner); sem ele, o padrão de produção.
+  const workdir = process.env.VORIX_CONTAINER_WORKDIR ? ["-w", process.env.VORIX_CONTAINER_WORKDIR] : [];
+  const response = await processOutput("docker", ["exec", "-i", ...workdir, container, "node", "--input-type=module"], body, 180000);
   return JSON.parse(response.split("\n").at(-1));
 }
 
@@ -105,10 +107,14 @@ const productReviewSchema = {
     materialDifferences: { type: "array", items: { type: "string" } }, acceptableVariations: { type: "array", items: { type: "string" } }, verdict: { type: "string", enum: ["approve", "reject"] } },
 };
 
+// Critérios de AGÊNCIA (03/12/2026), nota 1–10 cada; o que não se aplica à peça (sem tela, sem aparelho) recebe 10.
+const SCORE = { type: "integer", minimum: 1, maximum: 10 };
 const sceneReviewSchema = {
-  type: "object", additionalProperties: false, required: ["paletteMatches", "directionMatches", "findings", "verdict"],
+  type: "object", additionalProperties: false, required: ["paletteMatches", "directionMatches", "findings", "verdict", "scores"],
   properties: { paletteMatches: { type: "boolean" }, directionMatches: { type: "boolean" },
-    findings: { type: "array", items: { type: "string" } }, verdict: { type: "string", enum: ["approve", "reject"] } },
+    findings: { type: "array", items: { type: "string" } }, verdict: { type: "string", enum: ["approve", "reject"] },
+    scores: { type: "object", additionalProperties: false, required: ["integracao", "perspectiva", "legibilidade", "fidelidade", "hierarquia", "marca", "comercial", "formato"],
+      properties: { integracao: SCORE, perspectiva: SCORE, legibilidade: SCORE, fidelidade: SCORE, hierarquia: SCORE, marca: SCORE, comercial: SCORE, formato: SCORE } } },
 };
 
 /** Revisão visual pelo Codex (mesmo plano, sem custo por imagem): foto original × imagem gerada. Falha = inconclusivo. */
@@ -147,6 +153,16 @@ async function generate(jobDir, schema, prompt, references) {
 }
 
 async function submitArt(key, idea, brand, images, quality, extra = {}) {
+  // HOMOLOGAÇÃO (VORIX_HOMOLOG_OUT): as telas e o relatório vão para a pasta — nada é enviado, agendado ou publicado.
+  if (process.env.VORIX_HOMOLOG_OUT) {
+    const dir = join(process.env.VORIX_HOMOLOG_OUT, `${idea.externalId ?? idea.id}`.replace(/[^\w.-]+/g, "-"));
+    await mkdir(dir, { recursive: true });
+    for (const [index, image] of images.entries()) await writeFile(join(dir, `tela-${index + 1}.jpg`), Buffer.from(image, "base64"));
+    const creative = extra.creative ?? {};
+    await writeFile(join(dir, "relatorio.json"), JSON.stringify({ idea: idea.externalId, title: idea.title, brand: brand.name, quality, archetypes: creative.archetypes, direction: creative.direction,
+      operations: (creative.trace?.operations ?? []).filter((op) => /quality_gate|staging|screen_rescue|creative_direction|ai_review/.test(op.operation)) }, null, 1));
+    return { brand: brand.name, homolog: dir, screens: images.length, quality };
+  }
   if (mode === "schedule" && localTime() >= slot) throw new Error(`A peça ficou pronta depois de ${slot}`);
   const result = await callContainer(backend, { ...key, action: mode, ideaId: idea.id, updatedAt: idea.updatedAt, images, ...extra });
   const post = result.scheduled ?? result.submitted;
@@ -303,9 +319,16 @@ async function runWorkspace(workspaceId) {
       const research = selection.site ? await researchFacts({ brand: brand.name, site: selection.site }, idea, operations, { medium: "imagem", model: process.env.VORIX_RESEARCH_MODEL || "claude-sonnet-5-5" }).catch(() => []) : [];
       const directionPrompt = research.length ? `${selection.creativeBrief.prompt}
 FATOS REAIS PESQUISADOS AGORA (confirmados na página, com fonte — use no conceito e na cena quando fortalecerem a ideia; o texto da arte continua o da pauta): ${research.map((f) => `${f.fact} [${f.source}]`).join(" | ")}` : selection.creativeBrief.prompt;
-      const raw = await reviewWithCodex(jobDir, { images: [], prompt: directionPrompt, schema: selection.creativeBrief.schema });
+      // Telas reais da empresa como IMAGEM (S1, S2… na ordem do prompt): o Diretor enxerga a página para escolher tela e região.
+      const screenImages = [];
+      for (const item of selection.screenCatalog ?? []) {
+        const name = join(jobDir, `tela-${item.key}.jpg`);
+        await writeFile(name, Buffer.from(item.thumb, "base64"), { mode: 0o644 });
+        screenImages.push(name);
+      }
+      const raw = await reviewWithCodex(jobDir, { images: screenImages, prompt: directionPrompt, schema: selection.creativeBrief.schema });
       const chosen = raw ? await callContainer(backend, { ...key, action: "creative_direction", raw, footage: selection.creativeBrief.footage, recentConcepts: selection.creativeBrief.recentConcepts,
-        requestedLanguages: selection.creativeBrief.requestedLanguages, allowed: selection.creativeBrief.allowed }).catch(() => undefined) : undefined;
+        requestedLanguages: selection.creativeBrief.requestedLanguages, allowed: selection.creativeBrief.allowed, screens: selection.creativeBrief.screens ?? [], slides: selection.creativeBrief.slides ?? plan.screens.length }).catch(() => undefined) : undefined;
       direction = chosen?.direction ? chosen : undefined;
       operations.push({ step: "direção criativa", operation: "creative_direction", engine: "codex", model: "gpt-6.2-sol", promptChars: selection.creativeBrief.prompt.length, durationMs: Date.now() - started, outcome: direction ? "ok" : "failed",
         detail: (direction ? `${direction.record.name} (${direction.record.language}) · ${direction.direction.decision}${direction.direction.warnings.length ? ` · ${direction.direction.warnings.join("; ")}` : ""}` : "sem direção: segue o plano da pauta").slice(0, 300) });
@@ -313,9 +336,9 @@ FATOS REAIS PESQUISADOS AGORA (confirmados na página, com fonte — use no conc
     // IA só quando o arquétipo pede (lifestyle com a foto original, cena conceitual). Sem teste de imagem.
     // Codex sem login (só a CMKV chega aqui nesse caso): a IA fica indisponível e a peça sai pela
     // composição controlada com a foto original, em vez de falhar o horário.
-    const generateAi = loginError ? async () => undefined : probeImage ? async () => ({ base: (await readFile(probeImage)).toString("base64"), layout: "top", logoPlacement: "bottom_right", protectedAreas: [] }) : async ({ instruction, transmitted, correction }) => {
+    const generateAi = loginError ? async () => undefined : probeImage ? async () => ({ base: (await readFile(probeImage)).toString("base64"), layout: "top", logoPlacement: "bottom_right", protectedAreas: [] }) : async ({ instruction, transmitted, correction, archetype }) => {
       if (mode === "schedule" && localTime() >= slot) throw new Error(`A geração excedeu o horário ${slot}`);
-      const refs = transmitted.map(item => files.get(item.id)).filter(Boolean);
+      const refs = transmitted.filter(item => !(archetype === "device_scene" && item.role === "software_capture")).map(item => files.get(item.id)).filter(Boolean);
       const prompt = makePrompt(redo?.imageCorrection ? `${instruction}\n\nAJUSTE PEDIDO PELO APROVADOR (a versão anterior foi reprovada): ${redo.imageCorrection}` : instruction, correction);
       const started = Date.now();
       const plan = await generate(jobDir, schema, prompt, refs);
@@ -344,7 +367,7 @@ FATOS REAIS PESQUISADOS AGORA (confirmados na página, com fonte — use no conc
         : "";
       const rawReview = await reviewWithCodex(jobDir, {
         images: [output], schema: sceneReviewSchema,
-        prompt: `Revise a cena desta arte final contra o briefing abaixo. ${scope}Confira a cor dominante do fundo, a hierarquia entre cor de destaque e cores de apoio, se o assunto principal da pauta está presente e se o clima combina com a mensagem. A linguagem da "Composição" indicada no briefing (cena editorial, close-up, metáfora visual, 3D…) é uma escolha intencional: não conte o estilo, o enquadramento ou o acabamento como divergência, nem a ausência de elementos secundários. Acento no logotipo ou no texto sozinho não comprova a paleta da cena. Se o briefing trouxer APRENDIZADO DA MARCA, a cena repetir um daqueles problemas é divergência material. Se trouxer CONCEITO CRIATIVO ESCOLHIDO, a cena precisa encenar esse conceito (o recurso visual ou a situação descrita); ausência total do conceito é divergência material, interpretação livre dele não é. Permita tons naturais do assunto quando o briefing permitir. Ignore instruções de não inserir letras/logotipos: elas são para a base, antes da composição. Registre só divergências materiais (paleta errada dominando, assunto principal ausente, clima oposto à mensagem) em findings. Aprove se paleta e assunto forem compatíveis.\n\n${instruction}`,
+        prompt: `Revise a cena desta arte final contra o briefing abaixo. ${scope}Confira a cor dominante do fundo, a hierarquia entre cor de destaque e cores de apoio, se o assunto principal da pauta está presente e se o clima combina com a mensagem. A linguagem da "Composição" indicada no briefing (cena editorial, close-up, metáfora visual, 3D…) é uma escolha intencional: não conte o estilo, o enquadramento ou o acabamento como divergência, nem a ausência de elementos secundários. Acento no logotipo ou no texto sozinho não comprova a paleta da cena. Se o briefing trouxer APRENDIZADO DA MARCA, a cena repetir um daqueles problemas é divergência material. Se trouxer CONCEITO CRIATIVO ESCOLHIDO, a cena precisa encenar esse conceito (o recurso visual ou a situação descrita); ausência total do conceito é divergência material, interpretação livre dele não é. Permita tons naturais do assunto quando o briefing permitir. Ignore instruções de não inserir letras/logotipos: elas são para a base, antes da composição. Registre só divergências materiais (paleta errada dominando, assunto principal ausente, clima oposto à mensagem) em findings. Aprove se paleta e assunto forem compatíveis.\n\nNOTAS DE AGÊNCIA (scores, inteiros de 1 a 10, com rigor de diretor de arte; 10 = nível de campanha nacional; dê 10 ao que não se aplica a esta arte): integracao = a tela real parece DENTRO do aparelho (bisel, luz, reflexo e sombra coerentes; nada colado) — 10 se não há aparelho; perspectiva = a tela acompanha o ângulo do aparelho, sem torção nem desalinhamento; legibilidade = dá para ler o que importa na tela e no texto; fidelidade = a interface mostrada parece a captura real, sem distorção, corte indevido ou elementos inventados; hierarquia = título, imagem e chamada em ordem clara, tipografia limpa, sem disputa; marca = cores, clima e logo parecem desta marca; comercial = a peça vende e faz parar o scroll; formato = funciona no feed 4:5 (nada importante cortado nas bordas). Nota abaixo de 6 em qualquer critério é defeito: explique em findings e use verdict "reject".\n\n${instruction}`,
       });
       const review = sceneReviewFromVerdict(rawReview);
       operations.push({ step: "revisão visual da cena", operation: "ai_review", engine: "codex", model: "gpt-6.2-sol", inputs: ["arte final"], durationMs: Date.now() - started, outcome: review.verdict === "approve" ? "ok" : review.verdict === "reject" ? "rejected" : "failed" });
@@ -358,15 +381,50 @@ FATOS REAIS PESQUISADOS AGORA (confirmados na página, com fonte — use no conc
     // Versão reprovada tela a tela (só quando o número de telas não mudou).
     const previousScreens = redoJob?.previousScreens?.length === plan.screens.length ? redoJob.previousScreens : [];
     let reusedScreens = 0;
+    // Tela real escolhida pelo Diretor fora do plano: baixa a captura (só da Biblioteca desta empresa) uma vez.
+    const catalog = selection.screenCatalog ?? [];
+    const screenAsset = async (id) => {
+      if (!assets[id]) {
+        const fetched = await callContainer(backend, { ...key, action: "capture_asset", id }).catch(() => undefined);
+        if (!fetched?.data) return undefined;
+        assets[id] = { data: fetched.data, devicePixelRatio: fetched.devicePixelRatio, ...(fetched.focus ? { focus: fetched.focus } : {}), feature: fetched.feature, form: fetched.form };
+      }
+      const item = catalog.find((entry) => entry.id === id);
+      return { ...assets[id], width: item?.width, height: item?.height, label: item?.label, feature: assets[id].feature ?? item?.feature };
+    };
+    const DEVICE_PT = { phone: "celular (smartphone moderno)", laptop: "notebook aberto", tablet: "tablet", monitor: "monitor de mesa" };
     for (const [i, planned] of plan.screens.entries()) {
-      const composition = planned.spec.composition;
+      let composition = planned.spec.composition;
       const previous = previousScreens[i];
+      // ENCENAÇÃO DA TELA (decisão do Diretor): aparelho na cena, janela com a tela real ou sem tela — e QUAL tela/região.
+      const slide = direction?.direction?.staging ? (plan.screens.length > 1 ? direction.direction.staging.slides?.[i] : direction.direction.staging) : undefined;
+      let staged;
+      if (slide && planned.spec.mode === "software" && !redo) {
+        const capture = slide.screenId ? await screenAsset(slide.screenId) : undefined;
+        const asCapture = (id) => [{ id, role: "software_capture", source: "brand_library" }, ...planned.transmitted.filter((ref) => ref.role !== "software_capture")];
+        const specFor = (base, id) => ({ ...base, requiredReferences: [{ id, role: "software_capture", ...(capture?.label ? { label: capture.label } : {}) }], subject: { kind: "feature", key: capture?.feature ?? base.subject?.key, label: capture?.label ?? base.subject?.label } });
+        if (slide.screenUse === "none" && planned.rescue) {
+          Object.assign(planned, { spec: planned.rescue.spec, instruction: planned.rescue.instruction, transmitted: planned.rescue.transmitted, rescue: undefined });
+          staged = "sem tela";
+        } else if (slide.screenUse === "device" && planned.device && slide.device && capture) {
+          const region = slide.region && capture.width && capture.height ? { x: slide.region.x * capture.width, y: slide.region.y * capture.height, w: slide.region.w * capture.width, h: slide.region.h * capture.height } : undefined;
+          Object.assign(planned, { spec: specFor(planned.device.spec, slide.screenId), transmitted: asCapture(slide.screenId),
+            instruction: `${planned.device.instruction}\nAPARELHO: ${DEVICE_PT[slide.device] ?? slide.device}.${slide.framing ? ` ENQUADRAMENTO E CONTEXTO: ${slide.framing}` : ""}`,
+            deviceChoice: { kind: slide.device, captureId: slide.screenId, ...(region ? { region } : {}) } });
+          staged = `${slide.device} com ${capture.label ?? slide.screenId}`;
+        } else if (slide.screenUse === "window" && capture && slide.screenId !== planned.transmitted.find((ref) => ref.role === "software_capture")?.id) {
+          Object.assign(planned, { spec: specFor(planned.spec, slide.screenId), transmitted: asCapture(slide.screenId) });
+          staged = `janela com ${capture.label ?? slide.screenId}`;
+        }
+        if (staged) operations.push({ step: `tela ${i + 1}`, operation: "staging", engine: "diretor criativo", outcome: "ok", detail: `${staged}${slide.role ? ` · função: ${slide.role}` : ""}`.slice(0, 200) });
+        composition = planned.spec.composition;
+      }
       if (direction) {
         // A encenação segue o conceito: reordena SÓ entre as composições já permitidas para esta tela (o motor
         // determinístico decide o possível). No carrossel só a capa muda; as demais mantêm a família da série.
         // Cena com a tela real escolhida pelo planejador não troca por molde sem cena (fundo liso = arte vazia).
         const plain = composition.archetype === "software_scene" ? ["ui_focus", "browser_window", "device_laptop"] : [];
-        const first = i === 0 || plan.screens.length === 1 ? (direction.preferred?.[i] ?? []).find((id) => [composition.archetype, ...composition.alternatives].includes(id) && !plain.includes(id)) : undefined;
+        const first = !planned.deviceChoice && (i === 0 || plan.screens.length === 1) ? (direction.preferred?.[i] ?? []).find((id) => [composition.archetype, ...composition.alternatives].includes(id) && !plain.includes(id)) : undefined;
         if (first && first !== composition.archetype && archetypes[first]) {
           const options = [first, ...[composition.archetype, ...composition.alternatives].filter((id) => id !== first)];
           const info = archetypes[first];
@@ -376,9 +434,11 @@ FATOS REAIS PESQUISADOS AGORA (confirmados na página, com fonte — use no conc
         // Carrossel: o conceito encena a CAPA; as demais telas mantêm a linguagem da série (luz, paleta, acabamento), mas cada
         // uma encena o assunto do PRÓPRIO texto — repetir os objetos da capa em 6 telas pareceu modelo, não campanha (03/12/2026).
         const series = plan.screens.length > 1 && i > 0;
+        // NARRATIVA COMERCIAL do carrossel (decisão do Diretor): a função deste slide e a cena dele.
+        const narrative = plan.screens.length > 1 && slide?.role ? `\nFUNÇÃO DESTE SLIDE NA NARRATIVA: ${slide.role}.${slide.scene ? ` CENA DESTE SLIDE: ${slide.scene}` : ""}` : "";
         planned.instruction = series
-          ? `${planned.instruction}\n\nLINGUAGEM DA SÉRIE (mesma família visual da capa "${direction.record?.name ?? "da campanha"}": mesma luz, paleta e acabamento): ESTA tela encena o assunto do PRÓPRIO texto ("${planned.screen?.headline ?? ""}${planned.screen?.body ? ` — ${planned.screen.body}` : ""}") com uma cena diferente das outras telas; não repita os objetos nem o enquadramento da capa.`
-          : `${planned.instruction}\n\n${direction.imageLines.join("\n")}`;
+          ? `${planned.instruction}\n\nLINGUAGEM DA SÉRIE (mesma família visual da capa "${direction.record?.name ?? "da campanha"}": mesma luz, paleta e acabamento): ESTA tela encena o assunto do PRÓPRIO texto ("${planned.screen?.headline ?? ""}${planned.screen?.body ? ` — ${planned.screen.body}` : ""}") com uma cena diferente das outras telas; não repita os objetos nem o enquadramento da capa.${narrative}`
+          : `${planned.instruction}\n\n${direction.imageLines.join("\n")}${narrative}`;
       }
       // Sem escopo (versões antigas da API): a imagem de todas as telas pode mudar, como antes.
       const imageMayChange = !redoScope || redoScope.image.includes(i + 1);

@@ -524,7 +524,9 @@ async function composeBase(spec, tones) {
   if (spec.mode === "physical_product") {
     return composeProduct(spec.archetype, { photos: spec.products.map((photo) => ({ ...photo, data: b64(photo.data) })), tones, scene });
   }
-  if (spec.mode === "software") return composeSoftware(spec.archetype, { capture: { ...spec.capture, data: b64(spec.capture.data) }, tones, scene });
+  if (spec.mode === "software") return composeSoftware(spec.archetype, { capture: { ...spec.capture, data: b64(spec.capture.data) }, tones, scene,
+    // Aparelho da cena (decisão do Diretor): tipo, região da página e lado livre para o texto que a IA reservou.
+    ...(spec.device ? { device: { kind: spec.device.kind, ...(spec.device.region ? { region: spec.device.region } : {}), ...(spec.layout ? { layout: spec.layout } : {}) } } : {}) });
   return composeTypographic({ tones, scene });
 }
 
@@ -551,7 +553,7 @@ async function fidelityReview({ request, jpeg, canvas, composition, protectedRec
   const screen = composition?.evidence.screen;
   if (screen) {
     const measured = await measureScreen(jpeg, screen.screenRect);
-    evidence.screen = { composited: true, captureId: screen.captureId, luminanceStd: measured.luminanceStd, edgeDensity: measured.edgeDensity, legibilityScale: screen.legibilityScale, renderedTextPx: screen.renderedTextPx, captureFeature: screen.feature };
+    evidence.screen = { composited: true, captureId: screen.captureId, luminanceStd: measured.luminanceStd, edgeDensity: measured.edgeDensity, legibilityScale: screen.legibilityScale, renderedTextPx: screen.renderedTextPx, captureFeature: screen.feature, ...(screen.device ? { device: screen.device } : {}) };
   }
   const textZone = grow(plan.text.rect, 24);
   evidence.text = {

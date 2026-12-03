@@ -22,7 +22,9 @@ export type CompositionOperation =
   /** IA edita a partir da foto original do produto (referência visual real); fidelidade verificada. */
   | "ai_edit_with_reference"
   /** IA cria a cena inteira (só campanha conceitual). */
-  | "ai_generation";
+  | "ai_generation"
+  /** IA cria a cena COM um aparelho de tela chroma; a captura real é encaixada nela em perspectiva (device-screen.ts). */
+  | "ai_device_composite";
 
 export type CompositionArchetype = {
   id: string;
@@ -38,6 +40,8 @@ export type CompositionArchetype = {
   needsCutout?: boolean;
   /** Palavras da pauta que favorecem este arquétipo (texto já normalizado sem acento). */
   affinity: RegExp;
+  /** Só o Diretor Criativo escolhe (nunca entra pela escolha automática nem como alternativa de outra composição). */
+  directorOnly?: boolean;
   /** Arquétipo determinístico usado quando a IA não preserva o produto/tela. */
   fallback?: string;
   /** Só entra quando a IA não está disponível ou o arquétipo principal foi vetado (ex.: repetição). */
@@ -65,6 +69,7 @@ export const COMPOSITION_ARCHETYPES: readonly CompositionArchetype[] = [
   // Software com criatividade: o Codex cria a cena publicitária (conceito do Diretor, plano de cores) e a TELA REAL entra por
   // composição num cartão flutuante. Antes (02/12/2026) toda peça de tela era molde sobre fundo liso — o Codex não criava
   // nada e a peça ficava "pobre" mesmo aprovada.
+  { id: "device_scene", mode: "software", label: "Aparelho na cena com a tela real", operation: "ai_device_composite", textLayout: "top", fallback: "device_laptop", directorOnly: true, affinity: /(?!)/, intent: "Fotografia publicitária com um aparelho físico de verdade na cena (o Diretor decide qual e como), cuja TELA recebe depois a captura REAL encaixada em perspectiva." },
   { id: "software_scene", mode: "software", label: "Campanha com a tela real", operation: "ai_scene_with_composite", textLayout: "top", fallback: "device_laptop", preferWithAi: 2.5, affinity: /^./, intent: "Cena publicitária criada para esta peça, de impacto (conceito da direção criativa, luz e profundidade de campanha, nas cores da marca), ocupando o quadro inteiro. A faixa de BAIXO (últimos ~40% da altura) recebe depois a TELA REAL numa janela flutuante larga: ali deixe só fundo da cena (sem rosto, objeto principal ou texto). O assunto da cena fica na FAIXA DO MEIO (entre ~20% e ~58% da altura), grande e bem visível, com o alto livre para o título." },
   // Conceitual
   // Várias linguagens para a mesma pauta conceitual (antes só havia a "cena fotográfica": toda peça saía como foto de
@@ -110,7 +115,7 @@ function stableHash(value: string): number {
 export function chooseComposition(input: ChooseCompositionInput): CompositionChoice {
   const text = ideaText(input.idea);
   const variants = (input.references.primary ? 1 : 0) + input.references.variants.length;
-  const available = COMPOSITION_ARCHETYPES.filter((item) => item.mode === input.mode && !(input.avoid ?? []).includes(item.id) && (
+  const available = COMPOSITION_ARCHETYPES.filter((item) => item.mode === input.mode && !item.directorOnly && !(input.avoid ?? []).includes(item.id) && (
     input.presentation === "fashion_campaign" && input.mode === "physical_product"
       ? ["fashion_poster", "product_lifestyle", "variant_lineup"].includes(item.id)
       : item.id !== "fashion_poster"
@@ -410,6 +415,14 @@ export function buildImageInstruction(spec: CreativeSpec, referenceOrder: readon
       "PRODUTO IMUTÁVEL — reproduza a peça da Imagem 1 exatamente: " + spec.immutable.join("; ") + ".",
       "Não redesenhe, não simplifique e não 'melhore' a estampa; mesma posição e proporção no peito. Sem marcas de terceiros que não estejam na foto.",
       "Pode criar: " + spec.desiredElements.join(", ") + ". A peça é a protagonista, inteira e bem iluminada.",
+    );
+  } else if (spec.mode === "software" && spec.composition.operation === "ai_device_composite") {
+    // Aparelho NA cena: a IA cria o aparelho e o ambiente; a tela vem verde para a captura REAL entrar em perspectiva.
+    lines.push(
+      "A cena TEM UM aparelho físico de verdade (o tipo está em APARELHO, abaixo), moderno e sem logotipo de fabricante visível, integrado à situação do conceito (em uso, na mão, sobre uma superfície — o que for mais natural).",
+      "A TELA desse aparelho fica preenchida INTEIRA com verde chroma puro (#00FF00): um único retângulo liso e uniforme, sem ícones, sem interface, sem reflexo, sem degradê — a tela REAL da empresa é inserida depois exatamente ali, em perspectiva.",
+      "A tela aparece inteira dentro do quadro (nenhum canto cortado), ocupando de 30% a 50% da imagem, com ângulo de no máximo ~25° para continuar legível, e nada na frente dela (sem dedo, objeto ou reflexo cobrindo).",
+      "Não desenhe nenhuma outra tela, monitor, notebook ou celular na cena, e não use verde chroma em nenhum outro lugar.",
     );
   } else if (spec.mode === "software") {
     lines.push(

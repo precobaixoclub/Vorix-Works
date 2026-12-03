@@ -5,10 +5,10 @@
 // renderizador dentro do container) e pelo comparativo local (que chama o renderizador direto).
 // Tudo que decide (plano, gate, revisão) vem pronto do núcleo do motor criativo.
 
-const AI_OPERATIONS = new Set(["ai_edit_with_reference", "ai_generation", "ai_scene_with_composite"]);
+const AI_OPERATIONS = new Set(["ai_edit_with_reference", "ai_generation", "ai_scene_with_composite", "ai_device_composite"]);
 
 /** Monta a composição controlada a partir do arquétipo e dos arquivos originais do plano. */
-export function compositionRequest(spec, archetype, transmitted, assets) {
+export function compositionRequest(spec, archetype, transmitted, assets, deviceChoice) {
   if (spec.mode === "physical_product") {
     const products = transmitted.filter((item) => item.role === "product_photo" || item.role === "product_variant")
       .map((item) => ({ id: item.id, data: assets[item.id]?.data, productCode: item.productCode, variantLabel: item.variantLabel }))
@@ -19,7 +19,9 @@ export function compositionRequest(spec, archetype, transmitted, assets) {
   if (spec.mode === "software") {
     const captures = transmitted.filter((item) => item.role === "software_capture");
     const wantsMobile = archetype === "phone_conversation";
-    const capture = captures.find((item) => (assets[item.id]?.form === "mobile") === wantsMobile) ?? captures[0];
+    // Aparelho na cena: a tela que o Diretor escolheu (quando veio); senão a do plano.
+    const chosen = archetype === "device_scene" && deviceChoice?.captureId ? captures.find((item) => item.id === deviceChoice.captureId) : undefined;
+    const capture = chosen ?? captures.find((item) => (assets[item.id]?.form === "mobile") === wantsMobile) ?? captures[0];
     const asset = capture && assets[capture.id];
     if (!asset) return undefined;
     return { mode: spec.mode, archetype, capture: { id: capture.id, data: asset.data, devicePixelRatio: asset.devicePixelRatio, focus: asset.focus, feature: asset.feature, form: asset.form } };
@@ -58,6 +60,7 @@ export async function produceScreen({ planned, brand, assets, history, render, g
   let spentUsd = 0;
   let logoConfig = brand.logoConfig;
   let layoutRetried = false;
+  let deviceRetried = false;
   let generation;
   // Recomposição de texto (contraste/margem): a MESMA base volta ao renderizador com véu reforçado — sem gerar outra imagem.
   let keepBase;
@@ -95,7 +98,12 @@ export async function produceScreen({ planned, brand, assets, history, render, g
       const primary = transmitted.find((item) => item.role === "product_photo");
       if (spec.mode === "physical_product" && primary && assets[primary.id]) fidelity.reference = assets[primary.id].data;
       if (generated.aiReview) fidelity.aiReview = generated.aiReview;
-      if (spec.mode === "software") {
+      if (spec.mode === "software" && operation === "ai_device_composite") {
+        // A IA fez a cena COM o aparelho (tela verde): a captura real entra na tela dele, em perspectiva.
+        const device = planned.deviceChoice ?? {};
+        request.composition = { ...compositionRequest(spec, "device_scene", transmitted, assets, device), scene: generated.base, layout: generated.layout,
+          device: { kind: device.kind ?? "laptop", ...(device.region ? { region: device.region } : {}) } };
+      } else if (spec.mode === "software") {
         // A IA fez só o cenário: a tela real entra por composição sobre ele.
         request.composition = { ...compositionRequest(spec, spec.composition.fallback ?? "device_laptop", transmitted, assets), scene: generated.base };
       }
@@ -134,6 +142,12 @@ export async function produceScreen({ planned, brand, assets, history, render, g
       if (/QUALITY_CONTRAST/.test(message) && !strongVeil) {
         strongVeil = true;
         if (generation) keepBase = generation;
+        continue;
+      }
+      // Aparelho sem tela verde utilizável: UMA nova geração com a correção; depois, outra composição (janela com a tela real).
+      if (/QUALITY_DEVICE/.test(message) && operation === "ai_device_composite" && !deviceRetried) {
+        deviceRetried = true;
+        correction = `A tentativa anterior falhou: ${message.replace(/^.*QUALITY_DEVICE:\s*/, "")} Desenhe o aparelho com a TELA INTEIRA em verde chroma puro (#00FF00) liso, retangular, totalmente visível, ocupando de 30% a 50% do quadro, ângulo suave e nada na frente.`;
         continue;
       }
       // Imagem gerada fora do formato: gera de novo pedindo o retrato, sem trocar a composição.
@@ -256,10 +270,23 @@ export function aiReviewFromVerdict(review) {
   return { verdict: "reject", findings: findings.length ? findings : [{ code: "AI_REVIEW_REJECTED", message: details || "Revisão visual reprovou." }] };
 }
 
+/** Critérios de agência: algum abaixo de 6, ou média abaixo de 7, reprova (com o nome do critério para a correção). */
+export const SCORE_LABELS = { integracao: "integração da tela no aparelho", perspectiva: "perspectiva e alinhamento", legibilidade: "legibilidade", fidelidade: "fidelidade da interface", hierarquia: "hierarquia e tipografia", marca: "identidade da marca", comercial: "potencial comercial", formato: "adequação ao formato" };
+export function lowScores(scores) {
+  if (!scores || typeof scores !== "object") return [];
+  const values = Object.entries(SCORE_LABELS).map(([key, label]) => ({ key, label, value: Number(scores[key]) })).filter((item) => Number.isFinite(item.value));
+  if (!values.length) return [];
+  const low = values.filter((item) => item.value < 6);
+  const mean = values.reduce((sum, item) => sum + item.value, 0) / values.length;
+  return low.length ? low : mean < 7 ? values.filter((item) => item.value < 7) : [];
+}
+
 export function sceneReviewFromVerdict(review) {
   if (!review || typeof review.paletteMatches !== "boolean" || typeof review.directionMatches !== "boolean" || !["approve", "reject"].includes(review.verdict)) return { verdict: "unavailable" };
   const details = Array.isArray(review.findings) ? review.findings.filter((item) => typeof item === "string").join(" ").slice(0, 350) : "";
-  if (review.verdict === "approve" && review.paletteMatches && review.directionMatches && !details) return { verdict: "approve" };
+  const low = lowScores(review.scores);
+  if (low.length) return { verdict: "reject", scores: review.scores, findings: [{ code: "QUALITY_SCORE_LOW", message: `Abaixo do padrão de agência em: ${low.map((item) => `${item.label} (${item.value}/10)`).join(", ")}.${details ? ` ${details}` : ""}`.slice(0, 450) }] };
+  if (review.verdict === "approve" && review.paletteMatches && review.directionMatches && !details) return { verdict: "approve", ...(review.scores ? { scores: review.scores } : {}) };
   const findings = [];
   if (!review.paletteMatches) findings.push({ code: "BRAND_PALETTE_MISMATCH", message: details || "Cores ou hierarquia da paleta divergentes do perfil da marca." });
   if (!review.directionMatches || !findings.length) findings.push({ code: "VISUAL_DIRECTION_MISMATCH", message: details || "Cena divergente da direção visual da pauta." });

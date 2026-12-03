@@ -186,6 +186,12 @@ export type CreativeBriefInput = {
   recentConcepts?: readonly RecentConcept[];
   lessons?: readonly string[];
   references?: ReadonlyArray<{ name: string; guidance?: string }>;
+  /** Telas REAIS da empresa (capturas do site/sistema), anexadas como imagem nesta ordem — o Diretor escolhe qual mostrar. */
+  screens?: ReadonlyArray<{ key: string; label: string; form?: "desktop" | "mobile" }>;
+  /** Como as peças recentes mostraram a tela (diversidade: não trocar um padrão repetitivo por outro). */
+  screenUsage?: { pieces: number; device: number; window: number; none: number };
+  /** Carrossel: textos de cada slide, na ordem (a narrativa comercial é decisão do Diretor). */
+  slides?: readonly string[];
 };
 
 const QUESTIONS: Record<CreativeMedium, string[]> = {
@@ -239,9 +245,31 @@ export function creativeBriefLines(input: CreativeBriefInput): string[] {
     ...list("APRENDIZADO DA MARCA (reprovações recorrentes — não repita):", input.lessons ?? []),
     `LINGUAGENS (repertório aberto — combine ou crie outra; nenhuma é obrigatória): ${ADVERTISING_LANGUAGES.map((item) => `${item.label} (${item.what})`).join("; ")}.`,
     `A ideia decide as ferramentas, não o contrário: não escolha um recurso (relógio, contagem, tela dividida, máscara…) só porque ele existe — ele entra quando é a melhor forma de contar ESTE conceito. Os 3 conceitos não podem depender do mesmo recurso central.`,
+    ...stagingLines(input),
     `Antes de decidir, responda para você: ${QUESTIONS[input.medium].join(" ")}`,
     `Conceba 3 conceitos REALMENTE DIFERENTES entre si (linguagem, gancho e encenação distintos — não três variações do mesmo). Para cada um dê notas inteiras de 1 a 5, com rigor (5 é excepcional e raro; notas iguais em tudo não ajudam a escolher): impact (para o scroll e lembrança), originality (fora do óbvio do segmento e dos recentes), feasibility (executável com o que existe acima, sem material inexistente), brandFit (tom e posicionamento). Escolha o melhor em chosen e justifique em rationale. Evite como padrão "produto centralizado + título + fundo + logo" e "abrir com logotipo"; use só quando for a melhor ideia.`,
   ];
+}
+
+/**
+ * ENCENAÇÃO DA TELA e NARRATIVA DO CARROSSEL (03/12/2026): decisões do Diretor, não do motor. Genérico — vale para
+ * qualquer empresa com telas reais cadastradas; sem telas, o Diretor responde screenUse "none".
+ */
+function stagingLines(input: CreativeBriefInput): string[] {
+  const screens = input.screens ?? [];
+  const usage = input.screenUsage;
+  const lines: string[] = [];
+  if (screens.length) {
+    lines.push(
+      `TELAS REAIS DA EMPRESA (capturas do site/sistema, anexadas como imagem nesta mesma ordem): ${screens.map((item) => `${item.key} = ${item.label}${item.form ? ` (${item.form === "mobile" ? "tela de celular" : "tela de computador"})` : ""}`).join("; ")}.`,
+      `ENCENAÇÃO DA TELA (em staging, decisão sua): (a) "device" — um aparelho FÍSICO na cena (phone, laptop, tablet ou monitor) com a tela REAL encaixada em perspectiva; (b) "window" — a tela real numa janela/recorte sobre a cena; (c) "none" — sem tela: vender pela situação, metáfora, emoção ou resultado. Use aparelho só quando ver o produto em uso for o argumento mais forte desta peça, nunca por hábito. Escolha o aparelho pelo contexto do público (no celular na rua, no notebook no trabalho, no monitor da loja…) e a tela que PROVA a mensagem: screenId (S1, S2…) e region = recorte da imagem anexada em frações 0..1 (x, y, w, h) mostrando o trecho que importa (w = 0 usa a página a partir do topo). Tela de celular combina com phone; tela de computador com laptop, monitor ou tablet. Em framing, descreva enquadramento, ângulo, contexto e luz da cena do aparelho. A IA nunca desenha a interface: o que aparece na tela é a captura real.`,
+    );
+  } else lines.push(`Esta empresa não tem telas reais cadastradas: em staging use screenUse "none" e device "none".`);
+  if (usage?.pieces) lines.push(`VARIEDADE: das últimas ${usage.pieces} peças desta marca, ${usage.device} mostraram a tela num aparelho, ${usage.window} numa janela e ${usage.none} sem tela — não troque um padrão repetitivo por outro; varie quando fizer sentido.`);
+  if (input.slides?.length) {
+    lines.push(`CARROSSEL — NARRATIVA COMERCIAL (em staging.slides, exatamente ${input.slides.length} itens, na ordem dos slides: ${input.slides.map((text, index) => `${index + 1}. "${text}"`).join(" | ")}). Para cada slide: role = a função dele na venda (você escolhe a estrutura que serve a ESTE conteúdo — gancho, problema, virada, prova, benefício, comparação, passo, objeção, chamada… sem fórmula fixa); scene = o que a imagem daquele slide mostra, encenando o PRÓPRIO texto, com a mesma família visual da capa (luz, paleta, acabamento) e progressão clara de um slide para o outro; e a encenação da tela daquele slide (screenUse, device, screenId, region). Não repita a mesma cena nem o mesmo recurso em slides seguidos.`);
+  } else lines.push(`Peça única: staging.slides = [].`);
+  return lines;
 }
 
 const int15 = { type: "integer", minimum: 1, maximum: 5 } as const;
@@ -250,7 +278,7 @@ const text = { type: "string" } as const;
 /** Schema ESTRITO (todas as chaves obrigatórias) para o `--output-schema` do Codex. */
 export const creativeDirectionSchema = {
   type: "object", additionalProperties: false,
-  required: ["intent", "objective", "emotion", "audienceInsight", "requiredCovered", "concepts", "chosen", "rationale"],
+  required: ["intent", "objective", "emotion", "audienceInsight", "requiredCovered", "concepts", "chosen", "rationale", "staging"],
   properties: {
     intent: text, objective: text, emotion: text, audienceInsight: text,
     requiredCovered: { type: "array", items: text },
@@ -267,8 +295,46 @@ export const creativeDirectionSchema = {
       },
     },
     chosen: { type: "string", enum: ["A", "B", "C"] }, rationale: text,
+    // Encenação da tela do conceito escolhido + narrativa dos slides (ver stagingLines).
+    staging: {
+      type: "object", additionalProperties: false, required: ["screenUse", "device", "screenId", "region", "framing", "reason", "slides"],
+      properties: {
+        screenUse: { type: "string", enum: ["device", "window", "none"] }, device: { type: "string", enum: ["phone", "laptop", "tablet", "monitor", "none"] }, screenId: text, region: { type: "object", additionalProperties: false, required: ["x", "y", "w", "h"], properties: { x: { type: "number" }, y: { type: "number" }, w: { type: "number" }, h: { type: "number" } } }, framing: text, reason: text,
+        slides: { type: "array", items: { type: "object", additionalProperties: false, required: ["role", "scene", "screenUse", "device", "screenId", "region", "framing"],
+          properties: { role: text, scene: text, screenUse: { type: "string", enum: ["device", "window", "none"] }, device: { type: "string", enum: ["phone", "laptop", "tablet", "monitor", "none"] }, screenId: text, region: { type: "object", additionalProperties: false, required: ["x", "y", "w", "h"], properties: { x: { type: "number" }, y: { type: "number" }, w: { type: "number" }, h: { type: "number" } } }, framing: text } } },
+      },
+    },
   },
 } as const;
+
+export type ScreenUse = "device" | "window" | "none";
+export type DeviceChoice = "phone" | "laptop" | "tablet" | "monitor";
+export type ScreenStaging = { screenUse: ScreenUse; device?: DeviceChoice; screenId?: string; region?: { x: number; y: number; w: number; h: number }; framing?: string };
+export type CreativeStaging = ScreenStaging & { reason: string; slides: Array<ScreenStaging & { role: string; scene: string }> };
+
+/**
+ * Confere a encenação: tela inexistente não vira aparelho, aparelho sem tela real cai para janela/sem tela, região fora
+ * de 0..1 é recortada, e o carrossel fica com exatamente um item por slide (faltando = segue o plano do motor).
+ */
+export function sanitizeStaging(raw: unknown, ctx: { screens: ReadonlyArray<{ key: string; id: string }>; slides: number }): CreativeStaging | undefined {
+  const value = raw as Record<string, unknown> | undefined;
+  if (!value || typeof value !== "object") return undefined;
+  const byKey = new Map(ctx.screens.map((item) => [item.key.toUpperCase(), item.id]));
+  const clamp = (n: unknown) => Math.max(0, Math.min(1, Number(n) || 0));
+  const one = (item: Record<string, unknown> | undefined): ScreenStaging => {
+    const use = item?.screenUse === "device" || item?.screenUse === "window" || item?.screenUse === "none" ? item.screenUse : "window";
+    const device = ["phone", "laptop", "tablet", "monitor"].includes(String(item?.device)) ? (item!.device as DeviceChoice) : undefined;
+    const screenId = byKey.get(String(item?.screenId ?? "").trim().toUpperCase());
+    const r = item?.region as Record<string, unknown> | undefined;
+    const region = r && clamp(r.w) > 0.05 && clamp(r.h) > 0.05 ? { x: clamp(r.x), y: clamp(r.y), w: Math.min(clamp(r.w), 1 - clamp(r.x)), h: Math.min(clamp(r.h), 1 - clamp(r.y)) } : undefined;
+    const screenUse: ScreenUse = !ctx.screens.length ? "none" : use === "device" && (!device || !screenId) ? (screenId ? "window" : "none") : use;
+    const framing = cut(item?.framing, 300);
+    return { screenUse, ...(screenUse === "device" && device ? { device } : {}), ...(screenId && screenUse !== "none" ? { screenId } : {}), ...(region && screenUse !== "none" ? { region } : {}), ...(framing ? { framing } : {}) };
+  };
+  const slidesRaw = Array.isArray(value.slides) ? (value.slides as Array<Record<string, unknown>>) : [];
+  const slides = ctx.slides > 1 && slidesRaw.length === ctx.slides ? slidesRaw.map((item) => ({ ...one(item), role: cut(item.role, 60), scene: cut(item.scene, 400) })) : [];
+  return { ...one(value), reason: cut(value.reason, 300), slides };
+}
 
 // ----------------------------------------------------------------------------------- seleção determinística
 
@@ -286,6 +352,8 @@ export type CreativeDirection = {
   score: number;
   alternatives: Array<{ id: string; name: string; language: string; score: number; rejected?: string }>;
   warnings: string[];
+  /** Como a tela aparece e a narrativa dos slides (ausente = o motor segue o próprio plano). */
+  staging?: CreativeStaging;
 };
 
 const clamp15 = (value: unknown) => Math.max(1, Math.min(5, Math.round(Number(value) || 1)));
@@ -311,7 +379,7 @@ export const conceptScore = (c: Pick<CreativeConcept, "impact" | "originality" |
  * viabilidade ≤ 2), repetido em relação aos recentes da marca ou que ignora a linguagem pedida pelo cliente
  * não passa. Mantém a escolha do Codex quando válida e perto da melhor nota (o julgamento criativo é dele).
  */
-export function selectCreativeDirection(raw: unknown, ctx: { inventory: Pick<MaterialInventory, "footage">; recentConcepts?: readonly RecentConcept[]; requestedLanguages?: readonly string[] }): CreativeDirection | undefined {
+export function selectCreativeDirection(raw: unknown, ctx: { inventory: Pick<MaterialInventory, "footage">; recentConcepts?: readonly RecentConcept[]; requestedLanguages?: readonly string[]; screens?: ReadonlyArray<{ key: string; id: string }>; slides?: number }): CreativeDirection | undefined {
   const value = raw as Record<string, unknown> | undefined;
   const list = Array.isArray(value?.concepts) ? (value!.concepts as Array<Record<string, unknown>>) : [];
   const concepts: CreativeConcept[] = list.slice(0, 3).map((item, index) => ({
@@ -353,6 +421,7 @@ export function selectCreativeDirection(raw: unknown, ctx: { inventory: Pick<Mat
     concept: pick.concept, rationale: cut(value?.rationale, 500), decision, score: pick.score,
     alternatives: judged.filter((item) => item !== pick).map((item) => ({ id: item.concept.id, name: item.concept.name, language: item.concept.language, score: item.score, ...(item.rejected ? { rejected: item.rejected } : {}) })),
     warnings,
+    ...((() => { const staging = sanitizeStaging(value?.staging, { screens: ctx.screens ?? [], slides: ctx.slides ?? 1 }); return staging ? { staging } : {}; })()),
   };
 }
 
@@ -399,10 +468,27 @@ export function directionRecord(direction: CreativeDirection) {
   return {
     name: direction.concept.name, language: direction.concept.language, idea: direction.concept.idea, hook: direction.concept.hook, visualDevice: direction.concept.visualDevice,
     emotion: direction.emotion, decision: direction.decision, score: direction.score, alternatives: direction.alternatives.map((item) => `${item.name}${item.rejected ? ` (descartado: ${item.rejected})` : ""}`),
+    // Como a tela apareceu (a memória conta aparelho × janela × sem tela para pedir variedade ao Diretor).
+    ...(direction.staging ? { staging: { screenUse: direction.staging.screenUse, ...(direction.staging.device ? { device: direction.staging.device } : {}), slides: direction.staging.slides.map((item) => ({ role: item.role, screenUse: item.screenUse, ...(item.device ? { device: item.device } : {}) })) } } : {}),
   };
 }
 
 /** Conceitos recentes a partir dos rastros guardados nas peças (mais recentes primeiro). */
+/** Como as peças recentes mostraram a tela (aparelho, janela, sem tela) — pelo registro da direção ou pelo arquétipo. */
+export function screenUsageFrom(records: ReadonlyArray<{ direction?: { staging?: { screenUse?: unknown; slides?: ReadonlyArray<{ screenUse?: unknown }> } } | null; archetypes?: unknown } | null | undefined>, limit = 8) {
+  const usage = { pieces: 0, device: 0, window: 0, none: 0 };
+  for (const record of records.slice(0, limit)) {
+    if (!record) continue;
+    const staging = record.direction?.staging;
+    const archetypes = Array.isArray(record.archetypes) ? record.archetypes.map(String) : [];
+    const uses = staging ? [staging.screenUse, ...(staging.slides ?? []).map((item) => item.screenUse)].map(String) : archetypes.map((id) => id === "device_scene" ? "device" : ["software_scene", "device_laptop", "browser_window", "ui_focus", "phone_conversation"].includes(id) ? "window" : "none");
+    if (!uses.length) continue;
+    usage.pieces += 1;
+    if (uses.includes("device")) usage.device += 1; else if (uses.includes("window")) usage.window += 1; else usage.none += 1;
+  }
+  return usage;
+}
+
 export function recentConceptsFrom(records: ReadonlyArray<{ direction?: { name?: unknown; language?: unknown; idea?: unknown } | null } | null | undefined>, limit = 6): RecentConcept[] {
   const out: RecentConcept[] = [];
   for (const record of records) {

@@ -20,6 +20,10 @@ export type GateCode =
   | "REFERENCE_IGNORED" | "SITE_CAPTURE_AS_PRODUCT" | "PRODUCT_CROPPED" | "PRODUCT_TOO_SMALL" | "CUTOUT_ARTIFACT" | "FIDELITY_INCONCLUSIVE"
   // software
   | "UI_MISSING" | "SCREEN_EMPTY" | "UI_FICTIONAL" | "UI_ILLEGIBLE" | "FEATURE_MISMATCH"
+  // tela real dentro de um aparelho da cena
+  | "DEVICE_INTEGRATION" | "DEVICE_PERSPECTIVE" | "DEVICE_OCCLUSION"
+  // revisão por critérios (agência): nota baixa em algum critério
+  | "QUALITY_SCORE_LOW"
   // todos
   | "TEXT_ILLEGIBLE" | "TEXT_OVERFLOW" | "TEXT_OVER_PRODUCT" | "MARGIN" | "LOGO" | "REPETITION" | "REFERENCE_MISSING" | "AI_REVIEW_REJECTED"
   | "BRAND_PALETTE_MISMATCH" | "VISUAL_DIRECTION_MISMATCH" | "SCENE_REVIEW_INCONCLUSIVE";
@@ -62,6 +66,8 @@ export type ScreenEvidence = {
   renderedTextPx?: number;
   /** Funcionalidade da captura usada vs. a do briefing. */
   captureFeature?: string;
+  /** Tela real encaixada num aparelho da cena: medições do encaixe (device-screen.ts). */
+  device?: { kind: string; fill: number; areaRatio: number; aspectError: number; perspective: number; convex: boolean; occludedRatio: number; residualKeyRatio: number };
 };
 
 export type TextEvidence = { contrast?: number; issues?: string[]; overflow?: boolean; marginOk?: boolean; coversProduct?: boolean };
@@ -97,6 +103,13 @@ export const FIDELITY_LIMITS = {
   minScreenEdgeDensity: 0.035,
   minRenderedTextPx: 7,
   minTextContrast: 4.5,
+  // Aparelho da cena: a tela detectada precisa ser um quadrilátero cheio, visível, sem perspectiva extrema nem verde sobrando.
+  minDeviceFill: 0.72,
+  minDeviceArea: 0.035,
+  maxDevicePerspective: 2.3,
+  maxDeviceAspectError: 0.35,
+  maxDeviceOcclusion: 0.3,
+  maxDeviceResidualKey: 0.012,
 } as const;
 
 export function evaluateFidelityGate(spec: Pick<CreativeSpec, "mode" | "subject" | "requiredReferences" | "blockers">, evidence: GateEvidence): GateResult {
@@ -165,6 +178,16 @@ export function evaluateFidelityGate(spec: Pick<CreativeSpec, "mode" | "subject"
       else passes.push("Interface composta a partir da captura real.");
       if ((screen.luminanceStd ?? 1) < FIDELITY_LIMITS.minScreenLuminanceStd && (screen.edgeDensity ?? 1) < FIDELITY_LIMITS.minScreenEdgeDensity) fail("SCREEN_EMPTY", "A tela do dispositivo está praticamente vazia.");
       if (screen.renderedTextPx !== undefined && screen.renderedTextPx < FIDELITY_LIMITS.minRenderedTextPx) fail("UI_ILLEGIBLE", `A captura ficou pequena demais para ler (texto ≈ ${screen.renderedTextPx.toFixed(1)} px).`);
+      const device = screen.device;
+      if (device) {
+        const L = FIDELITY_LIMITS;
+        if (!device.convex || device.fill < L.minDeviceFill) fail("DEVICE_INTEGRATION", `A tela real não encaixou como um quadrilátero cheio no aparelho (preenchimento ${(device.fill * 100).toFixed(0)}%).`);
+        if (device.residualKeyRatio > L.maxDeviceResidualKey) fail("DEVICE_INTEGRATION", `Sobrou verde da tela fora da captura (${(device.residualKeyRatio * 100).toFixed(1)}% da tela) — encaixe desalinhado.`);
+        if (device.areaRatio < L.minDeviceArea) fail("UI_ILLEGIBLE", `O aparelho ocupa pouco do quadro (${(device.areaRatio * 100).toFixed(1)}%) para a tela ser lida.`);
+        if (device.perspective > L.maxDevicePerspective || device.aspectError > L.maxDeviceAspectError) fail("DEVICE_PERSPECTIVE", `Perspectiva do aparelho forte demais para a tela ser lida sem distorção (lados ${device.perspective.toFixed(2)}×, proporção ${(device.aspectError * 100).toFixed(0)}% fora).`);
+        if (device.occludedRatio > L.maxDeviceOcclusion) fail("DEVICE_OCCLUSION", `Algo cobre ${(device.occludedRatio * 100).toFixed(0)}% da tela do aparelho.`);
+        if (!failures.some((item) => item.code.startsWith("DEVICE"))) passes.push(`Tela real encaixada no ${device.kind} (perspectiva ${device.perspective.toFixed(2)}×, preenchimento ${(device.fill * 100).toFixed(0)}%).`);
+      }
       const expectedFeature = spec.subject.kind === "feature" ? spec.subject.key : undefined;
       if (expectedFeature && screen.captureFeature && screen.captureFeature !== expectedFeature) fail("FEATURE_MISMATCH", `A tela mostra "${screen.captureFeature}", mas a peça divulga "${expectedFeature}".`);
     }

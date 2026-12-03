@@ -14,7 +14,7 @@ import { rankIdeasForSlot } from "./dist/application/creative-engine/editorial-c
 import { matchesRejectedPiece, redoScopeViolations, resolveRedoScope, scopedText } from "./dist/application/creative-engine/redo-scope.js";
 import { applyProductMemory, buildCreativeMemory, feedbackEventsFromRows, memoryGuidance } from "./dist/application/creative-engine/creative-memory.js";
 import { verifyApprovedArt } from "./dist/application/creative-engine/publication-guard.js";
-import { briefFromIdea, directionImageLines, directionRecord, directionVideoLines, materialInventory, preferredArchetypes, recentConceptsFrom, selectCreativeDirection } from "./dist/application/creative-engine/creative-director.js";
+import { screenUsageFrom, briefFromIdea, directionImageLines, directionRecord, directionVideoLines, materialInventory, preferredArchetypes, recentConceptsFrom, selectCreativeDirection } from "./dist/application/creative-engine/creative-director.js";
 import { catalogPhotoSignals } from "./dist/infrastructure/media/creative/catalog-photo-signals.js";
 import { versionPublishBlock, humanReviewRequired } from "./dist/application/video-editing/programmatic/publication-guard.js";
 import { mergeBrandText } from "./dist/application/knowledge/brand-intelligence.js";
@@ -365,7 +365,7 @@ async function brandLibrary() {
 }
 
 /** Brief do Diretor Criativo para uma pauta de imagem/carrossel (o host chama o Codex com ele). */
-async function imageBrief(idea, planned, context, library) {
+async function imageBrief(idea, planned, context, library, catalog = []) {
   const refs = planned.plan.screens.flatMap((screen) => screen.spec.requiredReferences ?? []);
   const identity = context.profile?.identity ?? {};
   const medium = idea.format === "carousel" ? "carousel" : "image";
@@ -377,9 +377,34 @@ async function imageBrief(idea, planned, context, library) {
     recentConcepts: recentConceptsFrom(context.used.map((row) => row.creative)),
     lessons: planned.plan.screens[0]?.spec.learned ?? [],
     references: library.references,
+    // Encenação da tela e narrativa: o Diretor vê as telas reais (miniaturas anexadas) e como as peças recentes as usaram.
+    screens: catalog.map((item) => ({ key: item.key, label: item.label, form: item.form })),
+    screenUsage: screenUsageFrom(context.used.map((row) => row.creative)),
+    ...(idea.format === "carousel" ? { slides: planned.plan.screens.map((screen) => [screen.screen.headline, screen.screen.body].filter(Boolean).join(" — ")) } : {}),
   });
   return { prompt: brief.prompt, schema: brief.schema, requestedLanguages: brief.briefing.requestedLanguages, footage: false, recentConcepts: recentConceptsFrom(context.used.map((row) => row.creative)),
-    allowed: planned.plan.screens.map((screen) => [screen.spec.composition.archetype, ...screen.spec.composition.alternatives]) };
+    allowed: planned.plan.screens.map((screen) => [screen.spec.composition.archetype, ...screen.spec.composition.alternatives]),
+    screens: catalog.map((item) => ({ key: item.key, id: item.id })), slides: planned.plan.screens.length };
+}
+
+/**
+ * Telas reais da empresa para o Diretor escolher (genérico: toda captura da Biblioteca). As do plano vêm primeiro;
+ * miniatura leve para o Diretor ENXERGAR a página e apontar a região; a resolução cheia só é baixada se for escolhida.
+ */
+async function screenCatalogFor(captures, planned) {
+  const planIds = new Set(planned.plan.screens.flatMap((screen) => screen.transmitted.map((ref) => ref.id)));
+  const ordered = [...captures].sort((a, b) => Number(planIds.has(b.candidate.id)) - Number(planIds.has(a.candidate.id))).slice(0, 10);
+  const out = [];
+  for (const capture of ordered) {
+    try {
+      const bytes = await ownedBytes(capture.url);
+      const meta = await sharp(bytes).metadata();
+      const thumb = await sharp(bytes).rotate().resize({ width: capture.meta.form === "mobile" ? 320 : 640, withoutEnlargement: true }).jpeg({ quality: 70 }).toBuffer();
+      out.push({ key: `S${out.length + 1}`, id: capture.candidate.id, label: String(capture.candidate.name ?? "tela").slice(0, 90), form: capture.meta.form, feature: capture.meta.feature,
+        width: meta.width, height: meta.height, devicePixelRatio: capture.meta.devicePixelRatio, ...(capture.meta.focus ? { focus: capture.meta.focus } : {}), thumb: thumb.toString("base64") });
+    } catch { /* captura indisponível: fica fora do catálogo */ }
+  }
+  return out;
 }
 
 async function visualHistory(usedRows) {
@@ -1173,10 +1198,18 @@ async function run() {
   if (mode === "creative_direction") {
     // Diretor Criativo: confere e escolhe entre os conceitos que o Codex concebeu (regras objetivas no dist).
     const direction = selectCreativeDirection(request.raw, { inventory: { footage: request.footage === true },
-      recentConcepts: Array.isArray(request.recentConcepts) ? request.recentConcepts : [], requestedLanguages: Array.isArray(request.requestedLanguages) ? request.requestedLanguages.map(String) : [] });
+      recentConcepts: Array.isArray(request.recentConcepts) ? request.recentConcepts : [], requestedLanguages: Array.isArray(request.requestedLanguages) ? request.requestedLanguages.map(String) : [],
+      screens: Array.isArray(request.screens) ? request.screens.filter((item) => item && typeof item.key === "string" && typeof item.id === "string") : [], slides: Number(request.slides) || 1 });
     if (!direction) return { direction: null };
     const allowed = Array.isArray(request.allowed) ? request.allowed.map((list) => (Array.isArray(list) ? list.map(String) : [])) : [];
     return { direction, record: directionRecord(direction), imageLines: directionImageLines(direction), videoLines: directionVideoLines(direction), preferred: allowed.map((list) => preferredArchetypes(direction, list)) };
+  }
+  if (mode === "capture_asset") {
+    // Tela escolhida pelo Diretor fora do plano: a captura em resolução cheia (só desta empresa, da Biblioteca).
+    const capture = (await libraryCaptures()).find((item) => item.candidate.id === request.id);
+    requireCondition(Boolean(capture), "Captura não encontrada na Biblioteca desta empresa");
+    const bytes = await ownedBytes(capture.url);
+    return { id: capture.candidate.id, data: bytes.toString("base64"), ...capture.meta };
   }
   if (mode === "reconcile") {
     await reconcile();
@@ -1291,9 +1324,10 @@ async function run() {
         return undefined;
       }
       if (planned.blocked) { blocked.push({ ideaId: idea.id, idea: idea.externalId, mode: planned.plan.mode, reason: "REFERENCE_MISSING", guidance: planned.plan.blockers.filter(item => item.blocking).map(item => item.message) }); return undefined; }
-      const creativeBrief = await imageBrief(idea, planned, context, await brandLibrary().catch(() => ({ references: [], videos: [] }))).catch(() => undefined);
+      const screenCatalog = context.captures.length && planned.plan.mode === "software" ? await screenCatalogFor(context.captures, planned).catch(() => []) : [];
+      const creativeBrief = await imageBrief(idea, planned, context, await brandLibrary().catch(() => ({ references: [], videos: [] })), screenCatalog).catch(() => undefined);
       return { idea, brand: await brandFor(workspace, brandConfig, context.profile), plan: planned.plan, assets: planned.assets, trace: { references: planned.traced }, productCodes: planned.productCodes, history: context.history, archetypes: ARCHETYPES, blocked,
-        ...(creativeBrief ? { creativeBrief } : {}), calendar, ...(brandConfig?.site ? { site: brandConfig.site } : {}),
+        ...(creativeBrief ? { creativeBrief } : {}), ...(screenCatalog.length ? { screenCatalog } : {}), calendar, ...(brandConfig?.site ? { site: brandConfig.site } : {}),
         ...(redoScope ? { redoScope: { text: redoScope.text, image: redoScope.image, caption: redoScope.caption, product: redoScope.product, logo: redoScope.logo, changed: redoScope.changed, kept: redoScope.kept } } : {}),
         ...(context.memory ? { memory: memorySummary(context.memory) } : {}) };
     };

@@ -188,21 +188,23 @@ function linesAt(text, columns) {
   });
 }
 
-function measure(text, size, lineMultiplier, fieldWidth) {
-  const lines = linesAt(text, Math.floor(fieldWidth / (size * 0.59)));
-  if (lines.some((line) => line.length * size * 0.56 > fieldWidth)) return { lines, height: Infinity, size };
+// `factor`: largura média da letra na fonte do bloco (fração do corpo) — medida na fonte escolhida (typography.ts).
+function measure(text, size, lineMultiplier, fieldWidth, factor) {
+  const lines = linesAt(text, Math.floor(fieldWidth / (size * (factor ? factor * 1.06 : 0.59))));
+  if (lines.some((line) => line.length * size * (factor ?? 0.56) > fieldWidth)) return { lines, height: Infinity, size };
   const line = Math.ceil(size * lineMultiplier);
   return { lines, size, line, height: lines.length * line };
 }
 
 /** Bloco de texto para um layout, respeitando a faixa ocupada pela logo (topReserve/bottomReserve = limites em y). */
-export function planText({ layout, headline, body, cta, logoTopEdge, logoBottomEdge, fashionCampaign = false }) {
+export function planText({ layout, headline, body, cta, logoTopEdge, logoBottomEdge, fashionCampaign = false, titleFace }) {
   const fieldWidth = layout === "left" ? 435 : WIDTH - 2 * TEXT_X;
   const start = layout === "left" ? Math.max(165, (logoTopEdge ?? 0) + 48) : Math.max(95, (logoTopEdge ?? 0) + 48);
   const floor = (logoBottomEdge ?? HEIGHT - 31) - 48;
-  const largest = fashionCampaign ? (layout === "left" ? 88 : 120) : (layout === "left" ? 61 : 74);
+  // Fonte escolhida pelo Diretor: o título cresce até o corpo que ela aguenta (condensada mais, expandida menos).
+  const largest = titleFace ? (layout === "left" ? Math.round(titleFace.maxSize * 0.72) : titleFace.maxSize) : fashionCampaign ? (layout === "left" ? 88 : 120) : (layout === "left" ? 61 : 74);
   for (let size = largest; size >= 35; size -= 2) {
-    const title = measure(headline, size, fashionCampaign ? 0.98 : 1.08, fieldWidth);
+    const title = measure(headline, size, titleFace ? 1.0 : fashionCampaign ? 0.98 : 1.08, fieldWidth, titleFace?.factor);
     const detail = measure(body, fashionCampaign ? 34 : Math.max(26, Math.round(size * 0.48)), 1.19, fieldWidth);
     const action = measure(cta, 29, 1.18, fieldWidth);
     const height = 66 + title.height + detail.height + action.height;
@@ -219,7 +221,7 @@ function protectedPenalty(zone, areas) {
 }
 
 /** Escolhe layout do texto + posição da logo pelo conteúdo: protege rostos/produto e prefere regiões limpas. */
-export function chooseComposition({ raw, channels, protectedRects, requestedLayout, requestedPlacement, fixedPlacement, logoAspect, logoScale, headline, body, cta, fashionCampaign }) {
+export function chooseComposition({ raw, channels, protectedRects, requestedLayout, requestedPlacement, fixedPlacement, logoAspect, logoScale, headline, body, cta, fashionCampaign, titleFace }) {
   const layouts = [...new Set([LAYOUTS.includes(requestedLayout) ? requestedLayout : "top", ...LAYOUTS])];
   const placements = fixedPlacement ? [fixedPlacement] : [...new Set([requestedPlacement, "bottom_right", "bottom_left", "top_left", "top_right", "top_center", "bottom_center"].filter((item) => PLACEMENTS.includes(item)))];
   const box = logoBox(logoAspect, logoScale);
@@ -228,7 +230,7 @@ export function chooseComposition({ raw, channels, protectedRects, requestedLayo
     for (const [order, placement] of placements.entries()) {
       const logo = logoRect(placement, box);
       const top = placement.startsWith("top");
-      const text = planText({ layout, headline, body, cta, fashionCampaign, logoTopEdge: top ? logo.y + logo.h : undefined, logoBottomEdge: top ? undefined : logo.y });
+      const text = planText({ layout, headline, body, cta, fashionCampaign, titleFace, logoTopEdge: top ? logo.y + logo.h : undefined, logoBottomEdge: top ? undefined : logo.y });
       if (!text) continue;
       const zone = grow(text.rect, 24);
       if (intersection(grow(logo, 16), zone) > 0) continue;
@@ -344,7 +346,12 @@ export async function renderArt(request) {
   const identity = profile?.identity;
   const fashionCampaign = request.presentation === "fashion_campaign";
   const cta = fashionCampaign ? undefined : request.cta;
-  const headline = fashionCampaign || identity?.typography?.headlineCase === "UPPERCASE" ? request.headline?.toLocaleUpperCase("pt-BR") : request.headline;
+  // TIPOGRAFIA escolhida pelo Diretor (typography.ts): fonte, caixa e palavra de destaque; sem escolha, o padrão anterior.
+  const { typeFaceById } = await dist("application/creative-engine/typography.js");
+  const face = request.typography ? typeFaceById(request.typography.face) : undefined;
+  const upperTitle = face ? request.typography.case === "upper" || identity?.typography?.headlineCase === "UPPERCASE" : fashionCampaign || identity?.typography?.headlineCase === "UPPERCASE";
+  const headline = upperTitle ? request.headline?.toLocaleUpperCase("pt-BR") : request.headline;
+  const titleFace = face ? { maxSize: face.maxSize, factor: upperTitle ? face.upper : face.lower } : undefined;
   const colors = (identity?.colors ?? []).filter((color) => /^#[\da-f]{6}$/i.test(color.hex));
   const logosInput = request.logos?.length ? request.logos : request.logo ? [{ data: request.logo, variant: "PRIMARY", backgrounds: request.logoBackgrounds ?? [] }] : [];
   if (!logosInput.length) throw new Error("QUALITY_LOGO_MISSING: workspace sem logo oficial configurada");
@@ -385,7 +392,7 @@ export async function renderArt(request) {
 
   const plan = chooseComposition({
     raw: canvas.data, channels: canvas.info.channels, protectedRects, requestedLayout: composition?.layout ?? layout, requestedPlacement: logoPlacement,
-    fixedPlacement, logoAspect: logos[0].aspect, logoScale: scale, headline, body, cta, fashionCampaign,
+    fixedPlacement, logoAspect: logos[0].aspect, logoScale: scale, headline, body, cta, fashionCampaign, titleFace,
   });
   const issues = [];
   const textZone = grow(plan.text.rect, 24);
@@ -478,13 +485,20 @@ export async function renderArt(request) {
     { name: "DM Serif Display", data: await readFile(`${fontDir}/dm-serif-display-regular.ttf`), weight: 400 },
   ];
   if (fashionCampaign) fonts.push({ name: "Barlow Condensed", data: await readFile(`${fontDir}/barlow-condensed-bold.ttf`), weight: 700 });
+  if (face && !fonts.some((font) => font.name === face.family)) fonts.push({ name: face.family, data: await readFile(`${fontDir}/${face.file}`), weight: face.weight });
+  // Palavra de destaque do título (cor da marca): a linha vira palavras, só a escolhida muda de cor.
+  const accentKey = String(request.typography?.accentWord ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9-]/g, "");
+  const keyOf = (word) => word.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9-]/g, "");
   const el = (style, children) => ({ type: "div", props: { style: { display: "flex", ...style }, children } });
-  const group = (block, top, family, color, weight = 400) => el({ position: "absolute", left: TEXT_X, top, width: plan.text.fieldWidth, flexDirection: "column" },
-    block.lines.map((line) => el({ fontFamily: family, fontWeight: weight, color, fontSize: block.size, height: block.line, whiteSpace: "nowrap" }, line)));
+  const group = (block, top, family, color, weight = 400, highlight) => el({ position: "absolute", left: TEXT_X, top, width: plan.text.fieldWidth, flexDirection: "column" },
+    block.lines.map((line) => el({ fontFamily: family, fontWeight: weight, color, fontSize: block.size, height: block.line, whiteSpace: "nowrap" },
+      highlight && line.split(" ").some((word) => keyOf(word) === highlight)
+        ? line.split(" ").map((word, index, all) => el({ color: keyOf(word) === highlight ? accentText : color, whiteSpace: "pre" }, index < all.length - 1 ? `${word} ` : word))
+        : line)));
   const { rect: textRect, title, detail, action } = plan.text;
   const lettering = Buffer.from(await satori(el({ width: WIDTH, height: HEIGHT, position: "relative" }, [
     ...(!fashionCampaign ? [el({ position: "absolute", top: textRect.y, left: TEXT_X, width: 47, height: 5, borderRadius: 2, backgroundColor: accent })] : []),
-    group(title, textRect.y + 28, fashionCampaign ? "Barlow Condensed" : serif ? "DM Serif Display" : "Geist", textForeground, fashionCampaign ? 700 : 400),
+    group(title, textRect.y + 28, face ? face.family : fashionCampaign ? "Barlow Condensed" : serif ? "DM Serif Display" : "Geist", textForeground, face ? face.weight : fashionCampaign ? 700 : 400, face && accentKey ? accentKey : undefined),
     group(detail, textRect.y + 45 + title.height, "Geist", textForeground),
     group(action, textRect.y + 66 + title.height + detail.height, "Geist", accentText),
     ...(catalog?.labels ?? []).map(({ left, width, top, color }) => el({

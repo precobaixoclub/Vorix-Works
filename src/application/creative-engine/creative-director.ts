@@ -1,3 +1,4 @@
+import { sanitizeTypography, typographyLines, typographySchema, type TypographyChoice } from "./typography.js";
 /**
  * DIRETOR CRIATIVO AUTÔNOMO — camada compartilhada ANTES da produção de imagem, carrossel e vídeo.
  *
@@ -192,6 +193,8 @@ export type CreativeBriefInput = {
   screenUsage?: { pieces: number; device: number; window: number; none: number };
   /** Carrossel: textos de cada slide, na ordem (a narrativa comercial é decisão do Diretor). */
   slides?: readonly string[];
+  /** Tipografia do título: restrição da marca (serifada) e fontes recentes (variedade). */
+  typography?: { serifOnly?: boolean; recent?: readonly string[] };
 };
 
 const QUESTIONS: Record<CreativeMedium, string[]> = {
@@ -246,6 +249,7 @@ export function creativeBriefLines(input: CreativeBriefInput): string[] {
     `LINGUAGENS (repertório aberto — combine ou crie outra; nenhuma é obrigatória): ${ADVERTISING_LANGUAGES.map((item) => `${item.label} (${item.what})`).join("; ")}.`,
     `A ideia decide as ferramentas, não o contrário: não escolha um recurso (relógio, contagem, tela dividida, máscara…) só porque ele existe — ele entra quando é a melhor forma de contar ESTE conceito. Os 3 conceitos não podem depender do mesmo recurso central.`,
     ...stagingLines(input),
+    ...typographyLines(input.typography ?? {}),
     `Antes de decidir, responda para você: ${QUESTIONS[input.medium].join(" ")}`,
     `Conceba 3 conceitos REALMENTE DIFERENTES entre si (linguagem, gancho e encenação distintos — não três variações do mesmo). Para cada um dê notas inteiras de 1 a 5, com rigor (5 é excepcional e raro; notas iguais em tudo não ajudam a escolher): impact (para o scroll e lembrança), originality (fora do óbvio do segmento e dos recentes), feasibility (executável com o que existe acima, sem material inexistente), brandFit (tom e posicionamento). Escolha o melhor em chosen e justifique em rationale. Evite como padrão "produto centralizado + título + fundo + logo" e "abrir com logotipo"; use só quando for a melhor ideia.`,
   ];
@@ -278,7 +282,7 @@ const text = { type: "string" } as const;
 /** Schema ESTRITO (todas as chaves obrigatórias) para o `--output-schema` do Codex. */
 export const creativeDirectionSchema = {
   type: "object", additionalProperties: false,
-  required: ["intent", "objective", "emotion", "audienceInsight", "requiredCovered", "concepts", "chosen", "rationale", "staging"],
+  required: ["intent", "objective", "emotion", "audienceInsight", "requiredCovered", "concepts", "chosen", "rationale", "staging", "typography"],
   properties: {
     intent: text, objective: text, emotion: text, audienceInsight: text,
     requiredCovered: { type: "array", items: text },
@@ -295,6 +299,8 @@ export const creativeDirectionSchema = {
       },
     },
     chosen: { type: "string", enum: ["A", "B", "C"] }, rationale: text,
+    // Tipografia do título escolhida pelo Diretor (ver typography.ts).
+    typography: typographySchema,
     // Encenação da tela do conceito escolhido + narrativa dos slides (ver stagingLines).
     staging: {
       type: "object", additionalProperties: false, required: ["screenUse", "device", "screenId", "region", "framing", "reason", "slides"],
@@ -354,6 +360,8 @@ export type CreativeDirection = {
   warnings: string[];
   /** Como a tela aparece e a narrativa dos slides (ausente = o motor segue o próprio plano). */
   staging?: CreativeStaging;
+  /** Fonte, caixa e palavra de destaque do título (ausente = padrão do renderizador). */
+  typography?: TypographyChoice;
 };
 
 const clamp15 = (value: unknown) => Math.max(1, Math.min(5, Math.round(Number(value) || 1)));
@@ -379,7 +387,7 @@ export const conceptScore = (c: Pick<CreativeConcept, "impact" | "originality" |
  * viabilidade ≤ 2), repetido em relação aos recentes da marca ou que ignora a linguagem pedida pelo cliente
  * não passa. Mantém a escolha do Codex quando válida e perto da melhor nota (o julgamento criativo é dele).
  */
-export function selectCreativeDirection(raw: unknown, ctx: { inventory: Pick<MaterialInventory, "footage">; recentConcepts?: readonly RecentConcept[]; requestedLanguages?: readonly string[]; screens?: ReadonlyArray<{ key: string; id: string }>; slides?: number }): CreativeDirection | undefined {
+export function selectCreativeDirection(raw: unknown, ctx: { inventory: Pick<MaterialInventory, "footage">; recentConcepts?: readonly RecentConcept[]; requestedLanguages?: readonly string[]; screens?: ReadonlyArray<{ key: string; id: string }>; slides?: number; serifOnly?: boolean }): CreativeDirection | undefined {
   const value = raw as Record<string, unknown> | undefined;
   const list = Array.isArray(value?.concepts) ? (value!.concepts as Array<Record<string, unknown>>) : [];
   const concepts: CreativeConcept[] = list.slice(0, 3).map((item, index) => ({
@@ -422,6 +430,7 @@ export function selectCreativeDirection(raw: unknown, ctx: { inventory: Pick<Mat
     alternatives: judged.filter((item) => item !== pick).map((item) => ({ id: item.concept.id, name: item.concept.name, language: item.concept.language, score: item.score, ...(item.rejected ? { rejected: item.rejected } : {}) })),
     warnings,
     ...((() => { const staging = sanitizeStaging(value?.staging, { screens: ctx.screens ?? [], slides: ctx.slides ?? 1 }); return staging ? { staging } : {}; })()),
+    ...((() => { const typography = sanitizeTypography(value?.typography, { serifOnly: ctx.serifOnly }); return typography ? { typography } : {}; })()),
   };
 }
 
@@ -468,6 +477,7 @@ export function directionRecord(direction: CreativeDirection) {
   return {
     name: direction.concept.name, language: direction.concept.language, idea: direction.concept.idea, hook: direction.concept.hook, visualDevice: direction.concept.visualDevice,
     emotion: direction.emotion, decision: direction.decision, score: direction.score, alternatives: direction.alternatives.map((item) => `${item.name}${item.rejected ? ` (descartado: ${item.rejected})` : ""}`),
+    ...(direction.typography ? { typography: { face: direction.typography.face, case: direction.typography.case } } : {}),
     // Como a tela apareceu (a memória conta aparelho × janela × sem tela para pedir variedade ao Diretor).
     ...(direction.staging ? { staging: { screenUse: direction.staging.screenUse, ...(direction.staging.device ? { device: direction.staging.device } : {}), slides: direction.staging.slides.map((item) => ({ role: item.role, screenUse: item.screenUse, ...(item.device ? { device: item.device } : {}) })) } } : {}),
   };

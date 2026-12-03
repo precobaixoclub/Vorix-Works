@@ -381,10 +381,12 @@ async function imageBrief(idea, planned, context, library, catalog = []) {
     screens: catalog.map((item) => ({ key: item.key, label: item.label, form: item.form })),
     screenUsage: screenUsageFrom(context.used.map((row) => row.creative)),
     ...(idea.format === "carousel" ? { slides: planned.plan.screens.map((screen) => [screen.screen.headline, screen.screen.body].filter(Boolean).join(" — ")) } : {}),
+    // Tipografia do título: a fonte serifada do Perfil da Marca restringe; as fontes recentes pedem variedade.
+    typography: { serifOnly: identity.typography?.family === "SERIF", recent: context.used.map((row) => row.creative?.direction?.typography?.face).filter(Boolean).slice(0, 4) },
   });
   return { prompt: brief.prompt, schema: brief.schema, requestedLanguages: brief.briefing.requestedLanguages, footage: false, recentConcepts: recentConceptsFrom(context.used.map((row) => row.creative)),
     allowed: planned.plan.screens.map((screen) => [screen.spec.composition.archetype, ...screen.spec.composition.alternatives]),
-    screens: catalog.map((item) => ({ key: item.key, id: item.id })), slides: planned.plan.screens.length };
+    screens: catalog.map((item) => ({ key: item.key, id: item.id })), slides: planned.plan.screens.length, serifOnly: identity.typography?.family === "SERIF" };
 }
 
 /**
@@ -1200,7 +1202,7 @@ async function run() {
     // Diretor Criativo: confere e escolhe entre os conceitos que o Codex concebeu (regras objetivas no dist).
     const direction = selectCreativeDirection(request.raw, { inventory: { footage: request.footage === true },
       recentConcepts: Array.isArray(request.recentConcepts) ? request.recentConcepts : [], requestedLanguages: Array.isArray(request.requestedLanguages) ? request.requestedLanguages.map(String) : [],
-      screens: Array.isArray(request.screens) ? request.screens.filter((item) => item && typeof item.key === "string" && typeof item.id === "string") : [], slides: Number(request.slides) || 1 });
+      screens: Array.isArray(request.screens) ? request.screens.filter((item) => item && typeof item.key === "string" && typeof item.id === "string") : [], slides: Number(request.slides) || 1, serifOnly: request.serifOnly === true });
     if (!direction) return { direction: null };
     const allowed = Array.isArray(request.allowed) ? request.allowed.map((list) => (Array.isArray(list) ? list.map(String) : [])) : [];
     return { direction, record: directionRecord(direction), imageLines: directionImageLines(direction), videoLines: directionVideoLines(direction), preferred: allowed.map((list) => preferredArchetypes(direction, list)) };

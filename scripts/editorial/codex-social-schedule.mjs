@@ -328,10 +328,12 @@ FATOS REAIS PESQUISADOS AGORA (confirmados na página, com fonte — use no conc
       }
       const raw = await reviewWithCodex(jobDir, { images: screenImages, prompt: directionPrompt, schema: selection.creativeBrief.schema });
       const chosen = raw ? await callContainer(backend, { ...key, action: "creative_direction", raw, footage: selection.creativeBrief.footage, recentConcepts: selection.creativeBrief.recentConcepts,
-        requestedLanguages: selection.creativeBrief.requestedLanguages, allowed: selection.creativeBrief.allowed, screens: selection.creativeBrief.screens ?? [], slides: selection.creativeBrief.slides ?? plan.screens.length }).catch(() => undefined) : undefined;
+        requestedLanguages: selection.creativeBrief.requestedLanguages, allowed: selection.creativeBrief.allowed, screens: selection.creativeBrief.screens ?? [], slides: selection.creativeBrief.slides ?? plan.screens.length, serifOnly: selection.creativeBrief.serifOnly === true }).catch(() => undefined) : undefined;
       direction = chosen?.direction ? chosen : undefined;
+      // TIPOGRAFIA do Diretor: vai para o renderizador em todas as telas (a série fica com a mesma família).
+      if (direction?.direction?.typography) brand.typography = direction.direction.typography;
       operations.push({ step: "direção criativa", operation: "creative_direction", engine: "codex", model: "gpt-6.2-sol", promptChars: selection.creativeBrief.prompt.length, durationMs: Date.now() - started, outcome: direction ? "ok" : "failed",
-        detail: (direction ? `${direction.record.name} (${direction.record.language}) · ${direction.direction.decision}${direction.direction.warnings.length ? ` · ${direction.direction.warnings.join("; ")}` : ""}` : "sem direção: segue o plano da pauta").slice(0, 300) });
+        detail: (direction ? `${direction.record.name} (${direction.record.language})${direction.direction.typography ? ` · fonte ${direction.direction.typography.face}` : ""} · ${direction.direction.decision}${direction.direction.warnings.length ? ` · ${direction.direction.warnings.join("; ")}` : ""}` : "sem direção: segue o plano da pauta").slice(0, 300) });
     }
     // IA só quando o arquétipo pede (lifestyle com a foto original, cena conceitual). Sem teste de imagem.
     // Codex sem login (só a CMKV chega aqui nesse caso): a IA fica indisponível e a peça sai pela

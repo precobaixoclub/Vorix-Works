@@ -340,3 +340,23 @@ test("carrossel dos planos (RA-NOVA-021 reprovada): cada slide com a tela do PR�
   const used = plan.screens.map((s) => s.transmitted.find((r) => r.role === "software_capture")?.id);
   assert.deepEqual(used, ["planos", "historia", "presentes", "acoes", "criar", "planos"]);
 });
+
+test("memória aprende com os motivos de 03/12: aparelho de tela vazia e print que não confere com o texto", async () => {
+  const { interpretRejection } = await import("../dist/application/creative-engine/feedback-interpretation.js");
+  assert.deepEqual(interpretRejection("Porque nao tem algo na tela do celular?").categories, ["tela_vazia"]);
+  const print = interpretRejection("os prints que foi utilizado não faz sentido que o texto, poderia ter aberto o site");
+  assert.deepEqual(print.categories, ["tela_errada"]);
+  assert.equal(print.changes.text, false, "o texto é a referência da queixa, não o alvo");
+  assert.equal(interpretRejection("a frase ficou estranha").changes.text, true);
+});
+
+test("Quality Gate do slide confere a tela do PRÓPRIO slide; carrossel com IA usa cena com tela em todos os slides", async () => {
+  const { planEditorialCreative } = await import("../dist/application/creative-engine/plan-editorial-creative.js");
+  const cap = (id, tags) => ({ id, source: "brand_library", materialType: "screenshot_site", name: id, tags: [`feature:${id}`, "form:desktop", ...tags] });
+  const plan = planEditorialCreative({ workspaceId: "w", brandName: "RAA", businessKind: "software", softwareFeatures: [{ key: "planos", label: "Planos", keywords: ["plano", "planos", "premium"] }], ideaReferences: [], history: [], allowAi: true,
+    libraryCaptures: [cap("planos", ["plano", "planos", "premium"]), cap("presentes", ["presente", "presentes"])],
+    idea: { id: "i", format: "carousel", title: "Qual plano?", keyMessage: "x", carouselScript: [{ headline: "Qual plano faz sentido?" }, { headline: "Premium: convidados e presentes" }, { headline: "Compare os planos" }] } });
+  assert.equal(plan.screens[1].spec.subject.key, "presentes");
+  assert.equal(plan.screens[0].spec.subject.key, "planos");
+  assert.ok(plan.screens.every((s) => s.spec.composition.archetype === "software_scene"), plan.screens.map((s) => s.spec.composition.archetype).join(","));
+});

@@ -233,7 +233,9 @@ export function buildCreativeSpec(input: BuildCreativeSpecInput): CreativeSpec {
   const subject: CreativeSpec["subject"] = decision.mode === "physical_product"
     ? { kind: "product", productCode: primary?.productCode, variant: primary?.variantLabel }
     : decision.mode === "software"
-      ? { kind: "feature", key: decision.feature?.feature.key, label: decision.feature?.feature.label ?? primary?.name }
+      // A funcionalidade da tela escolhida PARA ESTE SLIDE (etiqueta feature:) — 03/12/2026: o carrossel dos planos tinha a
+      // tela de presentes no slide "Premium: convidados e presentes" e o Quality Gate barrava por não ser "planos".
+      ? (() => { const own = primary?.tags?.find((tag) => tag.startsWith("feature:"))?.slice(8); return own && own !== decision.feature?.feature.key ? { kind: "feature" as const, key: own, label: primary?.name } : { kind: "feature" as const, key: decision.feature?.feature.key, label: decision.feature?.feature.label ?? primary?.name }; })()
       : { kind: "concept" };
   const fidelityConstraints = decision.mode === "physical_product"
     ? [
@@ -253,7 +255,7 @@ export function buildCreativeSpec(input: BuildCreativeSpecInput): CreativeSpec {
     ? ["prints de catálogo", "troca da estampa", "mudança de cor", "produto diferente", "cabides ou araras vazios", "repetir a composição das peças anteriores"]
     : decision.mode === "software"
       ? ["papéis e pastas genéricos", "telas vazias", "fotografias sem relação com o sistema", "interface fictícia"]
-      : ["logotipos inventados", "texto dentro da imagem gerada"];
+      : ["logotipos inventados", "texto dentro da imagem gerada", "celular ou computador com a tela vazia, apagada ou genérica", "cena vazia sem nada que explique o texto"];
   return {
     workspaceId: input.workspaceId,
     brand: input.brand.name,
@@ -409,7 +411,7 @@ export function buildImageInstruction(spec: CreativeSpec, referenceOrder: readon
     );
   } else if (spec.mode === "software") {
     lines.push(
-      "Crie SOMENTE o cenário. Não desenhe telas, interfaces, monitores ligados nem celulares com conteúdo: a interface real será inserida por composição na área reservada.",
+      "Crie SOMENTE o cenário. Não desenhe celulares, notebooks, tablets, monitores nem telas (nem vazios, nem desligados): a tela REAL do sistema entra depois numa janela própria — aparelho vazio na cena parece peça inacabada (o cliente reprovou).",
       "Deixe a área reservada livre e plana (mesa/superfície limpa), com luz coerente para receber um dispositivo.",
     );
   } else {
@@ -417,6 +419,7 @@ export function buildImageInstruction(spec: CreativeSpec, referenceOrder: readon
       `Traduza o conceito na linguagem "${spec.composition.label}" descrita acima, com os elementos e a paleta da direção visual (a direção diz O QUE mostrar; a composição diz COMO encenar).`,
       "Direção de arte: um ponto focal forte, ângulo ou enquadramento incomum, luz com intenção e uma ideia visual que faça parar o scroll. Nada de banco de imagens genérico (pessoas sorrindo para a câmera, mesa de escritório arrumada sem propósito, aperto de mão).",
       "Reserve as cores de apoio a pequenos detalhes quando o perfil pedir. Sem letras, números ou logotipos.",
+      ...spec.fidelityConstraints.filter((item) => /tela vazia|contexto ao texto/.test(item)),
     );
   }
   lines.push("Evite: " + spec.avoid.join(", ") + ".");

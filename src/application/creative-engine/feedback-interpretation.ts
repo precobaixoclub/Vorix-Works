@@ -13,6 +13,8 @@ export const FEEDBACK_CATEGORIES = [
   "legenda",
   "imagem",
   "imagem_vazia",
+  "tela_vazia",
+  "tela_errada",
   "cores",
   "pessoas",
   "estilo_visual",
@@ -38,6 +40,8 @@ export const FEEDBACK_CATEGORY_LABELS: Readonly<Record<FeedbackCategory, string>
   legenda: "legenda",
   imagem: "imagem",
   imagem_vazia: "tela sem imagem (só texto)",
+  tela_vazia: "celular/computador com a tela vazia",
+  tela_errada: "print/tela que não confere com o texto",
   cores: "cores/paleta",
   pessoas: "pessoas na cena",
   estilo_visual: "estilo visual",
@@ -57,7 +61,7 @@ export const FEEDBACK_CATEGORY_LABELS: Readonly<Record<FeedbackCategory, string>
 };
 
 /** Categorias que falam da IMAGEM (cena, composição) — as que pesam contra uma linguagem visual. */
-export const IMAGE_CATEGORIES: readonly FeedbackCategory[] = ["imagem", "imagem_vazia", "cores", "pessoas", "estilo_visual", "qualidade_imagem", "repeticao"];
+export const IMAGE_CATEGORIES: readonly FeedbackCategory[] = ["imagem", "imagem_vazia", "tela_vazia", "tela_errada", "cores", "pessoas", "estilo_visual", "qualidade_imagem", "repeticao"];
 
 /** `audio`: música/narração — só existe no vídeo. */
 export type RejectionChanges = { text: boolean; caption: boolean; image: boolean; product: boolean; logo: boolean; audio: boolean };
@@ -107,6 +111,10 @@ export function referencedScreens(text: string, screenCount: number): number[] |
 // "3 vazias com um texto no canto" é queixa de IMAGEM: o texto aparece só como descrição do vazio.
 const EMPTY_DESCRIPTION = /\b(?:com|so|apenas|soh)(?: um| o)? (?:texto|frase)(?: no canto| solto| sozinho)?\b/g;
 const PATTERNS: Array<[FeedbackCategory, RegExp]> = [
+  // 03/12/2026: "por que não tem algo na tela do celular?", "as demais com tela vazia".
+  ["tela_vazia", /\b(?:tela (?:do (?:celular|computador|notebook|aparelho) )?(?:vazia|apagada|preta|em branco|sem conteudo)|(?:celular|aparelho|notebook|computador|monitor)\w* (?:sem conteudo|vazi\w*|apagad\w*|sem nada)|nao tem (?:algo|nada|conteudo) na tela|sem conteudo na tela|com tela vazia|telas? vazias?)\b/],
+  // "os prints usados não fazem sentido com o texto": a tela escolhida não é a do assunto do slide.
+  ["tela_errada", /\b(?:prints?|capturas?|telas?)\b[^.;!?]{0,90}\bnao (?:faz|fazem|tem|teve) (?:sentido|nada a ver)|\bnao (?:combina|combinam|bate|batem|tem a ver)\b[^.;!?]{0,40}\b(?:prints?|capturas?|telas?)\b|\b(?:prints?|capturas?|telas?) (?:errad|trocad)\w*/],
   ["imagem_vazia", /\b(vazi[ao]s?|sem imagem|sem foto|so texto|apenas texto|sem nada|em branco|fundo liso|fundo chapado)\b/],
   ["texto", /\b(frase\w*|texto\w*|titulo\w*|escrit[ao]s?|escrita|palavra\w*|portugues|ortografi\w*|digitac\w*|gramatic\w*|headline|chamada\w*|subtitulo\w*|letra\w*|fonte|fontes|tipografi\w*|redac\w*|acentu\w*|concordancia)\b/],
   ["legenda", /\b(legenda\w*|hashtag\w*|descricao do post|caption)\b/],
@@ -140,8 +148,10 @@ export function interpretRejection(reason: string | undefined, options: { screen
   const text = normalizeFeedback(reason ?? "");
   const screenCount = Math.max(1, options.screenCount ?? 1);
   const noRedo = NO_REDO.test(text);
-  const categoryText = PATTERNS[0][1].test(text) ? text.replace(EMPTY_DESCRIPTION, " ") : text;
-  const categories = PATTERNS.filter(([category, pattern]) => pattern.test(category === "texto" ? categoryText : text)).map(([category]) => category);
+  const categoryText = PATTERNS.find(([category]) => category === "imagem_vazia")![1].test(text) ? text.replace(EMPTY_DESCRIPTION, " ") : text;
+  const matched = PATTERNS.filter(([category, pattern]) => pattern.test(category === "texto" ? categoryText : text)).map(([category]) => category);
+  // "o print não faz sentido com o TEXTO": o texto é a referência da queixa, não o alvo dela.
+  const categories = matched.includes("tela_errada") && !/\b(?:mud|troc|corrig|reescrev|ajust)\w*[^.;!?]{0,20}\b(?:texto|frase|titulo)/.test(text) ? matched.filter((category) => category !== "texto") : matched;
   // "imagem" genérica junto de uma queixa visual específica é redundante.
   const specific = categories.filter((category) => category !== "imagem" || !categories.some((other) => other !== "imagem" && IMAGE_CATEGORIES.includes(other)));
   const has = (...wanted: FeedbackCategory[]) => specific.some((category) => wanted.includes(category));

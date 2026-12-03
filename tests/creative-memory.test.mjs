@@ -116,3 +116,11 @@ test("linhas do banco → eventos: decisão, motivo, linguagens, produtos e form
   assert.equal(events.length, 1);
   assert.deepEqual(events[0], { workspaceId: ws, publicationId: "p1", decision: "reject", at: "2026-11-26T15:00:00.000Z", ideaId: "i1", reason: "frase estranha", format: "carousel", archetypes: ["concept_scene", "concept_3d"], productCodes: ["000036"] });
 });
+
+test("memória: falha de estrutura visual repetida na refação ('continua com tela vazia') já vira lição; frase repetida não", () => {
+  const telas = buildCreativeMemory([reject("Porque nao tem algo na tela do celular?", { ideaId: "pbc-046" }), reject("continua com o mesmo problema, as demais imagens com tela vazia", { ideaId: "pbc-046" })], { workspaceId: ws, now: NOW });
+  assert.ok(telas.lessons.some((lesson) => lesson.category === "tela_vazia"));
+  assert.ok(memoryGuidance(telas, "image").some((line) => /tela vazia|tela REAL/.test(line)));
+  const frase = buildCreativeMemory([reject("frase estranha", { ideaId: "x" }), reject("a frase continua estranha", { ideaId: "x" })], { workspaceId: ws, now: NOW });
+  assert.equal(frase.lessons.length, 0);
+});

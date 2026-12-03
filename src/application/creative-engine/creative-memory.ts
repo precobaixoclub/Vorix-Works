@@ -68,11 +68,14 @@ export const MEMORY_WINDOW_DAYS = 60;
 export const MEMORY_MIN_DISTINCT_IDEAS = 2;
 const MAX_EXAMPLES = 3;
 
+const STRUCTURAL: readonly FeedbackCategory[] = ["tela_vazia", "tela_errada", "imagem_vazia"];
 const GUIDANCE: Record<FeedbackCategory, { text: string; appliesTo: LessonTarget[] }> = {
   texto: { text: "Texto da arte: frase curta e natural, que um brasileiro diria — sem tradução literal nem trocadilho forçado.", appliesTo: ["redo", "video"] },
   legenda: { text: "Legenda: direta, no tom da marca, sem repetir o texto da arte.", appliesTo: ["redo"] },
   imagem: { text: "Imagem: o assunto da pauta precisa estar claro e bem resolvido na cena.", appliesTo: ["image", "video"] },
   imagem_vazia: { text: "Toda tela precisa de uma imagem com assunto visível ocupando a cena — nunca fundo liso com texto no canto.", appliesTo: ["image", "video"] },
+  tela_vazia: { text: "Nunca mostre celular, computador ou tablet com a tela vazia/apagada: ou a tela REAL da marca aparece nele, ou não há aparelho na cena.", appliesTo: ["image", "video"] },
+  tela_errada: { text: "Cada slide mostra a tela/print do PRÓPRIO assunto do seu texto (presentes → lista de presentes; planos → planos), legível — nunca a mesma tela em todos.", appliesTo: ["image", "video"] },
   cores: { text: "Cores: siga a paleta da marca com contraste e intenção; nada apagado ou fora da paleta.", appliesTo: ["image", "video"] },
   pessoas: { text: "Pessoas: naturais e coerentes com o público da marca; rostos e mãos sem deformação.", appliesTo: ["image", "video"] },
   estilo_visual: { text: "Estilo: fuja do visual genérico de banco de imagens; uma ideia visual própria da marca.", appliesTo: ["image", "video"] },
@@ -153,9 +156,13 @@ export function buildCreativeMemory(
     // Sem motivo, "não quero postar" ou pedido pontual: a reprovação fica registrada, mas não ensina nada.
     if (!event.reason || reading.noRedo || reading.oneOff || reading.unclear) { sample.ignored += 1; continue; }
     sample.rejected += 1;
+    // "continua com o mesmo problema", "de novo": a mesma queixa na refação vale como repetição (03/12/2026).
+    const repeated = /\b(?:continua|de novo|novamente|outra vez|mesmo problema|mesmo erro|ainda (?:esta|ta|com|tem|ficou|nao))\b/.test(event.reason.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase());
     for (const category of reading.categories) {
       const entry = byCategory.get(category) ?? { ideas: new Set<string>(), examples: [], lastAt: event.at };
       entry.ideas.add(idea);
+      // Só falha de ESTRUTURA visual (não gosto daquela peça, como a frase): repetida na refação já vira lição.
+      if (repeated && STRUCTURAL.includes(category)) entry.ideas.add(`${idea}#repetido`);
       const example = cleanExample(event.reason);
       if (entry.examples.length < MAX_EXAMPLES && !entry.examples.includes(example)) entry.examples.push(example);
       byCategory.set(category, entry);

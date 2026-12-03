@@ -19,7 +19,13 @@
       "width": 2560,
       "height": 1600,
       "devicePixelRatio": 2,
-      "sourceUrl": "https://precobaixoclub.com.br/"
+      "sourceUrl": "https://precobaixoclub.com.br/",
+      "focus": {
+        "x": 112,
+        "y": 952,
+        "w": 1316,
+        "h": 572
+      }
     },
     {
       "file": "pbc-home-celular.jpg",
@@ -95,7 +101,13 @@
       "height": 1600,
       "devicePixelRatio": 2,
       "sourceUrl": "https://precobaixoclub.com.br/produto/celular-samsung-galaxy-s26-ultra-5g-256gb-12gb-ram-camera-quadrupla-tela-grande-de-6-9-bra-5865",
-      "anchor": "istórico"
+      "anchor": "istórico",
+      "focus": {
+        "x": 148,
+        "y": 296,
+        "w": 1502,
+        "h": 545
+      }
     },
     {
       "file": "pbc-categoria.jpg",
@@ -112,7 +124,13 @@
       "width": 2560,
       "height": 1600,
       "devicePixelRatio": 2,
-      "sourceUrl": "https://precobaixoclub.com.br/filtro?grupo=celulares"
+      "sourceUrl": "https://precobaixoclub.com.br/filtro?grupo=celulares",
+      "focus": {
+        "x": 112,
+        "y": 265,
+        "w": 1793,
+        "h": 800
+      }
     },
     {
       "file": "pbc-canais.jpg",
@@ -129,7 +147,13 @@
       "width": 2560,
       "height": 1600,
       "devicePixelRatio": 2,
-      "sourceUrl": "https://precobaixoclub.com.br/canais"
+      "sourceUrl": "https://precobaixoclub.com.br/canais",
+      "focus": {
+        "x": 112,
+        "y": 286,
+        "w": 1544,
+        "h": 693
+      }
     }
   ]
 }

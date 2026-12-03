@@ -105,7 +105,7 @@ test("planejamento: pauta de software sem captura anexada usa a captura real da 
   assert.equal(plan.decision.mode, "software");
   assert.equal(plan.blocked, false);
   assert.deepEqual(plan.screens[0].transmitted.map((item) => item.id), ["cap-historico"]);
-  assert.match(plan.screens[0].instruction, /Não desenhe telas/);
+  assert.match(plan.screens[0].instruction, /Não desenhe celulares, notebooks, tablets, monitores nem telas/);
   const blocked = planEditorialCreative({ ...base, idea: IDEA({ title: "O histórico continua quando o atendimento muda de pessoa" }), libraryCaptures: [] });
   assert.equal(blocked.blocked, true);
   assert.equal(blocked.resolved.missing[0].code, "SOFTWARE_CAPTURE_MISSING");

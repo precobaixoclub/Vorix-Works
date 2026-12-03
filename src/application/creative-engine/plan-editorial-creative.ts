@@ -297,7 +297,9 @@ export function planEditorialCreative(input: PlanEditorialCreativeInput): Editor
       decision, references: screenReferences, history: input.history, allowAi, seriesKey, excludeArchetypes: used, avoidArchetypes: input.avoidArchetypes, memory: input.memory,
     });
     if (used.includes(spec.composition.archetype)) used.length = 0;
-    used.push(spec.composition.archetype);
+    // Cena de campanha com a tela real pode repetir no carrossel (cada slide tem a SUA cena e a SUA tela): girar para os
+    // moldes sem cena deixava slides "meio vazios, com gostinho de quero mais" (RA-NOVA-021, 03/12/2026).
+    if (!(allowAi && spec.composition.archetype === "software_scene")) used.push(spec.composition.archetype);
     const rescue = rescueFor(screen);
     return { screen, spec, instruction: buildImageInstruction(spec, screenReferences.transmitted), transmitted: screenReferences.transmitted, ...(rescue ? { rescue } : {}) };
   });

@@ -355,8 +355,8 @@ export async function voxcpmTake(dir, text, voice, ops = []) {
     const id = `vorix-sbx-voxcpm-${Date.now()}`;
     const t0 = Date.now();
     const r = await exec("timeout", ["1500", "docker", "run", "--rm", "--name", id, "--network", "none", "--read-only", "--tmpfs", "/tmp:rw,size=1g",
-      "--cpus", SANDBOX_CPUS, "--memory", "6g", "--memory-swap", "14g", "--pids-limit", "256", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-      "--user", `${UID}:${UID}`, "-e", "HOME=/tmp", "-e", "HF_HUB_OFFLINE=1", "-v", `${VOXCPM_MODEL}:/modelo:ro`, "-v", `${join(work, "in.json")}:/job/in.json:ro`, "-v", `${out}:/out:rw`,
+      "--cpus", "6", "--memory", "8g", "--memory-swap", "14g", "--pids-limit", "256", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+      "--user", `${UID}:${UID}`, "-e", "HOME=/tmp", "-e", "OMP_NUM_THREADS=6", "-e", "HF_HUB_OFFLINE=1", "-v", `${VOXCPM_MODEL}:/modelo:ro`, "-v", `${join(work, "in.json")}:/job/in.json:ro`, "-v", `${out}:/out:rw`,
       VOXCPM_IMAGE, "/job/in.json"], { timeoutMs: 1_560_000 });
     await exec("docker", ["rm", "-f", id], { timeoutMs: 30_000 });
     const result = lastJson(r.stdout);

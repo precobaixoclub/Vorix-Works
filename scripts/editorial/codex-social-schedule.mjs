@@ -407,7 +407,9 @@ FATOS REAIS PESQUISADOS AGORA (confirmados na página, com fonte — use no conc
       // contexto ao texto, com a MESMA pauta e direção (sem recomeçar do zero) — as aprovadas ficam. Refação do cliente não entra.
       if (!result.ok && planned.rescue && !redoJob) {
         const firstReason = result.reason;
-        const rescue = { ...planned, ...planned.rescue, screen: planned.screen, instruction: direction ? `${planned.rescue.instruction}\n\n${direction.imageLines.join("\n")}` : planned.rescue.instruction };
+        // SEM o roteiro do Diretor: a encenação dele (ex.: "três cartões de comparação") é o que a tela não conseguiu entregar;
+        // o resgate é cobrado só por paleta, assunto e clima — imagem que dá contexto ao texto (03/12/2026, RA-NOVA-021).
+        const rescue = { ...planned, ...planned.rescue, screen: planned.screen };
         const rescued = await produceScreen({
           planned: rescue, brand, assets, history: screenHistory, archetypes, generateAi, seriesKey: rescue.spec.seriesKey,
           reviewScene: (args) => reviewScene({ ...args, screen: { index: i + 1, total: plan.screens.length } }),
@@ -415,7 +417,7 @@ FATOS REAIS PESQUISADOS AGORA (confirmados na página, com fonte — use no conc
         });
         logAttempts(rescued, " (resgate conceitual)");
         operations.push({ step: `tela ${i + 1}`, operation: "screen_rescue", engine: "codex", outcome: rescued.ok ? "ok" : "failed", detail: `barrada: ${String(firstReason ?? "").slice(0, 160)} → ${rescued.ok ? `refeita só ela como ${rescued.archetype}` : String(rescued.reason ?? "").slice(0, 120)}` });
-        result = rescued.ok ? rescued : { ...rescued, reason: `${firstReason} (resgate conceitual também barrado: ${rescued.reason})` };
+        result = rescued.ok ? rescued : { ...rescued, reason: `resgate conceitual também barrado (${String(rescued.reason ?? "").slice(0, 200)}) | antes: ${firstReason}` };
       }
       // Reprovada sem correção automática (ou inconclusiva): revisão manual — nunca agenda uma peça rejeitada.
       if (!result.ok) {

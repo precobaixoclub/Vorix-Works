@@ -12,6 +12,53 @@ const CHROME_ROOT = "/app/motion-graphics/node_modules/.remotion/chrome-headless
 const browserExecutable = existsSync(CHROME_ROOT) ? readdirSync(CHROME_ROOT).map((v) => `${CHROME_ROOT}/${v}/linux64/chrome-headless-shell-linux64/chrome-headless-shell`).find((p) => existsSync(p)) : undefined;
 const fail = (error) => { console.log(JSON.stringify({ ok: false, error: String(error).slice(0, 400) })); process.exit(1); };
 const args = process.argv.slice(2);
+
+// --shots <saída> <telas.json> <domínio>: FOTOS do site AO VIVO (Biblioteca da marca sempre com o layout atual).
+// Cada tela: { file, url, form: "desktop"|"mobile", anchor?: texto para rolar até a seção, clipUntil?: texto onde a foto termina }.
+if (args[0] === "--shots") {
+  const [, outDir, listFile, domain] = args;
+  const shots = JSON.parse(readFileSync(listFile, "utf8"));
+  const ok = (u) => { try { const h = new URL(u).hostname.toLowerCase(); return Boolean(domain) && (h === domain || h.endsWith(`.${domain}`)); } catch { return false; } };
+  for (const s of shots) if (!ok(s.url)) fail(`endereço fora do site da marca: ${s.url}`);
+  if (!browserExecutable) fail("navegador do Remotion não encontrado na imagem");
+  mkdirSync(outDir, { recursive: true });
+  const killer = setTimeout(() => { console.error("tempo-limite global"); process.exit(2); }, 240000);
+  const b = await openBrowser("chrome", { browserExecutable, chromiumOptions: { gl: "swangle" } });
+  const results = [];
+  const pause = (ms) => new Promise((d) => setTimeout(d, ms));
+  try {
+    for (const s of shots) {
+      const page = await b.newPage({ context: () => null, logLevel: "error", indent: false, pageIndex: 0, onBrowserLog: null, onLog: () => undefined });
+      try {
+        const mobile = s.form === "mobile";
+        await page.setViewport({ width: mobile ? 390 : 1280, height: mobile ? 844 : 800, deviceScaleFactor: 2, isMobile: mobile, hasTouch: mobile });
+        await page.goto({ url: s.url, timeout: 25000, options: { waitUntil: "load" } }).catch(() => undefined);
+        await pause(4000);
+        await page.evaluate(() => { for (const el of document.querySelectorAll("button,[role=button]")) if (/^(fechar|×|close|recusar publicidade|ok|entendi)$/i.test((el.getAttribute("aria-label") || el.textContent || "").trim())) try { el.click(); } catch {} });
+        await pause(800);
+        const box = await page.evaluate((anchor, clipUntil) => {
+          const find = (text) => [...document.querySelectorAll("h1,h2,h3,h4,p,span,div,a,button")].filter((el) => el.children.length < 4 && (el.textContent || "").includes(text)).sort((a, b) => (a.textContent || "").length - (b.textContent || "").length)[0];
+          let top = 0;
+          if (anchor) { const el = find(anchor); if (el) { top = Math.max(0, el.getBoundingClientRect().top + window.scrollY - 90); window.scrollTo(0, top); } }
+          let height = window.innerHeight;
+          if (clipUntil) { const el = find(clipUntil); if (el) { let sec = el; while (sec.parentElement && sec.parentElement !== document.body && sec.tagName !== "SECTION") sec = sec.parentElement; height = Math.min(window.innerHeight, Math.floor(sec.getBoundingClientRect().top + window.scrollY - top)); } }
+          return { height: Math.max(200, height), y: window.scrollY };
+        }, s.anchor ?? null, s.clipUntil ?? null);
+        await pause(1200);
+        const client = page._client();
+        const shot = await client.send("Page.captureScreenshot", { format: "jpeg", quality: 90, clip: { x: 0, y: box.y, width: mobile ? 390 : 1280, height: box.height, scale: 1 } });
+        const data = shot.value?.data ?? shot.data;
+        writeFileSync(join(outDir, s.file), Buffer.from(data, "base64"));
+        results.push({ file: s.file, ok: true, height: box.height * 2 });
+      } catch (error) {
+        results.push({ file: s.file, ok: false, error: String(error).slice(0, 200) });
+      } finally { await page.close().catch(() => undefined); }
+    }
+  } finally { clearTimeout(killer); await b.close({ silent: true }).catch(() => undefined); }
+  console.log(JSON.stringify({ ok: true, results }));
+  process.exit(0);
+}
+
 const probe = args[0] === "--probe";
 const out = probe ? null : args[0];
 const recipe = probe ? { url: args[1], steps: [{ action: "wait", ms: 4000 }] } : JSON.parse(readFileSync(args[1], "utf8"));

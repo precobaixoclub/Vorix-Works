@@ -1,0 +1,12 @@
+[Unit]
+Description=Fotos do site ao vivo antes das rodadas das 11h15, 18h15 e do vídeo das 9h40
+
+[Timer]
+OnCalendar=*-*-* 09:15:00 America/Sao_Paulo
+OnCalendar=*-*-* 10:50:00 America/Sao_Paulo
+OnCalendar=*-*-* 17:50:00 America/Sao_Paulo
+AccuracySec=1min
+Persistent=false
+
+[Install]
+WantedBy=timers.target

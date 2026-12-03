@@ -29,7 +29,8 @@
         "w": 1560,
         "h": 1240
       },
-      "sourceUrl": "https://rumoaoaltar.com.br/site/demo"
+      "sourceUrl": "https://rumoaoaltar.com.br/site/demo",
+      "clipUntil": "Um dia para guardar"
     },
     {
       "file": "ra-capa-celular.jpg",
@@ -87,7 +88,8 @@
       "width": 2560,
       "height": 1600,
       "devicePixelRatio": 2,
-      "sourceUrl": "https://rumoaoaltar.com.br/site/demo"
+      "sourceUrl": "https://rumoaoaltar.com.br/site/demo",
+      "anchor": "O acaso nos apresentou"
     },
     {
       "file": "ra-grande-dia.jpg",
@@ -106,7 +108,8 @@
       "width": 2560,
       "height": 1600,
       "devicePixelRatio": 2,
-      "sourceUrl": "https://rumoaoaltar.com.br/site/demo"
+      "sourceUrl": "https://rumoaoaltar.com.br/site/demo",
+      "anchor": "Dois momentos"
     },
     {
       "file": "ra-presentes.jpg",
@@ -251,7 +254,8 @@
       "width": 2560,
       "height": 1600,
       "devicePixelRatio": 2,
-      "sourceUrl": "https://rumoaoaltar.com.br/precos"
+      "sourceUrl": "https://rumoaoaltar.com.br/precos",
+      "anchor": "Criar é grátis"
     },
     {
       "file": "ra-criar-site.jpg",

@@ -85,8 +85,10 @@ async function codex(jobDir, { prompt, schema, images = [], timeout = 240000, ge
  * Ausente = Codex em tudo (comportamento anterior).
  */
 const ENGINE = process.env.VORIX_VIDEO_ENGINE === "claude" ? "claude" : "codex";
+// Domínio do site da marca da pauta em produção: o Claude pode ler o site AO VIVO (layout atual, produtos, preços).
+let brandDomains = [];
 async function ai(jobDir, options) {
-  if (ENGINE === "claude" && !options.generate) return claudeAsk(options);
+  if (ENGINE === "claude" && !options.generate) return claudeAsk({ ...options, webDomains: brandDomains });
   return codex(jobDir, options);
 }
 
@@ -475,6 +477,7 @@ async function runWorkspace(workspaceId) {
   const slot = slotFor();
   const selection = await callContainer({ workspaceId, action: "video_select", date: slot.slice(0, 10), skipIdeaIds: reviewSkipIds(await readReviewQueue(), workspaceId), ...(onlyIdea ? { onlyIdea } : {}) });
   if (selection.empty) return { brand: selection.brand, empty: true, videoIdeas: selection.videoIdeas };
+  try { brandDomains = selection.site ? [new URL(selection.site).hostname.replace(/^www\./, "")] : []; } catch { brandDomains = []; }
   const idea = selection.idea;
   const operations = [];
   let direction;

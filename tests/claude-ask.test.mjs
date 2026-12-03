@@ -44,3 +44,17 @@ test("claudeUsage: mesmo formato do Codex (entrada inclui cache; cached = leitur
   assert.deepEqual(usage, { ms: 1234, model: "claude-sonnet-5-5", inputTokens: 6010, cachedInputTokens: 5000, outputTokens: 300 });
   assert.equal(claudeUsage({}, 1).model, "claude");
 });
+
+test("Claude lê o site AO VIVO só nos domínios da marca: WebFetch restrito, pesquisa aberta negada", async () => {
+  const { claudeArgs } = await import("../scripts/editorial/claude-ask.mjs");
+  const schema = { type: "object" };
+  const args = claudeArgs({ schema, webDomains: ["precobaixoclub.com.br", "evil com"] });
+  const allowed = args[args.indexOf("--allowedTools") + 1];
+  const denied = args[args.indexOf("--disallowedTools") + 1];
+  assert.equal(allowed, "Read,WebFetch(domain:precobaixoclub.com.br)", "domínio inválido é descartado");
+  assert.match(denied, /WebSearch/);
+  assert.doesNotMatch(denied, /WebFetch/);
+  const sem = claudeArgs({ schema });
+  assert.equal(sem[sem.indexOf("--allowedTools") + 1], "Read");
+  assert.match(sem[sem.indexOf("--disallowedTools") + 1], /WebFetch/, "sem domínio da marca, nada de web");
+});

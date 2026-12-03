@@ -2,7 +2,6 @@
   "permissions": {
     "defaultMode": "dontAsk",
     "deny": [
-      "WebFetch",
       "WebSearch",
       "Read(//etc/**)",
       "Read(//root/**)",
@@ -16,6 +15,11 @@
       "Edit(//var/lib/vorix-claude/.claude/**)",
       "Edit(//etc/**)",
       "Edit(//opt/**)"
+    ],
+    "allow": [
+      "WebFetch(domain:precobaixoclub.com.br)",
+      "WebFetch(domain:rumoaoaltar.com.br)",
+      "WebFetch(domain:vorixworks.com)"
     ]
   },
   "sandbox": {
@@ -23,9 +27,21 @@
     "failIfUnavailable": true,
     "allowUnsandboxedCommands": false,
     "filesystem": {
-      "denyRead": ["/etc/vorix-claude", "/root", "/opt", "/home", "/srv", "/var/lib/docker", "/var/lib/vorix-codex", "/var/lib/vorix-claude/.claude", "/var/log"]
+      "denyRead": [
+        "/etc/vorix-claude",
+        "/root",
+        "/opt",
+        "/home",
+        "/srv",
+        "/var/lib/docker",
+        "/var/lib/vorix-codex",
+        "/var/lib/vorix-claude/.claude",
+        "/var/log"
+      ]
     },
-    "network": { "allowedDomains": [] }
+    "network": {
+      "allowedDomains": []
+    }
   },
   "env": {
     "DISABLE_AUTOUPDATER": "1",

@@ -1,0 +1,11 @@
+[Unit]
+Description=Telas da Biblioteca com o site AO VIVO (Rumo ao Altar e Preço Baixo Club) antes das rodadas do piloto
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/vorix-editorial
+ExecStart=/usr/bin/flock --wait 600 /run/vorix-editorial.lock /usr/bin/node /opt/vorix-editorial/refresh-site-captures.mjs
+TimeoutStartSec=20min
+InaccessiblePaths=/opt/zuno /root

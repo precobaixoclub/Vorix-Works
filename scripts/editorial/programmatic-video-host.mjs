@@ -115,6 +115,16 @@ export async function probeSite(dir, url) {
   return r.result;
 }
 
+/** FOTOS do site AO VIVO (telas da Biblioteca com o layout atual). Só o domínio da marca; rede só nesta etapa. */
+export async function shootSite(dir, shots, domain) {
+  const out = join(dir, "out");
+  await mkdir(out, { recursive: true }); await own(out);
+  await writeFile(join(dir, "telas.json"), JSON.stringify(shots));
+  const r = await isolatedRun({ name: "fotos", mounts: [{ host: join(KIT_DIR, "capture.mjs"), at: "/kit/capture.mjs" }, { host: join(dir, "telas.json"), at: "/job/telas.json" }, { host: out, at: "/out", rw: true }], args: ["/kit/capture.mjs", "--shots", "/out", "/job/telas.json", domain], timeoutMs: 300_000, memory: "2g", network: "bridge" });
+  if (r.result?.ok !== true) throw new Error(`fotos do site falharam: ${r.result?.error ?? r.stderr.slice(-200)}`);
+  return r.result.results.map((item) => ({ ...item, path: join(out, item.file) }));
+}
+
 /** GRAVAÇÃO REAL do site (receita da IA) → MP4 + posições medidas. Só o domínio da marca; falha = segue sem ela. */
 export async function captureSite(dir, recipe) {
   const out = join(dir, "out");

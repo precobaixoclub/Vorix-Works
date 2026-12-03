@@ -7,7 +7,7 @@ import { resolveEffectiveEntitlements } from "./dist/application/billing/entitle
 import { parseManualEditorialIdea } from "./dist/domain/editorial/editorial-idea.model.js";
 import { hasPermission } from "./dist/domain/identity/identity.model.js";
 import { classifyObjectKeyOwner, parseOwnedObjectUrl, signForExternalPublication } from "./dist/shared/utils/object-url-signing.js";
-import { PRODUCT_THEME_DEMANDS, planEditorialCreative, rankProductsForIdea, rotationOrder, screensForIdea } from "./dist/application/creative-engine/plan-editorial-creative.js";
+import { PRODUCT_THEME_DEMANDS, instructionScreens, planEditorialCreative, rankProductsForIdea, rotationOrder, screensForIdea } from "./dist/application/creative-engine/plan-editorial-creative.js";
 import { COMPOSITION_ARCHETYPES, palettePlan, palettePlanLines } from "./dist/application/creative-engine/creative-spec.js";
 import { redactSecrets } from "./dist/application/creative-engine/creative-trace.js";
 import { rankIdeasForSlot } from "./dist/application/creative-engine/editorial-calendar.js";
@@ -1260,6 +1260,9 @@ async function run() {
     // Primeira pauta viável: as bloqueadas (falta referência obrigatória) ficam no Bolsão com a orientação.
     const blocked = [];
     const tryIdea = async (idea) => {
+      // Texto de orientação de produção no lugar do texto da arte ("Mostre…", "Registre…"): nunca vai para a peça.
+      const instructions = instructionScreens(screensForIdea(idea));
+      if (instructions.length) { blocked.push({ ideaId: idea.id, idea: idea.externalId, reason: "TEXT_IS_INSTRUCTION", guidance: instructions.map(item => `Tela ${item.screen}: "${item.text}" é orientação de produção, não texto para o público — reescreva no Bolsão.`) }); return undefined; }
       let planned;
       try {
         planned = await planIdea(idea, creative, context);

@@ -129,6 +129,32 @@ export function screensForIdea(idea: EditorialIdeaForPlan): PlanScreen[] {
   return [{ headline, ...(body ? { body } : {}), ...(idea.cta ? { cta: idea.cta } : {}) }];
 }
 
+/**
+ * Texto de tela que é ORIENTAÇÃO DE PRODUÇÃO, não texto para o público (03/12/2026: o carrossel da CMKV saiu com
+ * "Mostre a matéria-prima usada na peça da campanha" na arte). Imperativo dirigido a quem produz a peça — o público
+ * recebe "Conheça", "Veja", "Abra o site"; quem produz recebe "Mostre", "Registre", "Convide".
+ */
+// Só quem produz recebe estes: direção de cena e infinitivo de tarefa ("Mostrar duas ofertas reais").
+const PRODUCER_VERBS = /^(?:convide|direcione|enquadre|retrate|fotografe|contextualize|evidencie|ilustre|mencione|aborde|cite|ressalte|enfatize|mostrar|registrar|convidar|destacar|exibir|incluir|manter|usar|utilizar|apresentar|criar|fotografar|gravar|capturar|inserir|mencionar|reforçar|ilustrar|evidenciar|explicar|demonstrar|apontar|informar|identificar|direcionar)\b/i;
+// Também falam com o público da marca ("Registre a reunião", "Mostre o produto com nitidez", "Use suas cores"):
+// só contam junto de termo de produção e sem falar com a pessoa.
+const SHARED_VERBS = /^(?:mostre|registre|destaque|exiba|inclua|grave|capture|insira|reforce|use|utilize|crie|apresente|compare|explique|monte|preserve|evite|feche|termine|traga|coloque|liste|aplique|identifique|demonstre|valorize|posicione)\b/i;
+const PRODUCER_WORDS = /\b(?:campanha|peça|tela|carrossel|post|arte|público|rea(?:l|is)|prints?|documenta\w*)\b/i;
+// Em qualquer posição: vocabulário de briefing, nunca de anúncio.
+const PRODUCER_PHRASES = /\b(?:enquadramento|sem recortar|na capa|macro|luz neutra|preserve a textura|da campanha|no carrossel|nesta tela|foco visual|texto curto|prints? reais|captura real|tela real|close em|recorte real|CTA bio)\b/i;
+const SPEAKS_TO_PERSON = /\b(?:seu|sua|seus|suas|você|vocês|te|teu|tua)\b/i;
+export function producerInstruction(text: string | undefined): boolean {
+  const t = String(text ?? "").trim().replace(/^["“'«]+/, "");
+  if (!t) return false;
+  if (t.includes("::") || /^(?:slide|tela|card|página)\s*\d+$/i.test(t) || PRODUCER_PHRASES.test(t)) return true;
+  if (PRODUCER_VERBS.test(t)) return !SPEAKS_TO_PERSON.test(t);
+  return SHARED_VERBS.test(t) && PRODUCER_WORDS.test(t) && !SPEAKS_TO_PERSON.test(t);
+}
+/** Telas com texto de orientação (headline ou corpo): a pauta não vai para a arte. */
+export function instructionScreens(screens: ReadonlyArray<PlanScreen>): Array<{ screen: number; text: string }> {
+  return screens.flatMap((s, i) => [s.headline, s.body].filter((t): t is string => producerInstruction(t)).map((text) => ({ screen: i + 1, text })));
+}
+
 export function planEditorialCreative(input: PlanEditorialCreativeInput): EditorialCreativePlan {
   const autoSelected: EditorialCreativePlan["autoSelected"] = [];
   let references = input.ideaReferences.map((candidate) => classifyReference(candidate, input.businessKind));

@@ -123,3 +123,9 @@ test("fotos da pesquisa e imagens geradas para o vídeo usam chave que a trava d
   assert.match(src, /assets\/\$\{tenantId\}\/\$\{workspaceId\}\/video-gen-/);
   for (const key of ["assets/tenant-x/workspace-y/video-web-edi-1-abc.jpg", "assets/tenant-x/workspace-y/video-gen-edi-1-abc.png"]) assert.equal(classifyObjectKeyOwner(key)?.workspaceId, "workspace-y");
 });
+
+test("chamada repetida no texto de apoio sai da arte (a refação do PBC mostrava 'Confira no link da bio' duas vezes)", async () => {
+  const { withoutRepeatedCta } = await import("../scripts/editorial/creative-pipeline.mjs");
+  assert.equal(withoutRepeatedCta({ headline: "h", body: "Confira no link da bio.", cta: "Confira no link da bio" }).body, undefined);
+  assert.equal(withoutRepeatedCta({ headline: "h", body: "Três referências bastam.", cta: "Confira no link da bio" }).body, "Três referências bastam.");
+});

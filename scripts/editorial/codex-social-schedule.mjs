@@ -473,7 +473,8 @@ FATOS REAIS PESQUISADOS AGORA (confirmados na página, com fonte — use no conc
       logAttempts(result);
       // RESGATE DA TELA (03/12/2026): tela barrada (carrossel ou arte única) refaz SÓ ela como imagem conceitual que dá
       // contexto ao texto, com a MESMA pauta e direção (sem recomeçar do zero) — as aprovadas ficam. Refação do cliente não entra.
-      if (!result.ok && planned.rescue && !redoJob) {
+      // Na refação, só a tela cuja IMAGEM o cliente criticou pode ir para o resgate (as outras ficam como aprovadas).
+      if (!result.ok && planned.rescue && (!redoJob || imageMayChange)) {
         const firstReason = result.reason;
         // SEM o roteiro do Diretor: a encenação dele (ex.: "três cartões de comparação") é o que a tela não conseguiu entregar;
         // o resgate é cobrado só por paleta, assunto e clima — imagem que dá contexto ao texto (03/12/2026, RA-NOVA-021).

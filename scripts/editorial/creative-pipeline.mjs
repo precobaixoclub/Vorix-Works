@@ -50,8 +50,17 @@ function repeatedLayout(gate) {
  * correção de imagem for pedida, a tela é recomposta sobre ela — sem gerar imagem nova (o cliente não
  * criticou esta imagem). A revisão da cena aprovada antes vale para a mesma base.
  */
+/** Texto de apoio que só repete a chamada ("Confira no link da bio." + CTA igual) sai: a arte mostrava a frase duas vezes. */
+export function withoutRepeatedCta(screen) {
+  const norm = (value) => String(value ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  if (!screen?.body || !screen?.cta) return screen;
+  const body = norm(screen.body), cta = norm(screen.cta);
+  return body && cta && (body === cta || body.endsWith(cta) && body.length - cta.length < 4) ? { ...screen, body: undefined } : screen;
+}
+
 export async function produceScreen({ planned, brand, assets, history, render, generateAi, reviewScene, archetypes, maxAttempts = 3, budgetUsd = 0, aiAttemptCostUsd = 0, seriesKey, reuse }) {
-  const { spec, screen, transmitted } = planned;
+  const { spec, transmitted } = planned;
+  const screen = withoutRepeatedCta(planned.screen);
   const fashionCampaign = spec.presentation === "fashion_campaign";
   const attempts = [];
   const tried = new Set();

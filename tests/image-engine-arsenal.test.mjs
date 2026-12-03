@@ -360,3 +360,16 @@ test("Quality Gate do slide confere a tela do PRÓPRIO slide; carrossel com IA u
   assert.equal(plan.screens[0].spec.subject.key, "planos");
   assert.ok(plan.screens.every((s) => s.spec.composition.archetype === "software_scene"), plan.screens.map((s) => s.spec.composition.archetype).join(","));
 });
+
+test("software com IA: a arte começa pela cena com a tela real; moldes sem cena só como alternativa", async () => {
+  const { planEditorialCreative } = await import("../dist/application/creative-engine/plan-editorial-creative.js");
+  const plan = planEditorialCreative({ workspaceId: "w", brandName: "PBC", businessKind: "software", softwareFeatures: [{ key: "historico", label: "Histórico", keywords: ["historico"] }], ideaReferences: [], history: [], allowAi: true,
+    libraryCaptures: [{ id: "h", source: "brand_library", materialType: "screenshot_site", name: "Histórico de preço", tags: ["feature:historico", "form:desktop"] }],
+    idea: { id: "i", format: "single_image", title: "O resumo do histórico de preço", keyMessage: "Veja o histórico." } });
+  assert.equal(plan.screens[0].spec.composition.archetype, "software_scene");
+  assert.ok(plan.screens[0].spec.composition.alternatives.length >= 1);
+  const semIa = planEditorialCreative({ workspaceId: "w", brandName: "PBC", businessKind: "software", softwareFeatures: [{ key: "historico", label: "Histórico", keywords: ["historico"] }], ideaReferences: [], history: [], allowAi: false,
+    libraryCaptures: [{ id: "h", source: "brand_library", materialType: "screenshot_site", name: "Histórico de preço", tags: ["feature:historico", "form:desktop"] }],
+    idea: { id: "i", format: "single_image", title: "O resumo do histórico de preço", keyMessage: "Veja o histórico." } });
+  assert.notEqual(semIa.screens[0].spec.composition.archetype, "software_scene");
+});

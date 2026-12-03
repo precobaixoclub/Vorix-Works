@@ -364,7 +364,9 @@ FATOS REAIS PESQUISADOS AGORA (confirmados na página, com fonte — use no conc
       if (direction) {
         // A encenação segue o conceito: reordena SÓ entre as composições já permitidas para esta tela (o motor
         // determinístico decide o possível). No carrossel só a capa muda; as demais mantêm a família da série.
-        const first = i === 0 || plan.screens.length === 1 ? (direction.preferred?.[i] ?? []).find((id) => [composition.archetype, ...composition.alternatives].includes(id)) : undefined;
+        // Cena com a tela real escolhida pelo planejador não troca por molde sem cena (fundo liso = arte vazia).
+        const plain = composition.archetype === "software_scene" ? ["ui_focus", "browser_window", "device_laptop"] : [];
+        const first = i === 0 || plan.screens.length === 1 ? (direction.preferred?.[i] ?? []).find((id) => [composition.archetype, ...composition.alternatives].includes(id) && !plain.includes(id)) : undefined;
         if (first && first !== composition.archetype && archetypes[first]) {
           const options = [first, ...[composition.archetype, ...composition.alternatives].filter((id) => id !== first)];
           const info = archetypes[first];

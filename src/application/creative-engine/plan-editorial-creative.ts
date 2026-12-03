@@ -1,4 +1,4 @@
-import { buildCreativeSpec, buildImageInstruction, type CreativeSpec } from "./creative-spec.js";
+import { buildCreativeSpec, buildImageInstruction, COMPOSITION_ARCHETYPES, type CreativeSpec } from "./creative-spec.js";
 import { captureFeatureScore, classifyReference, resolveReferencesForMode, type BusinessKind, type ClassifiedReference, type ReferenceCandidate, type ResolvedReferences } from "./reference-roles.js";
 import { classifyVisualIntent, ideaCoreText, ideaText, type SoftwareFeature, type VisualIntentDecision, type VisualMode } from "./visual-intent.js";
 import type { VisualFingerprint } from "./visual-variety.js";
@@ -296,6 +296,14 @@ export function planEditorialCreative(input: PlanEditorialCreativeInput): Editor
       workspaceId: input.workspaceId, brand: { name: input.brandName, identity: input.brandIdentity, presentation: input.presentation }, idea: { ...input.idea, objective: input.idea.commercialObjective }, screen,
       decision, references: screenReferences, history: input.history, allowAi, seriesKey, excludeArchetypes: used, avoidArchetypes: input.avoidArchetypes, memory: input.memory,
     });
+    // Software com IA: toda tela COMEÇA pela cena de campanha com a tela real; os moldes sem cena (janela sobre fundo liso)
+    // ficam só como alternativa se a cena falhar — eles deixavam a arte "meio vazia" (Vorix e PBC reprovados em 03/12/2026).
+    const scene = COMPOSITION_ARCHETYPES.find((item) => item.id === "software_scene");
+    if (allowAi && decision.mode === "software" && scene && spec.composition.archetype !== scene.id && !(input.avoidArchetypes ?? []).includes(scene.id)) {
+      const previous = spec.composition.archetype;
+      spec.composition = { ...spec.composition, archetype: scene.id, label: scene.label, operation: scene.operation, textLayout: scene.textLayout, intent: scene.intent,
+        ...(scene.fallback ? { fallback: scene.fallback } : {}), alternatives: [previous, ...spec.composition.alternatives.filter((id) => id !== scene.id && id !== previous)] };
+    }
     if (used.includes(spec.composition.archetype)) used.length = 0;
     // Cena de campanha com a tela real pode repetir no carrossel (cada slide tem a SUA cena e a SUA tela): girar para os
     // moldes sem cena deixava slides "meio vazios, com gostinho de quero mais" (RA-NOVA-021, 03/12/2026).

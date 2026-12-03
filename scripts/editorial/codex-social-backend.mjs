@@ -322,6 +322,7 @@ export function heroColorOrder(colors, recentHeroes, seed = "") {
 }
 
 /** Capturas reais do software na Biblioteca da marca. Etiquetas: feature:, form:, dpr:, focus:x,y,w,h. */
+const formOf = (row) => { const form = row.tags.find(item => item.startsWith("form:"))?.slice(5); return form === "mobile" || (!form && /\b(celular|mobile|smartphone)\b/i.test(row.name ?? "")) ? "mobile" : "desktop"; };
 async function libraryCaptures() {
   const { rows } = await db.query(`select a.id, a.name, a.tags, a.material_type, a.ai_instructions, a.storage_ref->>'objectKey' as key
     from assets a join asset_libraries l on l.id=a.library_id
@@ -330,9 +331,10 @@ async function libraryCaptures() {
     const tag = prefix => row.tags.find(item => item.startsWith(prefix))?.slice(prefix.length);
     const focus = tag("focus:")?.split(",").map(Number);
     return {
-      candidate: { id: row.id, source: "brand_library", materialType: row.material_type, name: row.name, tags: row.tags, notes: row.ai_instructions ?? undefined, form: tag("form:") === "mobile" ? "mobile" : "desktop" },
+      // Sem etiqueta form:, o nome decide ("Site PBC (celular) — …"): print de celular numa janela larga ficava ilegível (03/12/2026).
+      candidate: { id: row.id, source: "brand_library", materialType: row.material_type, name: row.name, tags: row.tags, notes: row.ai_instructions ?? undefined, form: formOf(row) },
       url: c.objectStorage.resolvePublicUrl(row.key),
-      meta: { devicePixelRatio: Number(tag("dpr:")) || 1, ...(focus?.length === 4 && focus.every(Number.isFinite) ? { focus: { x: focus[0], y: focus[1], w: focus[2], h: focus[3] } } : {}), feature: tag("feature:"), form: tag("form:") === "mobile" ? "mobile" : "desktop" },
+      meta: { devicePixelRatio: Number(tag("dpr:")) || 1, ...(focus?.length === 4 && focus.every(Number.isFinite) ? { focus: { x: focus[0], y: focus[1], w: focus[2], h: focus[3] } } : {}), feature: tag("feature:"), form: formOf(row) },
     };
   });
 }
@@ -347,7 +349,7 @@ async function brandLibrary() {
   const { rows } = await db.query(`select a.name, a.kind, a.material_type, a.ai_instructions, a.usage_rule, a.usage_priority, a.storage_ref->>'objectKey' as key
     from assets a join asset_libraries l on l.id=a.library_id where l.workspace_id=$1 and a.status='active' order by a.created_at desc limit 60`, [workspaceId]);
   const guidance = (row, max = 280) => [row.ai_instructions, row.usage_rule].filter(Boolean).join(" ").replace(/\s+/g, " ").trim().slice(0, max);
-  const isReference = (row) => ["video_referencia", "referencia_visual", "campanha"].includes(row.material_type) || /refer[eê]ncia/i.test(guidance(row));
+  const isReference = (row) => ["video_referencia", "referencia_visual", "campanha"].includes(row.material_type) || /\brefer[eê]ncia/i.test(guidance(row));
   return {
     // A chave e o tipo vão junto: o vídeo do Claude OLHA a referência (imagem ou quadros do vídeo), não só o nome.
     references: rows.filter(isReference).slice(0, 8).map((row) => ({ name: `${row.kind === "video" ? "vídeo" : "imagem"} "${String(row.name).slice(0, 60)}"`, guidance: guidance(row) || undefined, ...(row.key ? { key: row.key, kind: row.kind === "video" ? "video" : "image" } : {}) })),

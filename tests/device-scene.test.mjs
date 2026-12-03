@@ -113,3 +113,13 @@ test("vídeo (reuso): a mesma perspectiva em CSS matrix3d leva os cantos da grav
   for (const [i, [x, y]] of [[0, 0], [1080, 0], [1080, 1920], [0, 1920]].entries()) { const p = map(x, y); assert.ok(Math.hypot(p.x - quad[i].x, p.y - quad[i].y) < 0.01); }
   assert.equal(typeof applyHomography, "function"); assert.equal(typeof homography, "function");
 });
+
+test("fotos da pesquisa e imagens geradas para o vídeo usam chave que a trava de dono reconhece (3 níveis)", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const { classifyObjectKeyOwner } = await import("../dist/shared/utils/object-url-signing.js");
+  const src = await readFile(new URL("../scripts/editorial/codex-social-backend.mjs", import.meta.url), "utf8");
+  // 03/12/2026: "Material fora do workspace" — a chave com subpasta (…/video-web/arquivo) era recusada pela própria trava.
+  assert.match(src, /assets\/\$\{tenantId\}\/\$\{workspaceId\}\/video-web-/);
+  assert.match(src, /assets\/\$\{tenantId\}\/\$\{workspaceId\}\/video-gen-/);
+  for (const key of ["assets/tenant-x/workspace-y/video-web-edi-1-abc.jpg", "assets/tenant-x/workspace-y/video-gen-edi-1-abc.png"]) assert.equal(classifyObjectKeyOwner(key)?.workspaceId, "workspace-y");
+});

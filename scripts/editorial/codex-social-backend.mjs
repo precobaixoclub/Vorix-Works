@@ -1002,7 +1002,8 @@ async function videoAction(workspace, brandConfig) {
     requireCondition(Boolean(ext), "A foto precisa ser JPG, PNG ou WEBP");
     const meta = await sharp(bytes).metadata();
     requireCondition(Boolean(meta.width && meta.height), "Foto ilegível");
-    const key = `assets/${tenantId}/${workspaceId}/video-web/${String(request.ideaId).slice(0, 60)}-${createHash("sha256").update(bytes).digest("hex").slice(0, 20)}.${ext}`;
+    // Chave de 3 níveis (empresa/espaço/arquivo): é o formato que a trava de dono reconhece (subpasta = "fora do workspace").
+    const key = `assets/${tenantId}/${workspaceId}/video-web-${String(request.ideaId).replace(/[^A-Za-z0-9_-]/g, "").slice(0, 60)}-${createHash("sha256").update(bytes).digest("hex").slice(0, 20)}.${ext}`;
     await c.objectStorage.put({ key, body: bytes, contentType: ext === "jpg" ? "image/jpeg" : `image/${ext}` });
     return { objectKey: key, width: meta.width, height: meta.height };
   }
@@ -1012,7 +1013,7 @@ async function videoAction(workspace, brandConfig) {
     requireCondition(typeof request.data === "string" && typeof request.ideaId === "string", "Upload de imagem inválido");
     const png = await sharp(Buffer.from(request.data, "base64")).rotate().resize({ width: 2048, height: 2048, fit: "inside", withoutEnlargement: true }).png().toBuffer();
     const meta = await sharp(png).metadata();
-    const key = `assets/${tenantId}/${workspaceId}/video-gen/${String(request.ideaId).slice(0, 60)}-${createHash("sha256").update(png).digest("hex").slice(0, 20)}.png`;
+    const key = `assets/${tenantId}/${workspaceId}/video-gen-${String(request.ideaId).replace(/[^A-Za-z0-9_-]/g, "").slice(0, 60)}-${createHash("sha256").update(png).digest("hex").slice(0, 20)}.png`;
     await c.objectStorage.put({ key, body: png, contentType: "image/png" });
     return { objectKey: key, width: meta.width, height: meta.height };
   }

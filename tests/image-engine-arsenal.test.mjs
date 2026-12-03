@@ -283,7 +283,7 @@ test("software sem tela real ligada à pauta: imagem conceitual que dá contexto
   assert.equal(plan.blocked, false);
   assert.equal(plan.decision.mode, "conceptual");
   assert.equal(plan.screens[0].transmitted.some((item) => item.role === "software_capture"), false, "nunca a tela de reunião");
-  assert.ok(plan.screens[0].spec.fidelityConstraints.some((c) => /interface legível/.test(c)));
+  assert.ok(plan.screens[0].spec.fidelityConstraints.some((c) => /tela vazia/.test(c)));
   const refacao = planEditorialCreative({ ...base, allowAi: false });
   assert.equal(refacao.blocked, true, "refação que exige a tela real continua travando");
 });
@@ -302,4 +302,21 @@ test("cada tela (carrossel ou arte única) tem a versão conceitual de resgate; 
   }
   assert.equal(planEditorialCreative({ ...base, idea: { ...carousel, format: "single_image", carouselScript: undefined }, allowAi: true }).screens[0].rescue.spec.mode, "conceptual", "arte única também refaz só a tela");
   assert.equal(planEditorialCreative({ ...base, idea: carousel, allowAi: false }).screens[0].rescue, undefined, "refação que exige a tela real não tem resgate");
+});
+
+test("produto único: pauta sem funcionalidade citada usa a tela principal da marca (nunca celular vazio no conceitual)", async () => {
+  const { planEditorialCreative } = await import("../dist/application/creative-engine/plan-editorial-creative.js");
+  const libraryCaptures = [
+    { id: "home", source: "brand_library", materialType: "screenshot_site", name: "Página inicial", tags: ["feature:busca_ofertas"] },
+    { id: "hist", source: "brand_library", materialType: "screenshot_site", name: "Histórico de preço", tags: ["feature:historico"] },
+  ];
+  const softwareFeatures = [{ key: "busca_ofertas", label: "Busca de produtos e ofertas", keywords: ["busca", "buscar"] }, { key: "historico", label: "Histórico", keywords: ["historico", "grafico"] }];
+  // 03/12/2026: PBC-ORIGINAL-046 caiu no conceitual 3D com o celular vazio ("por que não tem algo na tela do celular?").
+  const idea = { id: "i", format: "single_image", title: "Uma decisão em três etapas", keyMessage: "Necessidade, orçamento e requisito." };
+  const base = { workspaceId: "w", brandName: "Preço Baixo Club", businessKind: "software", softwareFeatures, ideaReferences: [], libraryCaptures, history: [], allowAi: true, idea };
+  const plan = planEditorialCreative({ ...base, coreFeature: "busca_ofertas" });
+  assert.equal(plan.decision.mode, "software");
+  assert.equal(plan.screens[0].transmitted.find((r) => r.role === "software_capture")?.id, "home");
+  assert.equal(planEditorialCreative(base).decision.mode, "conceptual", "sem tela principal definida (Vorix): conceitual");
+  assert.ok(planEditorialCreative(base).screens[0].spec.fidelityConstraints.some((c) => /tela vazia/.test(c)));
 });

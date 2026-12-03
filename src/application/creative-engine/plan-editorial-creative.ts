@@ -91,6 +91,8 @@ export type PlanEditorialCreativeInput = {
   presentation?: CreativeSpec["presentation"];
   businessKind: BusinessKind;
   softwareFeatures?: readonly SoftwareFeature[];
+  /** Tela PRINCIPAL da marca (produto único: busca do comparador, capa do site do casal): pauta sem funcionalidade citada usa ela. */
+  coreFeature?: string;
   idea: EditorialIdeaForPlan;
   /** Materiais anexados à pauta, já identificados (catálogo / Biblioteca / envio solto). */
   ideaReferences: readonly ReferenceCandidate[];
@@ -161,6 +163,10 @@ export function planEditorialCreative(input: PlanEditorialCreativeInput): Editor
   const autoSelected: EditorialCreativePlan["autoSelected"] = [];
   let references = input.ideaReferences.map((candidate) => classifyReference(candidate, input.businessKind));
   let decision = classifyVisualIntent({ businessKind: input.businessKind, idea: { ...input.idea, objective: input.idea.commercialObjective }, references, explicitMode: input.explicitMode, softwareFeatures: input.softwareFeatures });
+  // Marca de produto ÚNICO (tela principal definida): pauta sem funcionalidade citada continua mostrando o produto.
+  if (input.coreFeature && input.businessKind === "software" && !input.explicitMode && decision.mode === "conceptual" && !decision.feature && (input.libraryCaptures ?? []).length) {
+    decision = { ...decision, mode: "software", reasons: [...decision.reasons, "Marca de produto único: a peça mostra a tela principal."] };
+  }
 
   if (decision.mode === "software" && !references.some((reference) => reference.role === "software_capture")) {
     const keywords = decision.feature?.feature.keywords;
@@ -198,6 +204,17 @@ export function planEditorialCreative(input: PlanEditorialCreativeInput): Editor
   let resolved = resolveReferencesForMode(decision.mode, references, {
     productCode: primaryProduct, featureKeywords: decision.feature?.feature.keywords, featureLabel: decision.feature?.feature.label, ideaText: decision.mode === "software" ? ideaCoreText(input.idea) : ideaText(input.idea),
   });
+  // Pauta que não cita funcionalidade, de marca com produto ÚNICO: a tela principal (ex.: a busca do Preço Baixo) entra na
+  // cena — 03/12/2026: "três filtros" caiu no conceitual com o celular vazio e o cliente perguntou "por que não tem algo na tela?".
+  const core = decision.mode === "software" && !resolved.primary && !decision.feature && input.coreFeature ? input.softwareFeatures?.find((feature) => feature.key === input.coreFeature) : undefined;
+  if (core) {
+    const library = (input.libraryCaptures ?? []).map((candidate) => classifyReference(candidate, input.businessKind)).filter((reference) => !references.some((other) => other.id === reference.id));
+    const coreResolved = resolveReferencesForMode("software", [...references, ...library], { featureKeywords: [...core.keywords, `feature:${core.key}`], featureLabel: core.label, ideaText: ideaCoreText(input.idea) });
+    if (coreResolved.primary) {
+      resolved = coreResolved;
+      decision = { ...decision, feature: { feature: core, matched: [] }, reasons: [...decision.reasons, `A pauta não cita uma funcionalidade: entra a tela principal da marca ("${core.label}").`] };
+    }
+  }
   // Sem tela real ligada à pauta (03/12/2026, pedido do usuário): em vez de travar, imagem CONCEITUAL que dá contexto ao
   // texto (cena, metáfora, objetos, ícones/emojis) — sem interface inventada. Refação que exige a tela real continua travando.
   if (decision.mode === "software" && !resolved.primary && input.allowAi) {

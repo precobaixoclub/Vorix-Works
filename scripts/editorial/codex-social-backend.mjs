@@ -80,7 +80,7 @@ const RUMO_AO_ALTAR_FEATURES = [
   { key: "criar", label: "Criar o site grátis", keywords: ["gratis", "gratuit", "comecar", "criar o site", "criacao", "cadastro", "programar"] },
 ];
 const PRECO_BAIXO_CLUB_FEATURES = [
-  { key: "busca_ofertas", label: "Busca de produtos e ofertas", keywords: ["busca", "buscar", "pesquis", "barra de busca", "modelo exato"] },
+  { key: "busca_ofertas", label: "Busca de produtos e ofertas", keywords: ["busca", "buscar", "pesquis", "barra de busca", "modelo exato", "filtro", "filtros", "orcamento"] },
   { key: "oferta_produto", label: "Oferta do produto (preço, desconto e loja)", keywords: ["ver oferta", "card de oferta", "desconto", "marketplace", "na loja", "clique"] },
   { key: "historico", label: "Histórico de preço e comparação de ofertas", keywords: ["historico", "grafico", "menor preco", "maior preco", "tendencia", "diferenca", "compar", "ofertas disponiveis", "variacao", "ranking"] },
   { key: "categorias", label: "Ofertas por categoria", keywords: ["categoria", "categorias", "descobrir", "explorar"] },
@@ -95,9 +95,9 @@ const PRECO_BAIXO_CLUB_FEATURES = [
 // logo.scale: 0.6–1.6. Sem configuração, vale o que as notas do Perfil da Marca dizem, senão o automático.
 const brands = new Map([
   // Rumo ao Altar (casamento): sem a linguagem "3D tecnológico" — foge do clima romântico da marca.
-  ["workspace-mwmumsxd-fmvh3h", { accounts: ["soc-mwmvbruu-sz6rkd12", "soc-mwmvbryk-dthxstki"], logo: {}, creative: { businessKind: "software", features: RUMO_AO_ALTAR_FEATURES, avoidArchetypes: ["concept_3d"] }, site: "https://rumoaoaltar.com.br" }],
+  ["workspace-mwmumsxd-fmvh3h", { accounts: ["soc-mwmvbruu-sz6rkd12", "soc-mwmvbryk-dthxstki"], logo: {}, creative: { businessKind: "software", features: RUMO_AO_ALTAR_FEATURES, coreFeature: "site_capa", avoidArchetypes: ["concept_3d"] }, site: "https://rumoaoaltar.com.br" }],
   ["workspace-mscc9pi2-jkvwbo", { accounts: ["soc-mwk1mgoy-xhcr2duq", "soc-mwk1my6f-lbham9eo"], logo: { preserveWordmarkContrast: true }, creative: { businessKind: "software", features: VORIX_FEATURES }, site: "https://vorixworks.com" }],
-  ["workspace-mwmu8kgf-uhe66l", { accounts: ["soc-mwmu9f8k-kj2covm2", "soc-mwmugp3j-hwva5nax"], logo: {}, creative: { businessKind: "software", features: PRECO_BAIXO_CLUB_FEATURES }, site: "https://precobaixoclub.com.br" }],
+  ["workspace-mwmu8kgf-uhe66l", { accounts: ["soc-mwmu9f8k-kj2covm2", "soc-mwmugp3j-hwva5nax"], logo: {}, creative: { businessKind: "software", features: PRECO_BAIXO_CLUB_FEATURES, coreFeature: "busca_ofertas" }, site: "https://precobaixoclub.com.br" }],
   [cmkvWorkspaceId, { accounts: ["soc-mwkwg3lc-zj3g4xyk", "soc-mwmuj7ud-3py2gdyo"], logo: {}, creative: { businessKind: "physical_products", products: cmkvEditorialProducts, productThemes: cmkvProductThemes, blockedProducts: cmkvThirdPartyBrandProducts, presentation: "fashion_campaign" }, site: "https://vorixworks.com/s/cmkv-wears" }],
 ]);
 const timezone = "America/Sao_Paulo";
@@ -461,7 +461,7 @@ async function planIdea(idea, creative, context) {
     }
   }
   const plan = planEditorialCreative({
-    workspaceId, brandName: context.brandName, brandIdentity: context.profile?.identity, presentation: creative.presentation, businessKind: creative.businessKind, softwareFeatures: siteFeature ? [siteFeature] : creative.features, idea,
+    workspaceId, brandName: context.brandName, brandIdentity: context.profile?.identity, presentation: creative.presentation, businessKind: creative.businessKind, softwareFeatures: siteFeature ? [siteFeature] : creative.features, ...(creative.coreFeature && !siteFeature ? { coreFeature: creative.coreFeature } : {}), idea,
     ideaReferences, libraryCaptures: libraryCandidates, editorialProducts, history: context.history, allowAi: !context.requireRealScreen,
     avoidArchetypes: context.requireRealScreen ? [...(creative.avoidArchetypes ?? []), "phone_conversation"] : creative.avoidArchetypes,
     ...(context.requireRealScreen ? { explicitMode: "software" } : {}),

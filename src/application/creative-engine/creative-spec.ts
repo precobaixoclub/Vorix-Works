@@ -400,6 +400,8 @@ export function buildImageInstruction(spec: CreativeSpec, referenceOrder: readon
     `Marca: ${spec.brand}. Modo: ${spec.modeLabel}. Composição: ${spec.composition.label} — ${spec.composition.intent}`,
     `Mensagem da peça: ${spec.mainMessage}${spec.supportingText ? ` / ${spec.supportingText}` : ""}.`,
     ...sceneArtDirection(spec),
+    // Padrão de AGÊNCIA (03/12/2026: o cliente aprovou, mas pediu "imagens mais profissionais").
+    "Padrão de campanha de agência (nível de marca nacional): fotografia publicitária com direção de arte — luz com intenção (principal suave + recorte), lente 50–85 mm, profundidade de campo, textura e materiais reais, composição em terços com um único ponto focal forte. Nada de cara de banco de imagens, ilustração genérica, 3D de vidro/glassmorphism, ícones flutuando ou objetos soltos sem contexto.",
     ...(spec.presentation === "fashion_campaign" ? ["Direção de campanha streetwear: um ponto focal forte, enquadramento de moda, contraste intencional, textura tátil e espaço para uma manchete curta. Quando o briefing pedir futurismo, use luz de recorte, reflexo metálico e perspectiva; evite interfaces, tabelas, grades de produtos, molduras de e-commerce e sci-fi decorativo."] : []),
     ...(attachments.length ? ["Imagens anexadas, nesta ordem:", ...attachments] : []),
   ];

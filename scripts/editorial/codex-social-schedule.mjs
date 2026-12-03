@@ -373,7 +373,12 @@ FATOS REAIS PESQUISADOS AGORA (confirmados na página, com fonte — use no conc
           Object.assign(composition, { archetype: first, alternatives: options.slice(1), ...(info.label ? { label: info.label, intent: info.intent, textLayout: info.textLayout, operation: info.operation } : {}) });
           if (info.label) planned.instruction = planned.instruction.replace(/Composição: [^\n]*/, `Composição: ${info.label} — ${info.intent}`);
         }
-        planned.instruction = `${planned.instruction}\n\n${direction.imageLines.join("\n")}`;
+        // Carrossel: o conceito encena a CAPA; as demais telas mantêm a linguagem da série (luz, paleta, acabamento), mas cada
+        // uma encena o assunto do PRÓPRIO texto — repetir os objetos da capa em 6 telas pareceu modelo, não campanha (03/12/2026).
+        const series = plan.screens.length > 1 && i > 0;
+        planned.instruction = series
+          ? `${planned.instruction}\n\nLINGUAGEM DA SÉRIE (mesma família visual da capa "${direction.record?.name ?? "da campanha"}": mesma luz, paleta e acabamento): ESTA tela encena o assunto do PRÓPRIO texto ("${planned.screen?.headline ?? ""}${planned.screen?.body ? ` — ${planned.screen.body}` : ""}") com uma cena diferente das outras telas; não repita os objetos nem o enquadramento da capa.`
+          : `${planned.instruction}\n\n${direction.imageLines.join("\n")}`;
       }
       // Sem escopo (versões antigas da API): a imagem de todas as telas pode mudar, como antes.
       const imageMayChange = !redoScope || redoScope.image.includes(i + 1);

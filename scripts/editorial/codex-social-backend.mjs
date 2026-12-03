@@ -1271,7 +1271,7 @@ async function run() {
       if (planned.blocked) { blocked.push({ ideaId: idea.id, idea: idea.externalId, mode: planned.plan.mode, reason: "REFERENCE_MISSING", guidance: planned.plan.blockers.filter(item => item.blocking).map(item => item.message) }); return undefined; }
       const creativeBrief = await imageBrief(idea, planned, context, await brandLibrary().catch(() => ({ references: [], videos: [] }))).catch(() => undefined);
       return { idea, brand: await brandFor(workspace, brandConfig, context.profile), plan: planned.plan, assets: planned.assets, trace: { references: planned.traced }, productCodes: planned.productCodes, history: context.history, archetypes: ARCHETYPES, blocked,
-        ...(creativeBrief ? { creativeBrief } : {}), calendar,
+        ...(creativeBrief ? { creativeBrief } : {}), calendar, ...(brandConfig?.site ? { site: brandConfig.site } : {}),
         ...(redoScope ? { redoScope: { text: redoScope.text, image: redoScope.image, caption: redoScope.caption, product: redoScope.product, logo: redoScope.logo, changed: redoScope.changed, kept: redoScope.kept } } : {}),
         ...(context.memory ? { memory: memorySummary(context.memory) } : {}) };
     };

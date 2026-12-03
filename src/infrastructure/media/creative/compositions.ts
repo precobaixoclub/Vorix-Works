@@ -523,11 +523,19 @@ export async function composeSoftware(archetype: string, input: { capture: Captu
   // device_laptop (padrão) — tela real numa janela flutuante, centralizada, com sombra ampla e brilho discreto da
   // marca. O notebook desenhado em vetor (tampa chapada + base em polígono) pareceu "computador de brinquedo" na
   // avaliação do cliente (Rumo ao Altar, 02/12/2026).
-  const base = await fitBase(input.scene, tones, { x: 0.5, y: 0.82, r: 0.62 });
-  const width = 900;
-  const height = Math.round(width * (captureH / captureW)) + 40;
-  const box = { x: Math.round((W - width) / 2), y: Math.max(630, H - 84 - height), w: width, h: Math.min(height, H - 84 - 630) };
-  const region = box.h < height ? { x: 0, y: 0, w: captureW, h: Math.round(captureH * ((box.h - 40) / (height - 40))) } : undefined;
+  // Com CENA do Codex (software_scene): a janela continua LARGA (tela inteira, legível), mas desce e encurta — mostra o
+  // topo da página — e a cena ganha a faixa do meio do quadro (03/12/2026: na PBC R22X a janela cobria a cena quase
+  // inteira; janela estreita deixava a letra miúda e recorte lateral decepava a página).
+  const withScene = Boolean(input.scene);
+  const base = await fitBase(input.scene, tones, withScene ? { x: 0.5, y: 0.45, r: 0.62 } : { x: 0.5, y: 0.82, r: 0.62 });
+  const focus = withScene && capture.focus && capture.focus.w > 0 && capture.focus.h > 0 ? capture.focus : undefined;
+  const srcW = focus?.w ?? captureW, srcH = focus?.h ?? captureH;
+  const width = withScene ? 920 : 900;
+  const height = Math.round(width * (srcH / srcW)) + 40;
+  const top = withScene ? 800 : 630, bottomGap = withScene ? 56 : 84;
+  const box = { x: Math.round((W - width) / 2), y: Math.max(top, H - bottomGap - height), w: width, h: Math.min(height, H - bottomGap - top) };
+  const visibleH = box.h < height ? Math.round(srcH * ((box.h - 40) / (height - 40))) : srcH;
+  const region = focus ? { x: focus.x, y: focus.y, w: srcW, h: visibleH } : box.h < height ? { x: 0, y: 0, w: captureW, h: visibleH } : undefined;
   const glow = await sharp(svg(`<rect x="${box.x - 30}" y="${box.y - 10}" width="${box.w + 60}" height="${box.h + 40}" rx="40" fill="${tones.accent}" fill-opacity="${tones.light ? 0.16 : 0.35}"/>`)).blur(70).png().toBuffer();
   const browser = await browserWindow(capture, box, tones, region);
   const composed = await compose(base, [{ input: glow, left: 0, top: 0 }, ...browser.layers]);

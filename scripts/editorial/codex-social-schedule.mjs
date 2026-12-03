@@ -1,3 +1,4 @@
+import { researchFacts } from "./editorial-research.mjs";
 import { spawn } from "node:child_process";
 import { mkdir, mkdtemp, readFile, realpath, writeFile, chown, rm } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
@@ -297,7 +298,12 @@ async function runWorkspace(workspaceId) {
     let direction;
     if (!redo && selection.creativeBrief && !loginError && !probeImage) {
       const started = Date.now();
-      const raw = await reviewWithCodex(jobDir, { images: [], prompt: selection.creativeBrief.prompt, schema: selection.creativeBrief.schema });
+      // PESQUISA (03/12/2026): fatos REAIS confirmados na página (com fonte) inspiram o conceito e a cena. O texto da arte
+      // continua o da pauta (as travas de texto não mudam). Rápida (Sonnet) para caber no horário.
+      const research = selection.site ? await researchFacts({ brand: brand.name, site: selection.site }, idea, operations, { medium: "imagem", model: process.env.VORIX_RESEARCH_MODEL || "claude-sonnet-5-5" }).catch(() => []) : [];
+      const directionPrompt = research.length ? `${selection.creativeBrief.prompt}
+FATOS REAIS PESQUISADOS AGORA (confirmados na página, com fonte — use no conceito e na cena quando fortalecerem a ideia; o texto da arte continua o da pauta): ${research.map((f) => `${f.fact} [${f.source}]`).join(" | ")}` : selection.creativeBrief.prompt;
+      const raw = await reviewWithCodex(jobDir, { images: [], prompt: directionPrompt, schema: selection.creativeBrief.schema });
       const chosen = raw ? await callContainer(backend, { ...key, action: "creative_direction", raw, footage: selection.creativeBrief.footage, recentConcepts: selection.creativeBrief.recentConcepts,
         requestedLanguages: selection.creativeBrief.requestedLanguages, allowed: selection.creativeBrief.allowed }).catch(() => undefined) : undefined;
       direction = chosen?.direction ? chosen : undefined;

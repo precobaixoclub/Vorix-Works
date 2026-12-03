@@ -433,8 +433,6 @@ async function screenLayer(capture: CaptureInput, quad: Quad, region?: Rect) {
   };
 }
 
-const quadPoints = (quad: Quad) => quad.map((point) => `${point.x.toFixed(1)},${point.y.toFixed(1)}`).join(" ");
-
 /** Janela de navegador reta com a captura real — moldura, barra com os três pontos e endereço. */
 async function browserWindow(capture: CaptureInput, box: Rect, tones: BrandTones, region?: Rect) {
   const bar = 40;
@@ -460,7 +458,9 @@ export async function composeSoftware(archetype: string, input: { capture: Captu
 
   if (archetype === "phone_conversation" || isMobile) {
     const base = await fitBase(input.scene, tones, { x: 0.72, y: 0.5, r: 0.55 });
-    const phone = { x: 600, y: 150, w: 400, h: 1140 };
+    // Proporção de aparelho de verdade (≈ 0,49) e com margem: o antigo 400×1140 (0,35) colado na borda virou uma
+    // "tripa" na avaliação do cliente (Rumo ao Altar, 02/12/2026).
+    const phone = { x: W - 72 - 440, y: H - 64 - 900, w: 440, h: 900 };
     const inset = 16;
     const screen: Quad = [{ x: phone.x + inset, y: phone.y + inset }, { x: phone.x + phone.w - inset, y: phone.y + inset }, { x: phone.x + phone.w - inset, y: phone.y + phone.h - inset }, { x: phone.x + inset, y: phone.y + phone.h - inset }];
     // Captura de desktop no celular: usa o trecho da funcionalidade, no formato da tela do aparelho.
@@ -486,32 +486,25 @@ export async function composeSoftware(archetype: string, input: { capture: Captu
   }
 
   if (archetype === "ui_focus" && capture.focus) {
-    const base = await fitBase(input.scene, tones, { x: 0.5, y: 0.75, r: 0.6 });
-    const window = { x: 64, y: 640, w: 760, h: 520 };
-    const browser = await browserWindow(capture, window, tones);
-    const dim = svg(`<rect x="${window.x}" y="${window.y + 40}" width="${window.w}" height="${window.h - 40}" fill="${tones.light ? "#FFFFFF" : "#0B0B12"}" fill-opacity="0.28"/>`);
-    // Cartão ampliado do trecho que importa, em escala de leitura (≥ 1 px CSS por px da arte).
+    // UM recorte grande do trecho que importa, com cantos arredondados e sombra suave. Antes: janela escurecida +
+    // cartão com contorno dourado ligado por tracejado — o cliente viu "um quadrado e um risco em cima da imagem"
+    // (Rumo ao Altar, 02/12/2026).
+    const base = await fitBase(input.scene, tones, { x: 0.5, y: 0.8, r: 0.6 });
     const focus = capture.focus;
-    const dpr = capture.devicePixelRatio ?? 1;
-    const cardW = Math.min(600, Math.round((focus.w / dpr) * 1.05));
-    const cardH = Math.round(cardW * (focus.h / focus.w));
-    const card = { x: W - 64 - cardW, y: Math.min(H - 60 - cardH, 600 + Math.max(0, (700 - cardH) / 2)), w: cardW, h: Math.min(cardH, H - 660) };
+    const cardW = W - 128;
+    const maxH = H - 60 - 620;
+    const naturalH = Math.round(cardW * (focus.h / focus.w));
+    const cardH = Math.min(naturalH, maxH);
+    const card = { x: 64, y: H - 60 - cardH, w: cardW, h: cardH };
     const cardQuad: Quad = [{ x: card.x, y: card.y }, { x: card.x + card.w, y: card.y }, { x: card.x + card.w, y: card.y + card.h }, { x: card.x, y: card.y + card.h }];
     const zoomed = await screenLayer(capture, cardQuad, { x: focus.x, y: focus.y, w: focus.w, h: Math.min(focus.h, focus.w * (card.h / card.w)) });
-    const cardMask = svg(`<rect x="${card.x}" y="${card.y}" width="${card.w}" height="${card.h}" rx="18" fill="#fff"/>`);
+    const cardMask = svg(`<rect x="${card.x}" y="${card.y}" width="${card.w}" height="${card.h}" rx="22" fill="#fff"/>`);
     const cardClipped = await sharp(zoomed.input).composite([{ input: cardMask, blend: "dest-in" }]).png().toBuffer();
-    const scaleX = window.w / captureW;
-    const scaleY = (window.h - 40) / captureH;
-    const source = { x: window.x + focus.x * scaleX, y: window.y + 40 + focus.y * scaleY, w: focus.w * scaleX, h: focus.h * scaleY };
-    const accents = svg(`<rect x="${source.x}" y="${source.y}" width="${source.w}" height="${source.h}" rx="8" fill="none" stroke="${tones.accent}" stroke-width="4"/>
-      <line x1="${source.x + source.w}" y1="${source.y + source.h / 2}" x2="${card.x}" y2="${card.y + card.h / 2}" stroke="${tones.accent}" stroke-width="3" stroke-dasharray="8 7"/>
-      <rect x="${card.x - 4}" y="${card.y - 4}" width="${card.w + 8}" height="${card.h + 8}" rx="21" fill="none" stroke="${tones.accent}" stroke-width="4"/>`);
-    const cardShadow = await sharp(svg(`<rect x="${card.x + 8}" y="${card.y + 22}" width="${card.w}" height="${card.h}" rx="18" fill="#000" fill-opacity="0.55"/>`)).blur(26).png().toBuffer();
-    const glow = await sharp(svg(`<rect x="${card.x - 10}" y="${card.y - 10}" width="${card.w + 20}" height="${card.h + 20}" rx="26" fill="${tones.accent}" fill-opacity="0.45"/>`)).blur(30).png().toBuffer();
-    const composed = await compose(base, [...browser.layers, { input: dim, left: 0, top: 0 }, { input: glow, left: 0, top: 0 }, { input: cardShadow, left: 0, top: 0 }, { input: cardClipped, left: 0, top: 0 }, { input: accents, left: 0, top: 0 }]);
+    const cardShadow = await sharp(svg(`<rect x="${card.x + 4}" y="${card.y + 24}" width="${card.w}" height="${card.h}" rx="22" fill="#000" fill-opacity="${tones.light ? 0.26 : 0.55}"/>`)).blur(34).png().toBuffer();
+    const composed = await compose(base, [{ input: cardShadow, left: 0, top: 0 }, { input: cardClipped, left: 0, top: 0 }]);
     return {
       base: composed, layout: "top", labels: [],
-      protectedAreas: [{ kind: "key_object", ...pct(card) }, { kind: "key_object", ...pct(window) }],
+      protectedAreas: [{ kind: "key_object", ...pct(card) }],
       evidence: { screen: { ...zoomed.evidence, screenRect: card } },
     };
   }
@@ -527,24 +520,18 @@ export async function composeSoftware(archetype: string, input: { capture: Captu
     return { base: composed, layout: "top", labels: [], protectedAreas: [{ kind: "key_object", ...pct(box) }], evidence: { screen: browser.evidence } };
   }
 
-  // device_laptop (padrão) — notebook em leve perspectiva, tela real encaixada por homografia.
-  const base = await fitBase(input.scene, tones, { x: 0.5, y: 0.78, r: 0.62 });
-  const lid: Quad = [{ x: 118, y: 646 }, { x: 966, y: 616 }, { x: 984, y: 1142 }, { x: 102, y: 1166 }];
-  const bezel = 18;
-  const screen: Quad = [
-    { x: lid[0].x + bezel, y: lid[0].y + bezel }, { x: lid[1].x - bezel, y: lid[1].y + bezel },
-    { x: lid[2].x - bezel, y: lid[2].y - bezel * 1.4 }, { x: lid[3].x + bezel, y: lid[3].y - bezel * 1.4 },
-  ];
-  const deck: Quad = [{ x: lid[3].x - 26, y: lid[3].y + 2 }, { x: lid[2].x + 26, y: lid[2].y + 2 }, { x: lid[2].x + 92, y: lid[2].y + 64 }, { x: lid[3].x - 92, y: lid[3].y + 70 }];
-  const device = svg(`<defs><linearGradient id="d" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3A3B44"/><stop offset="1" stop-color="#15161C"/></linearGradient></defs>
-    <polygon points="${quadPoints(deck)}" fill="url(#d)"/><polygon points="${quadPoints(lid)}" fill="#0C0C11" stroke="#43434F" stroke-width="2"/>
-    <rect x="${(deck[0].x + deck[1].x) / 2 - 90}" y="${deck[0].y + 4}" width="180" height="8" rx="4" fill="#0A0A0E" fill-opacity="0.7"/>`);
-  const shadow = await sharp(svg(`<ellipse cx="${W / 2}" cy="${deck[2].y + 8}" rx="520" ry="40" fill="#000" fill-opacity="${tones.light ? 0.22 : 0.6}"/>`)).blur(24).png().toBuffer();
-  const glow = await sharp(svg(`<polygon points="${quadPoints(lid)}" fill="${tones.accent}" fill-opacity="${tones.light ? 0.25 : 0.5}"/>`)).blur(60).png().toBuffer();
-  const screenPart = await screenLayer(capture, screen);
-  const composed = await compose(base, [{ input: glow, left: 0, top: 0 }, { input: shadow, left: 0, top: 0 }, { input: device, left: 0, top: 0 }, { input: screenPart.input, left: 0, top: 0 }]);
-  const deviceRect = { x: deck[3].x, y: lid[1].y, w: deck[2].x - deck[3].x, h: deck[2].y - lid[1].y };
-  return { base: composed, layout: "top", labels: [], protectedAreas: [{ kind: "key_object", ...pct(deviceRect) }], evidence: { screen: screenPart.evidence } };
+  // device_laptop (padrão) — tela real numa janela flutuante, centralizada, com sombra ampla e brilho discreto da
+  // marca. O notebook desenhado em vetor (tampa chapada + base em polígono) pareceu "computador de brinquedo" na
+  // avaliação do cliente (Rumo ao Altar, 02/12/2026).
+  const base = await fitBase(input.scene, tones, { x: 0.5, y: 0.82, r: 0.62 });
+  const width = 900;
+  const height = Math.round(width * (captureH / captureW)) + 40;
+  const box = { x: Math.round((W - width) / 2), y: Math.max(630, H - 84 - height), w: width, h: Math.min(height, H - 84 - 630) };
+  const region = box.h < height ? { x: 0, y: 0, w: captureW, h: Math.round(captureH * ((box.h - 40) / (height - 40))) } : undefined;
+  const glow = await sharp(svg(`<rect x="${box.x - 30}" y="${box.y - 10}" width="${box.w + 60}" height="${box.h + 40}" rx="40" fill="${tones.accent}" fill-opacity="${tones.light ? 0.16 : 0.35}"/>`)).blur(70).png().toBuffer();
+  const browser = await browserWindow(capture, box, tones, region);
+  const composed = await compose(base, [{ input: glow, left: 0, top: 0 }, ...browser.layers]);
+  return { base: composed, layout: "top", labels: [], protectedAreas: [{ kind: "key_object", ...pct(box) }], evidence: { screen: browser.evidence } };
 }
 
 // ---------------------------------------------------------------- conceitual

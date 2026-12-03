@@ -240,3 +240,21 @@ test("vídeo: sincronia da fala procura a cena seguinte DEPOIS da fala da cena a
   const early = syncReview(scenes, [...say("Três estampas prontas e veja a primeira", 0.1), ...say("Veja a segunda estampa", 3.2), ...say("Veja no link da bio", 8.2)]);
   assert.equal(early[1].ok, false);
 });
+
+test("moldes de tela: zoom é um recorte grande sem contorno/tracejado; celular com proporção de aparelho; notebook virou janela flutuante", async () => {
+  const { composeSoftware } = await import("../dist/infrastructure/media/creative/compositions.js");
+  const shot = await sharp({ create: { width: 2560, height: 1510, channels: 3, background: "#1A1214" } }).composite([{ input: Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="2560" height="1510"><text x="80" y="700" font-size="220" fill="#fff">Ana &amp; Bruno</text></svg>`) }]).png().toBuffer();
+  const tones = { surface: "#F7EBE3", accent: "#C7A06E", foreground: "#2A1A1C", light: true };
+  const focus = await composeSoftware("ui_focus", { capture: { id: "capa", data: shot, devicePixelRatio: 2, focus: { x: 0, y: 260, w: 1560, h: 1240 }, form: "desktop" }, tones });
+  assert.equal(focus.protectedAreas.length, 1, "um único recorte — sem a janela escurecida atrás");
+  assert.ok(focus.evidence.screen.screenRect.w >= 950, "recorte grande, de lado a lado");
+  assert.ok(focus.evidence.screen.renderedTextPx >= 7);
+  const mobile = await sharp({ create: { width: 780, height: 1688, channels: 3, background: "#1A1214" } }).png().toBuffer();
+  const phone = await composeSoftware("phone_conversation", { capture: { id: "cel", data: mobile, devicePixelRatio: 2, form: "mobile" }, tones });
+  const area = phone.protectedAreas[0];
+  const ratio = (area.width * 1080) / (area.height * 1350);
+  assert.ok(ratio > 0.45 && ratio < 0.55, `proporção ${ratio.toFixed(2)} (antes 0,35: "tripa")`);
+  assert.ok(area.x + area.width <= 96, "com margem na borda direita");
+  const laptop = await composeSoftware("device_laptop", { capture: { id: "capa", data: shot, devicePixelRatio: 2, form: "desktop" }, tones });
+  assert.equal(laptop.evidence.screen.composited, true);
+});

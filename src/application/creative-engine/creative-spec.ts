@@ -42,6 +42,8 @@ export type CompositionArchetype = {
   fallback?: string;
   /** Só entra quando a IA não está disponível ou o arquétipo principal foi vetado (ex.: repetição). */
   onlyAsAlternative?: boolean;
+  /** Pontos extras quando a IA está disponível (a cena criada pelo Codex vem antes do molde sobre fundo liso). */
+  preferWithAi?: number;
   intent: string;
 };
 
@@ -60,6 +62,10 @@ export const COMPOSITION_ARCHETYPES: readonly CompositionArchetype[] = [
   { id: "ui_focus", mode: "software", label: "Foco na funcionalidade", operation: "deterministic_composite", textLayout: "top", affinity: /\b(historico|detalhe\w*|resumo|transcric\w*|decis\w*|responsavel|contexto|continuidade|registro|capa|nomes?|nome de voces)\b/, intent: "Um recorte grande e nítido do trecho que importa (nomes na capa, histórico, responsável, resumo), com cantos arredondados e sombra suave." },
   { id: "phone_conversation", mode: "software", label: "Celular com a conversa", operation: "deterministic_composite", textLayout: "left", needsMobileCapture: true, affinity: /\b(whatsapp|celular|mensage\w*|cliente\w*|atendimento|responder|resposta)\b/, intent: "Celular com a coluna real da conversa, texto à esquerda." },
   { id: "browser_window", mode: "software", label: "Janela do sistema", operation: "deterministic_composite", textLayout: "top", affinity: /\b(tela|interface|relatorio\w*|calendario|agenda|kanban|funil|ideias|conteudo\w*)\b/, intent: "Janela do navegador grande e reta com a captura real, legível de ponta a ponta." },
+  // Software com criatividade: o Codex cria a cena publicitária (conceito do Diretor, plano de cores) e a TELA REAL entra por
+  // composição num cartão flutuante. Antes (02/12/2026) toda peça de tela era molde sobre fundo liso — o Codex não criava
+  // nada e a peça ficava "pobre" mesmo aprovada.
+  { id: "software_scene", mode: "software", label: "Campanha com a tela real", operation: "ai_scene_with_composite", textLayout: "top", fallback: "device_laptop", preferWithAi: 2.5, affinity: /^./, intent: "Cena publicitária criada para esta peça, de impacto (conceito da direção criativa, luz e profundidade de campanha, nas cores da marca), ocupando o quadro inteiro. A metade de baixo recebe depois a TELA REAL numa janela flutuante: ali deixe só fundo da cena (sem rosto, objeto principal ou texto); o assunto da cena fica no alto e nas bordas, atrás da área de título." },
   // Conceitual
   // Várias linguagens para a mesma pauta conceitual (antes só havia a "cena fotográfica": toda peça saía como foto de
   // banco de imagens com texto no topo, o Quality Gate reprovava por repetição e caía na frase tipográfica vazia).
@@ -139,7 +145,8 @@ export function chooseComposition(input: ChooseCompositionInput): CompositionCho
     const recency = archetypeRecencyPenalty(archetype.id, input.history, input.seriesKey);
     const tieBreak = (stableHash(`${input.seed}:${archetype.id}`) % 1000) / 10_000;
     const learned = input.bias?.[archetype.id] ?? 0;
-    return { archetype, affinity, recency, learned, score: Math.min(affinity, 3) * 1.2 - recency * 1.5 + learned + tieBreak };
+    const prefer = input.allowAi ? archetype.preferWithAi ?? 0 : 0;
+    return { archetype, affinity, recency, learned, score: Math.min(affinity, 3) * 1.2 - recency * 1.5 + learned + prefer + tieBreak };
   }).sort((a, b) => b.score - a.score);
   const best = scored[0];
   const reasons = [

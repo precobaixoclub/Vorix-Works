@@ -8,6 +8,7 @@ Type=oneshot
 WorkingDirectory=/opt/vorix-editorial
 # Refação de VÍDEO pelo Claude (herdado por codex-social-video.mjs redo); refação de arte segue no Codex.
 Environment=VORIX_VIDEO_ENGINE=claude
+Environment=VORIX_CLAUDE_MODEL=claude-opus-5-5
 ExecStart=/usr/bin/flock --nonblock /run/vorix-editorial.lock /usr/bin/node /opt/vorix-editorial/codex-social-redo.mjs
 TimeoutStartSec=45min
 InaccessiblePaths=/opt/zuno /root /var/lib/docker

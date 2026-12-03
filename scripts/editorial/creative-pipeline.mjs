@@ -113,7 +113,8 @@ export async function produceScreen({ planned, brand, assets, history, render, g
       const generatedScene = AI_OPERATIONS.has(operation);
       // Revisão da cena só quando a IA gerou a cena: a composição tipográfica não tem foto para "conferir com a
       // direção visual" (26/11/2026: frase tipográfica reprovada por "faltar a fotografia de home office").
-      const needsSceneReview = (spec.mode === "conceptual" && generatedScene && (spec.visualDirection || spec.brandIdentity?.colors?.length || spec.brandIdentity?.notes?.trim()))
+      // Software com cena criada pela IA também passa pela revisão da cena (paleta + direção), como a conceitual.
+      const needsSceneReview = ((spec.mode === "conceptual" || spec.mode === "software") && generatedScene && (spec.visualDirection || spec.brandIdentity?.colors?.length || spec.brandIdentity?.notes?.trim()))
         || (fashionCampaign && spec.mode === "physical_product" && generatedScene && spec.visualDirection);
       if (needsSceneReview && result.gate?.approved === true) {
         // Mesma base já aprovada na revisão da cena (só o texto mudou): não gasta outra revisão.

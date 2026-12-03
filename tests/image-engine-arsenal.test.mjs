@@ -258,3 +258,16 @@ test("moldes de tela: zoom é um recorte grande sem contorno/tracejado; celular 
   const laptop = await composeSoftware("device_laptop", { capture: { id: "capa", data: shot, devicePixelRatio: 2, form: "desktop" }, tones });
   assert.equal(laptop.evidence.screen.composited, true);
 });
+
+test("peça de tela com IA disponível: o Codex cria a cena e a tela real entra por cima (software_scene); sem IA, molde controlado", async () => {
+  const { planEditorialCreative } = await import("../dist/application/creative-engine/plan-editorial-creative.js");
+  const libraryCaptures = [{ id: "capa", source: "brand_library", materialType: "screenshot_site", name: "Captura real — Capa do site do casal", tags: ["feature:site_capa", "form:desktop", "capa", "nomes"], notes: "Capa", form: "desktop" }];
+  const base = { workspaceId: "w", brandName: "Rumo ao Altar", businessKind: "software", softwareFeatures: RA_FEATURES, ideaReferences: [], libraryCaptures, history: [],
+    idea: { id: "i", format: "single_image", title: "A próxima capa pode ter o nome de vocês.", keyMessage: "IMAGINA O NOME DE VOCÊS AQUI?" } };
+  const comIa = planEditorialCreative({ ...base, allowAi: true });
+  assert.equal(comIa.screens[0].spec.composition.archetype, "software_scene");
+  assert.equal(comIa.screens[0].spec.composition.fallback, "device_laptop", "a tela real entra numa janela flutuante sobre a cena");
+  assert.equal(comIa.screens[0].transmitted[0].id, "capa");
+  const semIa = planEditorialCreative({ ...base, allowAi: false });
+  assert.notEqual(semIa.screens[0].spec.composition.archetype, "software_scene");
+});

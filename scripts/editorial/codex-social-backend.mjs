@@ -757,12 +757,18 @@ async function videoMaterials(idea, creative, modules) {
       where tenant_id=$1 and workspace_id=$2 and idempotency_key like $3 order by created_at desc limit 30`, [tenantId, workspaceId, `social:${prefix}%`])).rows;
     const rotated = modules.memory.applyProductMemory(rotationOrder(creative.products.filter((code) => !creative.blockedProducts?.includes(code)), usedRows), memory).map((code) => ({ code, themes: creative.productThemes?.[code] ?? [] }));
     const ranked = rankProductsForIdea(rotated, idea);
+    // Pauta de VÁRIAS estampas ("três estampas", "3 estampas", "estampas diferentes"): uma foto de cada produto
+    // diferente. Antes vinham 3 cores do MESMO produto e o vídeo "Três estampas em três batidas" mostrou uma só
+    // (02/12/2026, reprovado na revisão editorial e pelo cliente).
+    const ideaWords = `${idea.title} ${idea.keyMessage ?? ""} ${idea.concept ?? ""}`.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+    const counted = ideaWords.match(/\b(duas|dois|tres|quatro|2|3|4)\s+estampas?\b/);
+    const prints = counted ? ({ duas: 2, dois: 2, tres: 3, quatro: 4 }[counted[1]] ?? Number(counted[1])) : /\bestampas\s+(diferentes|prontas|da colecao)\b|\bvarias\s+estampas\b/.test(ideaWords) ? 3 : 1;
     for (const { code } of ranked.length ? ranked : rotated) {
       const seen = new Set();
       for (const photo of photos.filter((item) => item.code === code)) {
         const label = variantName(photo.color);
         const key = ownedKey(photo.url);
-        if (!key || seen.has(label) || materials.length >= 3) continue;
+        if (!key || seen.has(label) || materials.length >= 3 || (prints > 1 && seen.size >= 1)) continue;
         const bytes = await ownedBytes(photo.url);
         const signals = await catalogPhotoSignals(bytes, label);
         if (signals.siteCaptureScore >= 0.62 || signals.variantColorCheck?.consistent === false) continue;
@@ -770,7 +776,7 @@ async function videoMaterials(idea, creative, modules) {
         const meta = await sharp(bytes).metadata();
         materials.push({ objectKey: key, kind: "image", role: "product_photo", label: `camiseta ${label.toLocaleLowerCase("pt-BR")} — estampa ${code}`, width: meta.width, height: meta.height, thumb: await thumbnail(bytes), productCode: code });
       }
-      if (materials.length) break;
+      if (materials.length >= Math.min(prints, 3)) break;
     }
   }
   if (!materials.length && creative.businessKind === "software") {

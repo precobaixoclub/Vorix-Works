@@ -275,3 +275,22 @@ test("prancha de quadros do vídeo programático (sem lista de clipes): 12 quadr
     assert.ok(Number(w) > 700 && Number(h) > Number(w), `3 colunas × 4 linhas (${w}x${h})`);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
+
+test("refação da voz: render antigo só é reaproveitado se a última palavra couber com folga (o PBC refeito cortou '…link na bio')", async () => {
+  const { redoProgrammaticVideo } = await import(`${P}/programmatic-redo.js`);
+  const brief = { brand: { name: "X", tone: "t", palette: {} }, idea: { title: "a", message: "b", cta: "c" }, facts: [], materials: [], seconds: 10, narration: true };
+  const code = `export const DURATION_IN_FRAMES = 240;\nexport const SCENE_TIMES = [{ start: 0, end: 4 }, { start: 4, end: 8 }];\nexport const Video = () => null;`;
+  const copy = { audience: "a", pain: "p", benefit: "b", hook: "h", cta: "c", scenes: [{ headline: "Um", voice: "Compare preços" }, { headline: "Dois", voice: "Link na bio" }] };
+  const words = (lastEnd) => [{ word: "Compare", start: 0.1, end: 0.5 }, { word: "preços", start: 0.5, end: 1 }, { word: "Link", start: 4.1, end: 4.4 }, { word: "na", start: 4.4, end: 4.6 }, { word: "bio", start: 4.6, end: lastEnd }];
+  const prev = { files: [{ path: "src/video/Video.tsx", content: code }], copy, narration: { audio: "v.wav", seconds: 7, words: words(5), script: "Compare preços Link na bio" }, sceneTimes: [{ scene: 0, start: 0, end: 3.95 }, { scene: 1, start: 3.95, end: 8 }], seconds: 8, video: "anterior.mp4", voice: "pf_dora" };
+  let renders = 0;
+  const ports = (lastEnd) => ({ ask: async () => { throw new Error("sem IA"); }, renderPreview: async () => ({ ok: true, sheet: "s.jpg" }),
+    renderFinal: async () => { renders += 1; return { ok: true, video: "novo.mp4", luma: { fps: 30, values: Array(300).fill(80), motion: [99, ...Array(299).fill(1)] } }; },
+    narrateWith: async () => ({ audio: "nova.wav", seconds: lastEnd + 0.3, words: words(lastEnd) }) });
+  const cabe = await redoProgrammaticVideo({ brief, reason: "a narração falou errado o preço", prev }, ports(5.2));
+  assert.equal(cabe.kind, "finish-only", "fala termina com folga: reaproveita o render");
+  const corta = await redoProgrammaticVideo({ brief, reason: "a narração falou errado o preço", prev }, ports(7.7));
+  assert.equal(corta.kind, "rerender", "a última palavra não caberia: renderiza de novo com a duração da fala");
+  assert.ok(corta.seconds >= 7.7 + 0.6);
+  assert.equal(renders, 1);
+});

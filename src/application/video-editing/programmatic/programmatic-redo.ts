@@ -163,7 +163,10 @@ export async function redoProgrammaticVideo(input: RedoInput, ports: Programmati
     narration = { audio: n.audio, seconds: n.seconds, words: n.words, ...(n.coverage !== undefined ? { coverage: n.coverage } : {}), script: voicesNow.join(" ") };
     const shift = maxShift(sceneTimes, times);
     steps.push(`locução regravada (${voice}); maior deslocamento de cena ${Number.isFinite(shift) ? shift.toFixed(2) : "—"}s`);
-    if (!plan.aiEdit && shift <= RETIME_TOLERANCE && Math.abs(total - seconds) <= RETIME_TOLERANCE) {
+    // A ÚLTIMA palavra precisa caber no vídeo com folga (03/12/2026: o vídeo do PBC refeito cortou "…link na bio" — a fala
+    // nova ficou 0,3 s mais longa e o render antigo, reaproveitado, terminou antes dela).
+    const speechFits = lastSpoken(n) + 0.6 <= seconds;
+    if (!plan.aiEdit && shift <= RETIME_TOLERANCE && Math.abs(total - seconds) <= RETIME_TOLERANCE && speechFits) {
       steps.push("tempos dentro da tolerância: render visual reaproveitado");
       return { ok: true, classification, plan, kind: "finish-only", ...(prev.video ? { video: prev.video } : {}), narration, ...(voice ? { voice } : {}), ...(music ? { music } : {}), code: files, copy, ...(sceneTimes ? { sceneTimes } : {}), seconds, usage: usageSummary(calls), calls, notes, steps };
     }

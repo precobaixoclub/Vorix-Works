@@ -347,8 +347,8 @@ async function uploadDossier(workspaceId, runId, dir) {
  */
 const RESEARCH_SCHEMA = { type: "object", additionalProperties: false, required: ["facts", "summary"], properties: {
   summary: { type: "string" },
-  facts: { type: "array", maxItems: 8, items: { type: "object", additionalProperties: false, required: ["fact", "source"], properties: {
-    fact: { type: "string" }, source: { type: "string" }, seenAt: { type: "string" } } } },
+  facts: { type: "array", maxItems: 8, items: { type: "object", additionalProperties: false, required: ["fact", "source", "confirmed"], properties: {
+    fact: { type: "string" }, source: { type: "string" }, seenAt: { type: "string" }, confirmed: { type: "boolean" } } } },
   images: { type: "array", maxItems: 4, items: { type: "object", additionalProperties: false, required: ["url", "page", "what"], properties: {
     url: { type: "string" }, page: { type: "string" }, what: { type: "string" } } } } } };
 async function researchFacts(selection, idea, operations) {
@@ -359,6 +359,7 @@ async function researchFacts(selection, idea, operations) {
     `Pauta: ${idea.title}${idea.keyMessage ? ` — ${idea.keyMessage}` : ""}${idea.cta ? ` | chamada: ${idea.cta}` : ""}`,
     selection.segment ? `Segmento: ${selection.segment}` : undefined,
     `Use WebSearch e WebFetch: comece pelo site da marca e vá atrás de preços reais (o mesmo produto em lojas diferentes, histórico, faixa de preço), dados do tema, tendências e informações que o público reconhece. Abra a página antes de usar um dado.`,
+    `CONFIRMAÇÃO: confirmed=true SÓ se você abriu a página (WebFetch) e viu o dado nela. Valor tirado de resultado de busca, página bloqueada (403/503) ou notícia antiga = confirmed=false (fica fora do vídeo). Lojas costumam bloquear robôs: prefira o site da própria marca e páginas que abrem.`,
     `REGRAS: copie números e nomes EXATAMENTE como estão na página; cada fato com a URL exata onde foi visto (source) e a data (seenAt). Nada de concorrente falado mal, nada de dado sem página aberta, nada inventado. Se não achar nada útil, devolva facts vazio.`,
     `FOTOS (opcional, até 4): endereço DIRETO da imagem (url, .jpg/.png/.webp) + a página onde ela aparece (page) + o que mostra (what). Só do site da própria marca${photoStores(selection).length ? ` ou a foto do PRODUTO na página da loja (${photoStores(selection).join(", ")})` : ""}. Fotos de outros sites têm direito autoral: não traga.`,
     `Devolva até 8 fatos curtos (uma frase cada) e um resumo de 2 linhas do que encontrou.`,
@@ -366,9 +367,10 @@ async function researchFacts(selection, idea, operations) {
   const t0 = Date.now();
   try {
     const { output } = await claudeAsk({ prompt, schema: RESEARCH_SCHEMA, timeout: 600000, maxTurns: 6, research: true });
-    const facts = (output?.facts ?? []).filter((f) => /^https?:\/\//.test(String(f.source ?? "")) && String(f.fact ?? "").trim()).slice(0, 8)
+    // Só dado CONFIRMADO na página aberta vira fato do vídeo (03/12/2026: lojas bloquearam e vieram preços de busca).
+    const facts = (output?.facts ?? []).filter((f) => f.confirmed === true && /^https?:\/\//.test(String(f.source ?? "")) && String(f.fact ?? "").trim()).slice(0, 8)
       .map((f) => ({ fact: String(f.fact).trim().slice(0, 300), source: String(f.source).trim().slice(0, 300), ...(f.seenAt ? { seenAt: String(f.seenAt).slice(0, 20) } : {}) }));
-    operations.push({ step: "programático: pesquisa na internet", durationMs: Date.now() - t0, outcome: `${facts.length} fato(s) com fonte`, detail: facts.map((f) => `${f.fact} [${f.source}]`).join(" | ").slice(0, 600) });
+    operations.push({ step: "programático: pesquisa na internet", durationMs: Date.now() - t0, outcome: `${facts.length} fato(s) confirmado(s) com fonte (${(output?.facts ?? []).length - facts.length} sem confirmação descartado(s))`, detail: facts.map((f) => `${f.fact} [${f.source}]`).join(" | ").slice(0, 600) });
     facts.images = (output?.images ?? []).slice(0, 4);
     return facts;
   } catch (error) {

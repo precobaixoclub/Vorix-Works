@@ -19,6 +19,7 @@ function run(cmd, args, { timeoutMs, input, env } = {}) {
     const o = [], e = [];
     const timer = setTimeout(() => p.kill("SIGKILL"), timeoutMs ?? 120_000);
     p.stdout.on("data", (b) => o.push(b)); p.stderr.on("data", (b) => e.push(b));
+    p.stdin.on("error", () => undefined); // contêiner que morre cedo não derruba o piloto (o erro sai no stderr)
     p.stdin.end(input ?? "");
     p.on("close", (code) => { clearTimeout(timer); ok({ code, stdout: Buffer.concat(o).toString(), stderr: Buffer.concat(e).toString() }); });
   });

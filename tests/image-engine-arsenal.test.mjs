@@ -320,3 +320,23 @@ test("produto único: pauta sem funcionalidade citada usa a tela principal da ma
   assert.equal(planEditorialCreative(base).decision.mode, "conceptual", "sem tela principal definida (Vorix): conceitual");
   assert.ok(planEditorialCreative(base).screens[0].spec.fidelityConstraints.some((c) => /tela vazia/.test(c)));
 });
+
+test("carrossel dos planos (RA-NOVA-021 reprovada): cada slide com a tela do PRÓPRIO assunto, não a de planos em todos", async () => {
+  const { planEditorialCreative } = await import("../dist/application/creative-engine/plan-editorial-creative.js");
+  const cap = (id, tags) => ({ id, source: "brand_library", materialType: "screenshot_site", name: `Captura real — ${id}`, tags: [`feature:${id}`, "form:desktop", ...tags] });
+  const libraryCaptures = [
+    cap("planos", ["plano", "planos", "essencial", "premium", "master", "pagamento unico", "mensalidade", "ativacao", "ativar"]),
+    cap("historia", ["historia", "contar", "narrativa", "conheceram", "trajetoria"]),
+    cap("presentes", ["presente", "presentes", "lista de presentes", "pix", "presentear", "cota"]),
+    cap("acoes", ["acoes", "acao", "rifa", "brincadeira", "festa", "interativ"]),
+    cap("criar", ["criar", "gratis", "gratuit", "comecar", "cadastro", "primeiro passo", "sem pagar"]),
+    cap("site_capa", ["capa", "nome", "nomes", "casal", "site do casamento"]),
+  ];
+  const softwareFeatures = [{ key: "planos", label: "Planos", keywords: ["plano", "planos", "essencial", "premium", "master"] }];
+  const idea = { id: "i", format: "carousel", title: "Qual plano entrega exatamente o que vocês precisam?", keyMessage: "Compare os planos.", carouselScript: [
+    { headline: "Qual plano faz sentido para vocês?" }, { headline: "Essencial: a história em uma página" }, { headline: "Premium: convidados e presentes" },
+    { headline: "Master: recursos para o dia da festa" }, { headline: "Comece com a criação gratuita" }, { headline: "Compare recursos antes de ativar" }] };
+  const plan = planEditorialCreative({ workspaceId: "w", brandName: "Rumo ao Altar", businessKind: "software", softwareFeatures, ideaReferences: [], libraryCaptures, history: [], allowAi: true, idea });
+  const used = plan.screens.map((s) => s.transmitted.find((r) => r.role === "software_capture")?.id);
+  assert.deepEqual(used, ["planos", "historia", "presentes", "acoes", "criar", "planos"]);
+});

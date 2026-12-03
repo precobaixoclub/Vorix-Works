@@ -254,13 +254,23 @@ export function planEditorialCreative(input: PlanEditorialCreativeInput): Editor
     const variants = [asVariant, ...resolved.variants.filter((v) => v.id !== pick.id)];
     return { ...resolved, primary: asPrimary, variants, transmitted: [asPrimary, asVariant, ...resolved.transmitted.filter((r) => r.id !== primary.id && r.id !== pick.id)] };
   };
+  // Tela por slide (03/12/2026, RA-NOVA-021 reprovada: a tela de planos nos 6 slides). Radical da palavra ("gratuita" ≈
+  // "gratuito", "presentes" ≈ "presentear") e, no empate, a tela AINDA NÃO USADA na série — o nome do plano no título
+  // ("Premium: convidados e presentes") empatava com o assunto e a tela da capa ganhava sempre.
+  const usedCaptures = new Set<string>();
+  const stems = (text: string) => [...new Set(ideaText({ title: text }).split(/[^a-z0-9]+/).filter((word) => word.length > 4).map((word) => word.slice(0, 5)))];
   const resolvedFor = (screen: PlanScreen, index: number): ResolvedReferences => {
     if (decision.mode === "physical_product" && screens.length > 1) return colorFor(index);
     if (screens.length < 2 || featureCaptures.length < 2 || !resolved.primary) return resolved;
-    const words = ideaText({ title: `${screen.headline} ${screen.body ?? ""}` }).split(/[^a-z0-9]+/).filter((word) => word.length > 4);
-    const best = [...featureCaptures].sort((a, b) => captureFeatureScore(b, words) - captureFeatureScore(a, words))[0];
-    if (!best || captureFeatureScore(best, words) === 0 || best.id === resolved.primary.id) return resolved;
-    return { ...resolved, primary: best, transmitted: [best, ...resolved.transmitted.filter((reference) => reference.id !== resolved.primary!.id)] };
+    const primaryId = resolved.primary.id;
+    const words = stems(`${screen.headline} ${screen.body ?? ""}`);
+    // Radical no COMEÇO da palavra ("ativa" casa "ativar", não "narrativa").
+    const score = (reference: ClassifiedReference) => { const hay = ideaText({ title: [reference.name, ...(reference.tags ?? []), reference.notes].filter(Boolean).join(" ") }).split(/[^a-z0-9]+/); return words.filter((stem) => hay.some((word) => word.startsWith(stem))).length; };
+    const ranked = [...featureCaptures].sort((a, b) => score(b) - score(a) || Number(usedCaptures.has(a.id)) - Number(usedCaptures.has(b.id)) || Number(a.id === primaryId) - Number(b.id === primaryId));
+    const pick = ranked[0] && score(ranked[0]) > 0 ? ranked[0] : resolved.primary;
+    usedCaptures.add(pick.id);
+    if (pick.id === primaryId) return resolved;
+    return { ...resolved, primary: pick, transmitted: [pick, ...resolved.transmitted.filter((reference) => reference.id !== primaryId)] };
   };
   // Resgate de tela (03/12/2026, pedido do usuário): carrossel ou arte única, a tela barrada nas tentativas é refeita SOZINHA como
   // imagem conceitual (cena, metáfora, ícones) que dá contexto ao texto dela — as aprovadas ficam. Sem foto/tela real.

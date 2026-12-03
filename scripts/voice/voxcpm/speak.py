@@ -1,5 +1,7 @@
-# Locução VoxCPM2 (texto inteiro numa tomada = prosódia contínua). Entrada /job/in.json:
-# {"text": "...", "voice": "pm_alex|pf_dora|...", "seed": 51, "steps": 12}. Saída /out/voice.wav + última linha JSON.
+# Locução VoxCPM2 (texto inteiro por tomada = prosódia contínua). Entrada /job/in.json:
+# {"text": "...", "voice": "pm_alex|pf_dora|...", "seeds": [51, 13], "steps": 12}. Saída /out/voice-<seed>.wav + JSON.
+# fp32 (03/12/2026): o processador virtual do servidor só tem AVX2 (sem bf16 nativo) — em fp32 a geração ficou 2,3x
+# mais rápida com o mesmo modelo (precisão igual ou maior). O modelo carrega UMA vez para todas as tomadas.
 import json, os, sys, time
 os.environ.setdefault("OMP_NUM_THREADS", str(os.cpu_count() or 4))
 import torch, soundfile as sf
@@ -10,22 +12,41 @@ STYLE = {
     "f": "(Brazilian Portuguese female commercial announcer in her late twenties, energetic, confident and warm, expressive with natural emphasis on key words, lively intonation, modern advertisement, never robotic, not rushed)",
 }
 
+def model_dir(src="/modelo/VoxCPM2", dtype="float32"):
+    """Mesmos pesos (links), configuração com o formato pedido — o modelo vem configurado em bfloat16."""
+    cfg = json.load(open(f"{src}/config.json"))
+    if cfg.get("dtype") == dtype:
+        return src
+    dst = "/tmp/VoxCPM2"
+    os.makedirs(dst, exist_ok=True)
+    for f in os.listdir(src):
+        if f != "config.json" and not os.path.exists(f"{dst}/{f}"):
+            os.symlink(f"{src}/{f}", f"{dst}/{f}")
+    cfg["dtype"] = dtype
+    json.dump(cfg, open(f"{dst}/config.json", "w"))
+    return dst
+
 def main():
     job = json.load(open(sys.argv[1] if len(sys.argv) > 1 else "/job/in.json", encoding="utf-8"))
     text = " ".join(str(job.get("text", "")).split())
     if not text or len(text) > 1200:
-        raise SystemExit(json.dumps({"ok": False, "error": "texto da locução vazio ou longo demais"}))
+        print(json.dumps({"ok": False, "error": "texto da locução vazio ou longo demais"})); return
     gender = "f" if str(job.get("voice", "")).startswith("pf_") else "m"
+    seeds = [int(s) for s in (job.get("seeds") or [job.get("seed", 51)])][:4]
     torch.set_num_threads(int(os.environ.get("OMP_NUM_THREADS", "4")))
     t0 = time.time()
-    model = VoxCPM.from_pretrained("/modelo/VoxCPM2", load_denoiser=False)
+    model = VoxCPM.from_pretrained(model_dir(dtype=job.get("dtype", "float32")), load_denoiser=False)
     load = time.time() - t0
-    torch.manual_seed(int(job.get("seed", 51)))
-    t1 = time.time()
-    wav = model.generate(text=STYLE[gender] + text, cfg_value=2.0, inference_timesteps=int(job.get("steps", 12)))
-    sr = model.tts_model.sample_rate
-    sf.write("/out/voice.wav", wav, sr)
-    print(json.dumps({"ok": True, "engine": "voxcpm2", "gender": gender, "sampleRate": sr, "seconds": round(len(wav) / sr, 3), "loadS": round(load, 1), "genS": round(time.time() - t1, 1)}))
+    takes = []
+    for seed in seeds:
+        torch.manual_seed(seed)
+        t1 = time.time()
+        wav = model.generate(text=STYLE[gender] + text, cfg_value=2.0, inference_timesteps=int(job.get("steps", 12)))
+        sr = model.tts_model.sample_rate
+        name = f"voice-{seed}.wav"
+        sf.write(f"/out/{name}", wav, sr)
+        takes.append({"file": name, "seed": seed, "seconds": round(len(wav) / sr, 3), "genS": round(time.time() - t1, 1)})
+    print(json.dumps({"ok": True, "engine": "voxcpm2", "dtype": job.get("dtype", "float32"), "gender": gender, "loadS": round(load, 1), "takes": takes}))
 
 if __name__ == "__main__":
     main()

@@ -20,5 +20,13 @@ test("locução gravada pelo VoxCPM2: duração lida do cabeçalho WAV", async (
 test("VoxCPM2 só entra quando ligado e devolve a identidade do motor", async () => {
   const host = await import("../scripts/editorial/programmatic-video-host.mjs");
   assert.equal(host.VOXCPM_ENGINE.engine, "voxcpm2");
-  assert.equal(typeof host.voxcpmTake, "function");
+  assert.equal(typeof host.voxcpmTakes, "function");
+  assert.match(host.VOXCPM_ENGINE.model, /fp32/);
+});
+
+test("tomadas: padrão 2 sementes; a melhor é a de maior cobertura, empate fica a mais curta", async () => {
+  const { voxcpmSeeds, bestTake } = await import("../scripts/editorial/programmatic-video-host.mjs");
+  assert.deepEqual(voxcpmSeeds(2), [51, 13]); assert.deepEqual(voxcpmSeeds(9), [51, 13, 5, 29]); assert.deepEqual(voxcpmSeeds(0), [51]);
+  assert.equal(bestTake([{ seed: 51, coverage: 0.9, seconds: 14 }, { seed: 13, coverage: 1, seconds: 15 }]).seed, 13);
+  assert.equal(bestTake([{ seed: 51, coverage: 1, seconds: 15 }, { seed: 13, coverage: 1, seconds: 14 }]).seed, 13);
 });

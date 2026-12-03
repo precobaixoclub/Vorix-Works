@@ -272,19 +272,33 @@ async function setupJob({ jobDir, brief, materials, ask, askPlan, familySheet, j
       return { audio: join(out, "voice.wav") };
     },
     narrateWith: async (voices, chosen) => {
-      // VoxCPM2 (voz de locutor) quando ligado: grava a tomada num contêiner próprio; o worker só alinha. Falha = Kokoro,
-      // registrado nas operações e na identidade do áudio (nunca troca silenciosa).
-      const vox = process.env.VORIX_VOICE_ENGINE === "voxcpm2" ? await voxcpmTake(dirs.speak, voices.join(" "), chosen, ops) : undefined;
-      await writeFile(join(dirs.speak, "in.json"), JSON.stringify({ voices, voice: chosen, ...(vox ? { audio: "vox.wav" } : {}) }));
-      const out = join(dirs.speak, "out"); await mkdir(out, { recursive: true }); await own(out);
+      // VoxCPM2 (voz de locutor) quando ligado: grava as tomadas num contêiner próprio; o worker alinha cada uma e fica a
+      // MELHOR pela medição. Falha = Kokoro, registrado nas operações e na identidade do áudio (nunca troca silenciosa).
       const volume = await whisperVolume();
       if (!volume) throw new Error("cache do Whisper não encontrado (alinhamento da locução)");
-      const r = await isolatedRun({ name: "voz", mounts: [{ host: join(dirs.speak, "in.json"), at: "/job/in.json" }, ...(vox ? [{ host: vox, at: "/job/vox.wav" }] : []), { host: out, at: "/out", rw: true }, { host: volume, at: "/data/whisper-cache" }], args: ["dist/interfaces/worker/programmatic-tools.js", "speak", "/job/in.json", "/out"], timeoutMs: 600_000 });
-      ops.push({ step: "locução", ms: r.ms, ok: r.result?.ok === true, engine: vox ? "voxcpm2" : "kokoro" });
-      if (r.result?.ok !== true) throw new Error(`locução falhou: ${r.result?.error ?? r.stderr.slice(-300)}`);
-      const speech = JSON.parse(await readFile(join(out, "speech.json"), "utf8"));
-      return { audio: join(out, "voice.wav"), seconds: speech.seconds, words: speech.words, coverage: speech.coverage, ...(vox ? VOXCPM_ENGINE : {}) };
+      const align = async (tag, audio) => {
+        const dir = join(dirs.speak, tag); const out = join(dir, "out");
+        await mkdir(out, { recursive: true }); await own(out);
+        await writeFile(join(dir, "in.json"), JSON.stringify({ voices, voice: chosen, ...(audio ? { audio: "vox.wav" } : {}) }));
+        const r = await isolatedRun({ name: "voz", mounts: [{ host: join(dir, "in.json"), at: "/job/in.json" }, ...(audio ? [{ host: audio, at: "/job/vox.wav" }] : []), { host: out, at: "/out", rw: true }, { host: volume, at: "/data/whisper-cache" }], args: ["dist/interfaces/worker/programmatic-tools.js", "speak", "/job/in.json", "/out"], timeoutMs: 600_000 });
+        ops.push({ step: `locução ${tag}`, ms: r.ms, ok: r.result?.ok === true });
+        if (r.result?.ok !== true) return { error: r.result?.error ?? r.stderr.slice(-300) };
+        const speech = JSON.parse(await readFile(join(out, "speech.json"), "utf8"));
+        return { audio: join(out, "voice.wav"), seconds: speech.seconds, words: speech.words, coverage: speech.coverage };
+      };
+      const takes = process.env.VORIX_VOICE_ENGINE === "voxcpm2" ? await voxcpmTakes(dirs.speak, voices.join(" "), chosen, ops) : [];
+      const measured = [];
+      for (const [i, t] of takes.entries()) { const m = await align(`tomada-${i + 1}`, t.path); if (!m.error) measured.push({ ...m, seed: t.seed }); }
+      if (measured.length) {
+        const best = bestTake(measured);
+        ops.push({ step: "melhor tomada", outcome: `semente ${best.seed}`, detail: measured.map((m) => `${m.seed}: cobertura ${Math.round((m.coverage ?? 0) * 100)}%, ${Number(m.seconds).toFixed(1)}s`).join(" | ") });
+        return { audio: best.audio, seconds: best.seconds, words: best.words, coverage: best.coverage, ...VOXCPM_ENGINE };
+      }
+      const k = await align("kokoro");
+      if (k.error) throw new Error(`locução falhou: ${k.error}`);
+      return k;
     },
+
   };
   // Limpeza: só ficam o vídeo, a voz, as pranchas, o dossiê e o relatório (o kit e as saídas intermediárias saem).
   const cleanup = async () => { await rm(dirs.kit, { recursive: true, force: true }); await rm(dirs.out, { recursive: true, force: true }); await rm(dirs.in, { recursive: true, force: true }); };
@@ -342,7 +356,7 @@ const canonical = (v) => v === undefined || v === null ? "null" : Array.isArray(
 export const audioShaOf = (p) => createHash("sha256").update(canonical({ audio: p.audio ?? null, narration: p.narration ? { script: p.narration.script ?? "", voice: p.narration.voice ?? "", engine: p.narration.engine ?? "", model: p.narration.model ?? "" } : null })).digest("hex");
 /** Motor e versão do modelo de voz que o worker usa hoje (speakScript → Kokoro). Entram na identidade do áudio. */
 export const NARRATION_ENGINE = { engine: "kokoro", model: "kokoro-v1.0.onnx+voices-v1.0/kokoro-onnx-0.6.1" };
-export const VOXCPM_ENGINE = { engine: "voxcpm2", model: "openbmb/VoxCPM2 (cpu, bf16)" };
+export const VOXCPM_ENGINE = { engine: "voxcpm2", model: "openbmb/VoxCPM2 (cpu, fp32)" };
 const VOXCPM_IMAGE = "vorix-voz:voxcpm2";
 const VOXCPM_MODEL = "/opt/vorix-voz/modelo";
 
@@ -350,26 +364,31 @@ const VOXCPM_MODEL = "/opt/vorix-voz/modelo";
  * Uma tomada VoxCPM2 do texto inteiro (prosódia contínua) num contêiner SEM rede, só leitura, sem segredos, com teto
  * de memória (a reserva em disco cobre o pico ao carregar o modelo). Devolve o caminho do WAV ou undefined (falhou).
  */
-export async function voxcpmTake(dir, text, voice, ops = []) {
+export async function voxcpmTakes(dir, text, voice, ops = [], seeds = voxcpmSeeds()) {
   const work = join(dir, "voxcpm"); const out = join(work, "out");
   try {
     await mkdir(out, { recursive: true }); await own(out);
-    await writeFile(join(work, "in.json"), JSON.stringify({ text, voice: voice ?? "", seed: 51, steps: 12 }));
+    await writeFile(join(work, "in.json"), JSON.stringify({ text, voice: voice ?? "", seeds, steps: 12, dtype: "float32" }));
     const id = `vorix-sbx-voxcpm-${Date.now()}`;
     const t0 = Date.now();
-    const r = await exec("timeout", ["1500", "docker", "run", "--rm", "--name", id, "--network", "none", "--read-only", "--tmpfs", "/tmp:rw,size=1g",
-      "--cpus", "6", "--memory", "8g", "--memory-swap", "14g", "--pids-limit", "256", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+    const r = await exec("timeout", ["2400", "docker", "run", "--rm", "--name", id, "--network", "none", "--read-only", "--tmpfs", "/tmp:rw,size=1g",
+      "--cpus", "6", "--memory", "11g", "--memory-swap", "16g", "--pids-limit", "256", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
       "--user", `${UID}:${UID}`, "-e", "HOME=/tmp", "-e", "OMP_NUM_THREADS=6", "-e", "HF_HUB_OFFLINE=1", "-v", `${VOXCPM_MODEL}:/modelo:ro`, "-v", `${join(work, "in.json")}:/job/in.json:ro`, "-v", `${out}:/out:rw`,
-      VOXCPM_IMAGE, "/job/in.json"], { timeoutMs: 1_560_000 });
+      VOXCPM_IMAGE, "/job/in.json"], { timeoutMs: 2_460_000 });
     await exec("docker", ["rm", "-f", id], { timeoutMs: 30_000 });
     const result = lastJson(r.stdout);
-    ops.push({ step: "locução VoxCPM2", ms: Date.now() - t0, ok: result?.ok === true, ...(result?.ok ? { seconds: result.seconds, genS: result.genS } : { detail: (result?.error ?? r.stderr.slice(-300)) }) });
-    return result?.ok === true && existsSync(join(out, "voice.wav")) ? join(out, "voice.wav") : undefined;
+    const takes = (result?.takes ?? []).map((t) => ({ ...t, path: join(out, t.file) })).filter((t) => existsSync(t.path));
+    ops.push({ step: "locução VoxCPM2", ms: Date.now() - t0, ok: takes.length > 0, ...(result?.ok ? { loadS: result.loadS, takes: takes.map((t) => `${t.seed}: ${t.seconds}s em ${t.genS}s`).join(", ") } : { detail: (result?.error ?? r.stderr.slice(-300)) }) });
+    return takes;
   } catch (error) {
     ops.push({ step: "locução VoxCPM2", ok: false, detail: String(error?.message ?? error).slice(0, 300) });
-    return undefined;
+    return [];
   }
 }
+/** Tomadas por vídeo (padrão 2: em fp32 cabem no tempo que 1 tomada levava em bf16). VORIX_VOXCPM_TAKES=1..4. */
+export const voxcpmSeeds = (n = Number(process.env.VORIX_VOXCPM_TAKES ?? 2)) => [51, 13, 5, 29].slice(0, Math.max(1, Math.min(4, Number.isFinite(n) ? n : 2)));
+/** Melhor tomada pela MEDIÇÃO (Whisper): mais palavras do roteiro ouvidas certas; empate = a mais curta (sem arrastar). */
+export const bestTake = (measured) => [...measured].sort((a, b) => (b.coverage ?? 0) - (a.coverage ?? 0) || a.seconds - b.seconds)[0];
 
 /**
  * Variante irmã de cada efeito (mantida como utilitário; o worker 525552ae já aceita efeitos repetidos). Puro, testado.

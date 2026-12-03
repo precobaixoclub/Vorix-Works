@@ -9,6 +9,15 @@ import { claudeAsk } from "./claude-ask.mjs";
 export const STORE_PHOTO_HOSTS = { "precobaixoclub.com.br": ["mlstatic.com", "kabum.com.br", "media-amazon.com", "ssl-images-amazon.com", "mlcdn.com.br", "magazineluiza.com.br", "casasbahia.com.br", "pontofrio.com.br", "americanas.com.br", "shopee.com.br", "susercontent.com", "alicdn.com", "aliexpress-media.com"] };
 export const photoStores = (selection) => { try { return STORE_PHOTO_HOSTS[new URL(selection.site).hostname.replace(/^www\./, "")] ?? []; } catch { return []; } };
 
+/**
+ * Fontes de DADO REAL do próprio site da marca (o que fez o comercial de 24 s do terminal funcionar: preços e histórico
+ * vieram do PBC, que abre para robôs — as lojas bloqueiam). Lidas por WebFetch como qualquer página.
+ */
+export const BRAND_DATA_SOURCES = {
+  "precobaixoclub.com.br": "https://precobaixoclub.com.br/api/public/products (JSON público: produtos, ofertas por loja e has_real_comparison = o mesmo produto comparado de verdade) e a página do produto https://precobaixoclub.com.br/produto/{slug}-{id} (o histórico de preço fica no elemento #priceHistoryData: menor, média, maior e as datas). Prefira produto com has_real_comparison e use o preço de cada loja como aparece ali.",
+};
+export const brandDataSources = (selection) => { try { return BRAND_DATA_SOURCES[new URL(selection.site).hostname.replace(/^www\./, "")]; } catch { return undefined; } };
+
 const RESEARCH_SCHEMA = { type: "object", additionalProperties: false, required: ["facts", "summary"], properties: {
   summary: { type: "string" },
   facts: { type: "array", maxItems: 8, items: { type: "object", additionalProperties: false, required: ["fact", "source", "confirmed"], properties: {
@@ -22,6 +31,7 @@ export async function researchFacts(selection, idea, operations = [], { medium =
     `Você é o pesquisador da agência. Antes de criar a peça (${medium}) da marca ${selection.brand}${selection.site ? ` (${selection.site})` : ""}, corra atrás de informações REAIS e atuais (hoje é ${today}) que deixem a peça mais forte e surpreendente.`,
     `Pauta: ${idea.title}${idea.keyMessage ? ` — ${idea.keyMessage}` : ""}${idea.cta ? ` | chamada: ${idea.cta}` : ""}`,
     selection.segment ? `Segmento: ${selection.segment}` : undefined,
+    brandDataSources(selection) ? `DADOS REAIS NO SITE DA MARCA (comece por aqui; abrem para robôs): ${brandDataSources(selection)}` : undefined,
     `Use WebSearch e WebFetch: comece pelo site da marca e vá atrás de preços reais (o mesmo produto em lojas diferentes, histórico, faixa de preço), dados do tema, tendências e informações que o público reconhece. Abra a página antes de usar um dado.`,
     `CONFIRMAÇÃO: confirmed=true SÓ se você abriu a página (WebFetch) e viu o dado nela. Valor tirado de resultado de busca, página bloqueada (403/503) ou notícia antiga = confirmed=false (fica fora do vídeo). Lojas costumam bloquear robôs: prefira o site da própria marca e páginas que abrem.`,
     `REGRAS: copie números e nomes EXATAMENTE como estão na página; cada fato com a URL exata onde foi visto (source) e a data (seenAt). Nada de concorrente falado mal, nada de dado sem página aberta, nada inventado. Se não achar nada útil, devolva facts vazio.`,

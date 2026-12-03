@@ -68,3 +68,9 @@ test("pesquisa: libera WebSearch e WebFetch em qualquer site, mas nunca Bash/Edi
   const plain = claudeArgs({ schema: { type: "object" } });
   assert.match(plain[plain.indexOf("--disallowedTools") + 1], /WebSearch/);
 });
+
+test("pesquisa do PBC começa pelas fontes de dado real do próprio site (API pública e histórico)", async () => {
+  const { brandDataSources } = await import("../scripts/editorial/editorial-research.mjs");
+  assert.match(brandDataSources({ site: "https://www.precobaixoclub.com.br" }), /api\/public\/products.*priceHistoryData/s);
+  assert.equal(brandDataSources({ site: "https://vorixworks.com" }), undefined);
+});

@@ -60,7 +60,7 @@ const VORIX_FEATURES = [
   { key: "continuidade_atendimento", label: "Histórico e continuidade do atendimento", keywords: ["historico", "continuidade", "transferencia", "repasse", "muda de pessoa", "proximo atendente", "contexto"] },
   { key: "conteudo_ia", label: "Produção de conteúdo com IA", keywords: ["conteudo", "conteudos", "posts", "redes sociais", "calendario", "pautas", "marketing"] },
   { key: "reunioes_analise", label: "Gravação e análise de reuniões", keywords: ["reuniao", "reunioes", "gravacao", "gravador", "transcricao", "resumo", "decisoes", "ata"] },
-  { key: "editor_site", label: "Editor de site e loja da Vorix", keywords: ["pagina", "site", "landing page", "editor do site", "pagina publicada", "navegacao", "clique"] },
+  { key: "editor_site", label: "Editor de site e loja da Vorix", keywords: ["pagina", "site", "landing page", "editor do site", "pagina publicada", "navegacao", "clique", "vitrine", "catalogo", "loja online", "loja virtual", "vorix site"] },
 ];
 // Rumo ao Altar e Preço Baixo Club também são plataformas digitais: as pautas pedem a tela REAL (capa com os nomes
 // do casal, presentes, planos; oferta, histórico de preço). Sem estas funcionalidades o motor de imagem nunca

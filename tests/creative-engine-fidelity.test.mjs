@@ -733,3 +733,15 @@ test("linguagem que a marca não usa (3D numa marca de casamento) nunca é escol
   assert.ok(!archetypes.includes("concept_3d"), `linguagens: ${archetypes}`);
   assert.ok(plan.screens.every((item) => item.spec.composition.operation === "ai_generation" && !item.spec.composition.alternatives.includes("concept_3d")));
 });
+
+test("software sem funcionalidade reconhecida: só entra tela ligada à pauta; nenhuma = falta a tela real (nunca 'a primeira da lista')", () => {
+  const cap = (id, name) => classifyReference({ id, source: "brand_library", materialType: "screenshot_site", name, tags: [] }, "software");
+  const pool = [cap("reuniao", "Resumo da reunião gravada"), cap("bolsao", "Bolsão de pautas do marketing")];
+  // 03/12/2026: pauta da vitrine online recebeu o resumo de uma reunião.
+  const vitrine = resolveReferencesForMode("software", pool, { ideaText: "sua vitrine nao precisa fechar com a porta apresente seus produtos" });
+  assert.equal(vitrine.primary, undefined);
+  assert.equal(vitrine.missing[0].code, "SOFTWARE_CAPTURE_MISSING");
+  assert.equal(vitrine.missing[0].blocking, true);
+  const reuniao = resolveReferencesForMode("software", pool, { ideaText: "o resumo da reuniao chega pronto" });
+  assert.equal(reuniao.primary.id, "reuniao");
+});

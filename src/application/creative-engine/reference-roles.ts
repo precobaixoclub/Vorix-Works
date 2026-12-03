@@ -227,7 +227,9 @@ export function resolveReferencesForMode(
     // A funcionalidade decide o grupo; as palavras da pauta decidem qual tela dele (ex.: calendário x bolsão).
     const score = (reference: ClassifiedReference) => Math.min(1, captureFeatureScore(reference, options.featureKeywords)) * 10 + captureFeatureScore(reference, ideaWords) + 0.1 * captureFeatureScore(reference, options.featureKeywords) + (reference.form === "mobile" ? -0.25 : 0);
     const ranked = [...captures].sort((a, b) => score(b) - score(a));
-    const primary = options.featureKeywords?.length ? ranked.find((reference) => captureFeatureScore(reference, options.featureKeywords) > 0) : ranked[0];
+    // Sem funcionalidade reconhecida, só entra tela que tenha a ver com as palavras da pauta (03/12/2026: a pauta da
+    // vitrine online da Vorix recebeu o resumo de uma reunião — "a primeira da lista"). Nenhuma = falta a tela real.
+    const primary = options.featureKeywords?.length ? ranked.find((reference) => captureFeatureScore(reference, options.featureKeywords) > 0) : ranked.find((reference) => captureFeatureScore(reference, ideaWords) > 0);
     // Mesma funcionalidade em outro formato (ex.: a conversa no celular) — para o arquétipo de celular.
     const variants = primary ? ranked.filter((reference) => reference !== primary && reference.form && reference.form !== primary.form && captureFeatureScore(reference, options.featureKeywords) > 0).slice(0, 1) : [];
     for (const reference of captures.filter((item) => item !== primary && !variants.includes(item))) {

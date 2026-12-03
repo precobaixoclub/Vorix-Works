@@ -12,6 +12,7 @@ import { chown, cp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/prom
 import { existsSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { studioSession } from "./programmatic-studio.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const lib = (name) => import(new URL(`lib/${name}`, import.meta.url).href).catch(() => import(new URL(`../../dist/application/video-editing/programmatic/${name}`, import.meta.url).href));
@@ -254,6 +255,8 @@ async function setupJob({ jobDir, brief, materials, ask, askPlan, familySheet, j
       return { ok: true, video, luma, ...(layout ? { layout } : {}) };
     },
     narrate: async (voices) => ports.narrateWith(voices, voice),
+    // ESTÚDIO: o Claude itera na composição atual (o kit já tem a composição e os tempos da última prévia).
+    ...(process.env.VORIX_VIDEO_STUDIO === "on" ? { studio: async ({ measured, words, seconds }) => studioSession({ jobDir, kitDir: dirs.kit, brief: fullBrief, measured, words, seconds, image: IMAGE, cpus: SANDBOX_CPUS, ops }) } : {}),
     // Juiz visual antes × depois (quem chama fornece a IA com o schema do juiz). Ausente = decide a medição.
     ...(judge ? { judge: async (stage, prompt, images) => judge(stage, prompt, images) } : {}),
     ...(assess ? { assess: async (stage, prompt, images) => assess(stage, prompt, images) } : {}),

@@ -34,6 +34,8 @@ export type ProgrammaticPorts = {
   familySheet?: string;
   renderPreview(files: readonly CompositionFile[], frames: readonly number[], name: string, timing?: Timing): Promise<{ ok: true; sheet: string; layout?: LayoutSample[] } | RenderFailure>;
   renderFinal(files: readonly CompositionFile[], plan: { seconds: number; sceneTimes?: SceneTime[]; beats?: readonly number[] }): Promise<FinalRender | RenderFailure>;
+  /** ESTÚDIO (03/12/2026): o Claude edita, renderiza e olha a própria prévia num contêiner isolado; devolve a composição. */
+  studio?(input: { measured: readonly string[]; words: readonly { word: string; start: number; end: number }[]; seconds: number }): Promise<{ ok: boolean; files?: CompositionFile[]; summary?: string; reason?: string; renders?: number }>;
   narrate?(sceneVoices: readonly string[]): Promise<{ audio: string; seconds: number; words: { word: string; start: number; end: number }[]; coverage?: number; engine?: string; model?: string }>;
   materialThumbs?: readonly string[];
   /** Prancha do CATÁLOGO de receitas (anexa às chamadas criativas). */
@@ -269,9 +271,13 @@ export async function produceProgrammaticVideo(input: ProgrammaticBrief, ports: 
     const p2 = critiquePrompt(brief, codeOf(current.files), { times: `${frames.map((f) => `${(f / 30).toFixed(2)}${inTransition.has(f) ? "(transição)" : ""}`).join(", ")} — quadros "(transição)" estão NO MEIO de uma passagem/entrada: não são estado final`, measured: measuredPreview });
     // Modo plano + prévia SEM defeito medido: a crítica é dispensada (nas provas ela foi barrada pelo juiz ou piorou o
     // vídeo; economiza crítica + prévia 2 + juiz). O julgamento absoluto e a correção fundamentada continuam.
-    const skipCritique = Boolean(fam) && measuredPreview.length === 0;
+    // ESTÚDIO: quando ligado, substitui a crítica de uma tacada — o Claude itera vendo os próprios renders.
+    const studio = ports.studio ? await ports.studio({ measured: measuredPreview, words: narration?.words ?? [], seconds: brief.seconds }) : undefined;
+    const studioOut = studio?.ok && studio.files?.length && checkComposition(studio.files).ok ? { ...current, files: studio.files } : undefined;
+    if (studio) notes.push(studioOut ? `estúdio do Claude: ${studio.renders ?? "?"} prévia(s) — ${String(studio.summary ?? "").slice(0, 200)}` : `estúdio do Claude sem resultado aproveitável (${String(studio.reason ?? "composição inválida").slice(0, 160)}); segue a crítica`);
+    const skipCritique = Boolean(studioOut) || (Boolean(fam) && measuredPreview.length === 0);
     if (skipCritique) notes.push("crítica dispensada: prévia sem defeito medido (o julgamento absoluto continua valendo)");
-    const out2 = skipCritique ? current : await ask("critica", p2, fam ? [prev.result.sheet] : images(prev.result.sheet), "creative", { problems: measuredPreview, times: frames.map((f) => `${(f / 30).toFixed(2)}${inTransition.has(f) ? "(transição)" : ""}`).join(", ") });
+    const out2 = studioOut ?? (skipCritique ? current : await ask("critica", p2, fam ? [prev.result.sheet] : images(prev.result.sheet), "creative", { problems: measuredPreview, times: frames.map((f) => `${(f / 30).toFixed(2)}${inTransition.has(f) ? "(transição)" : ""}`).join(", ") }));
     const keepVoice = (raw: ProgrammaticOutput): ProgrammaticOutput => { const o = lockMusic(raw); return ({ ...o, copy: { ...o.copy, scenes: current.copy.scenes.map((s, i) => ({ headline: o.copy.scenes[i]?.headline ?? s.headline, voice: s.voice })) } }); };
     // 4b) JUIZ: a versão criticada só substitui a da direção se não for PIOR visualmente (mesmos quadros).
     let chosen = keepVoice(out2);

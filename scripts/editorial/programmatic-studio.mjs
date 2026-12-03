@@ -1,0 +1,80 @@
+/**
+ * ESTÚDIO DO CLAUDE (03/12/2026): o Claude trabalha como no terminal — edita a composição, renderiza prévias, OLHA os
+ * quadros e corrige quantas vezes precisar — num contêiner isolado da imagem do worker (kit, Remotion, Chromium):
+ * rede Docker interna cuja única saída é o filtro (studio/egress-proxy.mjs) que só alcança a API do Claude; sem senhas
+ * do Vorix, sem banco, sem o servidor. Só a cópia da pasta do job é gravável. Ligado por VORIX_VIDEO_STUDIO=on.
+ */
+import { spawn } from "node:child_process";
+import { cp, mkdir, readdir, readFile, rm } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { CLAUDE } from "./claude-ask.mjs";
+
+export const STUDIO = { network: "vorix-estudio", proxy: "http://vorix-estudio-proxy:3128", tools: "/opt/vorix-claude/tools", minutes: 35, uid: 1000 };
+const SCHEMA = { type: "object", additionalProperties: false, required: ["summary", "renders", "done"], properties: { summary: { type: "string" }, renders: { type: "integer" }, done: { type: "boolean" } } };
+
+function run(cmd, args, { timeoutMs, input, env } = {}) {
+  return new Promise((ok) => {
+    const p = spawn(cmd, args, { shell: false, stdio: ["pipe", "pipe", "pipe"], ...(env ? { env } : {}) });
+    const o = [], e = [];
+    const timer = setTimeout(() => p.kill("SIGKILL"), timeoutMs ?? 120_000);
+    p.stdout.on("data", (b) => o.push(b)); p.stderr.on("data", (b) => e.push(b));
+    p.stdin.end(input ?? "");
+    p.on("close", (code) => { clearTimeout(timer); ok({ code, stdout: Buffer.concat(o).toString(), stderr: Buffer.concat(e).toString() }); });
+  });
+}
+
+export function studioPrompt({ brief, measured = [], words = [], seconds }) {
+  return [
+    `Você é o diretor de motion e editor deste Reels (${seconds ?? brief.seconds}s, 1080x1920, 30 fps) da marca ${brief.brand?.name}. Trabalhe como num estúdio: edite, renderize, OLHE e corrija até ficar com nível de agência — o vídeo que faz a pessoa parar o scroll.`,
+    `PAUTA: ${JSON.stringify(brief.idea)}`, brief.concept ? `CONCEITO ESCOLHIDO: ${JSON.stringify(brief.concept)}` : "",
+    `FATOS (únicos dados permitidos; número fora daqui reprova o vídeo): ${JSON.stringify(brief.facts ?? [])}`,
+    `MARCA: ${JSON.stringify({ palette: brief.brand?.palette, design: brief.brand?.design, tone: brief.brand?.tone })}`,
+    `ONDE ESTÁ TUDO: composição atual em /kit/src/video (Video.tsx e parts/*.tsx — SÓ aí você edita). Biblioteca e receitas em /kit/src/lib/vorix (leia antes de reinventar). Materiais reais em /kit/public e a lista em /kit/src/lib/vorix/materials.ts. Tempos das cenas em /kit/src/lib/vorix/timing.ts (presos à locução já gravada: NÃO altere).`,
+    words.length ? `LOCUÇÃO GRAVADA (palavra início–fim em s): ${words.map((w) => `${w.word} ${Number(w.start).toFixed(2)}–${Number(w.end).toFixed(2)}`).join(", ")}` : "",
+    measured.length ? `PROBLEMAS MEDIDOS NA PRÉVIA ATUAL (resolva todos): ${measured.join(" | ")}` : "",
+    `RENDERIZAR: node /kit/render.mjs preview 0,15,30,45,60,... (quadros a 30 fps; até 24 por vez) → /out/sheet.jpg (prancha) e /out/q-<quadro>.jpg. Abra as imagens com Read e olhe de verdade: legibilidade, hierarquia, ritmo, movimento entre quadros, uso das fotos reais (sem distorcer, sem cobrir a estampa/produto), cores da marca, logo no fecho, chamada legível.`,
+    `REGRAS: fotos reais nunca são redesenhadas nem esticadas; texto na tela curto e alinhado à fala; nada de número fora dos FATOS; mantenha a ordem e o sentido das cenas (a voz já está gravada). Faça pelo menos 3 rodadas de renderizar→olhar→corrigir; pare quando não houver mais o que melhorar. Deixe o código final renderizando sem erro.`,
+    `No fim devolva: summary (o que melhorou, 2 frases), renders (quantas prévias renderizou), done (true se a última prévia renderizou sem erro).`,
+  ].filter(Boolean).join("\n");
+}
+
+/** Argumentos do contêiner do estúdio (separados para teste: rede interna, sem privilégios, só a pasta do job gravável). */
+export function studioDockerArgs({ id, kit, out, home, image, cpus = "4", model }) {
+  const claudeArgs = ["-p", "--output-format", "json", "--json-schema", JSON.stringify(SCHEMA), "--permission-mode", "bypassPermissions",
+    "--no-session-persistence", "--strict-mcp-config", "--max-turns", "80", "--disallowedTools", "WebSearch,WebFetch,Task,Agent", ...(model ? ["--model", model] : [])];
+  return ["run", "--rm", "-i", "--name", id, "--network", STUDIO.network, "--read-only", "--tmpfs", "/tmp:rw,exec,size=3g", "--shm-size", "1g",
+    "--cpus", String(cpus), "--memory", "5g", "--memory-swap", "5g", "--pids-limit", "1024", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+    "--user", `${STUDIO.uid}:${STUDIO.uid}`, "-w", "/kit", "-e", "HOME=/home/estudio", "-e", "CLAUDE_CONFIG_DIR=/home/estudio/.claude",
+    "-e", `HTTPS_PROXY=${STUDIO.proxy}`, "-e", `HTTP_PROXY=${STUDIO.proxy}`, "-e", "NO_PROXY=localhost,127.0.0.1", "-e", "DISABLE_AUTOUPDATER=1",
+    "-e", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "-e", "CLAUDE_CODE_OAUTH_TOKEN", "-e", `RENDER_CONCURRENCY=${Math.max(1, Number(cpus) - 1)}`,
+    "-v", `${kit}:/kit:rw`, "-v", `${out}:/out:rw`, "-v", `${home}:/home/estudio:rw`, "-v", `${STUDIO.tools}:/opt/claude-tools:ro`,
+    "--entrypoint", "/opt/claude-tools/node_modules/.bin/claude", image, ...claudeArgs];
+}
+
+export async function studioSession({ jobDir, kitDir, brief, measured, words, seconds, image, cpus, ops = [] }) {
+  const token = (await readFile(CLAUDE.token, "utf8").catch(() => "")).trim();
+  if (!token) return { ok: false, reason: "sem credencial do Claude" };
+  const dir = join(jobDir, "estudio"), kit = join(dir, "kit"), out = join(dir, "out"), home = join(dir, "home");
+  await rm(dir, { recursive: true, force: true });
+  await cp(kitDir, kit, { recursive: true });
+  for (const d of [out, home]) await mkdir(d, { recursive: true });
+  await run("chown", ["-R", `${STUDIO.uid}:${STUDIO.uid}`, dir], { timeoutMs: 60_000 });
+  const id = `vorix-sbx-estudio-${Date.now()}`;
+  const t0 = Date.now();
+  const r = await run("timeout", [String(STUDIO.minutes * 60), "docker", ...studioDockerArgs({ id, kit, out, home, image, cpus, model: process.env.VORIX_CLAUDE_MODEL })],
+    { timeoutMs: STUDIO.minutes * 60_000 + 60_000, input: studioPrompt({ brief, measured, words, seconds }), env: { PATH: process.env.PATH ?? "/usr/bin:/bin", CLAUDE_CODE_OAUTH_TOKEN: token } });
+  await run("docker", ["rm", "-f", id], { timeoutMs: 30_000 });
+  let res; try { res = JSON.parse(r.stdout.trim().split("\n").filter((l) => l.startsWith("{")).at(-1) ?? "null"); } catch { res = null; }
+  const output = res?.structured_output ?? (() => { try { return JSON.parse(res?.result ?? "null"); } catch { return null; } })();
+  const files = [];
+  const walk = async (base, rel = "") => { for (const e of await readdir(join(base, rel), { withFileTypes: true })) { const p = rel ? `${rel}/${e.name}` : e.name; if (e.isDirectory()) await walk(base, p); else if (/\.tsx?$/.test(e.name)) files.push({ path: `src/video/${p}`, content: await readFile(join(base, p), "utf8") }); } };
+  await walk(join(kit, "src", "video")).catch(() => undefined);
+  const u = res?.usage;
+  const usage = u ? { inputTokens: (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0), cachedInputTokens: u.cache_read_input_tokens ?? 0, outputTokens: u.output_tokens ?? 0 } : undefined;
+  const ok = Boolean(output?.done) && files.length > 0;
+  const detail = String(output?.summary ?? res?.result ?? r.stderr.slice(-300)).slice(0, 400);
+  ops.push({ step: "estúdio do Claude", ms: Date.now() - t0, ok, renders: output?.renders, turns: res?.num_turns, detail });
+  const sheet = existsSync(join(out, "sheet.jpg")) ? join(out, "sheet.jpg") : undefined;
+  return ok ? { ok, files, summary: output.summary, renders: output.renders, ...(sheet ? { sheet } : {}), ...(usage ? { usage } : {}) } : { ok: false, reason: detail };
+}

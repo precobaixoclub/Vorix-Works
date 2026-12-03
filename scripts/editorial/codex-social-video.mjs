@@ -278,7 +278,7 @@ async function programmaticEnabled(workspaceId) {
 }
 
 /** Materiais em resolução real (só desta empresa) → pasta do job. Mesmas fontes = mesmo preparo (refação reaproveita). */
-async function fetchSources(jobDir, workspaceId, sources) {
+async function fetchSources(jobDir, workspaceId, sources, webPhotos = []) {
   const keys = sources.filter((m) => m.objectKey).slice(0, 8);
   const bytes = keys.length ? await callContainer({ workspaceId, action: "video_material_bytes", keys: keys.map((m) => m.objectKey) }) : { files: [] };
   const local = [];
@@ -293,6 +293,8 @@ async function fetchSources(jobDir, workspaceId, sources) {
     // Rótulo PARA A IA sem códigos internos (consumerLabel); o grupo junta as variações da mesma estampa no preparo.
     local.push({ id: `M${i + 1}`, path, kind, label: m.consumerLabel ?? m.label ?? m.role ?? "material", width: m.width, height: m.height, ...(m.group ? { group: m.group } : {}) });
   }
+  // Fotos reais trazidas pela pesquisa (baixadas e conferidas pelo piloto): material de imagem comum.
+  for (const [i, w] of webPhotos.slice(0, 3).entries()) local.push({ id: `W${i + 1}`, path: w.path, kind: "image", label: w.label });
   return { keys, local };
 }
 
@@ -346,7 +348,9 @@ async function uploadDossier(workspaceId, runId, dir) {
 const RESEARCH_SCHEMA = { type: "object", additionalProperties: false, required: ["facts", "summary"], properties: {
   summary: { type: "string" },
   facts: { type: "array", maxItems: 8, items: { type: "object", additionalProperties: false, required: ["fact", "source"], properties: {
-    fact: { type: "string" }, source: { type: "string" }, seenAt: { type: "string" } } } } } };
+    fact: { type: "string" }, source: { type: "string" }, seenAt: { type: "string" } } } },
+  images: { type: "array", maxItems: 4, items: { type: "object", additionalProperties: false, required: ["url", "page", "what"], properties: {
+    url: { type: "string" }, page: { type: "string" }, what: { type: "string" } } } } } };
 async function researchFacts(selection, idea, operations) {
   if (ENGINE !== "claude" || process.env.VORIX_VIDEO_RESEARCH === "off") return [];
   const today = new Date().toISOString().slice(0, 10);
@@ -356,6 +360,7 @@ async function researchFacts(selection, idea, operations) {
     selection.segment ? `Segmento: ${selection.segment}` : undefined,
     `Use WebSearch e WebFetch: comece pelo site da marca e vá atrás de preços reais (o mesmo produto em lojas diferentes, histórico, faixa de preço), dados do tema, tendências e informações que o público reconhece. Abra a página antes de usar um dado.`,
     `REGRAS: copie números e nomes EXATAMENTE como estão na página; cada fato com a URL exata onde foi visto (source) e a data (seenAt). Nada de concorrente falado mal, nada de dado sem página aberta, nada inventado. Se não achar nada útil, devolva facts vazio.`,
+    `FOTOS (opcional, até 4): endereço DIRETO da imagem (url, .jpg/.png/.webp) + a página onde ela aparece (page) + o que mostra (what). Só do site da própria marca${photoStores(selection).length ? ` ou a foto do PRODUTO na página da loja (${photoStores(selection).join(", ")})` : ""}. Fotos de outros sites têm direito autoral: não traga.`,
     `Devolva até 8 fatos curtos (uma frase cada) e um resumo de 2 linhas do que encontrou.`,
   ].filter(Boolean).join("\n");
   const t0 = Date.now();
@@ -364,11 +369,41 @@ async function researchFacts(selection, idea, operations) {
     const facts = (output?.facts ?? []).filter((f) => /^https?:\/\//.test(String(f.source ?? "")) && String(f.fact ?? "").trim()).slice(0, 8)
       .map((f) => ({ fact: String(f.fact).trim().slice(0, 300), source: String(f.source).trim().slice(0, 300), ...(f.seenAt ? { seenAt: String(f.seenAt).slice(0, 20) } : {}) }));
     operations.push({ step: "programático: pesquisa na internet", durationMs: Date.now() - t0, outcome: `${facts.length} fato(s) com fonte`, detail: facts.map((f) => `${f.fact} [${f.source}]`).join(" | ").slice(0, 600) });
+    facts.images = (output?.images ?? []).slice(0, 4);
     return facts;
   } catch (error) {
     operations.push({ step: "programático: pesquisa na internet", outcome: "failed", detail: String(error?.message ?? error).slice(0, 200) });
     return [];
   }
+}
+
+/** Lojas cujas fotos de PRODUTO podem entrar (comparador de preços mostra o produto da loja). Outras marcas: só o próprio site. */
+const STORE_PHOTO_HOSTS = { "precobaixoclub.com.br": ["mlstatic.com", "kabum.com.br", "media-amazon.com", "ssl-images-amazon.com", "mlcdn.com.br", "magazineluiza.com.br", "casasbahia.com.br", "pontofrio.com.br", "americanas.com.br", "shopee.com.br", "susercontent.com", "alicdn.com", "aliexpress-media.com"] };
+const photoStores = (selection) => { try { return STORE_PHOTO_HOSTS[new URL(selection.site).hostname.replace(/^www\./, "")] ?? []; } catch { return []; } };
+const hostIn = (host, domain) => host === domain || host.endsWith(`.${domain}`);
+/** Fotos REAIS apontadas pela pesquisa: o piloto baixa (https, domínio conferido, só imagem, até 8 MB). Nunca a IA. */
+async function downloadResearchPhotos(jobDir, selection, images, operations) {
+  const out = [];
+  let brand = ""; try { brand = new URL(selection.site).hostname.replace(/^www\./, ""); } catch { /* sem site */ }
+  const stores = photoStores(selection);
+  for (const img of images ?? []) {
+    try {
+      const url = new URL(img.url);
+      const ok = url.protocol === "https:" && ((brand && hostIn(url.hostname, brand)) || stores.some((d) => hostIn(url.hostname, d)));
+      if (!ok) { operations.push({ step: "foto da pesquisa", outcome: "recusada (fora do site da marca/lojas)", detail: url.hostname }); continue; }
+      const res = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(20_000), headers: { "user-agent": "Mozilla/5.0 (compatible; VorixBot/1.0)" } });
+      const bytes = Buffer.from(await res.arrayBuffer());
+      const ext = bytes[0] === 0xff && bytes[1] === 0xd8 ? ".jpg" : bytes.subarray(0, 4).toString("hex") === "89504e47" ? ".png" : bytes.subarray(8, 12).toString("latin1") === "WEBP" ? ".webp" : "";
+      if (!res.ok || !ext || bytes.length < 5_000 || bytes.length > 8 * 1024 * 1024) { operations.push({ step: "foto da pesquisa", outcome: "recusada (não é imagem válida)", detail: url.hostname }); continue; }
+      await mkdir(join(jobDir, "web"), { recursive: true });
+      const path = join(jobDir, "web", `W${out.length + 1}${ext}`);
+      await writeFile(path, bytes);
+      out.push({ path, label: `foto real: ${String(img.what).slice(0, 120)} (fonte: ${String(img.page).slice(0, 160)})` });
+      if (out.length >= 3) break;
+    } catch (error) { operations.push({ step: "foto da pesquisa", outcome: "falhou", detail: String(error?.message ?? error).slice(0, 120) }); }
+  }
+  if (out.length) operations.push({ step: "fotos da pesquisa", outcome: `${out.length} baixada(s)`, detail: out.map((p) => p.label).join(" | ").slice(0, 400) });
+  return out;
 }
 
 async function runProgrammatic({ jobDir, workspaceId, selection, idea, materials, operations, settings }) {
@@ -437,7 +472,8 @@ async function runProgrammatic({ jobDir, workspaceId, selection, idea, materials
   if (research.length) brief.facts = [...brief.facts, ...research.map((f) => `${f.fact} (fonte: ${f.source}${f.seenAt ? `, visto em ${f.seenAt}` : ""})`.slice(0, 600))];
   if (built.missing.length) operations.push({ step: "programático: briefing", outcome: "ausências registradas", detail: built.missing.join("; ").slice(0, 300) });
   const work = join(jobDir, "programatico");
-  const { keys, local } = await fetchSources(jobDir, workspaceId, built.chosen);
+  const webPhotos = await downloadResearchPhotos(jobDir, selection, research.images, operations);
+  const { keys, local } = await fetchSources(jobDir, workspaceId, built.chosen, webPhotos);
   // CAPTURA SOB DEMANDA: com o site da marca cadastrado, a IA decide se ESTE filme precisa de uma gravação nova da
   // interface real (e escreve a receita a partir da sondagem). O gravador roda isolado, só no domínio da marca; a
   // gravação vira material (e fica no storage da empresa, para a refação). Qualquer falha: segue com o que já existe.

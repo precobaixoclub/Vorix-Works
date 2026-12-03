@@ -7,6 +7,7 @@
  * mixagem "profissional" — fica SEMPRE como "manual": decisão humana, nunca nota automática.
  */
 import type { GateCheck } from "../video-quality-gate.js";
+import { spokenNumbers } from "./programmatic-brief.js";
 
 export type Word = { word: string; start: number; end: number };
 export type AudioMeasures = {
@@ -58,7 +59,8 @@ export function pauseReview(script: string, words: readonly Word[]): { excessive
 
 /** Ordem das palavras ouvidas na mix × roteiro (LCS / tamanho do roteiro): pega fala trocada, cortada ou repetida. */
 export function orderFidelity(script: string, heard: readonly Word[]): number {
-  const a = tokens(script).map(fold).filter(Boolean), b = heard.map((w) => fold(w.word)).filter(Boolean);
+  // Roteiro e transcrição na MESMA forma falada: preço e número por extenso dos dois lados (o Whisper escreve "R$ 8,90").
+  const a = tokens(spokenNumbers(script)).map(fold).filter(Boolean), b = tokens(spokenNumbers(heard.map((w) => w.word).join(" "))).map(fold).filter(Boolean);
   if (!a.length) return 1;
   const prev = new Array(b.length + 1).fill(0);
   for (let i = 1; i <= a.length; i += 1) {

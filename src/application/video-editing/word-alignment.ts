@@ -10,6 +10,7 @@ export type TimedWord = { word: string; start: number; end: number };
 export type AlignedWord = TimedWord & { source: "asr" | "interpolated"; heard?: string };
 
 import { numberToWords } from "./speech-script.js";
+import { spokenNumbers } from "./programmatic/programmatic-brief.js";
 
 const plain = (w: string) => w.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^a-z0-9]/g, "");
 /** Forma canônica: o Whisper escreve números em dígitos ("3", "37") e o roteiro por extenso ("três", "000037"). */
@@ -52,7 +53,15 @@ export function splitHeard(heard: readonly TimedWord[]): TimedWord[] {
  * "13%" → "treze por cento", "site.com.br" → "site ponto com ponto br" (01/12: roteiro por extenso e ASR em
  * algarismos derrubaram a cobertura para 73% com a fala correta). Se o roteiro traz o próprio algarismo, nada muda.
  */
-export function spokenForms(heard: readonly TimedWord[], script: readonly string[]): TimedWord[] {
+export function spokenForms(heardIn: readonly TimedWord[], script: readonly string[]): TimedWord[] {
+  // Preço: "R$" + "8,90" (ou "R$8,90") viram UMA ocorrência falada "oito reais e noventa centavos" (03/12/2026: o
+  // roteiro vai por extenso para a voz e a conferência via "oito vírgula noventa" — 56% do roteiro "ouvido").
+  const heard: TimedWord[] = [];
+  for (const h of heardIn) {
+    const prev = heard.at(-1);
+    if (prev && /^R\$$/i.test(prev.word.trim()) && /^\d/.test(h.word.trim())) { heard[heard.length - 1] = { word: `R$${h.word.trim()}`, start: prev.start, end: h.end }; continue; }
+    heard.push(h);
+  }
   const scriptDigits = new Set(script.map((w) => plain(w)).filter((w) => /\d/.test(w)));
   const scriptSaysPonto = script.some((w) => plain(w) === "ponto");
   const spread = (h: TimedWord, parts: string[]): TimedWord[] => parts.map((word, i) => ({ word, start: h.start + ((h.end - h.start) * i) / parts.length, end: h.start + ((h.end - h.start) * (i + 1)) / parts.length }));
@@ -66,6 +75,7 @@ export function spokenForms(heard: readonly TimedWord[], script: readonly string
       for (let i = 0; i < script.length && words.length === 1; i += 1) for (let k = 2; k <= 4 && i + k <= script.length; k += 1) if (script.slice(i, i + k).map(plain).join("") === head) { words = script.slice(i, i + k).map((w) => w.replace(/[.,!?]+$/, "")); break; }
       return spread(h, [...words, ...domain[2]!.split(".").filter(Boolean).flatMap((p) => ["ponto", p])]);
     }
+    if (/^R\$\d/i.test(raw) && !scriptDigits.has(plain(raw))) return spread(h, spokenNumbers(raw.replace(/[.,!?]+$/, "").replace(/^R\$/i, "R$ ")).split(/\s+/).filter(Boolean));
     const num = /^(\d{1,4})(?:[.,](\d{1,2}))?(%)?[.,]?$/.exec(raw);
     if (num && !scriptDigits.has(plain(raw))) {
       const words = numberToWords(Number(num[1])).split(/\s+/);

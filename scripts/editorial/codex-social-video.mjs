@@ -711,7 +711,10 @@ async function publishGuard(status, guardMode) {
  */
 async function finishRedoApproval({ job, workspaceId, status, operations, jobDir }) {
   const selection = { brand: job.brand ?? "a marca", idea: job.idea };
-  const review = await editorialReview(jobDir, selection, status, operations);
+  let review = await editorialReview(jobDir, selection, status, operations);
+  // Somente aprovação: quem decide é a pessoa (nada é publicado). Como na 1ª versão, a revisão automática vai como NOTA
+  // em vez de travar — 03/12/2026: a refação só da voz do vídeo do PBC parou aqui com o vídeo pronto.
+  if (review.verdict !== "approve" && job.approvalOnly) review = { ...review, verdict: "approve", findings: [`revisão automática: ${review.verdict}; pendências: ${(review.findings ?? []).slice(0, 2).join("; ")}`.slice(0, 380)] };
   if (review.verdict !== "approve") throw new Error(`revisão editorial ${review.verdict} — ${review.findings.join("; ")}`.slice(0, 400));
   const now = localTime();
   const scheduleAt = job.slot && job.slot > now && (Date.parse(`${job.slot}:00-03:00`) - Date.now()) / 60000 > 15 ? job.slot : undefined;

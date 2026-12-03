@@ -223,3 +223,20 @@ test("pauta da capa recebe a tela da CAPA, mesmo com o bloco fixo do prompt cita
   assert.equal(plan.decision.feature.feature.key, "site_capa");
   assert.equal(plan.screens[0].transmitted.find((item) => item.role === "software_capture").id, "capa");
 });
+
+test("vídeo: sincronia da fala procura a cena seguinte DEPOIS da fala da cena atual (palavra repetida não engana)", async () => {
+  const { syncReview } = await import("../dist/application/video-editing/programmatic/audio-review.js");
+  const say = (text, start, step = 0.3) => text.split(" ").map((word, i) => ({ word, start: +(start + i * step).toFixed(2), end: +(start + i * step + 0.25).toFixed(2) }));
+  const scenes = [
+    { start: 0, end: 4, voice: "Três estampas prontas e veja a primeira" },
+    { start: 4, end: 8, voice: "Veja a segunda estampa" },
+    { start: 8, end: 12, voice: "Veja no link da bio" },
+  ];
+  const words = [...say("Três estampas prontas e veja a primeira", 0.1), ...say("Veja a segunda estampa", 4.2), ...say("Veja no link da bio", 8.2)];
+  const r = syncReview(scenes, words);
+  assert.deepEqual(r.map((x) => x.offset), [0.1, 0.2, 0.2], "antes: a cena 2 casava com o 'veja' do meio da cena 1 (−2,8 s)");
+  assert.ok(r.every((x) => x.ok));
+  // Fala de fato adiantada continua reprovada.
+  const early = syncReview(scenes, [...say("Três estampas prontas e veja a primeira", 0.1), ...say("Veja a segunda estampa", 3.2), ...say("Veja no link da bio", 8.2)]);
+  assert.equal(early[1].ok, false);
+});

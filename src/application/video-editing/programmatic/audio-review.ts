@@ -79,7 +79,10 @@ export function syncReview(scenes: readonly { start: number; end: number; voice?
     if (w >= words.length) { out.push({ scene: i + 1, offset: Number.NaN, ok: false }); w = 0; continue; }
     const offset = +(words[w]!.start - sc.start).toFixed(2);
     out.push({ scene: i + 1, offset, ok: offset >= -AUDIO_LIMITS.syncLead && offset <= AUDIO_LIMITS.syncLate });
-    w += 1;
+    // Pula a fala DESTA cena antes de procurar a próxima (folga de 2 palavras para a transcrição): antes avançava uma
+    // palavra só, e a 1ª palavra da cena seguinte ("a", "e", "veja"…) casava com uma ocorrência no meio desta —
+    // 02/12/2026, CMKV: "cena 5 −1,76 s" com as cenas 2–4 em +0,22 s.
+    w += Math.max(1, tokens(sc.voice ?? "").length - 2);
   }
   return out;
 }

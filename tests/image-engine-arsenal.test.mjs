@@ -273,3 +273,17 @@ test("peça de tela com IA disponível: o Codex cria a cena e a tela real entra 
   const semIa = planEditorialCreative({ ...base, allowAi: false });
   assert.notEqual(semIa.screens[0].spec.composition.archetype, "software_scene");
 });
+
+test("software sem tela real ligada à pauta: imagem conceitual que dá contexto (não trava, não usa tela aleatória)", async () => {
+  const { planEditorialCreative } = await import("../dist/application/creative-engine/plan-editorial-creative.js");
+  const libraryCaptures = [{ id: "reuniao", source: "brand_library", materialType: "screenshot_site", name: "Resumo da reunião", tags: ["feature:reunioes_analise"] }];
+  const base = { workspaceId: "w", brandName: "Vorix Works", businessKind: "software", softwareFeatures: [{ key: "editor_site", label: "Editor de site e loja da Vorix", keywords: ["site", "vitrine", "loja online"] }, { key: "reunioes_analise", label: "Reuniões", keywords: ["reuniao", "resumo"] }],
+    idea: { id: "i", format: "single_image", title: "Sua vitrine não precisa fechar com a porta", keyMessage: "Apresente seus produtos também fora do horário da loja." }, ideaReferences: [], libraryCaptures, history: [] };
+  const plan = planEditorialCreative({ ...base, allowAi: true });
+  assert.equal(plan.blocked, false);
+  assert.equal(plan.decision.mode, "conceptual");
+  assert.equal(plan.screens[0].transmitted.some((item) => item.role === "software_capture"), false, "nunca a tela de reunião");
+  assert.ok(plan.screens[0].spec.fidelityConstraints.some((c) => /interface legível/.test(c)));
+  const refacao = planEditorialCreative({ ...base, allowAi: false });
+  assert.equal(refacao.blocked, true, "refação que exige a tela real continua travando");
+});

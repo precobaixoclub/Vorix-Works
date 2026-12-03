@@ -248,7 +248,7 @@ export function buildCreativeSpec(input: BuildCreativeSpecInput): CreativeSpec {
         "Nada de tela vazia, painel genérico ou interface inventada pela IA.",
         "Captura legível: sem distorção que impeça a leitura.",
       ]
-      : ["Liberdade visual dentro da identidade da marca.", "Não simular produto ou interface reais."];
+      : ["Liberdade visual dentro da identidade da marca.", "Não simular produto ou interface reais.", "Telas de celular ou computador, se aparecerem, ficam abstratas (brilho, ícones, emojis) — nunca uma interface legível.", "Dar contexto ao texto da peça: cena, objeto, metáfora, ícones ou emojis 3D que façam entender o assunto à primeira vista."];
   const avoid = decision.mode === "physical_product"
     ? ["prints de catálogo", "troca da estampa", "mudança de cor", "produto diferente", "cabides ou araras vazios", "repetir a composição das peças anteriores"]
     : decision.mode === "software"

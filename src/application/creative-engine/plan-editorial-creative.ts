@@ -193,9 +193,15 @@ export function planEditorialCreative(input: PlanEditorialCreativeInput): Editor
 
   decision = classifyVisualIntent({ businessKind: input.businessKind, idea: { ...input.idea, objective: input.idea.commercialObjective }, references, explicitMode: input.explicitMode ?? decision.mode, softwareFeatures: input.softwareFeatures });
   const primaryProduct = references.find((reference) => reference.role === "product_photo")?.productCode;
-  const resolved = resolveReferencesForMode(decision.mode, references, {
+  let resolved = resolveReferencesForMode(decision.mode, references, {
     productCode: primaryProduct, featureKeywords: decision.feature?.feature.keywords, featureLabel: decision.feature?.feature.label, ideaText: decision.mode === "software" ? ideaCoreText(input.idea) : ideaText(input.idea),
   });
+  // Sem tela real ligada à pauta (03/12/2026, pedido do usuário): em vez de travar, imagem CONCEITUAL que dá contexto ao
+  // texto (cena, metáfora, objetos, ícones/emojis) — sem interface inventada. Refação que exige a tela real continua travando.
+  if (decision.mode === "software" && !resolved.primary && input.allowAi) {
+    decision = { ...decision, mode: "conceptual", demonstratesProduct: false, reasons: [...decision.reasons, `Sem tela real${decision.feature ? ` de "${decision.feature.feature.label}"` : " ligada a esta pauta"} na Biblioteca: imagem conceitual que dá contexto ao texto, sem interface inventada.`] };
+    resolved = resolveReferencesForMode("conceptual", references.filter((reference) => reference.role !== "software_capture"), { ideaText: ideaText(input.idea) });
+  }
   if (themeGap) {
     resolved.missing = [
       ...resolved.missing.filter((item) => item.code !== "PRODUCT_PHOTO_MISSING"),

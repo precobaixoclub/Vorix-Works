@@ -135,7 +135,7 @@ export async function speakScript(input: SpeakInput & { audio?: string }, outDir
     tts = { durationSeconds: wavSeconds(bytes) };
   } else {
     if (!isLocalTtsConfigured(env)) throw new Error("voz local não configurada nesta imagem");
-    tts = await synthesizeLocal({ engine: "kokoro", voice: input.voice?.trim() || "pf_dora", segments: [{ text: voices.join(" "), speed: input.speed ?? 1, expressiveness: 0.7, pauseAfterMs: 0, lineIndex: 0, emphasis: false }], output: out, env, timeoutMs: 300_000 });
+    tts = await synthesizeLocal({ engine: "kokoro", voice: input.voice?.trim() || "pf_dora", segments: [{ text: (await import("../../application/video-editing/programmatic/programmatic-brief.js")).speechText(voices.join(" ")), speed: input.speed ?? 1, expressiveness: 0.7, pauseAfterMs: 0, lineIndex: 0, emphasis: false }], output: out, env, timeoutMs: 300_000 });
   }
   const transcriber = new WhisperVideoTranscriber({ pythonPath: env.MEETINGS_WHISPER_PYTHON?.trim() || "python3", scriptPath: join(process.cwd(), "scripts", "meetings", "faster_whisper_transcribe.py"), model: env.MEETINGS_WHISPER_MODEL?.trim() || "small", computeType: "int8", threads: 2, ...(env.MEETINGS_WHISPER_CACHE_DIR?.trim() ? { cacheDir: env.MEETINGS_WHISPER_CACHE_DIR.trim() } : {}) });
   const heard = transcriptWords(await transcriber.transcribe(out, outDir));

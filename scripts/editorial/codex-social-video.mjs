@@ -279,8 +279,9 @@ async function programmaticEnabled(workspaceId) {
 }
 
 /** Materiais em resolução real (só desta empresa) → pasta do job. Mesmas fontes = mesmo preparo (refação reaproveita). */
-async function fetchSources(jobDir, workspaceId, sources, webPhotos = []) {
-  const keys = sources.filter((m) => m.objectKey).slice(0, 8);
+async function fetchSources(jobDir, workspaceId, sources) {
+  // Até 12 (limite do backend): materiais da marca + gravação do site + fotos da pesquisa, todos no storage da empresa.
+  const keys = sources.filter((m) => m.objectKey).slice(0, 12);
   const bytes = keys.length ? await callContainer({ workspaceId, action: "video_material_bytes", keys: keys.map((m) => m.objectKey) }) : { files: [] };
   const local = [];
   await mkdir(join(jobDir, "materiais"), { recursive: true });
@@ -288,15 +289,26 @@ async function fetchSources(jobDir, workspaceId, sources, webPhotos = []) {
     const file = bytes.files.find((f) => f.key === m.objectKey);
     if (!file) continue;
     const ext = m.objectKey.match(/\.[a-z0-9]+$/i)?.[0] ?? ".png";
-    const path = join(jobDir, "materiais", `M${i + 1}${ext}`);
+    // Id ESTÁVEL (gravado nas fontes da versão): o código do vídeo usa o nome do arquivo, e a refação precisa do mesmo.
+    const id = m.localId ?? `M${i + 1}`;
+    const path = join(jobDir, "materiais", `${id}${ext}`);
     await writeFile(path, Buffer.from(file.data, "base64"));
     const kind = m.kind === "video" ? "screen_recording" : m.role === "product_photo" ? "product" : m.role === "logo" ? "logo" : "image";
     // Rótulo PARA A IA sem códigos internos (consumerLabel); o grupo junta as variações da mesma estampa no preparo.
-    local.push({ id: `M${i + 1}`, path, kind, label: m.consumerLabel ?? m.label ?? m.role ?? "material", width: m.width, height: m.height, ...(m.group ? { group: m.group } : {}) });
+    local.push({ id, path, kind, label: m.consumerLabel ?? m.label ?? m.role ?? "material", width: m.width, height: m.height, ...(m.group ? { group: m.group } : {}), ...(m.capture ? { capture: m.capture } : {}) });
   }
-  // Fotos reais trazidas pela pesquisa (baixadas e conferidas pelo piloto): material de imagem comum.
-  for (const [i, w] of webPhotos.slice(0, 3).entries()) local.push({ id: `W${i + 1}`, path: w.path, kind: "image", label: w.label });
   return { keys, local };
+}
+
+/** Fotos da pesquisa vão para o storage da marca ANTES de entrar no vídeo: sem chave, a refação não as encontraria. */
+async function storeResearchPhotos(workspaceId, ideaId, webPhotos, operations) {
+  const stored = [];
+  for (const w of webPhotos) {
+    const r = await callContainer({ workspaceId, action: "video_upload_photo", ideaId, data: (await readFile(w.path)).toString("base64") }).catch((error) => ({ error: error.message }));
+    if (!r?.objectKey) { operations.push({ step: "foto da pesquisa", outcome: "não guardada (fica fora do vídeo)", detail: String(r?.error ?? "").slice(0, 160) }); continue; }
+    stored.push({ objectKey: r.objectKey, kind: "image", role: "web_photo", label: w.label, width: r.width, height: r.height, localId: `W${stored.length + 1}` });
+  }
+  return stored;
 }
 
 const programmaticAsk = (jobDir, operations, schema) => async (stage, prompt, images) => {
@@ -435,8 +447,8 @@ async function runProgrammatic({ jobDir, workspaceId, selection, idea, materials
   if (research.length) brief.facts = [...brief.facts, ...research.map((f) => `${f.fact} (fonte: ${f.source}${f.seenAt ? `, visto em ${f.seenAt}` : ""})`.slice(0, 600))];
   if (built.missing.length) operations.push({ step: "programático: briefing", outcome: "ausências registradas", detail: built.missing.join("; ").slice(0, 300) });
   const work = join(jobDir, "programatico");
-  const webPhotos = await downloadResearchPhotos(jobDir, selection, research.images, operations);
-  const { keys, local } = await fetchSources(jobDir, workspaceId, built.chosen, webPhotos);
+  const webPhotos = await storeResearchPhotos(workspaceId, idea.id, await downloadResearchPhotos(jobDir, selection, research.images, operations), operations);
+  const { keys, local } = await fetchSources(jobDir, workspaceId, [...built.chosen.filter((m) => m.objectKey).slice(0, 8).map((m, i) => ({ ...m, localId: `M${i + 1}` })), ...webPhotos]);
   // CAPTURA SOB DEMANDA: com o site da marca cadastrado, a IA decide se ESTE filme precisa de uma gravação nova da
   // interface real (e escreve a receita a partir da sondagem). O gravador roda isolado, só no domínio da marca; a
   // gravação vira material (e fica no storage da empresa, para a refação). Qualquer falha: segue com o que já existe.
@@ -450,8 +462,9 @@ async function runProgrammatic({ jobDir, workspaceId, selection, idea, materials
         const shot = await host.captureSite(join(jobDir, "captura"), recipe);
         const uploaded = await callContainer({ workspaceId, action: "video_upload_media", ideaId: idea.id, data: (await readFile(shot.video)).toString("base64") });
         const label = `gravação real do site da marca: ${String(plan.label || "navegação").slice(0, 80)}`;
-        keys.push({ objectKey: uploaded.objectKey, kind: "video", role: "screen_recording", label });
-        local.push({ id: `M${local.length + 1}`, path: shot.video, kind: "screen_recording", label, width: shot.capture.width, height: shot.capture.height, capture: shot.capture });
+        const localId = `M${local.length + 1}`;
+        keys.push({ objectKey: uploaded.objectKey, kind: "video", role: "screen_recording", label, localId, capture: shot.capture, width: shot.capture.width, height: shot.capture.height });
+        local.push({ id: localId, path: shot.video, kind: "screen_recording", label, width: shot.capture.width, height: shot.capture.height, capture: shot.capture });
         operations.push({ step: "programático: captura do site", outcome: `${shot.capture.seconds} s, ${shot.capture.stops?.length ?? 0} marcações`, detail: recipe.steps.map((s) => s.action).join(" → ").slice(0, 200) });
       }
     } catch (error) { operations.push({ step: "programático: captura do site", outcome: "failed", detail: String(error.message).slice(0, 200) }); }
@@ -478,7 +491,7 @@ async function runProgrammatic({ jobDir, workspaceId, selection, idea, materials
   music = decided.music;
   operations.push({ step: "programático: música", outcome: decided.decidedBy, detail: `${JSON.stringify(music)} — ${String(decided.reason ?? "").slice(0, 160)}` });
   const runId = `${String(idea.externalId ?? idea.id).toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 30)}-${Date.now().toString(36)}`;
-  const sources = keys.map(({ objectKey, kind, role, label, consumerLabel, width, height, group }) => ({ objectKey, kind, role, label: consumerLabel ?? label, width, height, ...(group ? { group } : {}) }));
+  const sources = keys.map(({ objectKey, kind, role, label, consumerLabel, width, height, group, localId, capture }) => ({ objectKey, kind, role, label: consumerLabel ?? label, width, height, ...(group ? { group } : {}), ...(localId ? { localId } : {}), ...(capture ? { capture } : {}) }));
   const extra = { concept: conceptRecord, music: decided, skills: result.skillPack, internal: built.internal, missing: built.missing };
   const queueVersion = async (r, { parent, reason } = {}) => {
     const mp4 = await host.packageForQueue(work, r);

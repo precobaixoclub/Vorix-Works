@@ -25,7 +25,7 @@ function run(cmd, args, { timeoutMs, input, env } = {}) {
   });
 }
 
-export function studioPrompt({ brief, measured = [], words = [], seconds }) {
+export function studioPrompt({ brief, measured = [], words = [], seconds, redo }) {
   return [
     `Você é o diretor de motion e editor deste Reels (${seconds ?? brief.seconds}s, 1080x1920, 30 fps) da marca ${brief.brand?.name}. Trabalhe como num estúdio: edite, renderize, OLHE e corrija até ficar com nível de agência — o vídeo que faz a pessoa parar o scroll.`,
     `PAUTA: ${JSON.stringify(brief.idea)}`, brief.concept ? `CONCEITO ESCOLHIDO: ${JSON.stringify(brief.concept)}` : "",
@@ -33,6 +33,7 @@ export function studioPrompt({ brief, measured = [], words = [], seconds }) {
     `MARCA: ${JSON.stringify({ palette: brief.brand?.palette, design: brief.brand?.design, tone: brief.brand?.tone })}`,
     `ONDE ESTÁ TUDO: composição atual em /kit/src/video (Video.tsx e parts/*.tsx — SÓ aí você edita). Biblioteca e receitas em /kit/src/lib/vorix (leia antes de reinventar). Materiais reais em /kit/public e a lista em /kit/src/lib/vorix/materials.ts. Tempos das cenas em /kit/src/lib/vorix/timing.ts (presos à locução já gravada: NÃO altere).`,
     words.length ? `LOCUÇÃO GRAVADA (palavra início–fim em s): ${words.map((w) => `${w.word} ${Number(w.start).toFixed(2)}–${Number(w.end).toFixed(2)}`).join(", ")}` : "",
+    redo ? `REFAÇÃO PEDIDA PELO CLIENTE (prioridade máxima): "${String(redo).slice(0, 600)}". A composição em /kit/src/video já traz uma primeira edição para isso. Renderize, confira nas prévias que o pedido ficou resolvido de verdade e corrija o que faltar; NÃO mude o que o cliente não pediu (copy das outras cenas, materiais, estrutura).` : "",
     measured.length ? `PROBLEMAS MEDIDOS NA PRÉVIA ATUAL (resolva todos): ${measured.join(" | ")}` : "",
     `RENDERIZAR: node /kit/render.mjs preview 0,15,30,45,60,... (quadros a 30 fps; até 24 por vez) → /out/sheet.jpg (prancha) e /out/q-<quadro>.jpg. Abra as imagens com Read e olhe de verdade: legibilidade, hierarquia, ritmo, movimento entre quadros, uso das fotos reais (sem distorcer, sem cobrir a estampa/produto), cores da marca, logo no fecho, chamada legível.`,
     `REGRAS: fotos reais nunca são redesenhadas nem esticadas; texto na tela curto e alinhado à fala; nada de número fora dos FATOS; mantenha a ordem e o sentido das cenas (a voz já está gravada). Faça pelo menos 3 rodadas de renderizar→olhar→corrigir; pare quando não houver mais o que melhorar. Deixe o código final renderizando sem erro.`,
@@ -53,7 +54,7 @@ export function studioDockerArgs({ id, kit, out, home, image, cpus = "4", model 
     "--entrypoint", "/opt/claude-tools/node_modules/.bin/claude", image, ...claudeArgs];
 }
 
-export async function studioSession({ jobDir, kitDir, brief, measured, words, seconds, image, cpus, ops = [] }) {
+export async function studioSession({ jobDir, kitDir, brief, measured, words, seconds, redo, image, cpus, ops = [] }) {
   const token = (await readFile(CLAUDE.token, "utf8").catch(() => "")).trim();
   if (!token) return { ok: false, reason: "sem credencial do Claude" };
   const dir = join(jobDir, "estudio"), kit = join(dir, "kit"), out = join(dir, "out"), home = join(dir, "home");
@@ -64,7 +65,7 @@ export async function studioSession({ jobDir, kitDir, brief, measured, words, se
   const id = `vorix-sbx-estudio-${Date.now()}`;
   const t0 = Date.now();
   const r = await run("timeout", [String(STUDIO.minutes * 60), "docker", ...studioDockerArgs({ id, kit, out, home, image, cpus, model: process.env.VORIX_CLAUDE_MODEL })],
-    { timeoutMs: STUDIO.minutes * 60_000 + 60_000, input: studioPrompt({ brief, measured, words, seconds }), env: { PATH: process.env.PATH ?? "/usr/bin:/bin", CLAUDE_CODE_OAUTH_TOKEN: token } });
+    { timeoutMs: STUDIO.minutes * 60_000 + 60_000, input: studioPrompt({ brief, measured, words, seconds, redo }), env: { PATH: process.env.PATH ?? "/usr/bin:/bin", CLAUDE_CODE_OAUTH_TOKEN: token } });
   await run("docker", ["rm", "-f", id], { timeoutMs: 30_000 });
   let res; try { res = JSON.parse(r.stdout.trim().split("\n").filter((l) => l.startsWith("{")).at(-1) ?? "null"); } catch { res = null; }
   const output = res?.structured_output ?? (() => { try { return JSON.parse(res?.result ?? "null"); } catch { return null; } })();
@@ -75,7 +76,7 @@ export async function studioSession({ jobDir, kitDir, brief, measured, words, se
   const usage = u ? { inputTokens: (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0), cachedInputTokens: u.cache_read_input_tokens ?? 0, outputTokens: u.output_tokens ?? 0 } : undefined;
   const ok = Boolean(output?.done) && files.length > 0;
   const detail = String(output?.summary ?? res?.result ?? r.stderr.slice(-300)).slice(0, 400);
-  ops.push({ step: "estúdio do Claude", ms: Date.now() - t0, ok, renders: output?.renders, turns: res?.num_turns, detail });
+  ops.push({ step: redo ? "estúdio do Claude (refação)" : "estúdio do Claude", ms: Date.now() - t0, ok, renders: output?.renders, turns: res?.num_turns, detail });
   const sheet = existsSync(join(out, "sheet.jpg")) ? join(out, "sheet.jpg") : undefined;
   return ok ? { ok, files, summary: output.summary, renders: output.renders, ...(sheet ? { sheet } : {}), ...(usage ? { usage } : {}) } : { ok: false, reason: detail };
 }

@@ -174,6 +174,16 @@ export async function redoProgrammaticVideo(input: RedoInput, ports: Programmati
     }
     sceneTimes = times; seconds = total;
   }
+  // 3b) ESTÚDIO na refação (03/12/2026): mudança visual pedida pelo cliente passa pelo Claude, que renderiza, OLHA e
+  // confere que o pedido ficou resolvido — como no terminal. O kit recebe antes a composição já editada e os tempos.
+  if (plan.aiEdit && ports.studio) {
+    const base = await ports.renderPreview(files, [0], "refacao-base", sceneTimes ? { times: sceneTimes, seconds } : undefined);
+    const studio = base.ok ? await ports.studio({ measured: [], words: narration?.words ?? [], seconds, redo: input.reason }) : undefined;
+    if (studio?.ok && studio.files?.length && checkComposition(studio.files).ok) {
+      files = studio.files;
+      steps.push(`estúdio do Claude: ${studio.renders ?? "?"} prévia(s) — ${String(studio.summary ?? "").slice(0, 200)}`);
+    } else notes.push(`estúdio sem resultado aproveitável (${String(studio?.reason ?? (base.ok ? "composição inválida" : "prévia-base falhou")).slice(0, 160)}): segue a edição da IA`);
+  }
   // 4) Render final isolado + revisão medida (uma correção de compilação, se precisar).
   let rendered = checkComposition(files).ok ? await ports.renderFinal(files, { seconds, ...(sceneTimes ? { sceneTimes } : {}) }) : ({ ok: false, error: "análise estática", kind: "code" } as RenderFailure);
   if (!rendered.ok && rendered.kind === "code") {

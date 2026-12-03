@@ -10,6 +10,8 @@ WorkingDirectory=/opt/vorix-editorial
 Environment=VORIX_VIDEO_ENGINE=claude
 Environment=VORIX_CLAUDE_MODEL=claude-opus-5-5
 Environment=VORIX_VOICE_ENGINE=voxcpm2
+# Estúdio do Claude também na refação de vídeo (renderiza, olha e confere o pedido do cliente).
+Environment=VORIX_VIDEO_STUDIO=on
 ExecStart=/usr/bin/flock --nonblock /run/vorix-editorial.lock /usr/bin/node /opt/vorix-editorial/codex-social-redo.mjs
-TimeoutStartSec=75min
+TimeoutStartSec=110min
 InaccessiblePaths=/opt/zuno /root /var/lib/docker

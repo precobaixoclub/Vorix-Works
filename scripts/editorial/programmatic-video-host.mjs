@@ -19,7 +19,7 @@ const lib = (name) => import(new URL(`lib/${name}`, import.meta.url).href).catch
 const { produceProgrammaticVideo, correctProgrammaticVideo } = await lib("programmatic-production.js");
 const { redoProgrammaticVideo } = await lib("programmatic-redo.js");
 const { compositionPath } = await lib("composition-check.js");
-const { timingModule, resolveSfx } = await lib("programmatic-brief.js");
+const { timingModule, resolveSfx, speechText } = await lib("programmatic-brief.js");
 const { buildSkillPack } = await lib("skill-pack.js");
 
 /** Motor de IA registrado no consumo da versão (Claude no audiovisual quando VORIX_VIDEO_ENGINE=claude). */
@@ -256,7 +256,7 @@ async function setupJob({ jobDir, brief, materials, ask, askPlan, familySheet, j
     },
     narrate: async (voices) => ports.narrateWith(voices, voice),
     // ESTÚDIO: o Claude itera na composição atual (o kit já tem a composição e os tempos da última prévia).
-    ...(process.env.VORIX_VIDEO_STUDIO === "on" ? { studio: async ({ measured, words, seconds }) => studioSession({ jobDir, kitDir: dirs.kit, brief: fullBrief, measured, words, seconds, image: IMAGE, cpus: SANDBOX_CPUS, ops }) } : {}),
+    ...(process.env.VORIX_VIDEO_STUDIO === "on" ? { studio: async ({ measured, words, seconds, redo }) => studioSession({ jobDir, kitDir: dirs.kit, brief: fullBrief, measured, words, seconds, redo, image: IMAGE, cpus: SANDBOX_CPUS, ops }) } : {}),
     // Juiz visual antes × depois (quem chama fornece a IA com o schema do juiz). Ausente = decide a medição.
     ...(judge ? { judge: async (stage, prompt, images) => judge(stage, prompt, images) } : {}),
     ...(assess ? { assess: async (stage, prompt, images) => assess(stage, prompt, images) } : {}),
@@ -284,14 +284,14 @@ async function setupJob({ jobDir, brief, materials, ask, askPlan, familySheet, j
         ops.push({ step: `locução ${tag}`, ms: r.ms, ok: r.result?.ok === true });
         if (r.result?.ok !== true) return { error: r.result?.error ?? r.stderr.slice(-300) };
         const speech = JSON.parse(await readFile(join(out, "speech.json"), "utf8"));
-        return { audio: join(out, "voice.wav"), seconds: speech.seconds, words: speech.words, coverage: speech.coverage };
+        return { audio: join(out, "voice.wav"), seconds: speech.seconds, words: speech.words, coverage: speech.coverage, extra: extraWords(speech.heard, voices) };
       };
-      const takes = process.env.VORIX_VOICE_ENGINE === "voxcpm2" ? await voxcpmTakes(dirs.speak, voices.join(" "), chosen, ops) : [];
+      const takes = process.env.VORIX_VOICE_ENGINE === "voxcpm2" ? await voxcpmTakes(dirs.speak, speechText(voices.join(" ")), chosen, ops) : [];
       const measured = [];
       for (const [i, t] of takes.entries()) { const m = await align(`tomada-${i + 1}`, t.path); if (!m.error) measured.push({ ...m, seed: t.seed }); }
       if (measured.length) {
         const best = bestTake(measured);
-        ops.push({ step: "melhor tomada", outcome: `semente ${best.seed}`, detail: measured.map((m) => `${m.seed}: cobertura ${Math.round((m.coverage ?? 0) * 100)}%, ${Number(m.seconds).toFixed(1)}s`).join(" | ") });
+        ops.push({ step: "melhor tomada", outcome: `semente ${best.seed}`, detail: measured.map((m) => `${m.seed}: cobertura ${Math.round((m.coverage ?? 0) * 100)}%, ${m.extra ?? 0} palavra(s) a mais, ${Number(m.seconds).toFixed(1)}s`).join(" | ") });
         return { audio: best.audio, seconds: best.seconds, words: best.words, coverage: best.coverage, ...VOXCPM_ENGINE };
       }
       const k = await align("kokoro");
@@ -387,8 +387,13 @@ export async function voxcpmTakes(dir, text, voice, ops = [], seeds = voxcpmSeed
 }
 /** Tomadas por vídeo (padrão 2: em fp32 cabem no tempo que 1 tomada levava em bf16). VORIX_VOXCPM_TAKES=1..4. */
 export const voxcpmSeeds = (n = Number(process.env.VORIX_VOXCPM_TAKES ?? 2)) => [51, 13, 5, 29].slice(0, Math.max(1, Math.min(4, Number.isFinite(n) ? n : 2)));
-/** Melhor tomada pela MEDIÇÃO (Whisper): mais palavras do roteiro ouvidas certas; empate = a mais curta (sem arrastar). */
-export const bestTake = (measured) => [...measured].sort((a, b) => (b.coverage ?? 0) - (a.coverage ?? 0) || a.seconds - b.seconds)[0];
+/** Melhor tomada pela MEDIÇÃO (Whisper): mais palavras do roteiro ouvidas certas; empate = menos som a mais, depois a mais curta. */
+export const bestTake = (measured) => [...measured].sort((a, b) => (b.coverage ?? 0) - (a.coverage ?? 0) || (a.extra ?? 0) - (b.extra ?? 0) || a.seconds - b.seconds)[0];
+/**
+ * Som a MAIS na tomada (03/12/2026): o VoxCPM2 às vezes solta um resíduo entre frases (no comercial do terminal foi
+ * removido à mão em 3,04–3,42 s). O Whisper o escreve como palavras que o roteiro não tem: quanto mais, pior a tomada.
+ */
+export const extraWords = (heard, voices) => Math.max(0, String(heard ?? "").split(/\s+/).filter(Boolean).length - voices.join(" ").split(/\s+/).filter(Boolean).length);
 
 /**
  * Variante irmã de cada efeito (mantida como utilitário; o worker 525552ae já aceita efeitos repetidos). Puro, testado.

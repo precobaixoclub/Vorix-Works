@@ -144,6 +144,39 @@ test("refação ponta a ponta (portas falsas): música sem IA/render; voz reapro
   assert.ok(t.steps.some((s) => /locução regravada/.test(s)));
 });
 
+test("refação com estúdio: mudança visual passa pelo Claude com o pedido do cliente; música não chama o estúdio", async () => {
+  const { redoProgrammaticVideo } = await import(`${P}/programmatic-redo.js`);
+  const brief = { brand: { name: "X", tone: "t", palette: {} }, idea: { title: "a", message: "b", cta: "c" }, facts: [], materials: [], seconds: 10, narration: true };
+  const code = `export const DURATION_IN_FRAMES = 300;\nexport const SCENE_TIMES = [{ start: 0, end: 4 }, { start: 4, end: 10 }];\nexport const Video = () => null;`;
+  const copy = { audience: "a", pain: "p", benefit: "b", hook: "h", cta: "c", scenes: [{ headline: "Um", voice: "Compare" }, { headline: "Dois", voice: "Agora" }] };
+  const prev = { files: [{ path: "src/video/Video.tsx", content: code }], copy, sceneTimes: [{ scene: 0, start: 0, end: 4 }, { scene: 1, start: 4, end: 8 }], seconds: 8, video: "anterior.mp4" };
+  const seen = { studio: [], previews: [], finals: [] };
+  const studioFiles = [{ path: "src/video/Video.tsx", content: `${code}\n// ajustado no estúdio` }];
+  const ports = (studioOk = true) => ({
+    ask: async () => ({ output: { files: prev.files, rationale: "r", copy }, usage: { inputTokens: 1, cachedInputTokens: 0, outputTokens: 1 } }),
+    renderPreview: async (files, frames, name) => { seen.previews.push(name); return { ok: true, sheet: "s.jpg" }; },
+    renderFinal: async (files) => { seen.finals.push(files[0].content); return { ok: true, video: "novo.mp4", luma: { fps: 30, values: Array(240).fill(80), motion: [99, ...Array(239).fill(1)] } }; },
+    studio: async (input) => { seen.studio.push(input); return studioOk ? { ok: true, files: studioFiles, summary: "logo maior", renders: 3 } : { ok: false, reason: "sem token" }; },
+  });
+  const r = await redoProgrammaticVideo({ brief, reason: "A logo está pequena na última cena", prev }, ports());
+  assert.equal(r.ok, true); assert.equal(seen.studio.length, 1); assert.equal(seen.studio[0].redo, "A logo está pequena na última cena");
+  assert.deepEqual(seen.previews, ["refacao-base"], "o kit recebe a composição editada antes do estúdio");
+  assert.match(seen.finals[0], /ajustado no estúdio/, "o render final usa a composição do estúdio");
+  assert.ok(r.steps.some((s) => /estúdio do Claude: 3 prévia/.test(s)));
+  const f = await redoProgrammaticVideo({ brief, reason: "A logo está pequena na última cena", prev }, ports(false));
+  assert.equal(f.ok, true); assert.doesNotMatch(seen.finals[1], /ajustado no estúdio/, "estúdio falhou: segue a edição da IA");
+  assert.ok(f.notes.some((n) => /estúdio sem resultado/.test(n)));
+  const m = await redoProgrammaticVideo({ brief, reason: "abaixa a música", prev }, ports());
+  assert.equal(m.kind, "finish-only"); assert.equal(seen.studio.length, 2, "só fechamento de áudio: sem estúdio");
+});
+
+test("estúdio recebe o pedido da refação no prompt", async () => {
+  const { studioPrompt } = await import("../scripts/editorial/programmatic-studio.mjs");
+  const brief = { brand: { name: "X" }, idea: { title: "a" }, facts: [], seconds: 15 };
+  assert.match(studioPrompt({ brief, redo: "troca a cor do fundo" }), /REFAÇÃO PEDIDA PELO CLIENTE[^\n]*troca a cor do fundo/);
+  assert.doesNotMatch(studioPrompt({ brief }), /REFAÇÃO PEDIDA/);
+});
+
 test("refação no piloto: mudança de música aplicada e rascunho filho preserva o histórico", async () => {
   const { applyMusicChange, redoDraft } = await import("../scripts/editorial/programmatic-video-host.mjs");
   assert.deepEqual(applyMusicChange({ narration: true, music: { mode: "library", trackId: "x" } }, { gainDeltaDb: -4 }), { narration: true, music: { mode: "library", trackId: "x" }, musicGainDb: -8 });

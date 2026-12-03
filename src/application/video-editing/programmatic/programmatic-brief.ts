@@ -441,3 +441,18 @@ export function directedTimeline(lines: readonly { from: number; to: number }[],
 export function lastSpoken(n: { seconds: number; words: readonly { end: number }[] }): number {
   return n.words.length ? Math.max(...n.words.map((w) => w.end)) : n.seconds;
 }
+
+/**
+ * Grafia para a VOZ (03/12/2026): o texto ia cru para o VoxCPM2/Kokoro e "Preço Baixo Club" saía "clube". É o que
+ * foi feito à mão no comercial do terminal ("Clâb" → "clâbi"). Só troca palavras inteiras; o alinhamento continua
+ * comparando com o roteiro ESCRITO (o Whisper escreve "clube", "cabum"… — ver PRONUNCIATION_ALIAS).
+ */
+export const SPEECH_LEXICON: Readonly<Record<string, string>> = { Pix: "píks", PIX: "píks", Vorix: "Vórix", Club: "clâb", app: "ép", site: "sáite", online: "onláine",
+  KaBuM: "Cabúm", Kabum: "Cabúm", Shopee: "Xopí", "compare antes": "compare, antes", "Compare antes": "Compare, antes" };
+export function speechText(text: string, lexicon: Readonly<Record<string, string>> = {}): string {
+  let out = String(text ?? "").replace(/\*/g, "");
+  for (const [from, to] of Object.entries({ ...SPEECH_LEXICON, ...lexicon }).sort((a, b) => b[0].length - a[0].length)) {
+    out = out.replace(new RegExp(`(?<![\\p{L}\\d])${from.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\d])`, "gu"), to);
+  }
+  return out.replace(/\s+/g, " ").trim();
+}

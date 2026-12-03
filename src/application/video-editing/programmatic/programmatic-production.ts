@@ -35,7 +35,7 @@ export type ProgrammaticPorts = {
   renderPreview(files: readonly CompositionFile[], frames: readonly number[], name: string, timing?: Timing): Promise<{ ok: true; sheet: string; layout?: LayoutSample[] } | RenderFailure>;
   renderFinal(files: readonly CompositionFile[], plan: { seconds: number; sceneTimes?: SceneTime[]; beats?: readonly number[] }): Promise<FinalRender | RenderFailure>;
   /** ESTÚDIO (03/12/2026): o Claude edita, renderiza e olha a própria prévia num contêiner isolado; devolve a composição. */
-  studio?(input: { measured: readonly string[]; words: readonly { word: string; start: number; end: number }[]; seconds: number }): Promise<{ ok: boolean; files?: CompositionFile[]; summary?: string; reason?: string; renders?: number }>;
+  studio?(input: { measured: readonly string[]; words: readonly { word: string; start: number; end: number }[]; seconds: number; redo?: string }): Promise<{ ok: boolean; files?: CompositionFile[]; summary?: string; reason?: string; renders?: number }>;
   narrate?(sceneVoices: readonly string[]): Promise<{ audio: string; seconds: number; words: { word: string; start: number; end: number }[]; coverage?: number; engine?: string; model?: string }>;
   materialThumbs?: readonly string[];
   /** Prancha do CATÁLOGO de receitas (anexa às chamadas criativas). */

@@ -963,6 +963,21 @@ async function videoAction(workspace, brandConfig) {
     return { objectKey: key, sha256: createHash("sha256").update(bytes).digest("hex") };
   }
 
+  if (mode === "video_upload_photo") {
+    // Foto REAL trazida pela pesquisa (baixada e conferida pelo piloto): guardada como veio (mesmos bytes e extensão)
+    // no storage DESTA empresa — a refação reconstrói o material com o MESMO nome de arquivo que o código do vídeo usa.
+    requireCondition(typeof request.data === "string" && typeof request.ideaId === "string", "Upload de foto inválido");
+    const bytes = Buffer.from(request.data, "base64");
+    requireCondition(bytes.length >= 5_000 && bytes.length <= 8 * 1024 * 1024, "Foto vazia ou grande demais (máx. 8 MB)");
+    const ext = bytes[0] === 0xff && bytes[1] === 0xd8 ? "jpg" : bytes.subarray(0, 4).toString("hex") === "89504e47" ? "png" : bytes.subarray(8, 12).toString("latin1") === "WEBP" ? "webp" : "";
+    requireCondition(Boolean(ext), "A foto precisa ser JPG, PNG ou WEBP");
+    const meta = await sharp(bytes).metadata();
+    requireCondition(Boolean(meta.width && meta.height), "Foto ilegível");
+    const key = `assets/${tenantId}/${workspaceId}/video-web/${String(request.ideaId).slice(0, 60)}-${createHash("sha256").update(bytes).digest("hex").slice(0, 20)}.${ext}`;
+    await c.objectStorage.put({ key, body: bytes, contentType: ext === "jpg" ? "image/jpeg" : `image/${ext}` });
+    return { objectKey: key, width: meta.width, height: meta.height };
+  }
+
   if (mode === "video_upload") {
     // Imagem conceitual gerada pelo Codex (cenário "só a ideia"): vai para o storage do workspace.
     requireCondition(typeof request.data === "string" && typeof request.ideaId === "string", "Upload de imagem inválido");

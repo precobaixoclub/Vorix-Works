@@ -25,15 +25,17 @@ export const CLAUDE = {
 };
 
 /** Argumentos do CLI (puro, testado): saída JSON por schema, só leitura, nada de comandos/escrita/rede. */
-export function claudeArgs({ schema, maxTurns = 12, model, webDomains = [] } = {}) {
+export function claudeArgs({ schema, maxTurns = 12, model, webDomains = [], research = false } = {}) {
   if (!schema || typeof schema !== "object") throw new Error("schema obrigatório para o Claude");
   // Site AO VIVO da marca (02/12/2026): ler as páginas do próprio domínio — layout atual, produtos, preços. Só esses
   // domínios; pesquisa aberta (WebSearch) e qualquer outro site continuam negados (dontAsk recusa o não autorizado).
   const domains = webDomains.filter((d) => /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(d));
-  const allowed = ["Read", ...domains.map((d) => `WebFetch(domain:${d})`)].join(",");
+  // PESQUISA (03/12/2026): a etapa de pesquisa busca preços e fatos reais na internet (WebSearch + WebFetch em qualquer
+  // site). Continua sem Bash/Edit/Write: só lê. Tudo que vira dado no vídeo precisa vir com a fonte.
+  const allowed = ["Read", ...(research ? ["WebSearch", "WebFetch"] : domains.map((d) => `WebFetch(domain:${d})`))].join(",");
   return ["-p", "--output-format", "json", "--json-schema", JSON.stringify(schema), "--permission-mode", "dontAsk", "--settings", CLAUDE.settings,
     "--strict-mcp-config", "--no-session-persistence", "--max-turns", String(maxTurns), "--allowedTools", allowed,
-    "--disallowedTools", `Bash,Edit,Write,NotebookEdit,${domains.length ? "" : "WebFetch,"}WebSearch,Task,Agent`, ...(model ? ["--model", String(model)] : [])];
+    "--disallowedTools", `Bash,Edit,Write,NotebookEdit,${research ? "" : `${domains.length ? "" : "WebFetch,"}WebSearch,`}Task,Agent`, ...(model ? ["--model", String(model)] : [])];
 }
 
 /** Instrução final (pura, testada): imagens anexas viram arquivos que o Claude abre com a leitura. */
@@ -92,7 +94,7 @@ async function userIds() {
 }
 
 /** Uma chamada isolada ao Claude. Pasta própria (apagada no fim), imagens copiadas para entrada/. */
-export async function claudeAsk({ prompt, schema, images = [], timeout = 600000, maxTurns, model = process.env.VORIX_CLAUDE_MODEL || undefined, webDomains = [] }) {
+export async function claudeAsk({ prompt, schema, images = [], timeout = 600000, maxTurns, model = process.env.VORIX_CLAUDE_MODEL || undefined, webDomains = [], research = false }) {
   const token = (await readFile(CLAUDE.token, "utf8").catch(() => "")).trim();
   if (!token) throw new Error(`Claude sem credencial: ${CLAUDE.token} ausente (rode /opt/vorix-claude/autenticar.sh)`);
   const [uid, gid] = await userIds();
@@ -113,12 +115,12 @@ export async function claudeAsk({ prompt, schema, images = [], timeout = 600000,
     const env = { PATH: "/usr/local/bin:/usr/bin:/bin", HOME: CLAUDE.home, USER: "vorix-claude", LANG: "C.UTF-8", CLAUDE_CONFIG_DIR: join(CLAUDE.home, ".claude"),
       CLAUDE_CODE_OAUTH_TOKEN: token, DISABLE_AUTOUPDATER: "1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
       CLAUDE_CODE_MAX_OUTPUT_TOKENS: process.env.VORIX_CLAUDE_MAX_OUTPUT || "64000" };
-    const web = webDomains.length
+    const web = research ? "" : webDomains.length
       ? `
 
 SITE AO VIVO DA MARCA: você pode abrir páginas de ${webDomains.join(", ")} com a ferramenta WebFetch para ver como o site está HOJE (layout novo, produtos, preços, textos reais) e usar isso para ser fiel e surpreender. O material salvo pode estar desatualizado; o site ao vivo manda. Nunca invente o que não viu.`
       : "";
-    const stdout = await run(claudeArgs({ schema, maxTurns: (maxTurns ?? (files.length ? 8 + files.length : 6)) + (webDomains.length ? 4 : 0), model, webDomains }), { cwd: dir, env, input: claudePrompt(prompt + web, files), timeout });
+    const stdout = await run(claudeArgs({ schema, maxTurns: (maxTurns ?? (files.length ? 8 + files.length : 6)) + (research ? 16 : webDomains.length ? 4 : 0), model, webDomains, research }), { cwd: dir, env, input: claudePrompt(prompt + web, files), timeout });
     const { res, output } = claudeOutput(stdout);
     const ms = Date.now() - started;
     outcome = "ok";

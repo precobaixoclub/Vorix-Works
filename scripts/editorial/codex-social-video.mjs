@@ -339,6 +339,38 @@ async function uploadDossier(workspaceId, runId, dir) {
   return files;
 }
 
+/**
+ * PESQUISA REAL (03/12/2026): o Claude busca na internet preços, comparações e informações verificáveis que fortalecem a
+ * pauta (WebSearch + WebFetch; só lê). Devolve até 8 fatos, cada um com a fonte. Falha = segue sem pesquisa (registrado).
+ */
+const RESEARCH_SCHEMA = { type: "object", additionalProperties: false, required: ["facts", "summary"], properties: {
+  summary: { type: "string" },
+  facts: { type: "array", maxItems: 8, items: { type: "object", additionalProperties: false, required: ["fact", "source"], properties: {
+    fact: { type: "string" }, source: { type: "string" }, seenAt: { type: "string" } } } } } };
+async function researchFacts(selection, idea, operations) {
+  if (ENGINE !== "claude" || process.env.VORIX_VIDEO_RESEARCH === "off") return [];
+  const today = new Date().toISOString().slice(0, 10);
+  const prompt = [
+    `Você é o pesquisador da agência. Antes de criar o vídeo da marca ${selection.brand}${selection.site ? ` (${selection.site})` : ""}, corra atrás de informações REAIS e atuais (hoje é ${today}) que deixem a peça mais forte e surpreendente.`,
+    `Pauta: ${idea.title}${idea.keyMessage ? ` — ${idea.keyMessage}` : ""}${idea.cta ? ` | chamada: ${idea.cta}` : ""}`,
+    selection.segment ? `Segmento: ${selection.segment}` : undefined,
+    `Use WebSearch e WebFetch: comece pelo site da marca e vá atrás de preços reais (o mesmo produto em lojas diferentes, histórico, faixa de preço), dados do tema, tendências e informações que o público reconhece. Abra a página antes de usar um dado.`,
+    `REGRAS: copie números e nomes EXATAMENTE como estão na página; cada fato com a URL exata onde foi visto (source) e a data (seenAt). Nada de concorrente falado mal, nada de dado sem página aberta, nada inventado. Se não achar nada útil, devolva facts vazio.`,
+    `Devolva até 8 fatos curtos (uma frase cada) e um resumo de 2 linhas do que encontrou.`,
+  ].filter(Boolean).join("\n");
+  const t0 = Date.now();
+  try {
+    const { output } = await claudeAsk({ prompt, schema: RESEARCH_SCHEMA, timeout: 600000, maxTurns: 6, research: true });
+    const facts = (output?.facts ?? []).filter((f) => /^https?:\/\//.test(String(f.source ?? "")) && String(f.fact ?? "").trim()).slice(0, 8)
+      .map((f) => ({ fact: String(f.fact).trim().slice(0, 300), source: String(f.source).trim().slice(0, 300), ...(f.seenAt ? { seenAt: String(f.seenAt).slice(0, 20) } : {}) }));
+    operations.push({ step: "programático: pesquisa na internet", durationMs: Date.now() - t0, outcome: `${facts.length} fato(s) com fonte`, detail: facts.map((f) => `${f.fact} [${f.source}]`).join(" | ").slice(0, 600) });
+    return facts;
+  } catch (error) {
+    operations.push({ step: "programático: pesquisa na internet", outcome: "failed", detail: String(error?.message ?? error).slice(0, 200) });
+    return [];
+  }
+}
+
 async function runProgrammatic({ jobDir, workspaceId, selection, idea, materials, operations, settings }) {
   const host = await import(new URL("programmatic-video-host.mjs", basedir).href);
   const { programmaticSchema } = await import(new URL("lib/programmatic-brief.js", basedir).href);
@@ -374,6 +406,9 @@ async function runProgrammatic({ jobDir, workspaceId, selection, idea, materials
       operations.push({ step: "programático: referências visuais", outcome: `${referenceImages.length} de ${refs.length}`, detail: referenceImages.map((r) => r.label).join(" | ").slice(0, 300) });
     }
   } catch (error) { operations.push({ step: "programático: referências visuais", outcome: "failed", detail: String(error.message).slice(0, 200) }); }
+  // 0) PESQUISA (03/12/2026): a IA corre atrás de preços e informações REAIS na internet antes do conceito. Cada fato
+  // traz a fonte; só esses fatos (e os da pauta) podem virar número no vídeo — a trava de números continua valendo.
+  const research = await researchFacts(selection, idea, operations);
   // 1) DIRETOR CRIATIVO: 3 conceitos, escolha conferida pelo backend (anti-repetição, viabilidade, linguagem pedida).
   let concept, conceptRecord;
   // Comparação controlada (ex.: nível de raciocínio): VORIX_CONCEPT_FILE fixa o MESMO conceito entre as rodadas.
@@ -381,7 +416,7 @@ async function runProgrammatic({ jobDir, workspaceId, selection, idea, materials
   if (conceptFile) { try { ({ concept, conceptRecord } = JSON.parse(await readFile(conceptFile, "utf8"))); operations.push({ step: "programático: conceito (reaproveitado da comparação)", outcome: concept?.name }); } catch { /* ainda não existe: gera e grava */ } }
   if (!concept && selection.creativeBrief?.prompt && selection.creativeBrief?.schema) {
     try {
-      const { output, ms, usage } = await ai(jobDir, { prompt: `${selection.creativeBrief.prompt}\nO vídeo será composto por código (Remotion) com fotos/capturas reais, câmera, tipografia cinética, enquadramentos e transições por movimento — sem filmagem nova.${materials.some((m) => m.role === "product_photo") ? `\nFOTOS DE PRODUTO = as fotos oficiais do catálogo EXATAMENTE como estão (em geral um modelo vestindo a peça, com o fundo da foto). O sistema NÃO recorta a peça do modelo, não a pendura, não a faz flutuar nem dobrar. O conceito precisa funcionar com a foto inteira: quadro/cartão de foto, zoom e câmera sobre o detalhe da estampa, cortes no ritmo, tipografia e cor da marca. Proibido conceito que dependa de cabide, manequim, arara, peça solta/flutuando/dobrada ou fundo trocado atrás da peça.` : ""}${referenceImages.length ? `\nREFERÊNCIAS VISUAIS ANEXAS (abra e olhe cada uma; inspiram a linguagem, não copie): ${referenceImages.map((r) => r.label).join(" | ")}` : ""}`, schema: selection.creativeBrief.schema, images: referenceImages.map((r) => r.path), timeout: 600000 });
+      const { output, ms, usage } = await ai(jobDir, { prompt: `${selection.creativeBrief.prompt}\nO vídeo será composto por código (Remotion) com fotos/capturas reais, câmera, tipografia cinética, enquadramentos e transições por movimento — sem filmagem nova.${research.length ? `\nFATOS REAIS PESQUISADOS AGORA (com fonte; use os que fortalecem a ideia — dado real surpreende mais que adjetivo): ${research.map((f) => `${f.fact} [${f.source}]`).join(" | ")}` : ""}${materials.some((m) => m.role === "product_photo") ? `\nFOTOS DE PRODUTO = as fotos oficiais do catálogo EXATAMENTE como estão (em geral um modelo vestindo a peça, com o fundo da foto). O sistema NÃO recorta a peça do modelo, não a pendura, não a faz flutuar nem dobrar. O conceito precisa funcionar com a foto inteira: quadro/cartão de foto, zoom e câmera sobre o detalhe da estampa, cortes no ritmo, tipografia e cor da marca. Proibido conceito que dependa de cabide, manequim, arara, peça solta/flutuando/dobrada ou fundo trocado atrás da peça.` : ""}${referenceImages.length ? `\nREFERÊNCIAS VISUAIS ANEXAS (abra e olhe cada uma; inspiram a linguagem, não copie): ${referenceImages.map((r) => r.label).join(" | ")}` : ""}`, schema: selection.creativeBrief.schema, images: referenceImages.map((r) => r.path), timeout: 600000 });
       operations.push({ step: "programático: conceito (Diretor Criativo)", engine: ENGINE, durationMs: ms, tokens: usage ? { input: usage.inputTokens, cached: usage.cachedInputTokens, output: usage.outputTokens } : undefined });
       const checked = await callContainer({ workspaceId, action: "creative_direction", raw: output, footage: false, recentConcepts: selection.creativeBrief.recentConcepts, requestedLanguages: selection.creativeBrief.requestedLanguages }).catch(() => undefined);
       if (checked?.direction) {
@@ -398,6 +433,8 @@ async function runProgrammatic({ jobDir, workspaceId, selection, idea, materials
   const withLogo = selection.logo?.objectKey ? [...materials, { objectKey: selection.logo.objectKey, kind: "image", role: "logo", label: "logo oficial da marca", consumerLabel: `logo oficial de ${selection.brand}` }] : materials;
   const built = briefing.buildProgrammaticBrief({ selection, idea, ideaFull: selection.ideaFull ?? {}, profile: selection.profile, concept, materials: withLogo, audio: { ...audioSettings, music }, musicCatalog: selection.musicCatalog ?? [], seconds: Math.max(12, Math.min(20, settings.targetDurationSeconds ?? 15)), narration, lessons: selection.lessons ?? [] });
   const brief = built.brief;
+  // Fatos pesquisados entram nos FATOS do vídeo (com a fonte): a trava de números aceita só o que veio de fonte real.
+  if (research.length) brief.facts = [...brief.facts, ...research.map((f) => `${f.fact} (fonte: ${f.source}${f.seenAt ? `, visto em ${f.seenAt}` : ""})`.slice(0, 600))];
   if (built.missing.length) operations.push({ step: "programático: briefing", outcome: "ausências registradas", detail: built.missing.join("; ").slice(0, 300) });
   const work = join(jobDir, "programatico");
   const { keys, local } = await fetchSources(jobDir, workspaceId, built.chosen);

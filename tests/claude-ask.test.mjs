@@ -58,3 +58,13 @@ test("Claude lê o site AO VIVO só nos domínios da marca: WebFetch restrito, p
   assert.equal(sem[sem.indexOf("--allowedTools") + 1], "Read");
   assert.match(sem[sem.indexOf("--disallowedTools") + 1], /WebFetch/, "sem domínio da marca, nada de web");
 });
+
+test("pesquisa: libera WebSearch e WebFetch em qualquer site, mas nunca Bash/Edit/Write", async () => {
+  const { claudeArgs } = await import("../scripts/editorial/claude-ask.mjs");
+  const args = claudeArgs({ schema: { type: "object" }, research: true });
+  const allowed = args[args.indexOf("--allowedTools") + 1], denied = args[args.indexOf("--disallowedTools") + 1];
+  assert.equal(allowed, "Read,WebSearch,WebFetch");
+  assert.ok(!/WebSearch|WebFetch/.test(denied) && /Bash/.test(denied) && /Write/.test(denied));
+  const plain = claudeArgs({ schema: { type: "object" } });
+  assert.match(plain[plain.indexOf("--disallowedTools") + 1], /WebSearch/);
+});

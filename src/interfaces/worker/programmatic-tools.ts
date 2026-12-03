@@ -107,13 +107,36 @@ export async function prepareMaterials(input: PrepareInput, inDir: string, outDi
   return result;
 }
 
-export async function speakScript(input: SpeakInput, outDir: string, env: NodeJS.ProcessEnv = process.env) {
-  if (!isLocalTtsConfigured(env)) throw new Error("voz local não configurada nesta imagem");
+/** Duração de um WAV (PCM ou float) lida do cabeçalho: chunk "fmt " (byteRate) e "data" (tamanho). */
+export function wavSeconds(buf: Buffer): number {
+  if (buf.toString("ascii", 0, 4) !== "RIFF" || buf.toString("ascii", 8, 12) !== "WAVE") throw new Error("locução gravada não é WAV");
+  let byteRate = 0;
+  for (let at = 12; at + 8 <= buf.length;) {
+    const id = buf.toString("ascii", at, at + 4), size = buf.readUInt32LE(at + 4);
+    if (id === "fmt ") byteRate = buf.readUInt32LE(at + 16);
+    if (id === "data") { if (!byteRate) break; return Math.min(size, buf.length - at - 8) / byteRate; }
+    at += 8 + size + (size % 2);
+  }
+  throw new Error("WAV sem cabeçalho de áudio válido");
+}
+
+export async function speakScript(input: SpeakInput & { audio?: string }, outDir: string, env: NodeJS.ProcessEnv = process.env, inDir?: string) {
   const voices = input.voices.map((v) => v.trim()).filter(Boolean);
   if (!voices.length) throw new Error("sem locução");
   await mkdir(outDir, { recursive: true });
   const out = join(outDir, "voice.wav");
-  const tts = await synthesizeLocal({ engine: "kokoro", voice: input.voice?.trim() || "pf_dora", segments: [{ text: voices.join(" "), speed: input.speed ?? 1, expressiveness: 0.7, pauseAfterMs: 0, lineIndex: 0, emphasis: false }], output: out, env, timeoutMs: 300_000 });
+  // Locução JÁ GRAVADA por outro motor (VoxCPM2, contêiner próprio): aqui só alinha a fala ao roteiro (Whisper).
+  let tts: { durationSeconds: number };
+  if (input.audio && inDir) {
+    const src = resolve(inDir, input.audio);
+    if (!src.startsWith(resolve(inDir))) throw new Error("locução fora da pasta do job");
+    const bytes = await readFile(src);
+    await writeFile(out, bytes);
+    tts = { durationSeconds: wavSeconds(bytes) };
+  } else {
+    if (!isLocalTtsConfigured(env)) throw new Error("voz local não configurada nesta imagem");
+    tts = await synthesizeLocal({ engine: "kokoro", voice: input.voice?.trim() || "pf_dora", segments: [{ text: voices.join(" "), speed: input.speed ?? 1, expressiveness: 0.7, pauseAfterMs: 0, lineIndex: 0, emphasis: false }], output: out, env, timeoutMs: 300_000 });
+  }
   const transcriber = new WhisperVideoTranscriber({ pythonPath: env.MEETINGS_WHISPER_PYTHON?.trim() || "python3", scriptPath: join(process.cwd(), "scripts", "meetings", "faster_whisper_transcribe.py"), model: env.MEETINGS_WHISPER_MODEL?.trim() || "small", computeType: "int8", threads: 2, ...(env.MEETINGS_WHISPER_CACHE_DIR?.trim() ? { cacheDir: env.MEETINGS_WHISPER_CACHE_DIR.trim() } : {}) });
   const heard = transcriptWords(await transcriber.transcribe(out, outDir));
   const script = voices.join(" ").split(/\s+/).filter(Boolean);
@@ -220,7 +243,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
   try {
     if (!inFile || !outDir) throw new Error("uso: prepare|speak <in.json> <outDir>");
     const input = JSON.parse(await readFile(inFile, "utf8"));
-    const r = cmd === "prepare" ? await prepareMaterials(input, dirname(inFile), outDir) : cmd === "speak" ? await speakScript(input, outDir) : cmd === "mux" ? await muxVoice(input, dirname(inFile), outDir) : cmd === "split" ? await splitVoice(input, dirname(inFile), outDir) : cmd === "finish" ? await finishLocal(input, dirname(inFile), outDir) : cmd === "respace" ? await respaceVoice(input, dirname(inFile), outDir) : cmd === "voices" ? await voicePreviews(input, outDir) : (() => { throw new Error(`comando desconhecido: ${cmd}`); })();
+    const r = cmd === "prepare" ? await prepareMaterials(input, dirname(inFile), outDir) : cmd === "speak" ? await speakScript(input, outDir, process.env, dirname(inFile)) : cmd === "mux" ? await muxVoice(input, dirname(inFile), outDir) : cmd === "split" ? await splitVoice(input, dirname(inFile), outDir) : cmd === "finish" ? await finishLocal(input, dirname(inFile), outDir) : cmd === "respace" ? await respaceVoice(input, dirname(inFile), outDir) : cmd === "voices" ? await voicePreviews(input, outDir) : (() => { throw new Error(`comando desconhecido: ${cmd}`); })();
     const { materials: _m, words: _w, checks: _c, ...brief } = r as Record<string, unknown>;
     console.log(JSON.stringify(brief));
   } catch (e) {

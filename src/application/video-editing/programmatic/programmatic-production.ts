@@ -24,7 +24,7 @@ import { BRAND_DELAY_MAX, brandDelay, emptyBands, obstructionProblems, renderPro
 export type AskResult = { output: ProgrammaticOutput; usage: { inputTokens: number; cachedInputTokens: number; outputTokens: number } };
 export type RenderFailure = { ok: false; error: string; kind: "code" | "infra" };
 export type SceneTime = ReturnType<typeof sceneTimesFromSpeech>[number];
-export type Narration = { audio: string; seconds: number; words: { word: string; start: number; end: number }[]; coverage?: number; script: string };
+export type Narration = { audio: string; seconds: number; words: { word: string; start: number; end: number }[]; coverage?: number; script: string; engine?: string; model?: string };
 export type Timing = { times: readonly { start: number; end: number }[]; seconds: number; beats?: readonly number[] };
 export type ProgrammaticPorts = {
   ask(stage: string, prompt: string, images: readonly string[]): Promise<AskResult>;
@@ -34,7 +34,7 @@ export type ProgrammaticPorts = {
   familySheet?: string;
   renderPreview(files: readonly CompositionFile[], frames: readonly number[], name: string, timing?: Timing): Promise<{ ok: true; sheet: string; layout?: LayoutSample[] } | RenderFailure>;
   renderFinal(files: readonly CompositionFile[], plan: { seconds: number; sceneTimes?: SceneTime[]; beats?: readonly number[] }): Promise<FinalRender | RenderFailure>;
-  narrate?(sceneVoices: readonly string[]): Promise<{ audio: string; seconds: number; words: { word: string; start: number; end: number }[]; coverage?: number }>;
+  narrate?(sceneVoices: readonly string[]): Promise<{ audio: string; seconds: number; words: { word: string; start: number; end: number }[]; coverage?: number; engine?: string; model?: string }>;
   materialThumbs?: readonly string[];
   /** Prancha do CATÁLOGO de receitas (anexa às chamadas criativas). */
   catalogSheet?: string;
@@ -196,7 +196,7 @@ export async function produceProgrammaticVideo(input: ProgrammaticBrief, ports: 
       const total = Math.max(8, Math.min(brief.seconds + 4, Math.ceil((lastSpoken(n) + 1.6) * 2) / 2));
       if (total !== brief.seconds) notes.push(`locução de ${n.seconds.toFixed(1)} s: duração ajustada de ${brief.seconds} para ${total} s (o vídeo segue a fala)`);
       sceneTimes = sceneTimesFromSpeech(voices.filter(Boolean), n.words, total);
-      narration = { audio: n.audio, seconds: n.seconds, words: n.words, ...(n.coverage !== undefined ? { coverage: n.coverage } : {}), script: voices.filter(Boolean).join(" ") };
+      narration = { audio: n.audio, seconds: n.seconds, words: n.words, ...(n.coverage !== undefined ? { coverage: n.coverage } : {}), script: voices.filter(Boolean).join(" "), ...(n.engine ? { engine: n.engine, model: n.model } : {}) };
       brief = { ...brief, seconds: total };
       // TIMELINE DIRIGIDA: os planos têm a duração que a direção pediu (suspense, câmera, revelação, leitura); a fala
       // é reposicionada dentro deles, com pausas — o vídeo não encolhe até a locução.

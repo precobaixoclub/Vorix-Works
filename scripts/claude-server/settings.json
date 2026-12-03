@@ -2,7 +2,6 @@
   "permissions": {
     "defaultMode": "dontAsk",
     "deny": [
-      "WebSearch",
       "Read(//etc/**)",
       "Read(//root/**)",
       "Read(//opt/**)",

@@ -108,7 +108,7 @@ export type PlanEditorialCreativeInput = {
 };
 
 export type PlannedScreen = { screen: PlanScreen; spec: CreativeSpec; instruction: string; transmitted: ClassifiedReference[];
-  /** Carrossel: versão CONCEITUAL desta tela, usada só se ela for barrada (refaz só esta tela, nunca o carrossel inteiro). */
+  /** Versão CONCEITUAL desta tela, usada só se ela for barrada (refaz só esta tela, nunca a peça inteira). */
   rescue?: { spec: CreativeSpec; instruction: string; transmitted: ClassifiedReference[] } };
 
 export type EditorialCreativePlan = {
@@ -245,9 +245,9 @@ export function planEditorialCreative(input: PlanEditorialCreativeInput): Editor
     if (!best || captureFeatureScore(best, words) === 0 || best.id === resolved.primary.id) return resolved;
     return { ...resolved, primary: best, transmitted: [best, ...resolved.transmitted.filter((reference) => reference.id !== resolved.primary!.id)] };
   };
-  // Resgate de tela (03/12/2026, pedido do usuário): no carrossel, a tela barrada nas tentativas é refeita SOZINHA como
+  // Resgate de tela (03/12/2026, pedido do usuário): carrossel ou arte única, a tela barrada nas tentativas é refeita SOZINHA como
   // imagem conceitual (cena, metáfora, ícones) que dá contexto ao texto dela — as aprovadas ficam. Sem foto/tela real.
-  const conceptual = screens.length > 1 && input.allowAi && decision.mode !== "conceptual"
+  const conceptual = input.allowAi && decision.mode !== "conceptual"
     ? { decision: { ...decision, mode: "conceptual" as const, demonstratesProduct: false, reasons: [...decision.reasons, "Tela de resgate: imagem conceitual que dá contexto ao texto desta tela."] },
       references: resolveReferencesForMode("conceptual", references.filter((reference) => reference.role !== "software_capture" && reference.role !== "product_photo" && reference.role !== "product_variant"), { ideaText: ideaText(input.idea) }) }
     : undefined;

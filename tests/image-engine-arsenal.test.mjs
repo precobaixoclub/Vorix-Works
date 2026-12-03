@@ -288,7 +288,7 @@ test("software sem tela real ligada à pauta: imagem conceitual que dá contexto
   assert.equal(refacao.blocked, true, "refação que exige a tela real continua travando");
 });
 
-test("carrossel: cada tela tem a versão conceitual de resgate (refaz só ela); arte única e refação com tela real não têm", async () => {
+test("cada tela (carrossel ou arte única) tem a versão conceitual de resgate; refação com tela real não tem", async () => {
   const { planEditorialCreative } = await import("../dist/application/creative-engine/plan-editorial-creative.js");
   const libraryCaptures = [{ id: "planos", source: "brand_library", materialType: "screenshot_site", name: "Planos do site", tags: ["feature:planos"] }];
   const base = { workspaceId: "w", brandName: "Rumo ao Altar", businessKind: "software", softwareFeatures: [{ key: "planos", label: "Planos", keywords: ["plano", "planos"] }], ideaReferences: [], libraryCaptures, history: [] };
@@ -300,6 +300,6 @@ test("carrossel: cada tela tem a versão conceitual de resgate (refaz só ela); 
     assert.equal(s.rescue.transmitted.some((r) => r.role === "software_capture"), false, "resgate não usa a tela real");
     assert.equal(s.rescue.spec.screen?.headline ?? s.rescue.spec.mainMessage, s.screen.headline, "o texto da tela é o mesmo");
   }
-  assert.equal(planEditorialCreative({ ...base, idea: { ...carousel, format: "single_image", carouselScript: undefined }, allowAi: true }).screens[0].rescue, undefined);
+  assert.equal(planEditorialCreative({ ...base, idea: { ...carousel, format: "single_image", carouselScript: undefined }, allowAi: true }).screens[0].rescue.spec.mode, "conceptual", "arte única também refaz só a tela");
   assert.equal(planEditorialCreative({ ...base, idea: carousel, allowAi: false }).screens[0].rescue, undefined, "refação que exige a tela real não tem resgate");
 });

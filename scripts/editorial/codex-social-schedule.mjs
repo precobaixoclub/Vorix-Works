@@ -403,8 +403,8 @@ FATOS REAIS PESQUISADOS AGORA (confirmados na página, com fonte — use no conc
         render: request => callContainer(renderer, request), maxAttempts: 3,
       });
       logAttempts(result);
-      // RESGATE DA TELA (03/12/2026): carrossel com uma tela barrada refaz SÓ esta tela como imagem conceitual que dá
-      // contexto ao texto dela (até 2 tentativas) — as telas aprovadas ficam. Refação do cliente não entra aqui.
+      // RESGATE DA TELA (03/12/2026): tela barrada (carrossel ou arte única) refaz SÓ ela como imagem conceitual que dá
+      // contexto ao texto, com a MESMA pauta e direção (sem recomeçar do zero) — as aprovadas ficam. Refação do cliente não entra.
       if (!result.ok && planned.rescue && !redoJob) {
         const firstReason = result.reason;
         const rescue = { ...planned, ...planned.rescue, screen: planned.screen, instruction: direction ? `${planned.rescue.instruction}\n\n${direction.imageLines.join("\n")}` : planned.rescue.instruction };
@@ -457,7 +457,6 @@ if (mode === "schedule" && targets.some(workspaceId => workspaceId !== cmkvWorks
   try { await processOutput("runuser", [...agent, "login", "status"], "", 15000); }
   catch (error) { loginError = error; }
 }
-const secondChances = [];
 for (const pair of [targets.slice(0,2), targets.slice(2)]) {
   await Promise.all(pair.map(async workspaceId => {
     const values = { slot, workspace: workspaceId };
@@ -468,8 +467,6 @@ for (const pair of [targets.slice(0,2), targets.slice(2)]) {
       try {
         output = await runWorkspace(workspaceId);
       } catch (error) {
-        // Pauta barrada pelo Quality Gate (já foi para a revisão): segunda chance DEPOIS que todas as marcas tentaram.
-        if (mode === "schedule" && !onlyIdea && !redoJob && /^QUALITY_GATE:/.test(error.message)) secondChances.push({ workspaceId, firstError: error.message.slice(0, 300) });
         throw error;
       }
       console.log(JSON.stringify({ time: new Date().toISOString(), ...values, ...output }));
@@ -483,16 +480,4 @@ for (const pair of [targets.slice(0,2), targets.slice(2)]) {
       }
     }
   }));
-}
-// SEGUNDA CHANCE (03/12/2026): cada marca barrada tenta UMA outra pauta do Bolsão (a barrada foi para a revisão e não
-// volta), uma marca por vez, só com folga de 15 min até o horário — nunca atrasa a primeira tentativa das outras.
-const minutesLeft = () => (Date.parse(`${slot}:00-03:00`) - Date.now()) / 60000;
-for (const { workspaceId, firstError } of secondChances) {
-  const values = { slot, workspace: workspaceId, secondChance: true };
-  if (minutesLeft() < 15) { console.error(JSON.stringify({ time: new Date().toISOString(), ...values, skipped: "sem tempo até o horário" })); continue; }
-  try {
-    console.log(JSON.stringify({ time: new Date().toISOString(), ...values, firstError, ...await runWorkspace(workspaceId) }));
-  } catch (error) {
-    console.error(JSON.stringify({ time: new Date().toISOString(), ...values, error: error.message.replace(/([?&]sig=)[^&\s]+/g, "$1[redacted]") }));
-  }
 }

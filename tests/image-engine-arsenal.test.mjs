@@ -189,6 +189,8 @@ test("vídeo: numeração 1, 2, 3 nos títulos das cenas é recurso narrativo; n
   const scenes = (...headlines) => ({ hook: "", cta: "", scenes: headlines.map((headline) => ({ headline, voice: "Escolha a sua." })) });
   assert.deepEqual(copyNumbersCheck(scenes("1 Estampa leão", "2 Estampa fé", "3 Estampa onça", "Veja no link da bio"), ["Estampas prontas no catálogo"]).unknown, [], "CMKV-FABRICA-2026-011");
   assert.deepEqual(copyNumbersCheck(scenes("1/3", "2/3", "3/3"), []).unknown, []);
+  assert.deepEqual(copyNumbersCheck(scenes("01 Estampa leão", "02 Estampa fé", "03 Estampa onça"), []).unknown, [], "numeração com zero à esquerda");
+  assert.deepEqual(copyNumbersCheck(scenes("0,45 segundo por estampa", "Veja"), []).unknown, ["0,45"], "número solto continua conferido");
   assert.deepEqual(copyNumbersCheck(scenes("1 desconto e 2 lojas", "Confira", "Link na bio"), []).unknown, ["1", "2"], "numa frase só, não é numeração");
   assert.deepEqual(copyNumbersCheck(scenes("1 Estampa", "3 Estampa"), []).unknown, ["1", "3"], "sequência incompleta não é numeração");
   assert.deepEqual(copyNumbersCheck(scenes("1 Estampa", "2 Estampa", "R$ 60"), []).unknown, ["60"], "o preço continua conferido");

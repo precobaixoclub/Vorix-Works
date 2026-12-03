@@ -329,7 +329,8 @@ export function copyNumbersCheck(copy: { hook?: string; cta?: string; scenes: re
   // prontas em três batidas" reprovado por numerar as estampas.)
   // Cada número da sequência precisa estar no TÍTULO de uma cena diferente ("1" na 1ª estampa, "2" na 2ª…): "1 desconto
   // e 2 lojas" numa frase não é numeração.
-  const headlineHas = copy.scenes.map((scene) => new Set([...scene.headline.matchAll(/\b(10|[1-9])\b(?![.,]\d)/g)].map((m) => Number(m[1]))));
+  // "01 · 02 · 03" (com zero à esquerda) é a mesma numeração (03/12/2026: "01" reprovado como número fora dos fatos).
+  const headlineHas = copy.scenes.map((scene) => new Set([...scene.headline.matchAll(/\b0?(10|[1-9])\b(?![.,]\d)/g)].map((m) => Number(m[1]))));
   const top = Math.max(0, ...headlineHas.flatMap((set) => [...set]));
   const enumeration = new Set<string>();
   const taken = new Set<number>();
@@ -339,7 +340,7 @@ export function copyNumbersCheck(copy: { hook?: string; cta?: string; scenes: re
     taken.add(scene);
     return true;
   });
-  if (assigned) for (let n = 1; n <= top; n += 1) enumeration.add(String(n));
+  if (assigned) for (let n = 1; n <= top; n += 1) { enumeration.add(String(n)); if (n < 10) enumeration.add(`0${n}`); }
   const nums = [...new Set([...text.matchAll(/\d+(?:[.,]\d+)*%?/g)].map((m) => m[0]))].filter((n) => !countdown.has(n) && !enumeration.has(n));
   const unknown = nums.filter((n) => !factText.includes(norm(n).replace(/%$/, "")));
   const codes = nums.filter((n) => /^\d{5,}$/.test(n));

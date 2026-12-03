@@ -259,6 +259,10 @@ export async function produceProgrammaticVideo(input: ProgrammaticBrief, ports: 
     if (kit.handwritten.length) measuredPreview.push(`kit executado: ${kit.used.map((u) => u.split(" ")[0]).join(", ") || "nenhuma receita"}; escrito à mão: ${kit.handwritten.join(", ")} — onde houver receita equivalente, use-a (Compare para A/B e escolha, DetailZoom/CameraMove para câmera e close, PrintReveal para a estampa recortada, Title para títulos animados, LogoLockup para o fecho)`);
     if (!brief.excerpt && !prevText.ending.cta) measuredPreview.push(`a chamada não aparece legível no fecho`);
     if (!brief.excerpt && !prevText.ending.brand) measuredPreview.push(`a marca/logo não aparece no fecho`);
+    // Número fora dos fatos reprova o vídeo no fim (03/12/2026: "0,45" e "01" barraram a CMKV depois de 35 min):
+    // a correção recebe a ordem de tirar do texto da tela agora, enquanto ainda dá para corrigir.
+    const previewNumbers = copyNumbersCheck(current.copy, brief.facts);
+    if (previewNumbers.unknown.length) measuredPreview.push(`número(s) ${previewNumbers.unknown.map((n) => `"${n}"`).join(", ")} no texto da tela não está(ão) nos FATOS: o controle final REPROVA o vídeo — tire esse número dos títulos/textos (troque por palavras) sem inventar dado`);
     await record("previa-1-medicoes", { frames, measured: measuredPreview, text: prevText });
     // 4) CRÍTICA AUDIOVISUAL da prévia + correção (mesma chamada). A locução já foi gravada: a fala não muda.
     const inTransition = new Set(transitionFrames(sceneTimes, frames));

@@ -107,7 +107,9 @@ export type PlanEditorialCreativeInput = {
   explicitMode?: VisualMode;
 };
 
-export type PlannedScreen = { screen: PlanScreen; spec: CreativeSpec; instruction: string; transmitted: ClassifiedReference[] };
+export type PlannedScreen = { screen: PlanScreen; spec: CreativeSpec; instruction: string; transmitted: ClassifiedReference[];
+  /** Carrossel: versão CONCEITUAL desta tela, usada só se ela for barrada (refaz só esta tela, nunca o carrossel inteiro). */
+  rescue?: { spec: CreativeSpec; instruction: string; transmitted: ClassifiedReference[] } };
 
 export type EditorialCreativePlan = {
   decision: VisualIntentDecision;
@@ -243,6 +245,20 @@ export function planEditorialCreative(input: PlanEditorialCreativeInput): Editor
     if (!best || captureFeatureScore(best, words) === 0 || best.id === resolved.primary.id) return resolved;
     return { ...resolved, primary: best, transmitted: [best, ...resolved.transmitted.filter((reference) => reference.id !== resolved.primary!.id)] };
   };
+  // Resgate de tela (03/12/2026, pedido do usuário): no carrossel, a tela barrada nas tentativas é refeita SOZINHA como
+  // imagem conceitual (cena, metáfora, ícones) que dá contexto ao texto dela — as aprovadas ficam. Sem foto/tela real.
+  const conceptual = screens.length > 1 && input.allowAi && decision.mode !== "conceptual"
+    ? { decision: { ...decision, mode: "conceptual" as const, demonstratesProduct: false, reasons: [...decision.reasons, "Tela de resgate: imagem conceitual que dá contexto ao texto desta tela."] },
+      references: resolveReferencesForMode("conceptual", references.filter((reference) => reference.role !== "software_capture" && reference.role !== "product_photo" && reference.role !== "product_variant"), { ideaText: ideaText(input.idea) }) }
+    : undefined;
+  const rescueFor = (screen: PlanScreen) => {
+    if (!conceptual) return undefined;
+    const spec = buildCreativeSpec({
+      workspaceId: input.workspaceId, brand: { name: input.brandName, identity: input.brandIdentity, presentation: input.presentation }, idea: { ...input.idea, objective: input.idea.commercialObjective }, screen,
+      decision: conceptual.decision, references: conceptual.references, history: input.history, allowAi: true, seriesKey, excludeArchetypes: ["typographic_statement"], avoidArchetypes: input.avoidArchetypes, memory: input.memory,
+    });
+    return { spec, instruction: buildImageInstruction(spec, conceptual.references.transmitted), transmitted: conceptual.references.transmitted };
+  };
   const planned = screens.map((screen, index) => {
     const screenReferences = resolvedFor(screen, index);
     // Toda tela do carrossel conceitual ganha imagem (cada uma numa linguagem). Limitar à capa e à 2ª tela deixou
@@ -255,7 +271,8 @@ export function planEditorialCreative(input: PlanEditorialCreativeInput): Editor
     });
     if (used.includes(spec.composition.archetype)) used.length = 0;
     used.push(spec.composition.archetype);
-    return { screen, spec, instruction: buildImageInstruction(spec, screenReferences.transmitted), transmitted: screenReferences.transmitted };
+    const rescue = rescueFor(screen);
+    return { screen, spec, instruction: buildImageInstruction(spec, screenReferences.transmitted), transmitted: screenReferences.transmitted, ...(rescue ? { rescue } : {}) };
   });
   return { decision, references, resolved, autoSelected, screens: planned, blocked: resolved.missing.some((item) => item.blocking) };
 }

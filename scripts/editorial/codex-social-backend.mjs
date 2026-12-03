@@ -469,7 +469,7 @@ async function planIdea(idea, creative, context) {
   });
   const assets = {};
   const traced = [];
-  const screenReferences = [...new Map([...plan.resolved.transmitted, ...plan.screens.flatMap(item => item.transmitted)].map(reference => [reference.id, reference])).values()];
+  const screenReferences = [...new Map([...plan.resolved.transmitted, ...plan.screens.flatMap(item => [...item.transmitted, ...(item.rescue?.transmitted ?? [])])].map(reference => [reference.id, reference])).values()];
   for (const reference of screenReferences) {
     const url = urls.get(reference.id);
     if (!url) continue;
@@ -491,7 +491,9 @@ async function planIdea(idea, creative, context) {
     plan: {
       mode: plan.decision.mode, modeReasons: plan.decision.reasons, feature: plan.decision.feature?.feature.key, autoSelected: plan.autoSelected,
       blockers: plan.resolved.missing, excluded: plan.resolved.excluded.map(entry => ({ id: entry.reference.id, role: entry.reference.role, reason: entry.reason })),
-      screens: plan.screens.map(item => ({ screen: item.screen, spec: item.spec, instruction: item.instruction, transmitted: item.transmitted.map(({ id, role, source, productCode, variantLabel }) => ({ id, role, source, productCode, variantLabel })) })),
+      screens: plan.screens.map(item => ({ screen: item.screen, spec: item.spec, instruction: item.instruction, transmitted: item.transmitted.map(({ id, role, source, productCode, variantLabel }) => ({ id, role, source, productCode, variantLabel })),
+        // Carrossel: versão conceitual da tela, usada só se ela for barrada (o piloto refaz só esta tela).
+        ...(item.rescue ? { rescue: { spec: item.rescue.spec, instruction: item.rescue.instruction, transmitted: item.rescue.transmitted.map(({ id, role, source }) => ({ id, role, source })) } } : {}) })),
     },
     blocked: plan.blocked, assets, traced, productCodes: [...new Set(plan.resolved.transmitted.map(reference => reference.productCode).filter(Boolean))],
   };

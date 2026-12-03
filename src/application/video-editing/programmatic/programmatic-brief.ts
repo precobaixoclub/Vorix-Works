@@ -456,3 +456,37 @@ export function speechText(text: string, lexicon: Readonly<Record<string, string
   }
   return out.replace(/\s+/g, " ").trim();
 }
+
+const UNITS = ["zero", "um", "dois", "três", "quatro", "cinco", "seis", "sete", "oito", "nove", "dez", "onze", "doze", "treze", "catorze", "quinze", "dezesseis", "dezessete", "dezoito", "dezenove"];
+const TENS = ["", "", "vinte", "trinta", "quarenta", "cinquenta", "sessenta", "setenta", "oitenta", "noventa"];
+const HUNDREDS = ["", "cento", "duzentos", "trezentos", "quatrocentos", "quinhentos", "seiscentos", "setecentos", "oitocentos", "novecentos"];
+/** Número inteiro por extenso (pt-BR, até 999.999.999). */
+export function spellNumber(n: number): string {
+  n = Math.floor(Math.abs(n));
+  if (n < 20) return UNITS[n]!;
+  if (n < 100) return TENS[Math.floor(n / 10)]! + (n % 10 ? ` e ${UNITS[n % 10]}` : "");
+  if (n === 100) return "cem";
+  if (n < 1000) return HUNDREDS[Math.floor(n / 100)]! + (n % 100 ? ` e ${spellNumber(n % 100)}` : "");
+  if (n < 1_000_000) { const k = Math.floor(n / 1000), r = n % 1000; return `${k === 1 ? "mil" : `${spellNumber(k)} mil`}${r ? (r < 100 || r % 100 === 0 ? " e " : " ") + spellNumber(r) : ""}`; }
+  const m = Math.floor(n / 1_000_000), r = n % 1_000_000;
+  return `${m === 1 ? "um milhão" : `${spellNumber(m)} milhões`}${r ? (r < 100 || (r < 1000 && r % 100 === 0) ? " e " : " ") + spellNumber(r) : ""}`;
+}
+
+/**
+ * NÚMEROS FALADOS (03/12/2026, vídeo do Preço Baixo reprovado: "todos os preços que ele falou, falou errado"): a voz
+ * recebe preço, porcentagem e número por extenso — "R$ 8,90" → "oito reais e noventa centavos". O texto da TELA não muda.
+ */
+export function spokenNumbers(text: string): string {
+  const reais = (int: number, cents: number) => {
+    const head = int ? `${spellNumber(int)} ${int === 1 ? "real" : "reais"}` : "";
+    const tail = cents ? `${spellNumber(cents)} ${cents === 1 ? "centavo" : "centavos"}` : "";
+    return head && tail ? `${head} e ${tail}` : head || tail || "zero reais";
+  };
+  return String(text ?? "")
+    .replace(/R\$\s?(\d{1,3}(?:\.\d{3})*|\d+)(?:,(\d{1,2}))?/g, (_, int: string, cents?: string) => reais(Number(int.replace(/\./g, "")), cents ? Number(cents.padEnd(2, "0")) : 0))
+    .replace(/(\d+)(?:,(\d+))?\s?%/g, (_, a: string, b?: string) => `${spellNumber(Number(a))}${b ? ` vírgula ${spellNumber(Number(b))}` : ""} por cento`)
+    .replace(/\b(\d{1,3}(?:\.\d{3})+)\b/g, (_, n: string) => spellNumber(Number(n.replace(/\./g, ""))))
+    .replace(/\b(\d+),(\d+)\b/g, (_, a: string, b: string) => `${spellNumber(Number(a))} vírgula ${spellNumber(Number(b))}`)
+    .replace(/\b\d+\b/g, (n: string) => spellNumber(Number(n)));
+}
+

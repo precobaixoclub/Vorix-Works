@@ -7,7 +7,7 @@
  * - texto / cena / composição / ritmo → 1 chamada de IA que muda SÓ o pedido + render + revisão medida.
  * Orçamento próprio (menor que a produção). Histórico e versionamento ficam com a fila (nova versão, a anterior fica).
  */
-import { animationPrompt, copyNumbersCheck, lastSpoken, PROGRAMMATIC_BUDGET, sceneTimesFromSpeech, usageSummary, type CallUsage, type ProgrammaticBrief, type ProgrammaticOutput } from "./programmatic-brief.js";
+import { animationPrompt, copyNumbersCheck, lastSpoken, PROGRAMMATIC_BUDGET, sceneTimesFromSpeech, spokenNumbers, usageSummary, type CallUsage, type ProgrammaticBrief, type ProgrammaticOutput } from "./programmatic-brief.js";
 import { checkComposition, type CompositionFile } from "./composition-check.js";
 import { reviewRender, type FinalRender, type Narration, type ProgrammaticPorts, type RenderFailure, type RenderReview, type SceneTime } from "./programmatic-production.js";
 import type { ContentDip } from "./transition-check.js";
@@ -18,7 +18,7 @@ export const RETIME_TOLERANCE = 0.3;
 
 export type RedoTarget = "music" | "voice" | "text" | "scene" | "composition" | "pace";
 export type MusicChange = { mode?: "none" | "auto" | "library"; mood?: "elegant" | "pop" | "cinematic"; gainDeltaDb?: number };
-export type VoiceChange = { voice?: string; off?: boolean };
+export type VoiceChange = { voice?: string; off?: boolean; /** Regravar com a MESMA voz (pronúncia, preço lido errado). */ rerecord?: boolean };
 export type RedoClassification = { targets: RedoTarget[]; scenes: number[]; music?: MusicChange; voice?: VoiceChange; matched: string[] };
 
 const plain = (t: string) => t.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
@@ -45,6 +45,8 @@ export function classifyRedo(reason: string, sceneCount = 6): RedoClassification
     else if (/(masculin|homem)/.test(t)) voice.voice = "pm_alex";
     else if (/(feminin|mulher)/.test(t)) voice.voice = "pf_dora";
     else if (/(grave|madur)/.test(t)) voice.voice = "pm_santa";
+    // 03/12/2026: "a narração ao falar os preços não ficou legal" — a fala saiu errada; regrava com a mesma voz.
+    if (!voice.off && /(pronunc\w*|falou errad\w*|fala errad\w*|leu errad\w*|lendo errad\w*|errou|precos?|valor\w*|numero\w*|reais|centavos|porcent\w*|ao falar|na fala|falando)/.test(t)) voice.rerecord = true;
   }
   hit("text", /\b(texto|frase|escrit\w*|titulo|palavra|cta|chamada|ortograf\w*|portugues|troca\w* (?!(?:a |o |de )?(?:voz|musica|trilha|narra|locu))\S.{0,40} por|mud\w* (?!(?:a |o |de )?(?:voz|musica|trilha|narra|locu))\S.{0,30} para)\b/);
   hit("composition", /\b(composi\w*|layout|enquadr\w*|tamanho|pequen\w*|grande|cor|cores|fundo|posi\w*|centraliz\w*|vazi\w*|logo|imagem|foto|produto|tela)\b/);
@@ -65,10 +67,10 @@ export function classifyRedo(reason: string, sceneCount = 6): RedoClassification
 export type RedoPlan = { aiEdit: boolean; narrate: boolean; finishOnly: boolean; reuse: string[]; unclear?: string };
 export function planRedo(c: RedoClassification): RedoPlan {
   const onlyAudio = c.targets.every((x) => x === "music" || x === "voice");
-  if (onlyAudio && c.targets.includes("voice") && !c.voice?.voice && !c.voice?.off) return { aiEdit: false, narrate: false, finishOnly: false, reuse: [], unclear: "pedido sobre a voz sem dizer qual mudança (outra voz? sem narração?): vai para a pessoa decidir" };
+  if (onlyAudio && c.targets.includes("voice") && !c.voice?.voice && !c.voice?.off && !c.voice?.rerecord) return { aiEdit: false, narrate: false, finishOnly: false, reuse: [], unclear: "pedido sobre a voz sem dizer qual mudança (outra voz? sem narração?): vai para a pessoa decidir" };
   if (onlyAudio && c.targets.includes("music") && !c.music?.mode && c.music?.gainDeltaDb === undefined && !c.targets.includes("voice")) return { aiEdit: false, narrate: false, finishOnly: false, reuse: [], unclear: "pedido sobre a música sem dizer qual mudança (outra? mais baixa? sem música?): vai para a pessoa decidir" };
   const aiEdit = c.targets.some((x) => x === "text" || x === "scene" || x === "composition" || x === "pace");
-  const narrate = !aiEdit && c.targets.includes("voice") && !c.voice?.off && Boolean(c.voice?.voice);
+  const narrate = !aiEdit && c.targets.includes("voice") && !c.voice?.off && Boolean(c.voice?.voice || c.voice?.rerecord);
   const finishOnly = !aiEdit && !narrate;
   const reuse = ["materiais preparados", ...(aiEdit ? [] : ["código da composição"]), ...(narrate || aiEdit ? [] : ["locução"]), ...(finishOnly ? ["render visual"] : [])];
   return { aiEdit, narrate, finishOnly, reuse };
@@ -150,8 +152,8 @@ export async function redoProgrammaticVideo(input: RedoInput, ports: Programmati
     steps.push("refeito: edição dirigida pela IA (1 chamada)");
   }
   // 3) Locução: grava de novo só se a fala mudou ou a voz mudou.
-  const voicesNow = copy.scenes.map((s) => s.voice.trim()).filter(Boolean);
-  const speechChanged = Boolean(prev.narration) && (voicesNow.join(" ") !== prev.narration!.script || voice !== prev.voice);
+  const voicesNow = copy.scenes.map((s) => spokenNumbers(s.voice.trim())).filter(Boolean);
+  const speechChanged = Boolean(prev.narration) && (voicesNow.join(" ") !== prev.narration!.script || voice !== prev.voice || Boolean(classification.voice?.rerecord));
   if (speechChanged && !narrationOff) {
     const narrate = ports.narrateWith ? (v: readonly string[]) => ports.narrateWith!(v, voice ?? "pf_dora") : ports.narrate;
     if (!narrate) return blocked("locucao", "motor de voz indisponível");

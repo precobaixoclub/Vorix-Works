@@ -47,3 +47,16 @@ test("tomada com som a mais (resíduo entre frases) perde para a limpa de mesma 
   assert.equal(bestTake([{ seed: 51, coverage: 1, extra: 2, seconds: 14 }, { seed: 13, coverage: 1, extra: 0, seconds: 15 }]).seed, 13);
   assert.equal(bestTake([{ seed: 51, coverage: 0.9, extra: 0, seconds: 14 }, { seed: 13, coverage: 1, extra: 3, seconds: 15 }]).seed, 13, "cobertura continua mandando");
 });
+
+test("preço falado por extenso (03/12: 'todos os preços que ele falou, falou errado') e refação de pronúncia regrava com a mesma voz", async () => {
+  const { spokenNumbers } = await import("../dist/application/video-editing/programmatic/programmatic-brief.js");
+  assert.equal(spokenNumbers("Hoje por R$ 8,90, antes R$ 9,34."), "Hoje por oito reais e noventa centavos, antes nove reais e trinta e quatro centavos.");
+  assert.equal(spokenNumbers("R$ 10.187,49 e 49% OFF"), "dez mil cento e oitenta e sete reais e quarenta e nove centavos e quarenta e nove por cento OFF");
+  assert.equal(spokenNumbers("em 107 verificações de 3 lojas"), "em cento e sete verificações de três lojas");
+  const { classifyRedo, planRedo } = await import("../dist/application/video-editing/programmatic/programmatic-redo.js");
+  const c = classifyRedo("único detalhe é a narração ao falar os preços, mas o vídeo ficou muito bom", 6);
+  assert.deepEqual(c.targets, ["voice"]); assert.equal(c.voice.rerecord, true);
+  const plan = planRedo(c);
+  assert.equal(plan.narrate, true); assert.equal(plan.aiEdit, false, "não mexe na composição");
+  assert.ok(plan.reuse.includes("código da composição"));
+});

@@ -12,8 +12,7 @@
  */
 import {
   assessFrames, assessPrompt, temporalFrames, copyNumbersCheck, correctionPrompt, publishable, critiquePrompt, directedTimeline, directionPrompt, estimatedSceneTimes, judgePrompt, lastSpoken, previewFrames, PROGRAMMATIC_BUDGET, sceneTimesFromSpeech, transitionFrames, usageSummary,
-  type AssessOutput, type CallUsage, type JudgeOutput, type MusicTrack, type ProgrammaticBrief, type ProgrammaticOutput,
-} from "./programmatic-brief.js";
+  type AssessOutput, type CallUsage, type JudgeOutput, type MusicTrack, type ProgrammaticBrief, type ProgrammaticOutput, spokenNumbers } from "./programmatic-brief.js";
 import { checkComposition, type CompositionFile } from "./composition-check.js";
 import { familyPlanPrompt, normalizePlan, planToOutput, type FamilyOptions, type FamilyPlan } from "./family-plan.js";
 import { codeSha } from "./publication-guard.js";
@@ -186,7 +185,8 @@ export async function produceProgrammaticVideo(input: ProgrammaticBrief, ports: 
     const raw1 = await ask("direcao", p1, images(), "creative");
     // Roteiro fixo: a fala é a do roteiro (a IA decide só a imagem, o movimento e os títulos).
     const out1: ProgrammaticOutput = brief.script?.length ? { ...raw1, copy: { ...raw1.copy, scenes: brief.script.map((x, i) => ({ voice: x.voice, headline: raw1.copy.scenes[i]?.headline ?? x.headline ?? "" })) } } : raw1;
-    const voices = out1.copy.scenes.map((s) => s.voice.trim());
+    // Números falados por extenso (preço, %, quantidade): a voz lê certo e a sincronia conta as mesmas palavras.
+    const voices = out1.copy.scenes.map((s) => spokenNumbers(s.voice.trim()));
     // 2) LOCUÇÃO antes da prévia: os tempos dos planos seguem a fala real (o código lê SCENE_TIMES do timing).
     let narration: Narration | undefined;
     let sceneTimes: SceneTime[];

@@ -420,7 +420,7 @@ test("composições de site espelhadas: tela no alto, texto embaixo (notebook, j
     const flipped = await composeSoftware(archetype, { capture, tones, textSide: "bottom" });
     assert.equal(flipped.layout, "bottom", archetype);
     const area = flipped.protectedAreas[0];
-    assert.ok(area.y < 15 && area.y + area.height <= 56, `${archetype}: tela no alto, faixa de baixo livre para o texto (${JSON.stringify(area)})`);
+    assert.ok(area.y >= 15 && area.y < 17 && area.y + area.height <= 56, `${archetype}: tela no alto, faixa de baixo livre para o texto (${JSON.stringify(area)})`);
     const normal = await composeSoftware(archetype, { capture, tones });
     assert.equal(normal.layout, "top", `${archetype}: sem pedido, nada muda`);
   }
@@ -433,7 +433,7 @@ test("imagem conceitual nunca desenha site/app: botões, formulários e cartões
 
 test("Codex sem imagem: nova tentativa e depois composição controlada — nunca derruba a marca (04/12/2026, Vorix)", async () => {
   const src = (await import("node:fs")).readFileSync("scripts/editorial/codex-social-schedule.mjs", "utf8");
-  assert.match(src, /if \(tries >= 2 \|\| \/excedeu o horário\/\.test\(detail\)\) return undefined;/, "2ª falha = IA indisponível (o pipeline usa a composição controlada)");
+  assert.match(src, /if \(tries >= 2 \|\| \/excedeu o horário\/\.test\(detail\) \|\| codexQuota\) return undefined;/, "2ª falha = IA indisponível (o pipeline usa a composição controlada)");
   assert.match(src, /o Codex respondeu sem imagem: /, "o erro registra o que o Codex devolveu");
   // O pipeline trata `undefined` como IA indisponível e segue com a composição controlada.
   const renders = [];
@@ -446,13 +446,33 @@ test("Codex sem imagem: nova tentativa e depois composição controlada — nunc
 
 test("motor do GPT por etapa: criação no modelo mais capaz (raciocínio alto), conferências no rápido; consumo medido por marca", async () => {
   const src = (await import("node:fs")).readFileSync("scripts/editorial/codex-social-schedule.mjs", "utf8");
-  assert.match(src, /creative: \{ model: process\.env\.VORIX_CODEX_CREATIVE_MODEL \|\| "gpt-6\.2-astra", effort: process\.env\.VORIX_CODEX_CREATIVE_EFFORT \|\| "high" \}/);
+  assert.match(src, /creative: \{ model: process\.env\.VORIX_CODEX_CREATIVE_MODEL \|\| "gpt-6\.2-astra", effort: process\.env\.VORIX_CODEX_CREATIVE_EFFORT \|\| \(AUTO_ENGINE \? "medium" : "high"\) \}/);
   assert.match(src, /routine: \{ model: "gpt-6\.2-sol", effort: "low" \}/);
   assert.match(src, /image: \{ model: process\.env\.VORIX_CODEX_IMAGE_MODEL \|\| "gpt-6\.2-astra", effort: process\.env\.VORIX_CODEX_IMAGE_EFFORT \|\| "medium" \}/, "quem escreve o pedido à ferramenta de imagem também cria");
-  assert.match(src, /exec", \.\.\.engineArgs\(CODEX_ENGINE\.image\)/);
+  assert.match(src, /async function generate\(jobDir, schema, prompt, references, engine = CODEX_ENGINE\.image\)/, "a geração recebe o motor (auto: rápido na 1ª, forte na nova tentativa)");
   assert.match(src, /ilustra de forma EVIDENTE a "Mensagem da peça"/, "a imagem tem de ter relação direta com o texto");
   assert.match(src, /step: "diretor", engine: CODEX_ENGINE\.creative/, "o Diretor Criativo usa o motor de criação");
   assert.doesNotMatch(src, /"exec", "--model", "gpt-6\.2-sol"/, "nenhuma chamada fica sem o motor explícito");
   assert.match(src, /usageStore\.run\(codexUsage, \(\) => runWorkspace\(workspaceId\)\)/, "consumo separado por marca");
   assert.match(src, /\.\.\.output, codexUsage \}/, "o consumo sai na linha final de cada marca");
+});
+
+test("motor AUTO do GPT: rápido primeiro, forte só em nova tentativa ou refação; cota esgotada para de chamar (04/12/2026)", async () => {
+  const src = (await import("node:fs")).readFileSync("scripts/editorial/codex-social-schedule.mjs", "utf8");
+  assert.match(src, /const AUTO_ENGINE = process\.env\.VORIX_CODEX_ENGINE_MODE !== "fixed";/);
+  assert.match(src, /imageFirst: \{ model: "gpt-6\.2-sol", effort: "medium" \}/);
+  assert.match(src, /imageEngineFor = \(\{ retry = false, redo = false \} = \{\}\) => !AUTO_ENGINE \|\| retry \|\| redo \? CODEX_ENGINE\.image : CODEX_ENGINE\.imageFirst/);
+  assert.match(src, /imageEngineFor\(\{ retry: Boolean\(correction\) \|\| tries > 1, redo: Boolean\(redo\) \}\)/);
+  assert.match(src, /\(AUTO_ENGINE \? "medium" : "high"\)/, "Diretor e refação no forte em médio");
+  // Cota: a mensagem do Codex vira motivo claro e nenhuma chamada a mais é feita.
+  const quotaMessage = new Function(`return ${/export const quotaMessage = (\(text\) => .*?);\r?\n/.exec(src)[1]}`)();
+  assert.equal(quotaMessage("You've hit your usage limit. Upgrade … or try again at 7:16 PM."), "Cota do Codex (GPT) esgotada — libera às 7:16 PM (horário do servidor)");
+  assert.equal(quotaMessage("outro erro"), undefined);
+  assert.match(src, /async function reviewWithCodex[^\n]*\n  if \(codexQuota\) return undefined;/);
+  assert.match(src, /Chame a ferramenta de imagem DIRETO: não leia arquivos, habilidades nem documentação antes/);
+});
+
+test("carrossel de site: tela sem captura relacionada usa uma ainda não usada, não repete a capa (04/12/2026)", async () => {
+  const src = (await import("node:fs")).readFileSync("src/application/creative-engine/plan-editorial-creative.ts", "utf8");
+  assert.match(src, /: !usedCaptures\.has\(primaryId\) \? resolved\.primary : \(ranked\.find\(\(reference\) => !usedCaptures\.has\(reference\.id\)\) \?\? resolved\.primary\);/);
 });

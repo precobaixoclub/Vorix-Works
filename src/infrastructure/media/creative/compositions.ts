@@ -458,8 +458,9 @@ async function browserWindow(capture: CaptureInput, box: Rect, tones: BrandTones
 export async function composeSoftware(archetype: string, input: { capture: CaptureInput; tones: BrandTones; scene?: Buffer; device?: { kind: DeviceKind; region?: Rect; layout?: CompositionResult["layout"] }; textSide?: "top" | "bottom" }): Promise<CompositionResult> {
   const { capture, tones } = input;
   const flip = input.textSide === "bottom";
-  /** Faixa da tela na variante espelhada: abaixo do logo, acima da faixa de texto de baixo (TEXT_BANDS.bottom começa em 770). */
-  const FLIP_TOP = 120, FLIP_BOTTOM = 740;
+  /** Faixa da tela na variante espelhada: abaixo da faixa do logo (04/12/2026: com 120 px o logo do Rumo ao Altar ficou
+   * SOBRE a janela em todas as telas), acima da faixa de texto de baixo (TEXT_BANDS.bottom começa em 770). */
+  const FLIP_TOP = 210, FLIP_BOTTOM = 740;
   // Aparelho DA CENA (celular, notebook, tablet, monitor) com a tela real encaixada em perspectiva — decisão do Diretor.
   if (archetype === "device_scene" && input.scene && input.device) {
     const base = await fitBase(input.scene, tones);

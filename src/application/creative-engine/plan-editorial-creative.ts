@@ -269,7 +269,9 @@ export function planEditorialCreative(input: PlanEditorialCreativeInput): Editor
     // Radical no COMEÇO da palavra ("ativa" casa "ativar", não "narrativa").
     const score = (reference: ClassifiedReference) => { const hay = ideaText({ title: [reference.name, ...(reference.tags ?? []), reference.notes].filter(Boolean).join(" ") }).split(/[^a-z0-9]+/); return words.filter((stem) => hay.some((word) => word.startsWith(stem))).length; };
     const ranked = [...featureCaptures].sort((a, b) => score(b) - score(a) || Number(usedCaptures.has(a.id)) - Number(usedCaptures.has(b.id)) || Number(a.id === primaryId) - Number(b.id === primaryId));
-    const pick = ranked[0] && score(ranked[0]) > 0 ? ranked[0] : resolved.primary;
+    // Sem tela que case com o texto: uma AINDA NÃO USADA no carrossel, não a principal de novo (04/12/2026, Rumo ao Altar
+    // X8NH: a capa "Ana & Bruno" saiu na tela 1 e na 4 — "Até quando o site fica disponível?" não casava com nenhuma).
+    const pick = ranked[0] && score(ranked[0]) > 0 ? ranked[0] : !usedCaptures.has(primaryId) ? resolved.primary : (ranked.find((reference) => !usedCaptures.has(reference.id)) ?? resolved.primary);
     usedCaptures.add(pick.id);
     if (pick.id === primaryId) return resolved;
     return { ...resolved, primary: pick, transmitted: [pick, ...resolved.transmitted.filter((reference) => reference.id !== primaryId)] };

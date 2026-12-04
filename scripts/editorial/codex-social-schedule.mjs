@@ -145,7 +145,7 @@ async function generate(jobDir, schema, prompt, references) {
   }).at(-1);
   if (!last) throw new Error("Codex não devolveu a base visual");
   const plan = JSON.parse(last);
-  if (!isAbsolute(plan.image ?? "")) throw new Error("Caminho da imagem gerada inválido");
+  if (!isAbsolute(plan.image ?? "")) throw new Error(`Caminho da imagem gerada inválido (o Codex respondeu sem imagem: ${String(last).replace(/\s+/g, " ").slice(0, 240)})`);
   const asset = await realpath(plan.image);
   const path = relative(await realpath(generatedDir), asset);
   if (!path || path.startsWith(`..${sep}`) || isAbsolute(path) || !/\.(png|jpeg|jpg|webp)$/i.test(asset)) throw new Error("Arquivo fora do diretório de imagens geradas");
@@ -343,7 +343,17 @@ FATOS REAIS PESQUISADOS AGORA (confirmados na página, com fonte — use no conc
       const refs = transmitted.filter(item => !(archetype === "device_scene" && item.role === "software_capture")).map(item => files.get(item.id)).filter(Boolean);
       const prompt = makePrompt(redo?.imageCorrection ? `${instruction}\n\nAJUSTE PEDIDO PELO APROVADOR (a versão anterior foi reprovada): ${redo.imageCorrection}` : instruction, correction);
       const started = Date.now();
-      const plan = await generate(jobDir, schema, prompt, refs);
+      // 04/12/2026 (Vorix, 12:55): o Codex respondeu SEM imagem uma vez e a marca inteira caiu. A geração tem uma nova
+      // tentativa; falhando de novo, é "IA indisponível" e o pipeline segue com a composição controlada (nunca derruba a peça).
+      let plan;
+      for (let tries = 1; !plan; tries += 1) {
+        try { plan = await generate(jobDir, schema, prompt, refs); }
+        catch (error) {
+          const detail = String(error?.message ?? error).slice(0, 300);
+          operations.push({ step: "base visual", operation: refs.length ? "image_edit" : "image_generation", engine: "codex:ferramenta nativa de imagem", model: "gpt-6.2-sol", durationMs: Date.now() - started, outcome: "failed", detail: `tentativa ${tries}: ${detail}` });
+          if (tries >= 2 || /excedeu o horário/.test(detail)) return undefined;
+        }
+      }
       operations.push({ step: "base visual", operation: refs.length ? "image_edit" : "image_generation", engine: "codex:ferramenta nativa de imagem", model: "gpt-6.2-sol",
         inputs: transmitted.map(item => item.id), promptChars: prompt.length, promptSha256: sha(prompt), durationMs: Date.now() - started, outcome: "ok" });
       // Produto gerado pela IA: revisão visual contra a foto original antes do Quality Gate (sem ela = inconclusivo).

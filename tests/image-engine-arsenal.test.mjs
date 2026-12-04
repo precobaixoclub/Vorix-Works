@@ -422,3 +422,16 @@ test("imagem conceitual nunca desenha site/app: botões, formulários e cartões
   const src = (await import("node:fs")).readFileSync("src/application/creative-engine/creative-spec.ts", "utf8");
   assert.match(src, /"página de site, app, botões, formulários ou cartões de interface desenhados"/);
 });
+
+test("Codex sem imagem: nova tentativa e depois composição controlada — nunca derruba a marca (04/12/2026, Vorix)", async () => {
+  const src = (await import("node:fs")).readFileSync("scripts/editorial/codex-social-schedule.mjs", "utf8");
+  assert.match(src, /if \(tries >= 2 \|\| \/excedeu o horário\/\.test\(detail\)\) return undefined;/, "2ª falha = IA indisponível (o pipeline usa a composição controlada)");
+  assert.match(src, /o Codex respondeu sem imagem: /, "o erro registra o que o Codex devolveu");
+  // O pipeline trata `undefined` como IA indisponível e segue com a composição controlada.
+  const renders = [];
+  const planned = { spec: { mode: "conceptual", composition: { archetype: "concept_scene", fallback: "typographic", alternatives: [] }, subject: {}, requiredReferences: [], blockers: [] }, screen: { headline: "h" }, transmitted: [], instruction: "i" };
+  const result = await produceScreen({ planned, brand: {}, assets: {}, history: [], archetypes: { ...ARCHETYPES, typographic: { operation: "deterministic_composite", mode: "conceptual" } }, maxAttempts: 3,
+    generateAi: async () => undefined, render: async (request) => { renders.push(request); return { image: "b", gate: gate(true), fingerprint: {}, quality: {} }; } });
+  assert.equal(result.ok, true, JSON.stringify(result.attempts));
+  assert.equal(result.archetype, "typographic");
+});

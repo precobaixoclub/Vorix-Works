@@ -509,3 +509,11 @@ test("Shot: entrada por movimento começa antes do plano e nunca deixa quadro va
   assert.match(src, /<Freeze frame=\{lead\} active=\{raw < lead\}><Sequence from=\{lead\}/, "conteúdo congelado no 1º quadro do plano durante a entrada");
   assert.match(src, /t: Math\.max\(0, f\) \/ FPS/, "useShot().t continua contando do início do plano");
 });
+
+test("vídeo aprovado pela pessoa (mesma versão e mesmo hash) pode ser publicado sem o veredito automático (04/12/2026)", () => {
+  const be = readFileSync("scripts/editorial/codex-social-backend.mjs", "utf8");
+  assert.match(be, /\["ready_for_review", "approved"\]\.includes\(version\.status\)/);
+  assert.match(be, /q\.decision='approve' and p\.source_artifacts->0->'payload'->>'videoVersionId'=\$3 and p\.source_artifacts->0->'payload'->>'videoSha256'=\$4/, "a aprovação vale só para o arquivo exato");
+  assert.match(be, /version\.status === "ready_for_review" \|\| Boolean\(humanApproval\)/, "versão aprovada sem pedido correspondente é recusada");
+  assert.match(be, /request\.approvalOnly !== true && !humanApproval\) \{\s*const blocked = versionPublishBlock/, "sem aprovação humana a última porta continua valendo");
+});

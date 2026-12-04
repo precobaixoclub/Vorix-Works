@@ -1099,14 +1099,21 @@ async function videoAction(workspace, brandConfig) {
   requireCondition(idea?.status === "available" && idea.format === "video" && idea.updatedAt === request.updatedAt, "A pauta mudou durante a produção do vídeo");
   const { version, project } = await service.pilotVersion(scope, String(request.versionId));
   requireCondition(project.settings.origin?.ideaId === idea.id, "O vídeo não é desta pauta");
-  requireCondition(version.status === "ready_for_review" && version.gate?.status === "ready_for_review" && version.outputKey && version.plan, "O vídeo não passou no controle de qualidade");
+  // Versão APROVADA pela pessoa (pedido "somente aprovação" respondido com sim) também pode ser publicada — 04/12/2026:
+  // "aquele vídeo do preço baixo que aprovamos ontem? vai postar quando?".
+  requireCondition(["ready_for_review", "approved"].includes(version.status) && version.gate?.status === "ready_for_review" && version.outputKey && version.plan, "O vídeo não passou no controle de qualidade");
   // Trava: só segue o arquivo EXATO que foi revisado (hash conferido aqui, no backend).
   const bytes = await keyBytes(version.outputKey);
   const sha256 = createHash("sha256").update(bytes).digest("hex");
+  // APROVAÇÃO HUMANA deste arquivo exato (mesma versão, mesmo hash) no WhatsApp: é a autorização que vale para publicar.
+  const { rows: [humanApproval] } = await db.query(`select q.code from publication_approval_requests q join publication_plans p on p.id=q.publication_id and p.tenant_id=q.tenant_id and p.workspace_id=q.workspace_id
+    where q.tenant_id=$1 and q.workspace_id=$2 and q.decision='approve' and p.source_artifacts->0->'payload'->>'videoVersionId'=$3 and p.source_artifacts->0->'payload'->>'videoSha256'=$4 limit 1`, [tenantId, workspaceId, version.id, sha256]);
+  requireCondition(version.status === "ready_for_review" || Boolean(humanApproval), "Versão aprovada sem o pedido de aprovação correspondente (mesmo arquivo)");
   // ÚLTIMA PORTA: vídeo programático (pelo rascunho OU pela fonte na fila) só segue com `publishable: true` ligado a
   // ESTA versão — código, render julgado, fonte, áudio declarado e os bytes deste MP4 final. Vale para o piloto, a
   // refação e o "publicar agora". "Somente aprovação" só cria o pedido à pessoa; "validate" não cria nada.
-  if (mode === "video_schedule" && request.approvalOnly !== true) {
+  // A pessoa que assistiu e aprovou ESTE arquivo substitui o veredito automático (refação e modo terminal não têm juiz).
+  if (mode === "video_schedule" && request.approvalOnly !== true && !humanApproval) {
     const blocked = versionPublishBlock(version.draft, { sourceKeys: [version.draft?.programmatic?.sourceKey, ...project.materials.filter((m) => m.role === "generated_motion").map((m) => m.objectKey)], finalSha: sha256 });
     requireCondition(!blocked, blocked ?? "");
   }

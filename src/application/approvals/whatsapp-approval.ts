@@ -52,7 +52,7 @@ export function parseApprovalReply(text: string | undefined): ParsedApprovalRepl
     if (decision === "approve" && lowered.slice(size).some((word) => !APPROVE_FILLER.test(word))) {
       return { decision, ...(code ? { code } : {}), unclear: true };
     }
-    return { decision, ...(code ? { code } : {}), ...(decision === "reject" && reason ? { reason: reason.slice(0, 300) } : {}) };
+    return { decision, ...(code ? { code } : {}), ...(decision === "reject" && reason ? { reason: reason.slice(0, 1000) } : {}) };
   }
   return undefined;
 }

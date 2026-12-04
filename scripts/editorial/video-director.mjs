@@ -394,13 +394,26 @@ export function redoPrompt({ job, previousDraft, materials, findings }) {
 }
 
 /** Prompt para imagem conceitual (cenário "só a ideia"): nunca produto, tela, texto ou logo. */
-export function conceptImagePrompt({ selection, index, total }) {
+/**
+ * CENAS ILUSTRATIVAS DO PROCESSO (03/12/2026, CMKV: "pode pegar vídeo de máquina de costura… criar emotion, não se prender ao
+ * conteúdo"): pauta que fala de fabricar/estampar/produzir ganha cenas de processo geradas por IA ao lado das fotos reais.
+ * Genérico (qualquer empresa que produz algo): ilustração do PROCESSO, sem logo, texto, número nem alegação específica.
+ */
+export const PROCESS_SCENES = [
+  "o processo de produção em close cinematográfico: a máquina trabalhando, mãos experientes e o material sendo transformado",
+  "a etapa de personalização/aplicação: o desenho, a cor ou a arte sendo aplicada no produto, com detalhe e textura",
+  "o resultado em escala: muitas unidades prontas, organizadas em lote, prontas para entrega",
+];
+export const wantsProcessScenes = (idea) => /\b(fabric\w*|fabrica\w*|costur\w*|estampa(?:r|mos|ria|gem|ndo|do|da)\b|produ[cç]\w*|encomenda\w*|lote\w*|confec\w*|bastidor\w*|processo\w*|feito a m[aã]o|artesana\w*|manufatur\w*|atacado|grandes? (?:quantidade|pedido)s?)/i.test(`${idea?.title ?? ""} ${idea?.keyMessage ?? ""} ${idea?.concept ?? ""} ${idea?.commercialObjective ?? ""}`);
+
+export function conceptImagePrompt({ selection, index, total, scene }) {
   const idea = selection.idea;
   return [
     `Crie UMA imagem vertical 9:16 (1080 x 1920) para a cena ${index} de ${total} de um Reels da marca ${selection.brand}. Use a ferramenta nativa de geração de imagem exatamente uma vez.`,
     `Assunto da pauta: ${idea.title}${idea.keyMessage ? ` — ${idea.keyMessage}` : ""}.`,
     idea.visualDirection ? `Direção visual: ${idea.visualDirection}` : undefined,
-    `Cena ${index === 1 ? "de abertura: uma imagem forte e simples que prenda o olhar" : "de apoio: clima e contexto da mensagem"}.`,
+    scene ? `Cena ilustrativa do PROCESSO desta empresa: ${scene}. Fotografia publicitária cinematográfica, luz com intenção, profundidade de campo, textura real; parece bastidor de verdade.`
+      : `Cena ${index === 1 ? "de abertura: uma imagem forte e simples que prenda o olhar" : "de apoio: clima e contexto da mensagem"}.`,
     `Proibido: texto, letras, números, logotipos, marcas, telas de aplicativo, produtos de catálogo e pessoas reconhecíveis. Fotografia editorial realista, luz natural, espaço livre no terço superior.`,
     `Responda JSON com image sendo o caminho absoluto do arquivo gerado.`,
   ].filter(Boolean).join("\n");

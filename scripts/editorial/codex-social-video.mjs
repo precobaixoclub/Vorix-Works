@@ -5,7 +5,7 @@ import { addToReviewQueue, reviewSkipIds } from "./creative-pipeline.mjs";
 import { parseCodexEvents } from "./codex-events.mjs";
 import { claudeAsk } from "./claude-ask.mjs";
 import { photoStores, researchFacts as researchFactsShared } from "./editorial-research.mjs";
-import { categoryReviewOutcome, categoryReviewPrompt, conceptImagePrompt, conceptImageSchema, directorPrompt, directorSchema, avoidRepeatedTemplates, directorSchemaWith, dropInventedFigures, ensureClosingCta, tameScreenRegions, fidelityReviewOutcome, fidelityReviewPrompt, fidelityReviewSchema, redoPrompt, redoSchema, redoSchemaFor, reviewCategory, reviewSchemaFor, scopedReason, targetSecondsFor, toDraft } from "./video-director.mjs";
+import { PROCESS_SCENES, wantsProcessScenes, categoryReviewOutcome, categoryReviewPrompt, conceptImagePrompt, conceptImageSchema, directorPrompt, directorSchema, avoidRepeatedTemplates, directorSchemaWith, dropInventedFigures, ensureClosingCta, tameScreenRegions, fidelityReviewOutcome, fidelityReviewPrompt, fidelityReviewSchema, redoPrompt, redoSchema, redoSchemaFor, reviewCategory, reviewSchemaFor, scopedReason, targetSecondsFor, toDraft } from "./video-director.mjs";
 
 /**
  * Piloto automático — RAMO DE VÍDEO (Reels) a partir das pautas "video" do Bolsão. Não é um segundo piloto:
@@ -132,17 +132,18 @@ async function waitVersion(workspaceId, versionId, timeoutMs = 30 * 60000) {
 }
 
 /** Imagens conceituais (cenário "só a ideia"): Codex gera, o backend guarda no storage do workspace. */
-async function conceptImages(jobDir, workspaceId, selection, operations) {
+async function conceptImages(jobDir, workspaceId, selection, operations, { scenes, offset = 0 } = {}) {
   const materials = [];
-  for (let index = 1; index <= 2; index += 1) {
-    const { output, ms } = await ai(jobDir, { prompt: conceptImagePrompt({ selection, index, total: 2 }), schema: conceptImageSchema, generate: true, timeout: 300000 });
+  const total = scenes?.length ?? 2;
+  for (let index = 1; index <= total; index += 1) {
+    const { output, ms } = await ai(jobDir, { prompt: conceptImagePrompt({ selection, index, total, ...(scenes ? { scene: scenes[index - 1] } : {}) }), schema: conceptImageSchema, generate: true, timeout: 300000 });
     if (!isAbsolute(output.image ?? "")) throw new Error("Caminho da imagem gerada inválido");
     const asset = await realpath(output.image);
     const path = relative(await realpath(generatedDir), asset);
     if (!path || path.startsWith(`..${sep}`) || isAbsolute(path) || !/\.(png|jpe?g|webp)$/i.test(asset)) throw new Error("Arquivo fora do diretório de imagens geradas");
     const bytes = await readFile(asset);
     const stored = await callContainer({ workspaceId, action: "video_upload", ideaId: selection.idea.id, data: bytes.toString("base64") });
-    materials.push({ id: `M${index}`, objectKey: stored.objectKey, kind: "image", role: "generated", label: index === 1 ? "imagem conceitual de abertura (IA)" : "imagem conceitual de apoio (IA)", width: stored.width, height: stored.height, thumb: bytes.toString("base64") });
+    materials.push({ id: `M${offset + index}`, objectKey: stored.objectKey, kind: "image", role: "generated", label: scenes ? `ilustração do processo (IA): ${scenes[index - 1].split(":")[0]}` : index === 1 ? "imagem conceitual de abertura (IA)" : "imagem conceitual de apoio (IA)", width: stored.width, height: stored.height, thumb: bytes.toString("base64") });
     operations.push({ step: `imagem conceitual ${index}`, engine: "codex:ferramenta nativa de imagem", durationMs: ms });
   }
   return materials;
@@ -546,6 +547,11 @@ async function runWorkspace(workspaceId) {
     }
     if (!selection.resume || status.stage === "awaiting_draft") {
       if (!materials.length) materials = await conceptImages(jobDir, workspaceId, selection, operations);
+      // Pauta de PROCESSO (fabricar, estampar, produzir): cenas ilustrativas geradas ao lado das fotos reais.
+      else if (wantsProcessScenes(idea)) {
+        const extra = await conceptImages(jobDir, workspaceId, selection, operations, { scenes: PROCESS_SCENES, offset: materials.length }).catch((error) => { operations.push({ step: "cenas do processo", outcome: "failed", detail: String(error.message).slice(0, 160) }); return []; });
+        materials = [...materials, ...extra];
+      }
       const speech = materials.some((material) => material.kind === "video" && material.role === "footage");
       // Sem gravação com fala, a voz conta a história: o diretor escreve a locução e o worker grava (voz local).
       selection.narration = !speech;

@@ -111,3 +111,88 @@ export function claudeCost(model, u) {
   const p = PRICE[model] ?? PRICE["claude-opus-5-5"];
   return ((u.input ?? 0) * p.input + (u.cacheWrite ?? 0) * p.cacheWrite + (u.cacheRead ?? 0) * p.cacheRead + (u.output ?? 0) * p.output) / 1e6;
 }
+
+// ======================================================================================= prova ampliada (5 estratégias)
+/** Critérios da revisão profissional (pedido do cliente, 04/12/2026 §6). */
+export const PRO_CRITERIA = [
+  ["impacto", "impacto visual e capacidade de parar o scroll"],
+  ["estetica", "qualidade estética e aparência profissional (nível de grande agência)"],
+  ["originalidade", "originalidade (nada de template, banco de imagens ou slide)"],
+  ["mensagem", "clareza da mensagem comercial"],
+  ["hierarquia", "hierarquia visual e equilíbrio da composição"],
+  ["legibilidade", "legibilidade no celular, tipografia e contraste"],
+  ["marca", "fidelidade à identidade e à linguagem própria da marca"],
+  ["fidelidade", "fidelidade aos produtos e às interfaces reais (nada inventado, nada distorcido)"],
+  ["logo", "logotipo oficial correto, legível e bem posicionado"],
+  ["textos", "integridade de todos os textos (exatos, sem erro, sem texto inventado)"],
+  ["comercial", "potencial comercial e capacidade de despertar interesse"],
+  ["natural", "ausência de aparência amadora ou excessivamente artificial"],
+  ["formato", "adequação ao formato 4:5 do feed e à rede social"],
+];
+
+const screensText = (brief) => brief.screens.map((s, i) => `TELA ${i + 1}: ${JSON.stringify({ headline: s.headline, ...(s.body ? { body: s.body } : {}), ...(s.cta ? { cta: s.cta } : {}) })}`).join("\n");
+
+/** Designer de SÉRIE (Claude ou GPT, mesma liberdade): dirige e compõe a peça inteira em código, renderiza, olha, corrige. */
+export function seriesDesignPrompt({ brand, language, brief, plan, fixes, round, agent }) {
+  const look = agent === "gpt" ? "Abra /out/prancha.jpg e as telas /out/arte-<n>.png com a ferramenta view_image" : "Abra /out/prancha.jpg e as telas /out/arte-<n>.png com Read";
+  return list([
+    `Você é DIRETOR DE ARTE e DESIGNER SÊNIOR de uma grande agência. Crie a peça de feed de ${brand} (${brief.screens.length > 1 ? `carrossel de ${brief.screens.length} telas` : "arte única"}, 1080×1350 cada) em código React/CSS (Remotion, Chromium), como um designer no computador: dirija, componha, renderize, OLHE o resultado e corrija até estar no nível de campanha de grande agência.`,
+    `LINGUAGEM DA MARCA: ${language}`,
+    `IDENTIDADE: cores ${JSON.stringify(brief.palette)}${brief.notes ? `; diretrizes: ${brief.notes.replace(/\s+/g, " ").slice(0, 900)}` : ""}`,
+    `PAUTA: ${JSON.stringify(brief.idea)}`,
+    `TEXTO DE CADA TELA (EXATO — pode quebrar linha e escolher caixa; não troque palavras, não acrescente número, preço, prazo, promessa ou rótulo que não esteja aqui):\n${screensText(brief)}`,
+    plan ? `PLANO DO DIRETOR CRIATIVO (siga a ideia; melhore a execução quando vir algo melhor ao olhar o render): ${JSON.stringify(plan)}` : `DIREÇÃO: é sua. Antes de escrever o código, decida o conceito da série, a linguagem visual, a composição de cada tela, a tipografia e o uso das cores — algo que só esta marca e esta pauta teriam. Sem template, sem slide, sem a mesma estrutura repetida com texto trocado; a série deve ter unidade e ritmo.`,
+    `ONDE ESTÁ TUDO: escreva /kit/src/art/Art.tsx (pode criar /kit/src/art/*.tsx). Cada QUADRO é uma TELA: a tela atual é useCurrentFrame() (0 = capa). Textos, cores, logo e materiais em /kit/src/brief.ts (BRIEF.screens[i]). Arquivos em /kit/public (staticFile("nome")). Fontes por nome: Inter, Archivo (wdth 62–125%), Bricolage Grotesque, Space Grotesk, Manrope, Sora, DM Sans, Fraunces, Playfair Display, Barlow Condensed (700), DM Serif Display (400).`,
+    `MATERIAIS REAIS: ${JSON.stringify(brief.materials)}. LOGO OFICIAL: ${JSON.stringify(brief.logos)} (versão que contrasta com o fundo; nunca recolorir, distorcer ou cortar). Fotos de produto e telas reais nunca são redesenhadas nem inventadas; podem ser recortadas, ampliadas com nitidez, emolduradas (aparelho/janela em CSS) e postas em perspectiva suave.`,
+    `RECURSOS: tipografia expressiva, escala, grid quebrado, profundidade (sombras, luz, desfoque), máscaras, recortes, gradientes, formas, blend modes, transform 3D. Marque com data-protect="product" | "face" | "screen" | "logo" cada produto, rosto relevante, tela real e o logo.`,
+    `RENDERIZAR: node /kit/render-art.mjs → /out/arte-<n>.png, /out/prancha.jpg (série inteira) e /out/checks.json; a última linha mostra "problems" medidos (margem 40px, texto cortado, corpo mínimo 26px, sobreposição, texto sobre área protegida, logo, texto obrigatório por tela, imagem ampliada). ${look} a cada rodada.`,
+    `AVALIE como diretor de arte: impacto, estética, originalidade, clareza da mensagem, hierarquia, legibilidade no celular, tipografia e contraste, fidelidade à marca e aos produtos/interfaces, logo, integridade dos textos, potencial comercial, nada amador ou artificial, adequação ao 4:5.`,
+    fixes?.length ? `CORREÇÃO OBRIGATÓRIA desta rodada ${round} (revisão independente): ${fixes.join(" | ")} — corrija sem desmontar o que está bom.` : "",
+    `ECONOMIA: leia só o necessário, escreva os arquivos inteiros de uma vez por rodada, não renderize sem ter mudado algo. Normalmente 2–3 rodadas; nunca passe de 4. Termine com o render final sem "problems".`,
+    `No fim devolva: summary (2 frases), decisions (decisões criativas), fixes (o que viu no render e corrigiu), renders (quantas vezes renderizou), done (true se o último render saiu sem problems).`,
+  ]);
+}
+
+/** Motor A — o GPT dirige e GERA a peça publicitária completa (fotografia, luz, composição, elementos gráficos e o texto). */
+export function gptDirectPrompt({ brand, language, brief, refs, fixes }) {
+  return list([
+    `Você é o DIRETOR DE ARTE de uma grande agência e vai produzir, com a ferramenta nativa de geração de imagem, ${brief.screens.length > 1 ? `as ${brief.screens.length} telas de um carrossel` : "uma arte"} de feed para ${brand}: peças publicitárias COMPLETAS (fotografia ou 3D, cenário, luz, profundidade, elementos gráficos, composição e a TIPOGRAFIA com o texto abaixo) — nível de campanha premiada, não banco de imagens nem template.`,
+    `LINGUAGEM DA MARCA: ${language}`,
+    `IDENTIDADE: cores ${JSON.stringify(brief.palette)}${brief.notes ? `; diretrizes: ${brief.notes.replace(/\s+/g, " ").slice(0, 900)}` : ""}`,
+    `PAUTA: ${JSON.stringify(brief.idea)}`,
+    `TEXTO DE CADA TELA — escreva EXATAMENTE estas palavras na imagem, com ortografia e acentos corretos, tipografia profissional e legível no celular; nenhuma outra palavra, número, preço ou marca:\n${screensText(brief)}`,
+    refs.length ? `REFERÊNCIAS REAIS ANEXAS (na ordem): ${refs.map((r, i) => `Imagem ${i + 1} = ${r.label}`).join(" | ")}. Produto real: reproduza a peça, a cor e a estampa com fidelidade (nunca invente outra). Tela real de sistema: se aparecer, deve ser fiel à captura (pode estar num aparelho/janela em perspectiva); nunca invente interface, botão, preço ou dado.` : "",
+    `FORMATO: retrato 4:5 (será enquadrado em 1080×1350; mantenha textos e elementos importantes dentro dos 88% centrais). LOGO: NÃO desenhe logotipo; deixe o canto superior esquerdo (cerca de 24% da largura × 11% da altura) limpo e calmo — o logo oficial é aplicado depois.`,
+    brief.screens.length > 1 ? `SÉRIE: as telas precisam ter unidade (mesma linguagem, luz, paleta e tipografia) e ritmo — não a mesma imagem com texto trocado.` : "",
+    fixes?.length ? `CORREÇÃO OBRIGATÓRIA (revisão independente da versão anterior, anexada por último): ${fixes.join(" | ")}` : "",
+    `Gere UMA imagem por tela, na ordem (tela 1 = capa). Não leia arquivos nem habilidades antes. Responda JSON: images = lista de { screen, path } com o caminho absoluto de cada imagem gerada; decisions = suas decisões criativas.`,
+  ]);
+}
+
+export const gptDirectSchema = {
+  type: "object", additionalProperties: false, required: ["images", "decisions"],
+  properties: { images: { type: "array", items: { type: "object", additionalProperties: false, required: ["screen", "path"], properties: { screen: { type: "integer" }, path: { type: "string" } } } }, decisions: { type: "array", items: { type: "string" } } },
+};
+
+/** Revisão profissional da peça RENDERIZADA (imagens finais anexas, na ordem das telas). */
+export function seriesReviewPrompt({ brand, language, brief, checks }) {
+  return list([
+    `Você é DIRETOR DE ARTE de uma grande agência e aprova peças antes de irem ao cliente. As imagens anexas são as TELAS FINAIS de ${brand} (na ordem: tela 1 = capa), 1080×1350, vistas como no celular. Seja exigente: aprove só o que você assinaria. Não flexibilize para evitar reprovação.`,
+    `LINGUAGEM DA MARCA: ${language}`,
+    `TEXTO QUE DEVE APARECER EXATO EM CADA TELA:\n${screensText(brief)}`,
+    checks ? `MEDIÇÕES AUTOMÁTICAS: ${JSON.stringify(checks).slice(0, 2500)}` : "",
+    `Para CADA tela: transcreva o texto que você lê na imagem (text_read), diga se está exatamente igual ao pedido (text_exact) e dê nota de 1 a 10 em: ${PRO_CRITERIA.map(([k, d]) => `${k} = ${d}`).join("; ")}.`,
+    `Depois: series (unidade e ritmo da série, 1–10; arte única = nota da própria arte), verdict "approve" só se TODAS as notas de TODAS as telas forem ≥ 7, todos os textos exatos e nada bloquear (informação inventada, produto ou interface distorcidos, logo errado). must_fix = correções concretas e acionáveis (tela, onde, o quê, como), no máximo 8; vazio se aprovar.`,
+  ]);
+}
+
+export const seriesReviewSchema = {
+  type: "object", additionalProperties: false, required: ["screens", "series", "verdict", "strengths", "must_fix"],
+  properties: {
+    screens: { type: "array", items: { type: "object", additionalProperties: false, required: ["screen", "text_read", "text_exact", "scores", "issues"],
+      properties: { screen: { type: "integer" }, text_read: { type: "string" }, text_exact: { type: "boolean" }, issues: { type: "array", items: { type: "string" } },
+        scores: { type: "object", additionalProperties: false, required: PRO_CRITERIA.map(([k]) => k), properties: Object.fromEntries(PRO_CRITERIA.map(([k]) => [k, { type: "integer", minimum: 1, maximum: 10 }])) } } } },
+    series: { type: "integer", minimum: 1, maximum: 10 }, verdict: { type: "string", enum: ["approve", "reject"] },
+    strengths: { type: "array", items: { type: "string" } }, must_fix: { type: "array", maxItems: 8, items: { type: "string" } },
+  },
+};

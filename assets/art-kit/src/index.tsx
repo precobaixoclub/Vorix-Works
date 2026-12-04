@@ -1,16 +1,18 @@
-// ESTÚDIO DE ARTE (prova de conceito, 04/12/2026): raiz do kit de ARTE ESTÁTICA (1080×1350, feed 4:5). O Claude escreve a
-// composição em ./art/Art.tsx com total liberdade (React/CSS no Chromium do Remotion: fontes variáveis, filtros, máscaras,
-// gradientes, sombras, blend modes). Esta raiz é código da Vorix: carrega as fontes e MEDE a arte renderizada no DOM —
-// textos (caixa, corpo efetivo, recorte, cor), imagens (caixa, ampliação sobre o arquivo original) e áreas protegidas
+// ESTÚDIO DE ARTE (prova de conceito, 04/12/2026): raiz do kit de ARTE ESTÁTICA (1080×1350, feed 4:5). Cada QUADRO é uma
+// TELA (carrossel = série: quadro 0 = capa, 1 = tela 2…). O designer escreve ./art/Art.tsx com total liberdade (React/CSS
+// no Chromium do Remotion: fontes variáveis, filtros, máscaras, gradientes, sombras, blend modes) e lê a tela atual com
+// useCurrentFrame(). Esta raiz é código da Vorix: carrega as fontes e MEDE cada tela renderizada no DOM — textos (caixa,
+// corpo efetivo, recorte, cor), imagens (caixa, ampliação sobre o arquivo original) e áreas protegidas
 // (data-protect="product|face|screen|logo") — e entrega a medição ao render-art.mjs pelo console do navegador.
 import React, { useLayoutEffect, useRef, useState } from "react";
-import { Composition, continueRender, delayRender, registerRoot, staticFile } from "remotion";
+import { Composition, continueRender, delayRender, registerRoot, staticFile, useCurrentFrame } from "remotion";
 import { Art } from "./art/Art";
+import { BRIEF } from "./brief";
 
 export const WIDTH = 1080;
 export const HEIGHT = 1350;
 
-/** Famílias disponíveis (arquivos em public/fonts). As variáveis aceitam qualquer peso de 100 a 900. */
+/** Famílias disponíveis (arquivos em public/fonts). As variáveis aceitam qualquer peso dentro da faixa. */
 export const FONT_FILES: Record<string, { file: string; weight: string; stretch?: string }> = {
   Inter: { file: "inter-var.ttf", weight: "100 900" },
   Archivo: { file: "archivo-var.ttf", weight: "100 900", stretch: "62% 125%" },
@@ -48,8 +50,9 @@ const effectiveOpacity = (el: Element | null, stop: Element): number => {
   return o;
 };
 
-/** Medição da arte renderizada (uma vez, depois das fontes e imagens). */
+/** Medição da tela renderizada (depois das fontes e imagens), com o número da tela. */
 const Probe: React.FC<{ root: React.RefObject<HTMLDivElement | null> }> = ({ root }) => {
+  const frame = useCurrentFrame();
   const [handle] = useState(() => delayRender("medição"));
   useLayoutEffect(() => {
     const host = root.current;
@@ -73,7 +76,6 @@ const Probe: React.FC<{ root: React.RefObject<HTMLDivElement | null> }> = ({ roo
         if (o < 0.05) continue;
         const cs = getComputedStyle(el);
         const scale = el.offsetHeight > 0 ? el.getBoundingClientRect().height / el.offsetHeight : 1;
-        // Recorte: o texto passa da caixa de um ancestral com overflow escondido.
         let clipped = false;
         for (let e: HTMLElement | null = el; e && e !== host; e = e.parentElement) {
           const s = getComputedStyle(e);
@@ -91,12 +93,11 @@ const Probe: React.FC<{ root: React.RefObject<HTMLDivElement | null> }> = ({ roo
         return { src, box: rel(r), opacity: Math.round(o * 100) / 100, natural: { w: img.naturalWidth, h: img.naturalHeight }, upscale: Math.round((cover ? Math.max(scaleX, scaleY) : Math.min(scaleX, scaleY)) * 100) / 100 };
       }).filter((i) => i.opacity >= 0.05 && i.box.w >= 4 && i.box.h >= 4);
       const protectedAreas = Array.from(host.querySelectorAll("[data-protect]")).map((el) => ({ kind: el.getAttribute("data-protect") ?? "object", box: rel(el.getBoundingClientRect()) }));
-      console.log(`VORIX_ART ${JSON.stringify({ texts, images, protectedAreas })}`);
+      console.log(`VORIX_ART ${JSON.stringify({ frame, texts, images, protectedAreas })}`);
     };
-    // Espera as imagens decodificarem antes de medir (tamanho natural, ampliação).
     Promise.all(Array.from(host.querySelectorAll("img")).map((img) => (img.complete ? Promise.resolve() : new Promise((ok) => { img.onload = ok; img.onerror = ok; }))))
       .then(() => { try { measure(); } finally { finish(); } });
-  }, [handle]);
+  }, [handle, frame]);
   return null;
 };
 
@@ -112,4 +113,5 @@ const Root: React.FC = () => {
   );
 };
 
-registerRoot(() => <Composition id="Art" component={Root} durationInFrames={1} fps={30} width={WIDTH} height={HEIGHT} />);
+const SCREENS = Math.max(1, ((BRIEF as unknown as { screens?: unknown[] }).screens ?? [0]).length);
+registerRoot(() => <Composition id="Art" component={Root} durationInFrames={SCREENS} fps={30} width={WIDTH} height={HEIGHT} />);

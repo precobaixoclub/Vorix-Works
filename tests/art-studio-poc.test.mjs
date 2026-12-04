@@ -37,3 +37,24 @@ test("validações determinísticas do render: margem, corpo mínimo, sobreposi�
   for (const re of [/const MARGIN = 40/, /const MIN_FONT = 26/, /textos sobrepostos/, /texto sobre área protegida/, /texto obrigatório ausente ou alterado/, /logo oficial ausente/, /imagem ampliada/])
     assert.match(src, re);
 });
+
+test("prova ampliada: mesmo pedido de designer para Claude e GPT; Motor A gera a peça completa sem desenhar logo; revisão com os critérios do cliente", async () => {
+  const { seriesDesignPrompt, gptDirectPrompt, seriesReviewPrompt, seriesReviewSchema, PRO_CRITERIA } = await import("../scripts/editorial/art-studio/art-prompts.mjs");
+  const brief = { palette: [], notes: "", idea: { title: "t" }, materials: [], logos: [], screens: [{ headline: "Capa" }, { headline: "Tela 2", body: "corpo" }] };
+  const c = seriesDesignPrompt({ brand: "M", language: "x", brief, agent: "claude", round: 1 });
+  const g = seriesDesignPrompt({ brand: "M", language: "x", brief, agent: "gpt", round: 1 });
+  assert.equal(c.replace(/com Read/, "").replace(/com a ferramenta view_image/, ""), g.replace(/com Read/, "").replace(/com a ferramenta view_image/, ""), "só muda a ferramenta de olhar o render");
+  assert.match(c, /carrossel de 2 telas/);
+  const a = gptDirectPrompt({ brand: "M", language: "x", brief, refs: [] });
+  assert.match(a, /NÃO desenhe logotipo/);
+  assert.match(a, /escreva EXATAMENTE estas palavras/);
+  assert.match(seriesReviewPrompt({ brand: "M", language: "x", brief }), /Não flexibilize/);
+  assert.equal(PRO_CRITERIA.length, 13);
+  assert.deepEqual(seriesReviewSchema.properties.screens.items.properties.scores.required, PRO_CRITERIA.map(([k]) => k));
+});
+
+test("executor da prova protege o piloto: não roda nas janelas das 11:15 e 18:15 e espera a cota renovar", () => {
+  const sh = readFileSync("scripts/editorial/art-studio/run-suite.sh", "utf8");
+  assert.match(sh, /1045.*1215.*1745.*1915/s);
+  assert.match(sh, /sleep 1800/);
+});

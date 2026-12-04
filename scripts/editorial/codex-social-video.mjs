@@ -484,7 +484,11 @@ async function runProgrammatic({ jobDir, workspaceId, selection, idea, materials
     operations.push({ step: `programático: ${stage}`, engine: ENGINE, durationMs: r.ms, outcome: r.output?.publicavel ? "publicável" : "não publicável" });
     return { output: r.output, usage: { inputTokens: r.usage?.inputTokens ?? 0, cachedInputTokens: r.usage?.cachedInputTokens ?? 0, outputTokens: r.usage?.outputTokens ?? 0 } };
   };
-  const result = await host.produceIdeaVideo({ jobDir: work, brief, materials: local, ask, judge, assess, voice, log: log2, measuredCorrections: 1, referenceImages });
+  // SEM RETRABALHO (03/12/2026, otimização com a mesma qualidade): com o ESTÚDIO ligado, o Opus já renderizou, olhou e
+  // corrigiu os quadros; a avaliação continua dando o veredito, mas não dispara outra correção às cegas (no vídeo do PBC,
+  // as 2 correções depois do estúdio custaram ~12 min e ~300 mil tokens sem mudar a nota). A medição técnica segue corrigindo.
+  const studioOn = process.env.VORIX_VIDEO_STUDIO === "on";
+  const result = await host.produceIdeaVideo({ jobDir: work, brief, materials: local, ask, judge, assess, voice, log: log2, measuredCorrections: 1, referenceImages, ...(studioOn ? { assessCorrection: false } : {}) });
   if (!result.ok) return { status: { status: "failed", error: `programático bloqueado em ${result.blocked.stage}: ${result.blocked.reason}`.slice(0, 600) } };
   // 3) MÚSICA: a escolha da IA (biblioteca) quando o cliente deixou automático; a do cliente sempre prevalece.
   const decided = briefing.resolveMusic(music, result.music, selection.musicCatalog ?? []);
@@ -635,7 +639,8 @@ async function runWorkspace(workspaceId) {
     if (programmatic && status.draft?.programmatic && review.verdict !== "approve") {
       const scoreOf = (r) => (r.verdict === "approve" ? 100 : Number(r.commercialScore ?? 0));
       let best = { status, review };
-      for (let round = programmatic.correctionsUsed + 1; round <= 2 && best.review.verdict !== "approve"; round += 1) {
+      // Somente aprovação com estúdio: a revisão editorial vira NOTA para a pessoa (sem nova rodada de correção às cegas).
+      for (let round = programmatic.correctionsUsed + 1; round <= (mode === "approval" && process.env.VORIX_VIDEO_STUDIO === "on" ? 0 : 2) && best.review.verdict !== "approve"; round += 1) {
         const findings = [...(review.findings ?? []).filter((f) => !/^crit[eé]rio comercial reprovado|^nota comercial/.test(f)), ...(review.revisionRequest ? [`pedido da revisão: ${review.revisionRequest}`] : [])].slice(0, 10);
         if (!findings.length) break;
         const next = await programmatic.correct(findings, round);

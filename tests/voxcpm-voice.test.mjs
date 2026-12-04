@@ -60,3 +60,11 @@ test("preço falado por extenso (03/12: 'todos os preços que ele falou, falou e
   assert.equal(plan.narrate, true); assert.equal(plan.aiEdit, false, "não mexe na composição");
   assert.ok(plan.reuse.includes("código da composição"));
 });
+
+test("tomadas adaptativas: só grava a 2ª se a 1ª perder palavra do roteiro ou tiver som a mais", async () => {
+  const { goodTake } = await import("../scripts/editorial/programmatic-video-host.mjs");
+  assert.equal(goodTake({ coverage: 1, extra: 0 }), true);
+  assert.equal(goodTake({ coverage: 0.98, extra: 1 }), true);
+  assert.equal(goodTake({ coverage: 0.9, extra: 0 }), false, "perdeu palavra: grava outra");
+  assert.equal(goodTake({ coverage: 1, extra: 3 }), false, "som a mais: grava outra");
+});

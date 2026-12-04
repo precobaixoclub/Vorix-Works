@@ -286,9 +286,19 @@ async function setupJob({ jobDir, brief, materials, ask, askPlan, familySheet, j
         const speech = JSON.parse(await readFile(join(out, "speech.json"), "utf8"));
         return { audio: join(out, "voice.wav"), seconds: speech.seconds, words: speech.words, coverage: speech.coverage, extra: extraWords(speech.heard, voices) };
       };
-      const takes = process.env.VORIX_VOICE_ENGINE === "voxcpm2" ? await voxcpmTakes(dirs.speak, speechText(voices.join(" ")), chosen, ops) : [];
+      // TOMADAS ADAPTATIVAS (03/12/2026, otimização com a mesma qualidade): grava UMA tomada e mede; a próxima só é gravada
+      // se a medida não for boa o bastante (palavra do roteiro perdida ou som a mais). Antes: sempre 2 (~35 min no servidor).
       const measured = [];
-      for (const [i, t] of takes.entries()) { const m = await align(`tomada-${i + 1}`, t.path); if (!m.error) measured.push({ ...m, seed: t.seed }); }
+      if (process.env.VORIX_VOICE_ENGINE === "voxcpm2") {
+        const text = speechText(voices.join(" "));
+        for (const seed of voxcpmSeeds()) {
+          const [take] = await voxcpmTakes(dirs.speak, text, chosen, ops, [seed]);
+          if (!take) continue;
+          const m = await align(`tomada-${measured.length + 1}`, take.path);
+          if (!m.error) measured.push({ ...m, seed: take.seed });
+          if (measured.length && goodTake(bestTake(measured))) break;
+        }
+      }
       if (measured.length) {
         const best = bestTake(measured);
         ops.push({ step: "melhor tomada", outcome: `semente ${best.seed}`, detail: measured.map((m) => `${m.seed}: cobertura ${Math.round((m.coverage ?? 0) * 100)}%, ${m.extra ?? 0} palavra(s) a mais, ${Number(m.seconds).toFixed(1)}s`).join(" | ") });
@@ -387,6 +397,8 @@ export async function voxcpmTakes(dir, text, voice, ops = [], seeds = voxcpmSeed
 }
 /** Tomadas por vídeo (padrão 2: em fp32 cabem no tempo que 1 tomada levava em bf16). VORIX_VOXCPM_TAKES=1..4. */
 export const voxcpmSeeds = (n = Number(process.env.VORIX_VOXCPM_TAKES ?? 2)) => [51, 13, 5, 29].slice(0, Math.max(1, Math.min(4, Number.isFinite(n) ? n : 2)));
+/** Tomada boa o bastante para não gravar outra: o roteiro ouvido quase inteiro e no máximo 1 palavra a mais. */
+export const goodTake = (take) => Boolean(take) && (take.coverage ?? 0) >= 0.97 && (take.extra ?? 0) <= 1;
 /** Melhor tomada pela MEDIÇÃO (Whisper): mais palavras do roteiro ouvidas certas; empate = menos som a mais, depois a mais curta. */
 export const bestTake = (measured) => [...measured].sort((a, b) => (b.coverage ?? 0) - (a.coverage ?? 0) || (a.extra ?? 0) - (b.extra ?? 0) || a.seconds - b.seconds)[0];
 /**

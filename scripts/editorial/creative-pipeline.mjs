@@ -70,6 +70,8 @@ export async function produceScreen({ planned, brand, assets, history, render, g
   let logoConfig = brand.logoConfig;
   let layoutRetried = false;
   let deviceRetried = false;
+  // Tela de site na variante ESPELHADA (tela no alto, texto embaixo) depois de reprovar só por repetir "texto no topo".
+  let textSide;
   let generation;
   // Recomposição de texto (contraste/margem): a MESMA base volta ao renderizador com véu reforçado — sem gerar outra imagem.
   let keepBase;
@@ -124,6 +126,7 @@ export async function produceScreen({ planned, brand, assets, history, render, g
       }
       request.composition = composition;
     }
+    if (textSide && spec.mode === "software" && request.composition && request.composition.archetype !== "device_scene") request.composition = { ...request.composition, textSide };
     let result;
     try {
       result = await render(request);
@@ -190,6 +193,12 @@ export async function produceScreen({ planned, brand, assets, history, render, g
       if (generation) keepBase = generation;
     }
     else if (action === "regenerate_scene_with_correction") correction = result.revision.correction;
+    else if (action === "switch_archetype" && spec.mode === "software" && !textSide && repeatedLayout(result.gate) === "top") {
+      // 04/12/2026 (Rumo ao Altar): toda composição de site punha o texto no topo, então trocar de arquétipo repetia a
+      // mesma estrutura 3 vezes. Refaz a MESMA tela espelhada (tela no alto, texto embaixo), com a mesma imagem gerada.
+      textSide = "bottom";
+      if (generation) keepBase = generation;
+    }
     else if (action === "switch_archetype" && AI_OPERATIONS.has(operation) && !layoutRetried && repeatedLayout(result.gate)) {
       // Cena gerada reprovada só porque a POSIÇÃO do texto repetiu as peças recentes: gera de novo com o texto
       // em outra área, em vez de abandonar a cena (antes caía na frase tipográfica — 26/11/2026, Preço Baixo Club).

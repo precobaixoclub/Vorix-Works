@@ -373,3 +373,52 @@ test("software com IA: a arte começa pela cena com a tela real; moldes sem cena
     idea: { id: "i", format: "single_image", title: "O resumo do histórico de preço", keyMessage: "Veja o histórico." } });
   assert.notEqual(semIa.screens[0].spec.composition.archetype, "software_scene");
 });
+
+test("Vorix: preto e grafite são neutros da marca (podem dominar) — o quase-preto não conta como 'cor saturada' (04/12/2026)", () => {
+  const vorix = palettePlan(VORIX);
+  assert.deepEqual(names(vorix.dominant), ["Preto tecnológico", "Branco", "Grafite (card)", "Cinza claro"], "'preto, branco e tons de cinza' — a cena escura de tecnologia vale");
+  assert.deepEqual(names(vorix.support), []);
+  // As marcas com fundo definido nas notas não mudam.
+  assert.deepEqual(names(palettePlan(RA).dominant), ["Blush", "Creme quente", "Branco"]);
+  assert.deepEqual(names(palettePlan(CMKV).dominant), ["Preto principal", "Cinza grafite"]);
+});
+
+test("marca de site: reprovada só por repetir 'texto no topo' refaz a MESMA tela espelhada (texto embaixo), sem nova imagem", async () => {
+  const renders = [];
+  let generated = 0;
+  const planned = { spec: { mode: "software", composition: { archetype: "software_scene", fallback: "device_laptop", alternatives: ["browser_window", "ui_focus"] }, subject: {}, requiredReferences: [], blockers: [] },
+    screen: { headline: "h" }, transmitted: [{ id: "c", role: "software_capture" }], instruction: "i" };
+  const result = await produceScreen({
+    planned, brand: {}, assets: { c: { data: "CAPTURA" } }, history: [], archetypes: ARCHETYPES, maxAttempts: 3,
+    generateAi: async () => { generated += 1; return { base: "CENA", layout: "top", logoPlacement: "top_left", protectedAreas: [] }; },
+    render: async (request) => {
+      renders.push(request);
+      if (request.composition?.textSide !== "bottom") return { image: "a", gate: gate(false, [{ code: "REPETITION", message: "Mesma composição (device_laptop, texto top) em 3 das 3 peças anteriores." }]), revision: { action: "switch_archetype", reason: "repetiu" } };
+      return { image: "b", gate: gate(true), fingerprint: {}, quality: {} };
+    },
+  });
+  assert.equal(result.ok, true, JSON.stringify(result.attempts));
+  assert.equal(generated, 1, "a cena gerada é reaproveitada");
+  assert.equal(renders.length, 2);
+  assert.equal(renders[1].composition.archetype, renders[0].composition.archetype, "mesma composição, só espelhada");
+  assert.equal(renders[1].composition.textSide, "bottom");
+});
+
+test("composições de site espelhadas: tela no alto, texto embaixo (notebook, janela e foco)", async () => {
+  const { composeSoftware } = await import("../dist/infrastructure/media/creative/compositions.js");
+  const capture = { data: await sharp({ create: { width: 1600, height: 1000, channels: 3, background: "#d0d4dc" } }).png().toBuffer(), focus: { x: 100, y: 100, w: 1200, h: 600 } };
+  const tones = { surface: "#FFFFFF", accent: "#9333EA", foreground: "#111111", light: true };
+  for (const archetype of ["device_laptop", "browser_window", "ui_focus"]) {
+    const flipped = await composeSoftware(archetype, { capture, tones, textSide: "bottom" });
+    assert.equal(flipped.layout, "bottom", archetype);
+    const area = flipped.protectedAreas[0];
+    assert.ok(area.y < 15 && area.y + area.height <= 56, `${archetype}: tela no alto, faixa de baixo livre para o texto (${JSON.stringify(area)})`);
+    const normal = await composeSoftware(archetype, { capture, tones });
+    assert.equal(normal.layout, "top", `${archetype}: sem pedido, nada muda`);
+  }
+});
+
+test("imagem conceitual nunca desenha site/app: botões, formulários e cartões de interface proibidos (04/12/2026)", async () => {
+  const src = (await import("node:fs")).readFileSync("src/application/creative-engine/creative-spec.ts", "utf8");
+  assert.match(src, /"página de site, app, botões, formulários ou cartões de interface desenhados"/);
+});

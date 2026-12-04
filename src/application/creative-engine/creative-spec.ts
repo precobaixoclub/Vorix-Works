@@ -255,12 +255,14 @@ export function buildCreativeSpec(input: BuildCreativeSpecInput): CreativeSpec {
         "Nada de tela vazia, painel genérico ou interface inventada pela IA.",
         "Captura legível: sem distorção que impeça a leitura.",
       ]
-      : ["Liberdade visual dentro da identidade da marca.", "Não simular produto ou interface reais.", "Não mostre celular nem computador com a tela vazia, genérica ou inventada: se o assunto pedir aparelho, encene de outro jeito (pessoas, objetos, ícones ou emojis 3D).", "Dar contexto ao texto da peça: cena, objeto, metáfora, ícones ou emojis 3D que façam entender o assunto à primeira vista."];
+      : ["Liberdade visual dentro da identidade da marca.", "Não simular produto ou interface reais: nada de página de site, app, botões, formulários ou cartões de interface desenhados na imagem.", "Não mostre celular nem computador com a tela vazia, genérica ou inventada: se o assunto pedir aparelho, encene de outro jeito (pessoas, objetos, ícones ou emojis 3D).", "Dar contexto ao texto da peça: cena, objeto, metáfora, ícones ou emojis 3D que façam entender o assunto à primeira vista."];
   const avoid = decision.mode === "physical_product"
     ? ["prints de catálogo", "troca da estampa", "mudança de cor", "produto diferente", "cabides ou araras vazios", "repetir a composição das peças anteriores"]
     : decision.mode === "software"
       ? ["papéis e pastas genéricos", "telas vazias", "fotografias sem relação com o sistema", "interface fictícia"]
-      : ["logotipos inventados", "texto dentro da imagem gerada", "celular ou computador com a tela vazia, apagada ou genérica", "cena vazia sem nada que explique o texto"];
+      // 04/12/2026 (Rumo ao Altar): o resgate conceitual DESENHOU uma página com "botão principal vazio e cartões de RSVP"
+      // e caiu em fidelidade da interface (4/10). Imagem conceitual não desenha site/app nenhum.
+      : ["logotipos inventados", "texto dentro da imagem gerada", "celular ou computador com a tela vazia, apagada ou genérica", "página de site, app, botões, formulários ou cartões de interface desenhados", "cena vazia sem nada que explique o texto"];
   return {
     workspaceId: input.workspaceId,
     brand: input.brand.name,
@@ -333,6 +335,17 @@ function saturation(hex: string): number {
   const max = Math.max(r!, g!, b!), min = Math.min(r!, g!, b!);
   return max === 0 ? 0 : (max - min) / max;
 }
+/**
+ * Neutra (preto, branco, cinza, grafite). A saturação em PROPORÇÃO explode nos quase-pretos: #0B0F19 dava 56% e #1F2937
+ * 44%, e o "Preto tecnológico" e o "Grafite" do Vorix viraram APOIO (até 35%) numa marca de "preto, branco e tons de
+ * cinza" — a cena escura de tecnologia foi reprovada 3 vezes por "grafite demais" (04/12/2026). Quase-preto conta pela
+ * cor REAL (diferença entre canais), não pela proporção.
+ */
+function isNeutral(hex: string): boolean {
+  if (saturation(hex) < 0.2) return true;
+  const [r, g, b] = [1, 3, 5].map((start) => parseInt(hex.slice(start, start + 2), 16) / 255);
+  return relativeLuminance(hex) < 0.06 && Math.max(r!, g!, b!) - Math.min(r!, g!, b!) < 0.1;
+}
 
 export function palettePlan(identity: { colors?: ReadonlyArray<{ name?: string; hex?: string; role?: string }>; notes?: string } | undefined): PalettePlan | undefined {
   const colors: BrandColor[] = (identity?.colors ?? []).filter((c): c is BrandColor => typeof c?.hex === "string" && HEX_RE.test(c.hex) && typeof c.name === "string")
@@ -346,7 +359,7 @@ export function palettePlan(identity: { colors?: ReadonlyArray<{ name?: string; 
   const rest = colors.filter((c) => !accent.includes(c));
   const dominant = surface === "dark" ? rest.filter((c) => relativeLuminance(c.hex) < 0.06)
     : surface === "light" ? rest.filter((c) => relativeLuminance(c.hex) > 0.6)
-      : rest.filter((c) => saturation(c.hex) < 0.2 && c !== primary);
+      : rest.filter((c) => isNeutral(c.hex) && c !== primary);
   const support = rest.filter((c) => !dominant.includes(c) && c !== primary);
   return { surface, dominant, ...(primary && !dominant.includes(primary) ? { primary } : {}), support, accent };
 }

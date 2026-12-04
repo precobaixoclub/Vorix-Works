@@ -538,7 +538,7 @@ async function composeBase(spec, tones) {
   if (spec.mode === "physical_product") {
     return composeProduct(spec.archetype, { photos: spec.products.map((photo) => ({ ...photo, data: b64(photo.data) })), tones, scene });
   }
-  if (spec.mode === "software") return composeSoftware(spec.archetype, { capture: { ...spec.capture, data: b64(spec.capture.data) }, tones, scene,
+  if (spec.mode === "software") return composeSoftware(spec.archetype, { capture: { ...spec.capture, data: b64(spec.capture.data) }, tones, scene, ...(spec.textSide === "bottom" ? { textSide: "bottom" } : {}),
     // Aparelho da cena (decisão do Diretor): tipo, região da página e lado livre para o texto que a IA reservou.
     ...(spec.device ? { device: { kind: spec.device.kind, ...(spec.device.region ? { region: spec.device.region } : {}), ...(spec.layout ? { layout: spec.layout } : {}) } } : {}) });
   return composeTypographic({ tones, scene });

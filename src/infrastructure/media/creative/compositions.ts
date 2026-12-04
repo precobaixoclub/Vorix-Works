@@ -450,8 +450,16 @@ async function browserWindow(capture: CaptureInput, box: Rect, tones: BrandTones
   return { layers: [{ input: shadow, left: 0, top: 0 }, { input: frame, left: 0, top: 0 }, { input: clipped, left: 0, top: 0 }], evidence: screenPart.evidence };
 }
 
-export async function composeSoftware(archetype: string, input: { capture: CaptureInput; tones: BrandTones; scene?: Buffer; device?: { kind: DeviceKind; region?: Rect; layout?: CompositionResult["layout"] } }): Promise<CompositionResult> {
+/**
+ * `textSide: "bottom"` = variante ESPELHADA (tela no alto, texto embaixo). 04/12/2026: janela, foco e notebook punham
+ * sempre o texto no topo; numa marca de site, 3 peças seguidas bastavam para o controle de variedade barrar TODA
+ * composição ("Mesma composição (device_laptop, texto top) em 3 das 3") — trocar de arquétipo não mudava a estrutura.
+ */
+export async function composeSoftware(archetype: string, input: { capture: CaptureInput; tones: BrandTones; scene?: Buffer; device?: { kind: DeviceKind; region?: Rect; layout?: CompositionResult["layout"] }; textSide?: "top" | "bottom" }): Promise<CompositionResult> {
   const { capture, tones } = input;
+  const flip = input.textSide === "bottom";
+  /** Faixa da tela na variante espelhada: abaixo do logo, acima da faixa de texto de baixo (TEXT_BANDS.bottom começa em 770). */
+  const FLIP_TOP = 120, FLIP_BOTTOM = 740;
   // Aparelho DA CENA (celular, notebook, tablet, monitor) com a tela real encaixada em perspectiva — decisão do Diretor.
   if (archetype === "device_scene" && input.scene && input.device) {
     const base = await fitBase(input.scene, tones);
@@ -496,13 +504,13 @@ export async function composeSoftware(archetype: string, input: { capture: Captu
     // UM recorte grande do trecho que importa, com cantos arredondados e sombra suave. Antes: janela escurecida +
     // cartão com contorno dourado ligado por tracejado — o cliente viu "um quadrado e um risco em cima da imagem"
     // (Rumo ao Altar, 02/12/2026).
-    const base = await fitBase(input.scene, tones, { x: 0.5, y: 0.8, r: 0.6 });
+    const base = await fitBase(input.scene, tones, flip ? { x: 0.5, y: 0.25, r: 0.6 } : { x: 0.5, y: 0.8, r: 0.6 });
     const focus = capture.focus;
     const cardW = W - 128;
-    const maxH = H - 60 - 620;
+    const maxH = flip ? FLIP_BOTTOM - FLIP_TOP : H - 60 - 620;
     const naturalH = Math.round(cardW * (focus.h / focus.w));
     const cardH = Math.min(naturalH, maxH);
-    const card = { x: 64, y: H - 60 - cardH, w: cardW, h: cardH };
+    const card = { x: 64, y: flip ? FLIP_TOP : H - 60 - cardH, w: cardW, h: cardH };
     const cardQuad: Quad = [{ x: card.x, y: card.y }, { x: card.x + card.w, y: card.y }, { x: card.x + card.w, y: card.y + card.h }, { x: card.x, y: card.y + card.h }];
     const zoomed = await screenLayer(capture, cardQuad, { x: focus.x, y: focus.y, w: focus.w, h: Math.min(focus.h, focus.w * (card.h / card.w)) });
     const cardMask = svg(`<rect x="${card.x}" y="${card.y}" width="${card.w}" height="${card.h}" rx="22" fill="#fff"/>`);
@@ -510,21 +518,23 @@ export async function composeSoftware(archetype: string, input: { capture: Captu
     const cardShadow = await sharp(svg(`<rect x="${card.x + 4}" y="${card.y + 24}" width="${card.w}" height="${card.h}" rx="22" fill="#000" fill-opacity="${tones.light ? 0.26 : 0.55}"/>`)).blur(34).png().toBuffer();
     const composed = await compose(base, [{ input: cardShadow, left: 0, top: 0 }, { input: cardClipped, left: 0, top: 0 }]);
     return {
-      base: composed, layout: "top", labels: [],
+      base: composed, layout: flip ? "bottom" : "top", labels: [],
       protectedAreas: [{ kind: "key_object", ...pct(card) }],
       evidence: { screen: { ...zoomed.evidence, screenRect: card } },
     };
   }
 
   if (archetype === "browser_window") {
-    const base = await fitBase(input.scene, tones, { x: 0.5, y: 0.85, r: 0.6 });
+    const base = await fitBase(input.scene, tones, flip ? { x: 0.5, y: 0.25, r: 0.6 } : { x: 0.5, y: 0.85, r: 0.6 });
     const width = 972;
     const height = Math.round(width * (captureH / captureW)) + 40;
-    const box = { x: Math.round((W - width) / 2), y: Math.max(610, H - 60 - height), w: width, h: Math.min(height, H - 60 - 610) };
+    const box = flip
+      ? { x: Math.round((W - width) / 2), y: FLIP_TOP, w: width, h: Math.min(height, FLIP_BOTTOM - FLIP_TOP) }
+      : { x: Math.round((W - width) / 2), y: Math.max(610, H - 60 - height), w: width, h: Math.min(height, H - 60 - 610) };
     const region = box.h < height ? { x: 0, y: 0, w: captureW, h: Math.round(captureH * ((box.h - 40) / (height - 40))) } : undefined;
     const browser = await browserWindow(capture, box, tones, region);
     const composed = await compose(base, browser.layers);
-    return { base: composed, layout: "top", labels: [], protectedAreas: [{ kind: "key_object", ...pct(box) }], evidence: { screen: browser.evidence } };
+    return { base: composed, layout: flip ? "bottom" : "top", labels: [], protectedAreas: [{ kind: "key_object", ...pct(box) }], evidence: { screen: browser.evidence } };
   }
 
   // device_laptop (padrão) — tela real numa janela flutuante, centralizada, com sombra ampla e brilho discreto da
@@ -534,19 +544,21 @@ export async function composeSoftware(archetype: string, input: { capture: Captu
   // topo da página — e a cena ganha a faixa do meio do quadro (03/12/2026: na PBC R22X a janela cobria a cena quase
   // inteira; janela estreita deixava a letra miúda e recorte lateral decepava a página).
   const withScene = Boolean(input.scene);
-  const base = await fitBase(input.scene, tones, withScene ? { x: 0.5, y: 0.45, r: 0.62 } : { x: 0.5, y: 0.82, r: 0.62 });
+  const base = await fitBase(input.scene, tones, flip ? { x: 0.5, y: withScene ? 0.6 : 0.25, r: 0.62 } : withScene ? { x: 0.5, y: 0.45, r: 0.62 } : { x: 0.5, y: 0.82, r: 0.62 });
   const focus = withScene && capture.focus && capture.focus.w > 0 && capture.focus.h > 0 ? capture.focus : undefined;
   const srcW = focus?.w ?? captureW, srcH = focus?.h ?? captureH;
   const width = withScene ? 920 : 900;
   const height = Math.round(width * (srcH / srcW)) + 40;
   const top = withScene ? 800 : 630, bottomGap = withScene ? 56 : 84;
-  const box = { x: Math.round((W - width) / 2), y: Math.max(top, H - bottomGap - height), w: width, h: Math.min(height, H - bottomGap - top) };
+  const box = flip
+    ? { x: Math.round((W - width) / 2), y: FLIP_TOP, w: width, h: Math.min(height, FLIP_BOTTOM - FLIP_TOP) }
+    : { x: Math.round((W - width) / 2), y: Math.max(top, H - bottomGap - height), w: width, h: Math.min(height, H - bottomGap - top) };
   const visibleH = box.h < height ? Math.round(srcH * ((box.h - 40) / (height - 40))) : srcH;
   const region = focus ? { x: focus.x, y: focus.y, w: srcW, h: visibleH } : box.h < height ? { x: 0, y: 0, w: captureW, h: visibleH } : undefined;
   const glow = await sharp(svg(`<rect x="${box.x - 30}" y="${box.y - 10}" width="${box.w + 60}" height="${box.h + 40}" rx="40" fill="${tones.accent}" fill-opacity="${tones.light ? 0.16 : 0.35}"/>`)).blur(70).png().toBuffer();
   const browser = await browserWindow(capture, box, tones, region);
   const composed = await compose(base, [{ input: glow, left: 0, top: 0 }, ...browser.layers]);
-  return { base: composed, layout: "top", labels: [], protectedAreas: [{ kind: "key_object", ...pct(box) }], evidence: { screen: browser.evidence } };
+  return { base: composed, layout: flip ? "bottom" : "top", labels: [], protectedAreas: [{ kind: "key_object", ...pct(box) }], evidence: { screen: browser.evidence } };
 }
 
 // ---------------------------------------------------------------- conceitual

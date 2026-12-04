@@ -449,7 +449,13 @@ async function runProgrammatic({ jobDir, workspaceId, selection, idea, materials
   if (built.missing.length) operations.push({ step: "programático: briefing", outcome: "ausências registradas", detail: built.missing.join("; ").slice(0, 300) });
   const work = join(jobDir, "programatico");
   const webPhotos = await storeResearchPhotos(workspaceId, idea.id, await downloadResearchPhotos(jobDir, selection, research.images, operations), operations);
-  const { keys, local } = await fetchSources(jobDir, workspaceId, [...built.chosen.filter((m) => m.objectKey).slice(0, 8).map((m, i) => ({ ...m, localId: `M${i + 1}` })), ...webPhotos]);
+  // Cenas ilustrativas geradas (processo, conceito) com lugar GARANTIDO: elas vinham no fim da lista e o corte em 8
+  // materiais as descartava atrás das fotos de catálogo (04/12/2026, CMKV: o vídeo de fábrica saiu só com 2 fotos de
+  // catálogo repetidas e uma "ficha de produção").
+  const withKeys = built.chosen.filter((m) => m.objectKey);
+  const generated = withKeys.filter((m) => m.role === "generated").slice(0, 4);
+  const ordered = [...withKeys.filter((m) => m.role !== "generated").slice(0, 8 - generated.length), ...generated];
+  const { keys, local } = await fetchSources(jobDir, workspaceId, [...ordered.map((m, i) => ({ ...m, localId: `M${i + 1}` })), ...webPhotos]);
   // CAPTURA SOB DEMANDA: com o site da marca cadastrado, a IA decide se ESTE filme precisa de uma gravação nova da
   // interface real (e escreve a receita a partir da sondagem). O gravador roda isolado, só no domínio da marca; a
   // gravação vira material (e fica no storage da empresa, para a refação). Qualquer falha: segue com o que já existe.

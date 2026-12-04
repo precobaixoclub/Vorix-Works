@@ -448,6 +448,9 @@ test("motor do GPT por etapa: criação no modelo mais capaz (raciocínio alto),
   const src = (await import("node:fs")).readFileSync("scripts/editorial/codex-social-schedule.mjs", "utf8");
   assert.match(src, /creative: \{ model: process\.env\.VORIX_CODEX_CREATIVE_MODEL \|\| "gpt-6\.2-astra", effort: process\.env\.VORIX_CODEX_CREATIVE_EFFORT \|\| "high" \}/);
   assert.match(src, /routine: \{ model: "gpt-6\.2-sol", effort: "low" \}/);
+  assert.match(src, /image: \{ model: process\.env\.VORIX_CODEX_IMAGE_MODEL \|\| "gpt-6\.2-astra", effort: process\.env\.VORIX_CODEX_IMAGE_EFFORT \|\| "medium" \}/, "quem escreve o pedido à ferramenta de imagem também cria");
+  assert.match(src, /exec", \.\.\.engineArgs\(CODEX_ENGINE\.image\)/);
+  assert.match(src, /ilustra de forma EVIDENTE a "Mensagem da peça"/, "a imagem tem de ter relação direta com o texto");
   assert.match(src, /step: "diretor", engine: CODEX_ENGINE\.creative/, "o Diretor Criativo usa o motor de criação");
   assert.doesNotMatch(src, /"exec", "--model", "gpt-6\.2-sol"/, "nenhuma chamada fica sem o motor explícito");
   assert.match(src, /usageStore\.run\(codexUsage, \(\) => runWorkspace\(workspaceId\)\)/, "consumo separado por marca");

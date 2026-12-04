@@ -362,11 +362,21 @@ export async function produceProgrammaticVideo(input: ProgrammaticBrief, ports: 
     if (ports.assess) {
       let a = await assessNow(best.out.files, "1");
       evaluation = { ...(a ? { assessment: a } : {}), ...publishable(a, blocking(best.rv)) };
-      if (!evaluation.publishable && a && options.assessCorrection !== false && corrections.length < PROGRAMMATIC_BUDGET.corrections && spent() < PROGRAMMATIC_BUDGET.inputTokens) {
+      // Com o ESTÚDIO, o defeito apontado pelo julgamento volta para o Claude que VÊ os quadros (04/12/2026: a CMKV seguiu com
+      // "texto sobre a estampa" porque a correção às cegas estava desligada e nada mais corrigia).
+      const viaStudio = options.assessCorrection === false && Boolean(ports.studio);
+      if (!evaluation.publishable && a && (options.assessCorrection !== false || viaStudio) && corrections.length < PROGRAMMATIC_BUDGET.corrections && spent() < PROGRAMMATIC_BUDGET.inputTokens) {
         const issues = [...blocking(best.rv), ...(["tecnica", "composicao", "movimento", "criativa", "comercial"] as const).flatMap((k) => a![k].issues.map((i) => `${k}: ${i}`))].slice(0, 12);
-        const fixed = keepVoice(await ask(`correcao-${corrections.length + 1}`, correctionPrompt(brief, codeOf(best.out.files), issues, corrections.length + 1, "julgamento absoluto de publicabilidade"), fam ? [...lastAssessSheets] : images(), "correction", { problems: issues }));
-        const again = checkComposition(fixed.files).ok ? await ports.renderFinal(fixed.files, finalPlan()) : ({ ok: false, error: "análise estática", kind: "code" } as RenderFailure);
-        if (again.ok) {
+        let fixed: typeof best.out | undefined;
+        if (viaStudio) {
+          const base = await ports.renderPreview(best.out.files, [0], "estudio-julgamento", { times: sceneTimes, seconds: sceneTimes.at(-1)?.end ?? brief.seconds });
+          const st = base.ok ? await ports.studio!({ measured: issues, words: narration?.words ?? [], seconds: brief.seconds }) : undefined;
+          if (st?.ok && st.files?.length && checkComposition(st.files).ok) { fixed = { ...best.out, files: st.files }; notes.push(`estúdio corrigiu o julgamento: ${String(st.summary ?? "").slice(0, 160)}`); }
+          else notes.push(`estúdio não corrigiu o julgamento (${String(st?.reason ?? "prévia-base falhou").slice(0, 120)})`);
+        }
+        if (!viaStudio) fixed = keepVoice(await ask(`correcao-${corrections.length + 1}`, correctionPrompt(brief, codeOf(best.out.files), issues, corrections.length + 1, "julgamento absoluto de publicabilidade"), fam ? [...lastAssessSheets] : images(), "correction", { problems: issues }));
+        const again = fixed && checkComposition(fixed.files).ok ? await ports.renderFinal(fixed.files, finalPlan()) : ({ ok: false, error: "análise estática", kind: "code" } as RenderFailure);
+        if (again.ok && fixed) {
           const rv2 = reviewRender(again, ctx);
           // Defeito MEDIDO grave reprova sozinho: se a correção não o reduziu, o 2º julgamento não mudaria o veredito.
           const measuredBefore = blocking(best.rv).length, measuredAfter = blocking(rv2).length;

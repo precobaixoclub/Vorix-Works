@@ -694,6 +694,9 @@ async function runWorkspace(workspaceId) {
     if (guard.action !== "allow") {
       operations.push({ step: "julgamento absoluto", outcome: "não publicável", detail: guard.why });
       if (guard.action === "block") throw new Error(`QUALITY_GATE: ${guard.why}`);
+      // Defeito MEDIDO (texto sobre o produto, fala fora do tempo…) que sobreviveu às correções não vai para a pessoa avaliar
+      // (04/12/2026: a CMKV chegou ao WhatsApp com "texto sobre a estampa" medido). Opinião do julgamento segue como nota.
+      if (mode === "approval" && /medido:/i.test(String(guard.why ?? ""))) throw new Error(`QUALITY_GATE: defeito medido não corrigido — ${guard.why}`);
       assistedNote = [assistedNote, guard.why].filter(Boolean).join(" · ").slice(0, 380);
     }
     const result = await callContainer({ workspaceId, action: mode === "validate" ? "video_validate" : "video_schedule", ideaId: idea.id, updatedAt: idea.updatedAt, versionId: status.versionId, sha256: status.output.sha256, slot,

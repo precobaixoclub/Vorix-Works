@@ -10,7 +10,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { CLAUDE } from "./claude-ask.mjs";
 
-export const STUDIO = { network: "vorix-estudio", proxy: "http://vorix-estudio-proxy:3128", tools: "/opt/vorix-claude/tools", minutes: 50, uid: 1000 };
+export const STUDIO = { network: "vorix-estudio", proxy: "http://vorix-estudio-proxy:3128", tools: "/opt/vorix-claude/tools", minutes: 30, maxTurns: 50, uid: 1000 };
 const SCHEMA = { type: "object", additionalProperties: false, required: ["summary", "renders", "done"], properties: { summary: { type: "string" }, renders: { type: "integer" }, done: { type: "boolean" } } };
 
 function run(cmd, args, { timeoutMs, input, env } = {}) {
@@ -35,14 +35,16 @@ export function studioPrompt({ brief, measured = [], words = [], seconds, redo }
     words.length ? `LOCUÇÃO GRAVADA (palavra início–fim em s): ${words.map((w) => `${w.word} ${Number(w.start).toFixed(2)}–${Number(w.end).toFixed(2)}`).join(", ")}` : "",
     redo ? `REFAÇÃO PEDIDA PELO CLIENTE (prioridade máxima): "${String(redo).slice(0, 600)}". A composição em /kit/src/video já traz uma primeira edição para isso. Renderize, confira nas prévias que o pedido ficou resolvido de verdade e corrija o que faltar; NÃO mude o que o cliente não pediu (copy das outras cenas, materiais, estrutura).` : "",
     measured.length ? `PROBLEMAS MEDIDOS NA PRÉVIA ATUAL (resolva todos): ${measured.join(" | ")}` : "",
-    `RENDERIZAR: node /kit/render.mjs preview 0,15,30,45,60,... (quadros a 30 fps; até 24 por vez) → /out/sheet.jpg (prancha) e /out/q-<quadro>.jpg. Abra as imagens com Read e olhe de verdade: legibilidade, hierarquia, ritmo, movimento entre quadros, uso das fotos reais (sem distorcer, sem cobrir a estampa/produto), cores da marca, logo no fecho, chamada legível.`,
+    `RENDERIZAR: node /kit/render.mjs preview 0,15,30,45,60,... (quadros a 30 fps; até 12 por vez) → /out/sheet.jpg (prancha) e /out/q-<quadro>.jpg. Olhe a PRANCHA com Read e de verdade: legibilidade, hierarquia, ritmo, movimento entre quadros, uso das fotos reais (sem distorcer, sem cobrir a estampa/produto), cores da marca, logo no fecho, chamada legível. Quadro individual (q-<quadro>.jpg) só para conferir um detalhe que a prancha não mostra.`,
     `REGRAS: fotos reais nunca são redesenhadas nem esticadas; texto na tela curto e alinhado à fala; nada de número fora dos FATOS; mantenha a ordem e o sentido das cenas (a voz já está gravada).`,
     // 04/12/2026, CMKV reprovada ("engessado"): ficha/formulário parado, a mesma foto em ~10 quadros e carimbos sobre a estampa.
     `PADRÃO DE COMERCIAL (o cliente reprovou vídeos com cara de molde): nada de ficha, formulário, tabela ou cartão de campos — isso é documento, não comercial; NÃO repita o mesmo material em mais de 2 cenas quando houver outros (use TODOS os materiais da lista, inclusive as ilustrações do processo geradas por IA, que existem para dar vida ao vídeo); cada cena muda de imagem, enquadramento ou movimento; ritmo de anúncio (cortes de 1,5–3 s, movimento de câmera, revelações); texto, selo ou carimbo NUNCA em cima da estampa/produto da foto. Se a prévia parecer um slide parado, refaça a cena.`,
     // 04/12/2026: "tá pegando só a estampa, a foto do catálogo e fazendo como se fosse slide" — o estúdio é o diretor de motion
     // do terminal: cria animação própria com os materiais reais, não monta apresentação de fotos.
     `LIBERDADE CRIATIVA (você é o motion designer, não um montador de slides): crie animação PRÓPRIA em código com os materiais reais — recorte a ESTAMPA da foto do produto (crop/máscara em CSS/SVG) e anime-a: entrando na peça, girando, se desmontando em traços, aparecendo em sequência, em tela dividida com outra estampa, em contagem; use as ilustrações do processo (máquina, estamparia, lote) como cenas próprias com movimento de câmera; crie tipografia cinética, formas, partículas e transições desenhadas em código. Foto de catálogo parada com texto em cima é PROIBIDO como cena principal. O vídeo tem que parecer um comercial feito por uma agência, não uma apresentação.`,
-    `ANTES DE TERMINAR: Faça pelo menos 3 rodadas de renderizar→olhar→corrigir; pare quando não houver mais o que melhorar. Deixe o código final renderizando sem erro.`,
+    // 04/12/2026: "tá gastando muito token… fazendo via terminal gasta bem menos" — cada passo reenvia a sessão inteira;
+    // o estúdio trabalha como no terminal: lê só o que usa, muda em poucas edições, olha a prancha e para quando está bom.
+    `COMO NO TERMINAL (cada passo seu reenvia a sessão inteira — seja econômico sem baixar o nível): leia Video.tsx e só a parte da biblioteca que for usar; planeje tudo o que vai mudar e faça em POUCAS edições (de preferência uma reescrita de cada arquivo por rodada), não em dezenas de edições pequenas; não releia arquivo que não mudou; não renderize de novo sem ter mudado algo. Rodada = editar → renderizar a prancha → olhar → anotar o que está errado. Normalmente 2 rodadas bastam; nunca passe de 4. Pare assim que a prancha estiver com nível de agência. Deixe o código final renderizando sem erro.`,
     `No fim devolva: summary (o que melhorou, 2 frases), renders (quantas prévias renderizou), done (true se a última prévia renderizou sem erro).`,
   ].filter(Boolean).join("\n");
 }
@@ -50,7 +52,7 @@ export function studioPrompt({ brief, measured = [], words = [], seconds, redo }
 /** Argumentos do contêiner do estúdio (separados para teste: rede interna, sem privilégios, só a pasta do job gravável). */
 export function studioDockerArgs({ id, kit, out, home, image, cpus = "4", model }) {
   const claudeArgs = ["-p", "--output-format", "json", "--json-schema", JSON.stringify(SCHEMA), "--permission-mode", "bypassPermissions",
-    "--no-session-persistence", "--strict-mcp-config", "--max-turns", "120", "--disallowedTools", "WebSearch,WebFetch,Task,Agent", ...(model ? ["--model", model] : [])];
+    "--no-session-persistence", "--strict-mcp-config", "--max-turns", String(STUDIO.maxTurns), "--disallowedTools", "WebSearch,WebFetch,Task,Agent", ...(model ? ["--model", model] : [])];
   return ["run", "--rm", "-i", "--name", id, "--network", STUDIO.network, "--read-only", "--tmpfs", "/tmp:rw,exec,size=3g", "--shm-size", "1g",
     "--cpus", String(cpus), "--memory", "5g", "--memory-swap", "5g", "--pids-limit", "1024", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
     "--user", `${STUDIO.uid}:${STUDIO.uid}`, "-w", "/kit", "-e", "HOME=/home/estudio", "-e", "CLAUDE_CONFIG_DIR=/home/estudio/.claude",
@@ -79,10 +81,11 @@ export async function studioSession({ jobDir, kitDir, brief, measured, words, se
   const walk = async (base, rel = "") => { for (const e of await readdir(join(base, rel), { withFileTypes: true })) { const p = rel ? `${rel}/${e.name}` : e.name; if (e.isDirectory()) await walk(base, p); else if (/\.tsx?$/.test(e.name)) files.push({ path: `src/video/${p}`, content: await readFile(join(base, p), "utf8") }); } };
   await walk(join(kit, "src", "video")).catch(() => undefined);
   const u = res?.usage;
-  const usage = u ? { inputTokens: (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0), cachedInputTokens: u.cache_read_input_tokens ?? 0, outputTokens: u.output_tokens ?? 0 } : undefined;
+  // Mesmo formato do claudeUsage (claude-ask.mjs): entrada INCLUI a leitura do cache; "cached" = leitura do cache.
+  const usage = u ? { inputTokens: (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0), cachedInputTokens: u.cache_read_input_tokens ?? 0, outputTokens: u.output_tokens ?? 0, ms: Date.now() - t0, turns: res?.num_turns ?? 0, model: Object.keys(res?.modelUsage ?? {})[0] ?? process.env.VORIX_CLAUDE_MODEL ?? "claude" } : undefined;
   const ok = Boolean(output?.done) && files.length > 0;
   const detail = String(output?.summary ?? res?.result ?? r.stderr.slice(-300)).slice(0, 400);
-  ops.push({ step: redo ? "estúdio do Claude (refação)" : "estúdio do Claude", ms: Date.now() - t0, ok, renders: output?.renders, turns: res?.num_turns, detail });
+  ops.push({ step: redo ? "estúdio do Claude (refação)" : "estúdio do Claude", ms: Date.now() - t0, ok, renders: output?.renders, turns: res?.num_turns, ...(usage ? { tokens: { input: usage.inputTokens, cached: usage.cachedInputTokens, output: usage.outputTokens } } : {}), detail });
   const sheet = existsSync(join(out, "sheet.jpg")) ? join(out, "sheet.jpg") : undefined;
-  return ok ? { ok, files, summary: output.summary, renders: output.renders, ...(sheet ? { sheet } : {}), ...(usage ? { usage } : {}) } : { ok: false, reason: detail };
+  return ok ? { ok, files, summary: output.summary, renders: output.renders, ...(sheet ? { sheet } : {}), ...(usage ? { usage } : {}) } : { ok: false, reason: detail, ...(usage ? { usage } : {}) };
 }

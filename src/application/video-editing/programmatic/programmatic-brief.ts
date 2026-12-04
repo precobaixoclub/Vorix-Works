@@ -18,6 +18,8 @@ export type ProgrammaticBrief = {
   idea: { title: string; message: string; cta: string; audience?: string; approach?: string; objective?: string; narrative?: string; category?: string };
   /** Conceito escolhido pelo Diretor Criativo (executar, não reinventar). */
   concept?: CreativeConcept;
+  /** O ESTÚDIO do Claude lapida a composição olhando os renders: a direção entrega a base (sem polimento fino). */
+  studio?: boolean;
   /** Fatos PARA O CONSUMIDOR (já sem códigos internos). */
   facts: string[];
   /** Informação INTERNA (códigos de produto, identificadores): nunca na tela nem na fala. */
@@ -131,13 +133,19 @@ ${b.materialGuide}` : "",
 const DIRECTION_FIELDS = `para CADA plano: intent (intenção comercial), hero (elemento protagonista), start (composição inicial), progression (o que muda até o fim do plano), camera (movimento de câmera), elements (movimento dos elementos), typography (coreografia tipográfica), enter e exit (como entra e sai), continuity (o que liga ao próximo), rhythm (duração e batida), transition (tipo), sound (relação com fala, música e efeitos)`;
 
 /** ETAPA 1 — direção audiovisual plano a plano + composição ANIMADA (não quadros estáticos). */
+/**
+ * Com o estúdio (04/12/2026, "gastar menos, igual no terminal"): o código era escrito duas vezes — completo e polido na
+ * direção e de novo no estúdio. A direção entrega a BASE certa; o polimento é feito uma vez, olhando o render.
+ */
+export const STUDIO_BASE = `ESTÚDIO A SEGUIR: o Claude vai renderizar, OLHAR e lapidar este código no estúdio. Escreva o Video.tsx ENXUTO e certo na estrutura: os planos, os materiais de cada um, os textos, as entradas/saídas e o movimento principal de cada plano. NÃO gaste código em polimento fino (microanimações, partículas, sombras, ajustes de posição, variações decorativas) — isso é feito no estúdio vendo o quadro. Base curta e correta > base longa.`;
 export function directionPrompt(b: ProgrammaticBrief): string {
   return `${header(b)}
 
 ETAPA 1/2 — DIREÇÃO AUDIOVISUAL + ANIMAÇÃO. Planeje como VÍDEO: o que acontece DURANTE cada plano, não como ele aparece num instante. Um plano por frase da locução (copy.scenes), 4 a 7 planos.
 Em "direction": o conceito em uma frase e os planos — ${DIRECTION_FIELDS}.
 Em "copy": público, dor, benefício provado pelo material, gancho e, por plano, título da tela${b.narration ? " e locução" : ""}.
-Em "files": src/video/Video.tsx ANIMADO e completo (exporta DURATION_IN_FRAMES e Video), usando SCENE_TIMES/DURATION_SECONDS do timing. Componha com total liberdade de código (React/TSX + Remotion): receitas, Onda e Shotcraft quando servirem, código próprio quando o filme pedir — o objetivo é o melhor anúncio, não usar bibliotecas. Em "components": o que você usou (receitas, componentes ou "código próprio: …"). Em "sfx": os efeitos sonoros sincronizados. Em "skillsApplied": cada técnica das competências aplicada e em que plano. Em "music": a escolha e o motivo. Em "critique": "". Em "rationale": as decisões de direção em poucas linhas.`;
+Em "files": src/video/Video.tsx ANIMADO e completo (exporta DURATION_IN_FRAMES e Video), usando SCENE_TIMES/DURATION_SECONDS do timing. Componha com total liberdade de código (React/TSX + Remotion): receitas, Onda e Shotcraft quando servirem, código próprio quando o filme pedir — o objetivo é o melhor anúncio, não usar bibliotecas. Em "components": o que você usou (receitas, componentes ou "código próprio: …"). Em "sfx": os efeitos sonoros sincronizados. Em "skillsApplied": cada técnica das competências aplicada e em que plano. Em "music": a escolha e o motivo. Em "critique": "". Em "rationale": as decisões de direção em poucas linhas.${b.studio ? `
+${STUDIO_BASE}` : ""}`;
 }
 
 /** ETAPA 2 — crítica audiovisual da PRÉVIA ANIMADA (quadros ao longo do tempo) + correção. */
@@ -352,7 +360,12 @@ export type CallUsage = { stage: string; ms: number; inputTokens: number; cached
 export function usageSummary(calls: readonly CallUsage[], brief?: ProgrammaticBrief) {
   const input = calls.reduce((a, c) => a + c.inputTokens, 0), cached = calls.reduce((a, c) => a + c.cachedInputTokens, 0), output = calls.reduce((a, c) => a + c.outputTokens, 0);
   const max = PROGRAMMATIC_BUDGET.creativeCalls + PROGRAMMATIC_BUDGET.compileFixes + PROGRAMMATIC_BUDGET.corrections;
-  return { knowledge: promptKnowledge(brief), calls: calls.length, inputTokens: input, cachedInputTokens: cached, processedInputTokens: input - cached, outputTokens: output, aiMs: calls.reduce((a, c) => a + c.ms, 0), withinBudget: calls.length <= max && input <= PROGRAMMATIC_BUDGET.inputTokens };
+  // Orçamento = chamadas avulsas; a sessão do estúdio tem teto próprio (turnos/tempo) e aparece à parte (`studio`).
+  const single = calls.filter((c) => !c.stage.startsWith("estudio")), studio = calls.filter((c) => c.stage.startsWith("estudio"));
+  const singleInput = single.reduce((a, c) => a + c.inputTokens, 0);
+  return { knowledge: promptKnowledge(brief), calls: calls.length, inputTokens: input, cachedInputTokens: cached, processedInputTokens: input - cached, outputTokens: output, aiMs: calls.reduce((a, c) => a + c.ms, 0),
+    ...(studio.length ? { studio: { sessions: studio.length, inputTokens: studio.reduce((a, c) => a + c.inputTokens, 0), cachedInputTokens: studio.reduce((a, c) => a + c.cachedInputTokens, 0), outputTokens: studio.reduce((a, c) => a + c.outputTokens, 0), ms: studio.reduce((a, c) => a + c.ms, 0) } } : {}),
+    withinBudget: single.length <= max && singleInput <= PROGRAMMATIC_BUDGET.inputTokens };
 }
 
 /** Tempos das cenas a partir da locução alinhada (palavras do roteiro com tempo), com folga mínima por cena. */

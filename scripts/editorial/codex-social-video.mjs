@@ -86,6 +86,8 @@ async function codex(jobDir, { prompt, schema, images = [], timeout = 240000, ge
  * Ausente = Codex em tudo (comportamento anterior).
  */
 const ENGINE = process.env.VORIX_VIDEO_ENGINE === "claude" ? "claude" : "codex";
+/** Modelo das tarefas de levantamento (pesquisa, decisão de captura) — o mesmo padrão da pesquisa das imagens. */
+const LIGHT_MODEL = process.env.VORIX_RESEARCH_MODEL || "claude-sonnet-5-5";
 // Domínio do site da marca da pauta em produção: o Claude pode ler o site AO VIVO (layout atual, produtos, preços).
 let brandDomains = [];
 async function ai(jobDir, options) {
@@ -419,7 +421,9 @@ async function runProgrammatic({ jobDir, workspaceId, selection, idea, materials
   } catch (error) { operations.push({ step: "programático: referências visuais", outcome: "failed", detail: String(error.message).slice(0, 200) }); }
   // 0) PESQUISA (03/12/2026): a IA corre atrás de preços e informações REAIS na internet antes do conceito. Cada fato
   // traz a fonte; só esses fatos (e os da pauta) podem virar número no vídeo — a trava de números continua valendo.
-  const research = ENGINE === "claude" ? await researchFactsShared(selection, idea, operations, { medium: "vídeo" }) : [];
+  // Pesquisa e decisão de captura são tarefas de levantamento (sem criação): modelo leve, como na imagem (04/12/2026:
+  // "tá gastando muito token… mantendo a qualidade"). A criação (conceito, direção, estúdio) segue no modelo principal.
+  const research = ENGINE === "claude" ? await researchFactsShared(selection, idea, operations, { medium: "vídeo", model: LIGHT_MODEL }) : [];
   // 1) DIRETOR CRIATIVO: 3 conceitos, escolha conferida pelo backend (anti-repetição, viabilidade, linguagem pedida).
   let concept, conceptRecord;
   // Comparação controlada (ex.: nível de raciocínio): VORIX_CONCEPT_FILE fixa o MESMO conceito entre as rodadas.
@@ -462,7 +466,7 @@ async function runProgrammatic({ jobDir, workspaceId, selection, idea, materials
   if (selection.site) {
     try {
       const probe = await host.probeSite(join(jobDir, "sondagem"), selection.site);
-      const { output: plan, ms } = await ai(jobDir, { prompt: capturePrompt({ selection, idea, concept, probe, materials: local }), schema: captureSchema, timeout: 300000 });
+      const { output: plan, ms } = await ai(jobDir, { prompt: capturePrompt({ selection, idea, concept, probe, materials: local }), schema: captureSchema, timeout: 300000, model: LIGHT_MODEL });
       operations.push({ step: "programático: captura (decisão)", engine: ENGINE, durationMs: ms, outcome: plan.capture ? "gravar" : "não precisa", detail: String(plan.reason ?? "").slice(0, 200) });
       if (plan.capture && plan.steps?.length) {
         const recipe = host.recipeFromPlan(selection.site, plan.steps);
@@ -524,12 +528,14 @@ async function runProgrammatic({ jobDir, workspaceId, selection, idea, materials
   // 4) CORREÇÃO pelos achados da revisão editorial: volta à composição (mesmo kit), nova versão FILHA na fila.
   let current = result;
   const correct = async (findings, round) => {
-    const r = await result.correct({ findings, round, origin: "revisão editorial", files: current.code, copy: current.copy, sceneTimes: current.sceneTimes, narration: current.narration });
+    // Origem real da correção (04/12/2026: a do controle técnico era registrada como "revisão editorial").
+    const origin = findings.every((f) => /^controle técnico:/.test(f)) ? "controle técnico" : "revisão editorial";
+    const r = await result.correct({ findings, round, origin, files: current.code, copy: current.copy, sceneTimes: current.sceneTimes, narration: current.narration });
     if (!r.ok) { operations.push({ step: `programático: correção ${round}`, outcome: "failed", detail: String(r.reason).slice(0, 200) }); return null; }
     // A correção é OUTRO vídeo: nunca leva o veredito da versão julgada (evaluation fora).
     const next = { ...current, evaluation: undefined, video: r.video, code: r.code, rationale: r.out.rationale, direction: r.out.direction ?? current.direction, components: r.out.components ?? current.components, skillsApplied: r.out.skillsApplied ?? current.skillsApplied, sfxCues: r.out.sfx ?? current.sfxCues, critique: r.out.critique, review: r.review ?? current.review, transitions: { ...current.transitions, dips: r.dips, measured: r.measured }, usage: { ...current.usage, calls: current.usage.calls + r.usage.calls, inputTokens: current.usage.inputTokens + r.usage.inputTokens, cachedInputTokens: current.usage.cachedInputTokens + r.usage.cachedInputTokens, outputTokens: current.usage.outputTokens + r.usage.outputTokens, aiMs: current.usage.aiMs + r.usage.aiMs }, corrections: [...(current.corrections ?? []), { round, origin: "revisão editorial", problems: findings, before: findings.length, after: r.review?.problems.length ?? 0, kept: true }], notes: [...(current.notes ?? []), `correção ${round} pela revisão editorial`] };
     current = next;
-    return queueVersion(next, { parent: (await lastStatus()).versionId, reason: `Correção automática ${round} pela revisão editorial: ${findings.slice(0, 2).join("; ")}`.slice(0, 600) });
+    return queueVersion(next, { parent: (await lastStatus()).versionId, reason: `Correção automática ${round} pel${origin === "controle técnico" ? "o" : "a"} ${origin}: ${findings.slice(0, 2).join("; ")}`.slice(0, 600) });
   };
   let latest = status;
   const lastStatus = async () => latest;

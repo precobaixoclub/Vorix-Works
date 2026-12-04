@@ -9,7 +9,7 @@
  */
 import { animationPrompt, copyNumbersCheck, lastSpoken, PROGRAMMATIC_BUDGET, sceneTimesFromSpeech, spokenNumbers, usageSummary, type CallUsage, type ProgrammaticBrief, type ProgrammaticOutput } from "./programmatic-brief.js";
 import { checkComposition, type CompositionFile } from "./composition-check.js";
-import { reviewRender, type FinalRender, type Narration, type ProgrammaticPorts, type RenderFailure, type RenderReview, type SceneTime } from "./programmatic-production.js";
+import { reviewRender, studioCall, type FinalRender, type Narration, type ProgrammaticPorts, type RenderFailure, type RenderReview, type SceneTime } from "./programmatic-production.js";
 import type { ContentDip } from "./transition-check.js";
 
 export const REDO_BUDGET = { creativeCalls: 1, compileFixes: 1, inputTokens: 120_000 } as const;
@@ -183,7 +183,10 @@ export async function redoProgrammaticVideo(input: RedoInput, ports: Programmati
   // confere que o pedido ficou resolvido — como no terminal. O kit recebe antes a composição já editada e os tempos.
   if (plan.aiEdit && ports.studio) {
     const base = await ports.renderPreview(files, [0], "refacao-base", sceneTimes ? { times: sceneTimes, seconds } : undefined);
+    const tStudio = now();
     const studio = base.ok ? await ports.studio({ measured: [], words: narration?.words ?? [], seconds, redo: input.reason }) : undefined;
+    const sc = studioCall("estudio-refacao", studio?.usage, now() - tStudio);
+    if (sc) calls.push(sc);
     if (studio?.ok && studio.files?.length && checkComposition(studio.files).ok) {
       files = studio.files;
       steps.push(`estúdio do Claude: ${studio.renders ?? "?"} prévia(s) — ${String(studio.summary ?? "").slice(0, 200)}`);

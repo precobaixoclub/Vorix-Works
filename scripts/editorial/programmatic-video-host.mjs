@@ -199,7 +199,7 @@ async function setupJob({ jobDir, brief, materials, ask, askPlan, familySheet, j
   const skills = brief.skills ?? await skillPackFor(baseBrief).catch((e) => { log("competências indisponíveis", String(e?.message ?? e)); return undefined; });
   const catalogSheet = existsSync(CATALOG_SHEET) ? CATALOG_SHEET : undefined;
   const refs = referenceImages.filter((r) => r?.path && existsSync(r.path)).slice(0, 4);
-  const fullBrief = { ...baseBrief, ...(skills ? { skills: { text: skills.text, selected: skills.selected } } : {}), catalogSheet: Boolean(catalogSheet),
+  const fullBrief = { ...baseBrief, ...(process.env.VORIX_VIDEO_STUDIO === "on" ? { studio: true } : {}), ...(skills ? { skills: { text: skills.text, selected: skills.selected } } : {}), catalogSheet: Boolean(catalogSheet),
     ...(emojis.length ? { emojis: emojis.map((f) => f.replace(/\.png$/, "")) } : {}), ...(refs.length ? { referenceFrames: refs.map((r) => `${basename(r.path)} = ${r.label}`) } : {}) };
   // Dossiê da geração: prompts, saídas, prévias, críticas, correções e código (fica no job; o piloto publica).
   const dossier = join(jobDir, "dossie");

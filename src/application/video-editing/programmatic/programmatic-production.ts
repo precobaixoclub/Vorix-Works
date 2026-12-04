@@ -34,7 +34,7 @@ export type ProgrammaticPorts = {
   renderPreview(files: readonly CompositionFile[], frames: readonly number[], name: string, timing?: Timing): Promise<{ ok: true; sheet: string; layout?: LayoutSample[] } | RenderFailure>;
   renderFinal(files: readonly CompositionFile[], plan: { seconds: number; sceneTimes?: SceneTime[]; beats?: readonly number[] }): Promise<FinalRender | RenderFailure>;
   /** ESTÚDIO (03/12/2026): o Claude edita, renderiza e olha a própria prévia num contêiner isolado; devolve a composição. */
-  studio?(input: { measured: readonly string[]; words: readonly { word: string; start: number; end: number }[]; seconds: number; redo?: string }): Promise<{ ok: boolean; files?: CompositionFile[]; summary?: string; reason?: string; renders?: number }>;
+  studio?(input: { measured: readonly string[]; words: readonly { word: string; start: number; end: number }[]; seconds: number; redo?: string }): Promise<{ ok: boolean; files?: CompositionFile[]; summary?: string; reason?: string; renders?: number; usage?: StudioUsage }>;
   narrate?(sceneVoices: readonly string[]): Promise<{ audio: string; seconds: number; words: { word: string; start: number; end: number }[]; coverage?: number; engine?: string; model?: string }>;
   materialThumbs?: readonly string[];
   /** Prancha do CATÁLOGO de receitas (anexa às chamadas criativas). */
@@ -50,6 +50,11 @@ export type ProgrammaticPorts = {
   now?(): number;
 };
 
+/** Consumo de uma sessão do estúdio (entrada inclui a leitura do cache, como nas demais chamadas). */
+export type StudioUsage = { inputTokens: number; cachedInputTokens: number; outputTokens: number; ms?: number; turns?: number };
+/** Sessões do estúdio entram no consumo registrado da versão (04/12/2026: não eram contadas — o maior gasto não aparecia). */
+export const studioCall = (stage: string, usage: StudioUsage | undefined, ms: number): CallUsage | undefined =>
+  usage ? { stage, ms: usage.ms ?? ms, inputTokens: usage.inputTokens, cachedInputTokens: usage.cachedInputTokens, outputTokens: usage.outputTokens } : undefined;
 export type FinalRender = { ok: true; video: string; luma?: { fps: number; values: number[]; motion?: number[]; change1s?: number[] }; layout?: LayoutSample[]; dips?: ContentDip[] };
 export type RenderReview = { pacing: PacingReview; layout: LayoutReview; text?: TextReview; problems: string[] };
 export type TextContext = { cta?: string; brand?: string; logoFiles?: readonly string[]; internalCodes?: readonly string[]; materials?: readonly ProductMaterial[] };
@@ -105,7 +110,8 @@ export async function produceProgrammaticVideo(input: ProgrammaticBrief, ports: 
   const log = ports.log ?? (() => undefined);
   const record = async (name: string, data: unknown) => { try { await ports.record?.(name, data); } catch { /* dossiê nunca derruba a geração */ } };
   let creative = 0, fixes = 0;
-  const spent = () => calls.reduce((a, c) => a + c.inputTokens, 0);
+  // O estúdio tem teto próprio (turnos e tempo): não consome o orçamento das chamadas avulsas.
+  const spent = () => calls.filter((c) => !c.stage.startsWith("estudio")).reduce((a, c) => a + c.inputTokens, 0);
   const fam = options.family && ports.askPlan ? options.family : undefined;
   const sheet = fam && ports.familySheet ? ports.familySheet : ports.catalogSheet;
   const images = (...extra: (string | undefined)[]) => [...extra.filter((x): x is string => Boolean(x)), ...(sheet ? [sheet] : []), ...(ports.materialThumbs ?? [])];
@@ -272,7 +278,10 @@ export async function produceProgrammaticVideo(input: ProgrammaticBrief, ports: 
     // Modo plano + prévia SEM defeito medido: a crítica é dispensada (nas provas ela foi barrada pelo juiz ou piorou o
     // vídeo; economiza crítica + prévia 2 + juiz). O julgamento absoluto e a correção fundamentada continuam.
     // ESTÚDIO: quando ligado, substitui a crítica de uma tacada — o Claude itera vendo os próprios renders.
+    const tStudio = now();
     const studio = ports.studio ? await ports.studio({ measured: measuredPreview, words: narration?.words ?? [], seconds: brief.seconds }) : undefined;
+    const sc = studioCall("estudio", studio?.usage, now() - tStudio);
+    if (sc) { calls.push(sc); log("ia estudio", { in: sc.inputTokens, cache: sc.cachedInputTokens, out: sc.outputTokens }); }
     const studioOut = studio?.ok && studio.files?.length && checkComposition(studio.files).ok ? { ...current, files: studio.files } : undefined;
     if (studio) notes.push(studioOut ? `estúdio do Claude: ${studio.renders ?? "?"} prévia(s) — ${String(studio.summary ?? "").slice(0, 200)}` : `estúdio do Claude sem resultado aproveitável (${String(studio.reason ?? "composição inválida").slice(0, 160)}); segue a crítica`);
     const skipCritique = Boolean(studioOut) || (Boolean(fam) && measuredPreview.length === 0);
@@ -370,7 +379,10 @@ export async function produceProgrammaticVideo(input: ProgrammaticBrief, ports: 
         let fixed: typeof best.out | undefined;
         if (viaStudio) {
           const base = await ports.renderPreview(best.out.files, [0], "estudio-julgamento", { times: sceneTimes, seconds: sceneTimes.at(-1)?.end ?? brief.seconds });
+          const tSt = now();
           const st = base.ok ? await ports.studio!({ measured: issues, words: narration?.words ?? [], seconds: brief.seconds }) : undefined;
+          const scj = studioCall("estudio-julgamento", st?.usage, now() - tSt);
+          if (scj) calls.push(scj);
           if (st?.ok && st.files?.length && checkComposition(st.files).ok) { fixed = { ...best.out, files: st.files }; notes.push(`estúdio corrigiu o julgamento: ${String(st.summary ?? "").slice(0, 160)}`); }
           else notes.push(`estúdio não corrigiu o julgamento (${String(st?.reason ?? "prévia-base falhou").slice(0, 120)})`);
         }

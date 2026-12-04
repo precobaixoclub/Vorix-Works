@@ -443,3 +443,13 @@ test("Codex sem imagem: nova tentativa e depois composição controlada — nunc
   assert.equal(result.ok, true, JSON.stringify(result.attempts));
   assert.equal(result.archetype, "typographic");
 });
+
+test("motor do GPT por etapa: criação no modelo mais capaz (raciocínio alto), conferências no rápido; consumo medido por marca", async () => {
+  const src = (await import("node:fs")).readFileSync("scripts/editorial/codex-social-schedule.mjs", "utf8");
+  assert.match(src, /creative: \{ model: process\.env\.VORIX_CODEX_CREATIVE_MODEL \|\| "gpt-6\.2-astra", effort: process\.env\.VORIX_CODEX_CREATIVE_EFFORT \|\| "high" \}/);
+  assert.match(src, /routine: \{ model: "gpt-6\.2-sol", effort: "low" \}/);
+  assert.match(src, /step: "diretor", engine: CODEX_ENGINE\.creative/, "o Diretor Criativo usa o motor de criação");
+  assert.doesNotMatch(src, /"exec", "--model", "gpt-6\.2-sol"/, "nenhuma chamada fica sem o motor explícito");
+  assert.match(src, /usageStore\.run\(codexUsage, \(\) => runWorkspace\(workspaceId\)\)/, "consumo separado por marca");
+  assert.match(src, /\.\.\.output, codexUsage \}/, "o consumo sai na linha final de cada marca");
+});

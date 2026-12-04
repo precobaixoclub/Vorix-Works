@@ -10,7 +10,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { CLAUDE } from "./claude-ask.mjs";
 
-export const STUDIO = { network: "vorix-estudio", proxy: "http://vorix-estudio-proxy:3128", tools: "/opt/vorix-claude/tools", minutes: 35, uid: 1000 };
+export const STUDIO = { network: "vorix-estudio", proxy: "http://vorix-estudio-proxy:3128", tools: "/opt/vorix-claude/tools", minutes: 50, uid: 1000 };
 const SCHEMA = { type: "object", additionalProperties: false, required: ["summary", "renders", "done"], properties: { summary: { type: "string" }, renders: { type: "integer" }, done: { type: "boolean" } } };
 
 function run(cmd, args, { timeoutMs, input, env } = {}) {
@@ -39,6 +39,9 @@ export function studioPrompt({ brief, measured = [], words = [], seconds, redo }
     `REGRAS: fotos reais nunca são redesenhadas nem esticadas; texto na tela curto e alinhado à fala; nada de número fora dos FATOS; mantenha a ordem e o sentido das cenas (a voz já está gravada).`,
     // 04/12/2026, CMKV reprovada ("engessado"): ficha/formulário parado, a mesma foto em ~10 quadros e carimbos sobre a estampa.
     `PADRÃO DE COMERCIAL (o cliente reprovou vídeos com cara de molde): nada de ficha, formulário, tabela ou cartão de campos — isso é documento, não comercial; NÃO repita o mesmo material em mais de 2 cenas quando houver outros (use TODOS os materiais da lista, inclusive as ilustrações do processo geradas por IA, que existem para dar vida ao vídeo); cada cena muda de imagem, enquadramento ou movimento; ritmo de anúncio (cortes de 1,5–3 s, movimento de câmera, revelações); texto, selo ou carimbo NUNCA em cima da estampa/produto da foto. Se a prévia parecer um slide parado, refaça a cena.`,
+    // 04/12/2026: "tá pegando só a estampa, a foto do catálogo e fazendo como se fosse slide" — o estúdio é o diretor de motion
+    // do terminal: cria animação própria com os materiais reais, não monta apresentação de fotos.
+    `LIBERDADE CRIATIVA (você é o motion designer, não um montador de slides): crie animação PRÓPRIA em código com os materiais reais — recorte a ESTAMPA da foto do produto (crop/máscara em CSS/SVG) e anime-a: entrando na peça, girando, se desmontando em traços, aparecendo em sequência, em tela dividida com outra estampa, em contagem; use as ilustrações do processo (máquina, estamparia, lote) como cenas próprias com movimento de câmera; crie tipografia cinética, formas, partículas e transições desenhadas em código. Foto de catálogo parada com texto em cima é PROIBIDO como cena principal. O vídeo tem que parecer um comercial feito por uma agência, não uma apresentação.`,
     `ANTES DE TERMINAR: Faça pelo menos 3 rodadas de renderizar→olhar→corrigir; pare quando não houver mais o que melhorar. Deixe o código final renderizando sem erro.`,
     `No fim devolva: summary (o que melhorou, 2 frases), renders (quantas prévias renderizou), done (true se a última prévia renderizou sem erro).`,
   ].filter(Boolean).join("\n");
@@ -47,7 +50,7 @@ export function studioPrompt({ brief, measured = [], words = [], seconds, redo }
 /** Argumentos do contêiner do estúdio (separados para teste: rede interna, sem privilégios, só a pasta do job gravável). */
 export function studioDockerArgs({ id, kit, out, home, image, cpus = "4", model }) {
   const claudeArgs = ["-p", "--output-format", "json", "--json-schema", JSON.stringify(SCHEMA), "--permission-mode", "bypassPermissions",
-    "--no-session-persistence", "--strict-mcp-config", "--max-turns", "80", "--disallowedTools", "WebSearch,WebFetch,Task,Agent", ...(model ? ["--model", model] : [])];
+    "--no-session-persistence", "--strict-mcp-config", "--max-turns", "120", "--disallowedTools", "WebSearch,WebFetch,Task,Agent", ...(model ? ["--model", model] : [])];
   return ["run", "--rm", "-i", "--name", id, "--network", STUDIO.network, "--read-only", "--tmpfs", "/tmp:rw,exec,size=3g", "--shm-size", "1g",
     "--cpus", String(cpus), "--memory", "5g", "--memory-swap", "5g", "--pids-limit", "1024", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
     "--user", `${STUDIO.uid}:${STUDIO.uid}`, "-w", "/kit", "-e", "HOME=/home/estudio", "-e", "CLAUDE_CONFIG_DIR=/home/estudio/.claude",

@@ -7,7 +7,13 @@ import { claudeAsk } from "./claude-ask.mjs";
 
 /** Lojas cujas fotos de PRODUTO podem entrar (comparador de preços mostra o produto da loja). Outras marcas: só o próprio site. */
 export const STORE_PHOTO_HOSTS = { "precobaixoclub.com.br": ["mlstatic.com", "kabum.com.br", "media-amazon.com", "ssl-images-amazon.com", "mlcdn.com.br", "magazineluiza.com.br", "casasbahia.com.br", "pontofrio.com.br", "americanas.com.br", "shopee.com.br", "susercontent.com", "alicdn.com", "aliexpress-media.com"] };
-export const photoStores = (selection) => { try { return STORE_PHOTO_HOSTS[new URL(selection.site).hostname.replace(/^www\./, "")] ?? []; } catch { return []; } };
+/**
+ * Bancos de imagem com licença de uso comercial gratuito e sem atribuição obrigatória (Pexels, Pixabay): ilustram PROCESSO e
+ * ambiente (máquina de costura, estamparia, estoque…) para QUALQUER marca — 04/12/2026: "busque conteúdo na internet,
+ * referências de uma máquina de costura". Nunca como "foto da nossa fábrica": é ilustração.
+ */
+export const STOCK_PHOTO_HOSTS = ["images.pexels.com", "cdn.pixabay.com"];
+export const photoStores = (selection) => { let own = []; try { own = STORE_PHOTO_HOSTS[new URL(selection.site).hostname.replace(/^www\./, "")] ?? []; } catch { own = []; } return [...own, ...STOCK_PHOTO_HOSTS]; };
 
 /**
  * Fontes de DADO REAL do próprio site da marca (o que fez o comercial de 24 s do terminal funcionar: preços e histórico
@@ -35,7 +41,7 @@ export async function researchFacts(selection, idea, operations = [], { medium =
     `Use WebSearch e WebFetch: comece pelo site da marca e vá atrás de preços reais (o mesmo produto em lojas diferentes, histórico, faixa de preço), dados do tema, tendências e informações que o público reconhece. Abra a página antes de usar um dado.`,
     `CONFIRMAÇÃO: confirmed=true SÓ se você abriu a página (WebFetch) e viu o dado nela. Valor tirado de resultado de busca, página bloqueada (403/503) ou notícia antiga = confirmed=false (fica fora do vídeo). Lojas costumam bloquear robôs: prefira o site da própria marca e páginas que abrem.`,
     `REGRAS: copie números e nomes EXATAMENTE como estão na página; cada fato com a URL exata onde foi visto (source) e a data (seenAt). Nada de concorrente falado mal, nada de dado sem página aberta, nada inventado. Se não achar nada útil, devolva facts vazio.`,
-    `FOTOS (opcional, até 4): endereço DIRETO da imagem (url, .jpg/.png/.webp) + a página onde ela aparece (page) + o que mostra (what). Só do site da própria marca${photoStores(selection).length ? ` ou a foto do PRODUTO na página da loja (${photoStores(selection).join(", ")})` : ""}. Fotos de outros sites têm direito autoral: não traga.`,
+    `FOTOS (opcional, até 4): endereço DIRETO da imagem (url, .jpg/.png/.webp) + a página onde ela aparece (page) + o que mostra (what). Podem vir do site da própria marca${STORE_PHOTO_HOSTS[(() => { try { return new URL(selection.site).hostname.replace(/^www\./, ""); } catch { return ""; } })()] ? `, da foto do PRODUTO na página da loja (${STORE_PHOTO_HOSTS[new URL(selection.site).hostname.replace(/^www\./, "")].join(", ")})` : ""} ou de banco de imagem com licença comercial gratuita — Pexels (images.pexels.com) e Pixabay (cdn.pixabay.com) — para ILUSTRAR o processo, o ambiente ou o uso do produto (ex.: máquina de costura em close, estamparia, pilhas de produto, pessoa usando). Busque no Pexels/Pixabay pelo tema da pauta e traga a URL direta da imagem em boa resolução. Fotos de outros sites têm direito autoral: não traga.`,
     `Devolva até 8 fatos curtos (uma frase cada) e um resumo de 2 linhas do que encontrou.`,
   ].filter(Boolean).join("\n");
   const t0 = Date.now();

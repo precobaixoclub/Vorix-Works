@@ -495,7 +495,10 @@ async function runProgrammatic({ jobDir, workspaceId, selection, idea, materials
   // corrigiu os quadros; a avaliação continua dando o veredito, mas não dispara outra correção às cegas (no vídeo do PBC,
   // as 2 correções depois do estúdio custaram ~12 min e ~300 mil tokens sem mudar a nota). A medição técnica segue corrigindo.
   const studioOn = process.env.VORIX_VIDEO_STUDIO === "on";
-  const result = await host.produceIdeaVideo({ jobDir: work, brief, materials: local, ask, judge, assess, voice, log: log2, measuredCorrections: 1, referenceImages, ...(studioOn ? { assessCorrection: false } : {}) });
+  // MODO TERMINAL (04/12/2026, pedido do cliente): no somente aprovação com o estúdio, o Claude faz, assiste e corrige no
+  // próprio estúdio e o vídeo vai para a pessoa — sem avaliação/juiz por cima. Só o controle TÉCNICO do worker bloqueia.
+  const terminalMode = studioOn && mode === "approval";
+  const result = await host.produceIdeaVideo({ jobDir: work, brief, materials: local, ask, judge, ...(terminalMode ? {} : { assess }), voice, log: log2, measuredCorrections: terminalMode ? 0 : 1, referenceImages, ...(studioOn ? { assessCorrection: false } : {}) });
   if (!result.ok) return { status: { status: "failed", error: `programático bloqueado em ${result.blocked.stage}: ${result.blocked.reason}`.slice(0, 600) } };
   // 3) MÚSICA: a escolha da IA (biblioteca) quando o cliente deixou automático; a do cliente sempre prevalece.
   const decided = briefing.resolveMusic(music, result.music, selection.musicCatalog ?? []);
@@ -644,7 +647,10 @@ async function runWorkspace(workspaceId) {
     }
     if (status.status !== "ready_for_review") throw new Error(`QUALITY_GATE: ${status.error ?? status.message ?? `vídeo ${status.status}`} ${(status.gate?.failures ?? []).join("; ")}`.trim());
     // Revisão editorial (até 1 ajuste). Inconclusiva ou reprovada: revisão manual, nunca agenda sozinha.
-    let review = await editorialReview(jobDir, selection, status, operations);
+    // Modo terminal: o Claude do estúdio já assistiu e corrigiu — a revisão editorial não roda (a pessoa decide no WhatsApp).
+    let review = programmatic && mode === "approval" && process.env.VORIX_VIDEO_STUDIO === "on"
+      ? { verdict: "approve", findings: ["produzido no estúdio: o Claude renderizou, assistiu e corrigiu durante a produção"] }
+      : await editorialReview(jobDir, selection, status, operations);
     // Composição programática: os achados da revisão VOLTAM à composição (correção dirigida, nova versão filha), até
     // completar 2 correções automáticas no total; fica a versão de MAIOR nota (uma correção pior nunca substitui a melhor).
     let assistedNote;

@@ -341,6 +341,9 @@ async function catalogBase(photos, surface) {
   return { input, areas, labels: layers.map(({ column, color }) => ({ left: column, width: panelWidth, top: labelTop, color })) };
 }
 
+/** Fonte do título quando o Diretor não escolheu (nunca a Geist Regular fina). */
+export const DEFAULT_TITLE_FACE = "space-grotesk";
+
 export async function renderArt(request) {
   const { base, catalogPhotos, profile, body, layout, logoPlacement, protectedAreas, logoConfig } = request;
   const identity = profile?.identity;
@@ -348,8 +351,11 @@ export async function renderArt(request) {
   const cta = fashionCampaign ? undefined : request.cta;
   // TIPOGRAFIA escolhida pelo Diretor (typography.ts): fonte, caixa e palavra de destaque; sem escolha, o padrão anterior.
   const { typeFaceById } = await dist("application/creative-engine/typography.js");
-  const face = request.typography ? typeFaceById(request.typography.face) : undefined;
-  const upperTitle = face ? request.typography.case === "upper" || identity?.typography?.headlineCase === "UPPERCASE" : fashionCampaign || identity?.typography?.headlineCase === "UPPERCASE";
+  const chosenFace = request.typography ? typeFaceById(request.typography.face) : undefined;
+  // Sem escolha do Diretor (refação, Diretor indisponível): o título era Geist REGULAR (peso 400) — a "fonte fina,
+  // péssima" (04/12/2026). Padrão agora é uma fonte de título de verdade; moda e marca serifada mantêm as suas.
+  const face = chosenFace ?? (!fashionCampaign && identity?.typography?.family !== "SERIF" ? typeFaceById(DEFAULT_TITLE_FACE) : undefined);
+  const upperTitle = chosenFace ? request.typography.case === "upper" || identity?.typography?.headlineCase === "UPPERCASE" : fashionCampaign || identity?.typography?.headlineCase === "UPPERCASE";
   const headline = upperTitle ? request.headline?.toLocaleUpperCase("pt-BR") : request.headline;
   const titleFace = face ? { maxSize: face.maxSize, factor: upperTitle ? face.upper : face.lower } : undefined;
   const colors = (identity?.colors ?? []).filter((color) => /^#[\da-f]{6}$/i.test(color.hex));
@@ -483,6 +489,10 @@ export async function renderArt(request) {
   const fonts = [
     { name: "Geist", data: await readFile(`${fontDir}/geist-regular.ttf`), weight: 400 },
     { name: "DM Serif Display", data: await readFile(`${fontDir}/dm-serif-display-regular.ttf`), weight: 400 },
+    // Subtítulo e chamada (04/12/2026, "a fonte continua aquela fonte fina"): Inter Medium/SemiBold em vez da Geist
+    // Regular. Instâncias estáticas da Inter variável (o satori não lê fonte variável).
+    { name: "Vx Inter Body", data: await readFile(`${fontDir}/body-inter-medium.ttf`), weight: 500 },
+    { name: "Vx Inter Body", data: await readFile(`${fontDir}/body-inter-semibold.ttf`), weight: 600 },
   ];
   if (fashionCampaign) fonts.push({ name: "Barlow Condensed", data: await readFile(`${fontDir}/barlow-condensed-bold.ttf`), weight: 700 });
   if (face && !fonts.some((font) => font.name === face.family)) fonts.push({ name: face.family, data: await readFile(`${fontDir}/${face.file}`), weight: face.weight });
@@ -499,8 +509,8 @@ export async function renderArt(request) {
   const lettering = Buffer.from(await satori(el({ width: WIDTH, height: HEIGHT, position: "relative" }, [
     ...(!fashionCampaign ? [el({ position: "absolute", top: textRect.y, left: TEXT_X, width: 47, height: 5, borderRadius: 2, backgroundColor: accent })] : []),
     group(title, textRect.y + 28, face ? face.family : fashionCampaign ? "Barlow Condensed" : serif ? "DM Serif Display" : "Geist", textForeground, face ? face.weight : fashionCampaign ? 700 : 400, face && accentKey ? accentKey : undefined),
-    group(detail, textRect.y + 45 + title.height, "Geist", textForeground),
-    group(action, textRect.y + 66 + title.height + detail.height, "Geist", accentText),
+    group(detail, textRect.y + 45 + title.height, "Vx Inter Body", textForeground, 500),
+    group(action, textRect.y + 66 + title.height + detail.height, "Vx Inter Body", accentText, 600),
     ...(catalog?.labels ?? []).map(({ left, width, top, color }) => el({
       position: "absolute", left, width, top, justifyContent: "center", fontFamily: "Geist", color: foreground, fontSize: 20,
     }, color)),

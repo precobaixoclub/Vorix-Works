@@ -255,7 +255,8 @@ async function rewriteForRedo(job) {
       carousel ? `- imageScreens: números das telas (1 = capa) cuja IMAGEM o motivo critica (olhe a arte); [] se nenhuma.` : `- imageScreens: [1] se a imagem muda, senão [].`,
       `Nunca invente preço, promoção, prazo ou característica que não está na pauta.`,
     ].filter(line => line !== undefined).join("\n");
-    const output = await reviewWithCodex(dir, { images, prompt, schema: redoSchema, step: "refacao" });
+    // A reescrita da refação decide o que muda na arte (texto e imagem): é criação — motor de criação.
+    const output = await reviewWithCodex(dir, { images, prompt, schema: redoSchema, step: "refacao", engine: CODEX_ENGINE.creative });
     if (!output || typeof output.headline !== "string" || !output.headline.trim()) throw new Error("O Codex não devolveu o ajuste da refação");
     if (carousel && output.slides?.length !== idea.carouselScript.length) throw new Error("O Codex não devolveu todas as telas do carrossel");
     const caption = typeof output.caption === "string" && output.caption.trim() && output.caption.trim() !== String(idea.caption ?? "").trim() ? output.caption.trim() : undefined;
@@ -352,6 +353,12 @@ FATOS REAIS PESQUISADOS AGORA (confirmados na página, com fonte — use no conc
       if (direction?.direction?.typography) brand.typography = direction.direction.typography;
       operations.push({ step: "direção criativa", operation: "creative_direction", engine: "codex", model: `${CODEX_ENGINE.creative.model} (${CODEX_ENGINE.creative.effort})`, promptChars: selection.creativeBrief.prompt.length, durationMs: Date.now() - started, outcome: direction ? "ok" : "failed",
         detail: (direction ? `${direction.record.name} (${direction.record.language})${direction.direction.typography ? ` · fonte ${direction.direction.typography.face}` : ""} · ${direction.direction.decision}${direction.direction.warnings.length ? ` · ${direction.direction.warnings.join("; ")}` : ""}` : "sem direção: segue o plano da pauta").slice(0, 300) });
+    }
+    // REFAÇÃO herda a fonte que o Diretor escolheu na versão reprovada (04/12/2026, Preço Baixo AZ4J: a refação não
+    // passa pelo Diretor, saiu na fonte padrão fina e foi reprovada — "a fonte continua aquela fonte fina, péssima").
+    if (!brand.typography && redoJob?.previousTypography?.face) {
+      brand.typography = redoJob.previousTypography;
+      operations.push({ step: "tipografia", outcome: "herdada da versão reprovada", detail: String(redoJob.previousTypography.face) });
     }
     // IA só quando o arquétipo pede (lifestyle com a foto original, cena conceitual). Sem teste de imagem.
     // Codex sem login (só a CMKV chega aqui nesse caso): a IA fica indisponível e a peça sai pela
@@ -542,6 +549,8 @@ FATOS REAIS PESQUISADOS AGORA (confirmados na página, com fonte — use no conc
       archetypes: qualityReports.map(item => item.archetype), fingerprints, approvals: screenApprovals(results), trace: { version: 1, references: trace.references, operations },
       // Conceito escolhido pelo Diretor Criativo (é daqui que a memória lê os conceitos recentes da marca).
       ...(direction ? { direction: direction.record } : {}),
+      // Fonte usada sem Diretor (refação): fica registrada para a próxima refação herdar.
+      ...(!direction && brand.typography ? { typography: brand.typography } : {}),
       // Por que esta pauta foi a escolhida do Bolsão (calendário inteligente).
       ...(calendar?.[0] ? { calendar: calendar[0] } : {}),
       // Aprendizado aplicado nesta peça (para auditar o que a memória mudou).

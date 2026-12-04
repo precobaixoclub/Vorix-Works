@@ -643,6 +643,8 @@ async function claimRedo() {
     // Reprovação de um pedido SOMENTE APROVAÇÃO: a refação volta também só para aprovação (nunca agenda nem publica).
     ...(video && plan?.payload?.approvalOnly === true ? { approvalOnly: true } : {}),
     id: job.id, reason: job.reason, attempt: job.attempt, slot: job.slot, previousImage, memory: memoryGuidance(memory, "redo"),
+    // Fonte da versão reprovada (do Diretor ou herdada): a refação mantém a tipografia escolhida.
+    ...((creative.direction?.typography ?? creative.typography)?.face ? { previousTypography: creative.direction?.typography ?? creative.typography } : {}),
     previousScreens, previousVersionProducts: Array.isArray(plan?.payload?.catalogProductCodes) ? plan.payload.catalogProductCodes.map(String) : [],
     scopeHint: { text: hint.text, image: hint.image, caption: hint.caption, product: hint.product, logo: hint.logo, unclear: hint.reading.unclear, changed: hint.changed, kept: hint.kept },
     previousArchetypes: Array.isArray(plan?.payload?.creative?.archetypes) ? plan.payload.creative.archetypes.map(String) : [],

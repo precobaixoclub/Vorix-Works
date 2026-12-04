@@ -31,3 +31,17 @@ test("Diretor recebe a tipografia no pedido e no schema", async () => {
   const d = selectCreativeDirection({ intent: "i", objective: "o", emotion: "e", audienceInsight: "a", requiredCovered: [], concepts: [concept("A"), concept("B"), concept("C")], chosen: "A", rationale: "r", typography: { face: "bricolage", case: "sentence", accentWord: "topo", reason: "ousada" } }, { inventory: { footage: 0 } });
   assert.equal(d.typography.face, "bricolage");
 });
+
+test("nada de fonte fina: sem escolha do Diretor o título usa fonte de título; subtítulo e chamada em Inter Medium/SemiBold (04/12/2026)", async () => {
+  const fs = await import("node:fs");
+  const render = fs.readFileSync("scripts/editorial/codex-social-render.mjs", "utf8");
+  assert.match(render, /export const DEFAULT_TITLE_FACE = "space-grotesk";/);
+  assert.match(render, /const face = chosenFace \?\? \(!fashionCampaign && identity\?\.typography\?\.family !== "SERIF" \? typeFaceById\(DEFAULT_TITLE_FACE\) : undefined\);/);
+  assert.match(render, /group\(detail, [^)]*"Vx Inter Body", textForeground, 500\)/);
+  assert.match(render, /group\(action, [^)]*"Vx Inter Body", accentText, 600\)/);
+  for (const file of ["body-inter-medium.ttf", "body-inter-semibold.ttf"]) assert.ok(fs.statSync(`src/infrastructure/rendering/assets/${file}`).size > 100_000, file);
+  const schedule = fs.readFileSync("scripts/editorial/codex-social-schedule.mjs", "utf8");
+  assert.match(schedule, /if \(!brand\.typography && redoJob\?\.previousTypography\?\.face\) \{\s*brand\.typography = redoJob\.previousTypography;/, "a refação herda a fonte da versão reprovada");
+  const backend = fs.readFileSync("scripts/editorial/codex-social-backend.mjs", "utf8");
+  assert.match(backend, /previousTypography: creative\.direction\?\.typography \?\? creative\.typography/);
+});

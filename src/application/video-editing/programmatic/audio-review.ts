@@ -73,6 +73,20 @@ export function orderFidelity(script: string, heard: readonly Word[]): number {
 /** 1ª palavra da fala de cada cena × início da cena (cenas sem fala ficam de fora). */
 export function syncReview(scenes: readonly { start: number; end: number; voice?: string }[], words: readonly Word[]): { scene: number; offset: number; ok: boolean }[] {
   const out: { scene: number; offset: number; ok: boolean }[] = [];
+  // Locução ALINHADA ao roteiro (uma palavra medida por palavra do roteiro, na ordem): a 1ª palavra de cada cena é a da
+  // POSIÇÃO dela no roteiro — sem busca. 03/12/2026, CMKV: "cena 2 −0,77 s" era o "é" de "Será que é igual?" (cena 1)
+  // casando com o "É a mesma estampa" da cena 2; a sincronia real era +0,22 s.
+  const counts = scenes.map((sc) => tokens(sc.voice ?? "").length);
+  if (words.length && words.length === counts.reduce((sum, n) => sum + n, 0)) {
+    let cursor = 0;
+    for (const [i, sc] of scenes.entries()) {
+      if (!counts[i]) continue;
+      const offset = +(words[cursor]!.start - sc.start).toFixed(2);
+      out.push({ scene: i + 1, offset, ok: offset >= -AUDIO_LIMITS.syncLead && offset <= AUDIO_LIMITS.syncLate });
+      cursor += counts[i]!;
+    }
+    return out;
+  }
   let w = 0;
   for (const [i, sc] of scenes.entries()) {
     const first = tokens(sc.voice ?? "")[0];

@@ -784,17 +784,23 @@ async function videoMaterials(idea, creative, modules) {
   if (!materials.length && creative.businessKind === "physical_products" && creative.products?.length) {
     // Rodízio de estampas próprias, pelo assunto da pauta: a primeira peça com fotos de cores diferentes.
     const memory = await videoBrandMemory(modules.memory).catch(() => undefined);
+    // TODAS as publicações da marca (imagens, carrosséis e vídeos): antes só os vídeos contavam e o vídeo repetia uma estampa
+    // que já tinha saído num post de imagem (04/12/2026: "essas já foi utilizado em uma imagem específica").
     const usedRows = (await db.query(`select source_artifacts->0->'payload'->'catalogProductCodes' as codes from publication_plans
-      where tenant_id=$1 and workspace_id=$2 and idempotency_key like $3 order by created_at desc limit 30`, [tenantId, workspaceId, `social:${prefix}%`])).rows;
+      where tenant_id=$1 and workspace_id=$2 and source_artifacts->0->'payload' ? 'catalogProductCodes' order by created_at desc limit 60`, [tenantId, workspaceId])).rows;
+    const usedCodes = new Set(usedRows.flatMap((row) => (Array.isArray(row.codes) ? row.codes : []).map(String)));
     const rotated = modules.memory.applyProductMemory(rotationOrder(creative.products.filter((code) => !creative.blockedProducts?.includes(code)), usedRows), memory).map((code) => ({ code, themes: creative.productThemes?.[code] ?? [] }));
-    const ranked = rankProductsForIdea(rotated, idea);
+    // Estampa INÉDITA primeiro: o assunto da pauta escolhe entre as que nunca saíram; só sem nenhuma inédita volta ao rodízio.
+    const fresh = rotated.filter((item) => !usedCodes.has(String(item.code)));
+    const pool = fresh.length ? fresh : rotated;
+    const ranked = rankProductsForIdea(pool, idea);
     // Pauta de VÁRIAS estampas ("três estampas", "3 estampas", "estampas diferentes"): uma foto de cada produto
     // diferente. Antes vinham 3 cores do MESMO produto e o vídeo "Três estampas em três batidas" mostrou uma só
     // (02/12/2026, reprovado na revisão editorial e pelo cliente).
     const ideaWords = `${idea.title} ${idea.keyMessage ?? ""} ${idea.concept ?? ""}`.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
     const counted = ideaWords.match(/\b(duas|dois|tres|quatro|2|3|4)\s+estampas?\b/);
     const prints = counted ? ({ duas: 2, dois: 2, tres: 3, quatro: 4 }[counted[1]] ?? Number(counted[1])) : /\bestampas\s+(diferentes|prontas|da colecao)\b|\bvarias\s+estampas\b/.test(ideaWords) ? 3 : 1;
-    for (const { code } of ranked.length ? ranked : rotated) {
+    for (const { code } of ranked.length ? ranked : pool) {
       const seen = new Set();
       for (const photo of photos.filter((item) => item.code === code)) {
         const label = variantName(photo.color);

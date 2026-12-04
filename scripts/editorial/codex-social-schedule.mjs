@@ -338,10 +338,16 @@ FATOS REAIS PESQUISADOS AGORA (confirmados na página, com fonte — use no conc
     // IA só quando o arquétipo pede (lifestyle com a foto original, cena conceitual). Sem teste de imagem.
     // Codex sem login (só a CMKV chega aqui nesse caso): a IA fica indisponível e a peça sai pela
     // composição controlada com a foto original, em vez de falhar o horário.
-    const generateAi = loginError ? async () => undefined : probeImage ? async () => ({ base: (await readFile(probeImage)).toString("base64"), layout: "top", logoPlacement: "bottom_right", protectedAreas: [] }) : async ({ instruction, transmitted, correction, archetype }) => {
+    const generateAi = loginError ? async () => undefined : probeImage ? async () => ({ base: (await readFile(probeImage)).toString("base64"), layout: "top", logoPlacement: "bottom_right", protectedAreas: [] }) : async ({ instruction, transmitted, correction, archetype, spec }) => {
       if (mode === "schedule" && localTime() >= slot) throw new Error(`A geração excedeu o horário ${slot}`);
       const refs = transmitted.filter(item => !(archetype === "device_scene" && item.role === "software_capture")).map(item => files.get(item.id)).filter(Boolean);
-      const prompt = makePrompt(redo?.imageCorrection ? `${instruction}\n\nAJUSTE PEDIDO PELO APROVADOR (a versão anterior foi reprovada): ${redo.imageCorrection}` : instruction, correction);
+      // Imagem CONCEITUAL (resgate) não mostra a tela real: o pedido de refação que fala de tela/celular/site viraria um
+      // aparelho com interface INVENTADA (04/12/2026, RA: "celular com montagem genérica de fotos" — fidelidade 4/10).
+      const screenAsk = /(tela|celular|notebook|computador|interface|captura|site|print|app)/i.test(redo?.imageCorrection ?? "");
+      const redoAsk = !redo?.imageCorrection ? ""
+        : spec?.mode === "conceptual" && screenAsk ? "A imagem precisa ilustrar exatamente o texto desta tela. Imagem conceitual: não desenhe celular, computador, site nem interface — encene o assunto com pessoas, objetos, cenário ou ícones."
+          : redo.imageCorrection;
+      const prompt = makePrompt(redoAsk ? `${instruction}\n\nAJUSTE PEDIDO PELO APROVADOR (a versão anterior foi reprovada): ${redoAsk}` : instruction, correction);
       const started = Date.now();
       // 04/12/2026 (Vorix, 12:55): o Codex respondeu SEM imagem uma vez e a marca inteira caiu. A geração tem uma nova
       // tentativa; falhando de novo, é "IA indisponível" e o pipeline segue com a composição controlada (nunca derruba a peça).

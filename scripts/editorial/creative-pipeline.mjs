@@ -195,9 +195,11 @@ export async function produceScreen({ planned, brand, assets, history, render, g
     else if (action === "regenerate_scene_with_correction") correction = result.revision.correction;
     else if (action === "switch_archetype" && spec.mode === "software" && !textSide && repeatedLayout(result.gate) === "top") {
       // 04/12/2026 (Rumo ao Altar): toda composição de site punha o texto no topo, então trocar de arquétipo repetia a
-      // mesma estrutura 3 vezes. Refaz a MESMA tela espelhada (tela no alto, texto embaixo), com a mesma imagem gerada.
+      // mesma estrutura 3 vezes. Refaz espelhada (tela no alto, texto embaixo). Cena GERADA pela IA não espelha (ela foi
+      // feita para a janela embaixo: espelhada, a janela cobriu os rostos do casal — hierarquia 4/10): vai para a
+      // composição controlada equivalente, espelhada.
       textSide = "bottom";
-      if (generation) keepBase = generation;
+      if (AI_OPERATIONS.has(operation)) archetype = operationOf(spec.composition.fallback, archetypes) === "deterministic_composite" ? spec.composition.fallback : "device_laptop";
     }
     else if (action === "switch_archetype" && AI_OPERATIONS.has(operation) && !layoutRetried && repeatedLayout(result.gate)) {
       // Cena gerada reprovada só porque a POSIÇÃO do texto repetiu as peças recentes: gera de novo com o texto

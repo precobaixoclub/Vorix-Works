@@ -398,10 +398,18 @@ test("marca de site: reprovada só por repetir 'texto no topo' refaz a MESMA tel
     },
   });
   assert.equal(result.ok, true, JSON.stringify(result.attempts));
-  assert.equal(generated, 1, "a cena gerada é reaproveitada");
+  assert.equal(generated, 1, "nenhuma imagem nova é gerada");
   assert.equal(renders.length, 2);
-  assert.equal(renders[1].composition.archetype, renders[0].composition.archetype, "mesma composição, só espelhada");
+  // Cena GERADA não espelha (foi feita para a janela embaixo — espelhada, a janela cobriu o casal): vai para a
+  // composição controlada equivalente, espelhada.
+  assert.equal(renders[1].composition.archetype, "device_laptop");
+  assert.equal(renders[1].composition.scene, undefined, "sem a cena gerada");
   assert.equal(renders[1].composition.textSide, "bottom");
+});
+
+test("resgate conceitual não recebe pedido de tela da refação (a IA desenharia interface falsa) — 04/12/2026", async () => {
+  const src = (await import("node:fs")).readFileSync("scripts/editorial/codex-social-schedule.mjs", "utf8");
+  assert.match(src, /spec\?\.mode === "conceptual" && screenAsk \? "A imagem precisa ilustrar exatamente o texto desta tela\. Imagem conceitual: não desenhe celular/);
 });
 
 test("composições de site espelhadas: tela no alto, texto embaixo (notebook, janela e foco)", async () => {

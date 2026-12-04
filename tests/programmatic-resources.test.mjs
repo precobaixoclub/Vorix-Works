@@ -494,3 +494,18 @@ test("estúdio de campanha: clichê, número inventado, material inexistente e v
   assert.equal(studioReady(j, ["clichê"]).ready, false); assert.equal(studioReady(undefined, []).ready, false);
   assert.equal(studioReady({ ...j, desejo: { score: 6.5, note: "" } }, []).ready, false, "régua 7 em TODOS os eixos (não foi afrouxada)");
 });
+
+test("Shot: entrada por movimento começa antes do plano e nunca deixa quadro vazio na virada (04/12/2026, CMKV)", () => {
+  const src = readFileSync("assets/video-kit/src/lib/vorix/recipes.tsx", "utf8");
+  // A lógica de antecipação (mesma fórmula do kit): só movimento, só com plano anterior, no máximo `overlap` quadros.
+  const [, params, body] = /export const shotLead = \(([^)]*)\) => (\(.*?\));\r?\n/.exec(src);
+  const lead = new Function(`return (${params.replace(/: \w+/g, "")}) => ${body}`)();
+  assert.equal(lead("push-up", 467, 8), 8);
+  assert.equal(lead("cut", 467, 8), 0);
+  assert.equal(lead("flash", 467, 8), 0);
+  assert.equal(lead("push-left", 0, 8), 0, "1º plano não tem anterior");
+  assert.equal(lead("mask-up", 5, 8), 5);
+  assert.match(src, /<Sequence from=\{at - lead\}/, "a sequência começa `lead` quadros antes");
+  assert.match(src, /<Freeze frame=\{lead\} active=\{raw < lead\}><Sequence from=\{lead\}/, "conteúdo congelado no 1º quadro do plano durante a entrada");
+  assert.match(src, /t: Math\.max\(0, f\) \/ FPS/, "useShot().t continua contando do início do plano");
+});

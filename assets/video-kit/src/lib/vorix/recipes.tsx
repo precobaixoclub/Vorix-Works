@@ -5,7 +5,7 @@
 // Tempo: <Shot start end> abre um plano; dentro dele, `at`/`dur` são segundos a partir do início do plano.
 // Os planos se encadeiam por MOVIMENTO (enter/exit), com sobreposição curta — nunca dissolve longo nem quadro vazio.
 import React, { createContext, useContext } from "react";
-import { AbsoluteFill, Easing, Img, Sequence, interpolate, staticFile, useCurrentFrame } from "remotion";
+import { AbsoluteFill, Easing, Freeze, Img, Sequence, interpolate, staticFile, useCurrentFrame } from "remotion";
 import { WordStagger } from "../onda/registry/components/word-stagger/WordStagger";
 import { wordStaggerSchema } from "../onda/registry/components/word-stagger/schema";
 import { BlurReveal } from "../onda/registry/components/blur-reveal/BlurReveal";
@@ -72,22 +72,29 @@ export const useProgress = (at: number, dur: number, ease: (t: number) => number
 /** "hold" (só saída): o plano fica parado por baixo da máscara/corte seguinte — nunca abre um buraco escuro. */
 export type Transition = "hold" | "cut" | "push-up" | "push-left" | "mask-up" | "mask-left" | "zoom-through" | "flash" | "slide-over";
 /**
- * PLANO. `start`/`end` em segundos do vídeo (use SCENE_TIMES de ../lib/vorix/timing). A entrada acontece nos
- * primeiros `overlap` quadros do plano, por cima da saída do anterior (que se estende `overlap` quadros além do fim).
+ * PLANO. `start`/`end` em segundos do vídeo (use SCENE_TIMES de ../lib/vorix/timing). A entrada por MOVIMENTO
+ * começa `overlap` quadros ANTES do plano, deslizando por cima do fim do anterior, e termina `overlap` quadros depois;
+ * a saída que não é corte estende o plano `overlap` quadros além do fim, por baixo do seguinte.
+ * 04/12/2026 (CMKV): a entrada começava no 1º quadro do plano com o conteúdo inteiro fora da tela — se o anterior
+ * saía em corte, aquele quadro ficava VAZIO (queda de 84% no controle técnico). Agora sempre há conteúdo na virada.
  */
 export const Shot: React.FC<{ start: number; end: number; enter?: Transition; exit?: Transition; overlap?: number; bg?: string; children: React.ReactNode }> = ({ start, end, enter = "cut", exit = "cut", overlap = 8, bg, children }) => {
-  const from = sec(start);
-  const body = Math.max(1, sec(end) - from);
-  const dur = body + (exit !== "cut" ? overlap : 0);
+  const at = sec(start);
+  const lead = shotLead(enter, at, overlap);
+  const body = Math.max(1, sec(end) - at);
+  const dur = lead + body + (exit !== "cut" ? overlap : 0);
   return (
-    <Sequence from={from} durationInFrames={dur} layout="none">
-      <ShotBody enter={enter} exit={exit} overlap={overlap} body={body} bg={bg} start={start}>{children}</ShotBody>
+    <Sequence from={at - lead} durationInFrames={dur} layout="none">
+      <ShotBody enter={enter} exit={exit} overlap={overlap} lead={lead} body={body} bg={bg} start={start}>{children}</ShotBody>
     </Sequence>
   );
 };
-const ShotBody: React.FC<{ enter: Transition; exit: Transition; overlap: number; body: number; bg?: string; start: number; children: React.ReactNode }> = ({ enter, exit, overlap, body, bg, start, children }) => {
-  const f = useCurrentFrame();
-  const inP = enter === "cut" ? 1 : EASE.out(clamp01(f / overlap));
+/** Quadros de entrada ANTES do início do plano: só entradas por movimento e só quando há um plano anterior. */
+export const shotLead = (enter: Transition, startFrame: number, overlap: number) => (enter === "cut" || enter === "flash" || enter === "hold" || startFrame <= 0 ? 0 : Math.min(overlap, startFrame));
+const ShotBody: React.FC<{ enter: Transition; exit: Transition; overlap: number; lead: number; body: number; bg?: string; start: number; children: React.ReactNode }> = ({ enter, exit, overlap, lead, body, bg, start, children }) => {
+  const raw = useCurrentFrame();
+  const f = raw - lead; // quadro desde o INÍCIO do plano (negativo durante a entrada antecipada)
+  const inP = enter === "cut" ? 1 : EASE.out(clamp01(raw / Math.max(1, lead + overlap)));
   const outP = exit === "cut" ? 0 : EASE.inOut(clamp01((f - body) / overlap));
   const style: React.CSSProperties = {};
   const t: string[] = [];
@@ -101,9 +108,13 @@ const ShotBody: React.FC<{ enter: Transition; exit: Transition; overlap: number;
   if (exit === "zoom-through") { t.push(`scale(${1 + 1.4 * outP})`); style.opacity = 1 - clamp01(outP * 1.6); }
   if (t.length) style.transform = t.join(" ");
   return (
-    <ShotCtx.Provider value={{ t: f / FPS, dur: body / FPS, inP, outP, start }}>
+    <ShotCtx.Provider value={{ t: Math.max(0, f) / FPS, dur: body / FPS, inP, outP, start }}>
       <AbsoluteFill style={{ backgroundColor: bg, overflow: "hidden", ...style }}>
-        {children}
+        {lead > 0 ? (
+          // Durante a entrada antecipada o conteúdo fica no 1º quadro do plano (componentes que leem useCurrentFrame
+          // continuam contando do início do plano, como antes).
+          <Freeze frame={lead} active={raw < lead}><Sequence from={lead} layout="none">{children}</Sequence></Freeze>
+        ) : children}
         {enter === "flash" ? <FlashCut duration={10} /> : null}
       </AbsoluteFill>
     </ShotCtx.Provider>

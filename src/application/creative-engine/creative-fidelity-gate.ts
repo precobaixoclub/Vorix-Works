@@ -24,6 +24,14 @@ export type GateCode =
   | "DEVICE_INTEGRATION" | "DEVICE_PERSPECTIVE" | "DEVICE_OCCLUSION"
   // revisão por critérios (agência): nota baixa em algum critério
   | "QUALITY_SCORE_LOW"
+  // nota baixa SÓ em legibilidade/hierarquia/formato: defeito da MONTAGEM, não da cena — corrige sem gerar (06/12/2026)
+  | "COMPOSITION_SCORE_LOW"
+  // contrato de composição: elemento que o Diretor/texto exigiu (preço, nome) não foi desenhado (06/12/2026)
+  | "REQUIRED_ELEMENT_MISSING"
+  // cena desenhou dado (gráfico, número, preço) que parece informação real e não é (06/12/2026, PBC 8V3X)
+  | "INVENTED_DATA"
+  // captura real com áreas vazias/placeholder, carregamento ou conteúdo incompleto (06/12/2026, Vorix ZA9R)
+  | "CAPTURE_INCOMPLETE"
   // todos
   | "TEXT_ILLEGIBLE" | "TEXT_OVERFLOW" | "TEXT_OVER_PRODUCT" | "MARGIN" | "LOGO" | "REPETITION" | "REFERENCE_MISSING" | "AI_REVIEW_REJECTED"
   | "BRAND_PALETTE_MISMATCH" | "VISUAL_DIRECTION_MISMATCH" | "SCENE_REVIEW_INCONCLUSIVE";
@@ -68,6 +76,9 @@ export type ScreenEvidence = {
   captureFeature?: string;
   /** Tela real encaixada num aparelho da cena: medições do encaixe (device-screen.ts). */
   device?: { kind: string; fill: number; areaRatio: number; aspectError: number; perspective: number; convex: boolean; occludedRatio: number; residualKeyRatio: number };
+  /** Qualidade da captura NA REGIÃO MOSTRADA (capture-quality.ts): fração ocupada por áreas vazias/placeholder. */
+  emptyAreaRatio?: number;
+  emptyAreaCount?: number;
 };
 
 export type TextEvidence = { contrast?: number; issues?: string[]; overflow?: boolean; marginOk?: boolean; coversProduct?: boolean };
@@ -76,6 +87,8 @@ export type AiReviewEvidence = { verdict: "approve" | "reject" | "unavailable"; 
 
 export type GateEvidence = {
   operation: CompositionOperation;
+  /** Contrato de composição: o que a tela precisa mostrar × o que o renderizador desenhou. */
+  contract?: { required: string[]; rendered: string[] };
   transmittedReferenceIds: string[];
   product?: ProductEvidence;
   screen?: ScreenEvidence;
@@ -101,7 +114,11 @@ export const FIDELITY_LIMITS = {
   minProductCoverage: 0.12,
   minScreenLuminanceStd: 0.04,
   minScreenEdgeDensity: 0.035,
-  minRenderedTextPx: 7,
+  // 06/12/2026 — calibrado na 1ª rodada real: captura sem foco numa janela de 920 px (texto ≈ 9,3 px, Rumo ao Altar M4H4)
+  // tirou legibilidade 5/10 três vezes; janelas com foco (≈ 15,5 px, Vorix e PBC) foram aprovadas. Antes: 7 px.
+  minRenderedTextPx: 12,
+  // Placeholder/área vazia ocupando mais que isto da tela mostrada (Vorix ZA9R: cards com a miniatura vazia).
+  maxCaptureEmptyArea: 0.12,
   minTextContrast: 4.5,
   // Aparelho da cena: a tela detectada precisa ser um quadrilátero cheio, visível, sem perspectiva extrema nem verde sobrando.
   minDeviceFill: 0.72,
@@ -188,6 +205,7 @@ export function evaluateFidelityGate(spec: Pick<CreativeSpec, "mode" | "subject"
         if (device.occludedRatio > L.maxDeviceOcclusion) fail("DEVICE_OCCLUSION", `Algo cobre ${(device.occludedRatio * 100).toFixed(0)}% da tela do aparelho.`);
         if (!failures.some((item) => item.code.startsWith("DEVICE"))) passes.push(`Tela real encaixada no ${device.kind} (perspectiva ${device.perspective.toFixed(2)}×, preenchimento ${(device.fill * 100).toFixed(0)}%).`);
       }
+      if ((screen.emptyAreaRatio ?? 0) > FIDELITY_LIMITS.maxCaptureEmptyArea) fail("CAPTURE_INCOMPLETE", `A captura mostrada tem ${screen.emptyAreaCount ?? "várias"} área(s) vazia(s)/placeholder ocupando ${((screen.emptyAreaRatio ?? 0) * 100).toFixed(0)}% da tela — parece interface incompleta.`);
       const expectedFeature = spec.subject.kind === "feature" ? spec.subject.key : undefined;
       if (expectedFeature && screen.captureFeature && screen.captureFeature !== expectedFeature) fail("FEATURE_MISMATCH", `A tela mostra "${screen.captureFeature}", mas a peça divulga "${expectedFeature}".`);
     }
@@ -203,6 +221,13 @@ export function evaluateFidelityGate(spec: Pick<CreativeSpec, "mode" | "subject"
     } else {
       fail("SCENE_REVIEW_INCONCLUSIVE", "A aderência da cena à paleta e à direção visual precisa de revisão.");
     }
+  }
+
+  if (evidence.contract?.required.length) {
+    const rendered = new Set(evidence.contract.rendered);
+    const missing = evidence.contract.required.filter((element) => !rendered.has(element));
+    if (missing.length) fail("REQUIRED_ELEMENT_MISSING", `Elemento obrigatório não desenhado: ${missing.join(", ")} (o texto/Diretor promete e a arte não mostra).`);
+    else passes.push(`Contrato de composição cumprido: ${evidence.contract.required.join(", ")} desenhados.`);
   }
 
   const text = evidence.text;

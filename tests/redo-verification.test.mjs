@@ -99,13 +99,14 @@ test("piloto: revisor indisponível guarda a arte (validação pendente) e a ret
   assert.match(schedule, /redoCriteria\(output\.criteria, job\.reason, previousReasonsOf\(job\.reasons, job\.reason\)\)/);
 });
 
-test("piloto: revisão da arte final (todas as telas + conjunto) em observação por padrão; registro da execução completo", async () => {
+test("piloto: revisão da arte final (todas as telas + conjunto) — seletiva por padrão (06/12); registro da execução completo", async () => {
   const fs = await import("node:fs");
   const schedule = fs.readFileSync("scripts/editorial/codex-social-schedule.mjs", "utf8");
-  assert.match(schedule, /\["off", "observe", "enforce"\]\.includes\(process\.env\.VORIX_FINAL_REVIEW\) \? process\.env\.VORIX_FINAL_REVIEW : "observe"/);
-  assert.match(schedule, /final\.slice\(0, 10\)/);
-  assert.match(schedule, /No conjunto: a mesma imagem\/captura repetida entre telas/);
-  assert.match(schedule, /await finalArtReview\(\{ workspaceId, jobDir, idea, final, creative, operations, texts:/);
+  const review = fs.readFileSync("scripts/editorial/final-review.mjs", "utf8");
+  assert.match(review, /\["off", "observe", "selective", "enforce"\]\.includes\(value\) \? value : "selective"/);
+  assert.match(schedule, /\.slice\(0, 10\)/);
+  assert.match(review, /No conjunto \(set\): a mesma imagem\/captura repetida entre telas/);
+  assert.match(schedule, /await finalArtReview\(\{ workspaceId, jobDir, idea, final, creative, operations, texts, screenTexts, results \}\)/);
   for (const field of ["director", "memory", "strategy", "tools", "preflight", "images", "usage", "finalReview", "fallbacks", "problems"]) assert.match(schedule, new RegExp(`\n    ${field}: `), `runSummary.${field}`);
   assert.match(schedule, /creative\.codexUsage = JSON\.parse\(JSON\.stringify\(usage\)\)/, "consumo por etapa continua no registro da peça");
 });

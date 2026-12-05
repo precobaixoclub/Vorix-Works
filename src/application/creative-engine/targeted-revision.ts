@@ -78,6 +78,20 @@ export function planRevision(input: RevisionInput): RevisionPlan {
   if (has(failures, "UI_FICTIONAL", "SCREEN_EMPTY", "UI_MISSING")) {
     return { action: "insert_real_capture", reason: `Interface ausente/fictícia — inserindo a captura real por composição. ${reasons}`, estimatedCostUsd: 0 };
   }
+  // Defeito da MONTAGEM (06/12/2026, Rumo ao Altar M4H4: 3 cenas geradas, todas barradas por legibilidade 5/10 da
+  // captura — a cena estava boa). Elemento obrigatório faltando, captura ilegível ou nota baixa só em legibilidade/
+  // hierarquia: corrige na composição, sem gerar outra imagem.
+  if (has(failures, "REQUIRED_ELEMENT_MISSING")) {
+    return { action: "switch_archetype", reason: `Composição não desenhou um elemento obrigatório — trocando por uma que suporte. ${reasons}`, estimatedCostUsd: 0 };
+  }
+  if (has(failures, "CAPTURE_INCOMPLETE")) {
+    return { action: "enlarge_capture", reason: `Captura com áreas vazias — mostrando outro trecho da tela real. ${reasons}`, estimatedCostUsd: 0 };
+  }
+  if (has(failures, "COMPOSITION_SCORE_LOW") && !has(failures, "BRAND_PALETTE_MISMATCH", "VISUAL_DIRECTION_MISMATCH", "QUALITY_SCORE_LOW", "INVENTED_DATA")) {
+    return input.operation === "ai_scene_with_composite" || input.operation === "ai_device_composite"
+      ? { action: "enlarge_capture", reason: `Legibilidade/hierarquia baixas na montagem — ampliando o trecho da tela real sobre a MESMA cena. ${reasons}`, estimatedCostUsd: 0 }
+      : { action: "recompose_text", reason: `Legibilidade/hierarquia baixas na montagem — recompondo o texto sobre a MESMA imagem. ${reasons}`, estimatedCostUsd: 0 };
+  }
   if (has(failures, "UI_ILLEGIBLE")) {
     return { action: "enlarge_capture", reason: `Captura pequena demais — usando enquadramento maior/recorte da funcionalidade. ${reasons}`, estimatedCostUsd: 0 };
   }

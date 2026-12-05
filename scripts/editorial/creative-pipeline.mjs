@@ -16,7 +16,19 @@ const AI_OPERATIONS = new Set(["ai_edit_with_reference", "ai_generation", "ai_sc
  * Previsto o problema, a tela muda de composição ANTES de gastar a geração. Desligável: VORIX_PREFLIGHT=off.
  */
 export const PREFLIGHT_SCENE = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAKCAIAAAAGpYjXAAAAD0lEQVR4nGMowwEYhrsEAAhEbqGRpbYlAAAAAElFTkSuQmCC";
-export const PREFLIGHT_CODES = new Set(["REPETITION", "UI_ILLEGIBLE", "FEATURE_MISMATCH", "MARGIN", "TEXT_OVERFLOW", "SCREEN_EMPTY", "UI_MISSING", "REFERENCE_MISSING"]);
+export const PREFLIGHT_CODES = new Set(["REPETITION", "UI_ILLEGIBLE", "FEATURE_MISMATCH", "MARGIN", "TEXT_OVERFLOW", "SCREEN_EMPTY", "UI_MISSING", "REFERENCE_MISSING", "CAPTURE_INCOMPLETE", "REQUIRED_ELEMENT_MISSING"]);
+
+/** Medidas da prova (06/12/2026: a prova passava calada e o registro dizia "0 conferidas"). */
+export function preflightMeasures(probe) {
+  const screen = probe?.evidence?.screen;
+  const rect = probe?.evidence?.screenRect;
+  return {
+    ...(Number.isFinite(screen?.renderedTextPx) ? { textPx: Math.round(screen.renderedTextPx * 10) / 10 } : {}),
+    ...(Number.isFinite(screen?.emptyAreaRatio) ? { emptyArea: screen.emptyAreaRatio } : {}),
+    ...(rect ? { screenArea: Math.round(((rect.w * rect.h) / (1080 * 1350)) * 100) / 100 } : {}),
+    ...(screen?.sourceRegion ? { crop: `${screen.sourceRegion.w}x${screen.sourceRegion.h}@${screen.sourceRegion.x},${screen.sourceRegion.y}` } : {}),
+  };
+}
 /**
  * Variedade visual (REPETITION) é ALERTA: com a cena neutra a estrutura parece repetida, mas a cena real pode resolver.
  * Os demais códigos são BLOQUEIOS OBJETIVOS (qualidade, fidelidade, requisito obrigatório): sem alternativa, não gera.
@@ -24,13 +36,14 @@ export const PREFLIGHT_CODES = new Set(["REPETITION", "UI_ILLEGIBLE", "FEATURE_M
 export const PREFLIGHT_VARIETY_CODES = new Set(["REPETITION"]);
 
 /** Uma renderização de prova da tela com cena neutra: { blocked, codes, reason, nearestDistance }. Falha do render = inconclusivo (segue). */
-export async function preflightProbe({ request, spec, transmitted, assets, render, textSide }) {
-  const composition = compositionRequest(spec, spec.composition.fallback ?? "device_laptop", transmitted, assets);
+export async function preflightProbe({ request, spec, transmitted, assets, render, textSide, captureRegion }) {
+  const built = compositionRequest(spec, spec.composition.fallback ?? "device_laptop", transmitted, assets);
+  const composition = built?.capture && captureRegion ? { ...built, capture: { ...built.capture, region: captureRegion } } : built;
   if (!composition) return { blocked: false, inconclusive: true };
   try {
     const probe = await render({ ...request, base: PREFLIGHT_SCENE, protectedAreas: [], composition: { ...composition, scene: PREFLIGHT_SCENE, ...(textSide ? { textSide } : {}) } });
     const failures = (probe.gate?.failures ?? []).filter((failure) => PREFLIGHT_CODES.has(failure.code));
-    return { blocked: failures.length > 0, codes: [...new Set(failures.map((failure) => failure.code))], reason: failures.map((failure) => failure.message).join(" | ").slice(0, 300), nearestDistance: probe.evidence?.variety?.nearestDistance ?? null };
+    return { blocked: failures.length > 0, codes: [...new Set(failures.map((failure) => failure.code))], reason: failures.map((failure) => failure.message).join(" | ").slice(0, 300), nearestDistance: probe.evidence?.variety?.nearestDistance ?? null, measures: preflightMeasures(probe) };
   } catch (error) {
     return { blocked: false, inconclusive: true, reason: String(error?.message ?? error).slice(0, 200) };
   }
@@ -87,7 +100,7 @@ export function withoutRepeatedCta(screen) {
   return body && cta && (body === cta || body.endsWith(cta) && body.length - cta.length < 4) ? { ...screen, body: undefined } : screen;
 }
 
-export async function produceScreen({ planned, brand, assets, history, render, generateAi, reviewScene, archetypes, maxAttempts = 3, budgetUsd = 0, aiAttemptCostUsd = 0, seriesKey, reuse, preflight = false }) {
+export async function produceScreen({ planned, brand, assets, history, render, generateAi, reviewScene, archetypes, maxAttempts = 3, budgetUsd = 0, aiAttemptCostUsd = 0, seriesKey, reuse, preflight = false, initialStrongVeil = false, initialCorrection }) {
   const preflightChecked = new Set();
   const preflightLog = { checked: 0, avoided: 0 };
   const { spec, transmitted } = planned;
@@ -96,7 +109,8 @@ export async function produceScreen({ planned, brand, assets, history, render, g
   const attempts = [];
   const tried = new Set();
   let archetype = spec.composition.archetype;
-  let correction;
+  // Correção vinda da revisão da arte final (informação falsa): a 1ª geração já leva a instrução.
+  let correction = initialCorrection;
   let spentUsd = 0;
   let logoConfig = brand.logoConfig;
   let layoutRetried = false;
@@ -106,7 +120,15 @@ export async function produceScreen({ planned, brand, assets, history, render, g
   let generation;
   // Recomposição de texto (contraste/margem): a MESMA base volta ao renderizador com véu reforçado — sem gerar outra imagem.
   let keepBase;
-  let strongVeil = false;
+  let strongVeil = initialStrongVeil === true;
+  // CORREÇÃO LOCAL DA MONTAGEM (06/12/2026): defeito só da montagem da tela real (trecho com área vazia, tela pequena
+  // demais) é corrigido no renderizador sobre a MESMA cena — outro trecho/zoom da captura —, sem nova geração.
+  let captureAvoid = [];
+  // Região da tela escolhida pelo Diretor (janela): vale desde a 1ª tentativa.
+  let captureRegion = planned.captureRegion;
+  const localFixes = [];
+  // Causa de cada geração de imagem (auditoria de consumo): primeira, correção pedida, formato, aparelho, etc.
+  let generationCause = initialCorrection ? "revisão final: informação falsa" : "primeira geração";
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     tried.add(archetype);
     const operation = operationOf(archetype, archetypes);
@@ -126,7 +148,7 @@ export async function produceScreen({ planned, brand, assets, history, render, g
       if (preflight && !kept && !reusing && generateAi && spec.mode === "software" && operation === "ai_scene_with_composite" && !preflightChecked.has(probeKey)) {
         preflightChecked.add(probeKey);
         preflightLog.checked += 1;
-        const probe = await preflightProbe({ request, spec, transmitted, assets, render, textSide });
+        const probe = await preflightProbe({ request, spec, transmitted, assets, render, textSide, captureRegion });
         const objective = (probe.codes ?? []).filter((code) => !PREFLIGHT_VARIETY_CODES.has(code));
         const next = probe.blocked ? spec.composition.alternatives.find((id) => !tried.has(id)) : undefined;
         if (next) {
@@ -143,6 +165,11 @@ export async function produceScreen({ planned, brand, assets, history, render, g
           attempts.push({ attempt, archetype, operation, outcome: "preflight_blocked", codes: probe.codes, reason: `Preflight bloqueou sem gerar: ${probe.reason}` });
           return { ok: false, preflightBlocked: true, codes: objective, attempts, preflight: preflightLog, reason: `Preflight: ${objective.join(", ")} sem composição alternativa — ${probe.reason}`.slice(0, 400) };
         }
+        const measured = Object.entries(probe.measures ?? {}).map(([key, value]) => `${key} ${value}`).join(" · ");
+        if (!probe.blocked) {
+          preflightLog.passed = (preflightLog.passed ?? 0) + 1;
+          attempts.push({ attempt, archetype, operation, outcome: probe.inconclusive ? "preflight_inconclusive" : "preflight_pass", measures: probe.measures, reason: probe.inconclusive ? `Preflight inconclusivo (segue): ${probe.reason ?? ""}` : `Preflight aprovado antes de gerar: ${measured || "sem medidas"}` });
+        }
         if (probe.blocked) {
           // ALERTA DE VARIEDADE (só repetição de estrutura com cena neutra): a cena real muda a peça — gera, registrando o alerta.
           preflightLog.warnings = (preflightLog.warnings ?? 0) + 1;
@@ -153,7 +180,7 @@ export async function produceScreen({ planned, brand, assets, history, render, g
         ? { base: kept.base, layout: kept.layout, logoPlacement: kept.logoPlacement, protectedAreas: kept.protectedAreas ?? [], costUsd: 0, reused: kept.reused === true, ...(kept.aiReview ? { aiReview: kept.aiReview } : {}) }
         : reusing
         ? { base: reuse.base, layout: reuse.layout, logoPlacement: reuse.logoPlacement, protectedAreas: reuse.protectedAreas ?? [], costUsd: 0, reused: true, ...(reuse.aiReview ? { aiReview: reuse.aiReview } : {}) }
-        : generateAi ? await generateAi({ spec, archetype, instruction: planned.instruction, transmitted, correction }) : undefined;
+        : generateAi ? await generateAi({ spec, archetype, instruction: planned.instruction, transmitted, correction, cause: generationCause }) : undefined;
       if (!generated) {
         // IA indisponível/sem orçamento: cai na composição controlada equivalente.
         archetype = spec.composition.fallback ?? Object.keys(archetypes).find((id) => archetypes[id].mode === spec.mode && archetypes[id].operation === "deterministic_composite" && !tried.has(id));
@@ -186,6 +213,9 @@ export async function produceScreen({ planned, brand, assets, history, render, g
       request.composition = composition;
     }
     if (textSide && spec.mode === "software" && request.composition && request.composition.archetype !== "device_scene") request.composition = { ...request.composition, textSide };
+    if (request.composition?.capture && (captureAvoid.length || captureRegion)) {
+      request.composition = { ...request.composition, capture: { ...request.composition.capture, ...(captureAvoid.length ? { avoid: captureAvoid } : {}), ...(captureRegion ? { region: captureRegion } : {}) } };
+    }
     let result;
     try {
       result = await render(request);
@@ -218,11 +248,13 @@ export async function produceScreen({ planned, brand, assets, history, render, g
       // Aparelho sem tela verde utilizável: UMA nova geração com a correção; depois, outra composição (janela com a tela real).
       if (/QUALITY_DEVICE/.test(message) && operation === "ai_device_composite" && !deviceRetried) {
         deviceRetried = true;
+        generationCause = "aparelho sem tela verde utilizável";
         correction = `A tentativa anterior falhou: ${message.replace(/^.*QUALITY_DEVICE:\s*/, "")} Desenhe o aparelho com a TELA INTEIRA em verde chroma puro (#00FF00) liso, retangular, totalmente visível, ocupando de 30% a 50% do quadro, ângulo suave e nada na frente.`;
         continue;
       }
       // Imagem gerada fora do formato: gera de novo pedindo o retrato, sem trocar a composição.
       if (/QUALITY_ASPECT/.test(message) && AI_OPERATIONS.has(operation)) {
+        generationCause = "imagem fora do formato 4:5";
         correction = "A imagem anterior saiu fora do formato. Gere obrigatoriamente em retrato vertical 4:5 (1080 x 1350), nunca quadrada ou horizontal.";
         continue;
       }
@@ -241,6 +273,26 @@ export async function produceScreen({ planned, brand, assets, history, render, g
     if (result.gate.approved === true) return { ok: true, image: result.image, quality: result.quality, gate: result.gate, fingerprint: result.fingerprint, evidence: result.evidence, archetype: result.appliedArchetype ?? archetype, attempts, spentUsd, ...(generation ? { generation } : {}) };
     const action = result.revision?.action ?? "manual_review";
     if (action === "manual_review") break;
+    const failureCodes = new Set((result.gate.failures ?? []).map((failure) => failure.code));
+    const shownEmpty = result.evidence?.screen?.emptyAreas ?? [];
+    if (action === "enlarge_capture" && failureCodes.has("CAPTURE_INCOMPLETE") && shownEmpty.length && !captureAvoid.length) {
+      // Trecho da captura com área vazia: a MESMA cena/arquétipo, com o renderizador escolhendo outro trecho real.
+      captureAvoid = shownEmpty;
+      if (generation) keepBase = generation;
+      localFixes.push({ code: "CAPTURE_INCOMPLETE", fix: "outro trecho da captura, sem as áreas vazias", keptScene: Boolean(generation) });
+      attempts.push({ attempt, archetype, operation, outcome: "local_fix", reason: `Correção local (sem gerar): ${shownEmpty.length} área(s) vazia(s) evitada(s) no recorte da tela real.` });
+      continue;
+    }
+    if (action === "enlarge_capture" && generation && !localFixes.some((fix) => fix.code === "COMPOSITION_SCORE_LOW") && failureCodes.has("COMPOSITION_SCORE_LOW") && result.evidence?.screen?.sourceRegion) {
+      // Montagem pouco legível sobre uma cena boa: aproxima o trecho da tela (80% da largura, mesmo topo) e reforça o véu.
+      const shown = result.evidence.screen.sourceRegion;
+      captureRegion = { x: Math.round(shown.x + shown.w * 0.1), y: shown.y, w: Math.round(shown.w * 0.8), h: shown.h };
+      strongVeil = true;
+      keepBase = generation;
+      localFixes.push({ code: "COMPOSITION_SCORE_LOW", fix: "zoom no trecho da tela + véu reforçado", keptScene: true });
+      attempts.push({ attempt, archetype, operation, outcome: "local_fix", reason: "Correção local (sem gerar): tela aproximada e véu reforçado sobre a mesma cena." });
+      continue;
+    }
     if (action === "switch_to_controlled_composite") archetype = spec.composition.fallback ?? (fashionCampaign ? "fashion_poster" : "product_editorial");
     else if (action === "use_original_photo") archetype = fashionCampaign ? "fashion_poster" : tried.has("product_scene") ? "product_editorial" : "product_scene";
     else if (action === "insert_real_capture") archetype = "device_laptop";
@@ -251,7 +303,15 @@ export async function produceScreen({ planned, brand, assets, history, render, g
       strongVeil = true;
       if (generation) keepBase = generation;
     }
-    else if (action === "regenerate_scene_with_correction") correction = result.revision.correction;
+    else if (action === "recompose_text" && generation && !strongVeil && failureCodes.has("COMPOSITION_SCORE_LOW")) {
+      // Montagem pouco legível sobre imagem boa (cena conceitual): a MESMA imagem, véu reforçado atrás do texto.
+      strongVeil = true;
+      keepBase = generation;
+      localFixes.push({ code: "COMPOSITION_SCORE_LOW", fix: "véu reforçado sobre a mesma imagem", keptScene: true });
+      attempts.push({ attempt, archetype, operation, outcome: "local_fix", reason: "Correção local (sem gerar): texto recomposto com véu reforçado sobre a mesma imagem." });
+      continue;
+    }
+    else if (action === "regenerate_scene_with_correction") { correction = result.revision.correction; generationCause = `correção: ${[...failureCodes].join(", ") || "reprovação"}`; }
     else if (action === "switch_archetype" && spec.mode === "software" && !textSide && repeatedLayout(result.gate) === "top") {
       // 04/12/2026 (Rumo ao Altar): toda composição de site punha o texto no topo, então trocar de arquétipo repetia a
       // mesma estrutura 3 vezes. Refaz espelhada (tela no alto, texto embaixo). Cena GERADA pela IA não espelha (ela foi
@@ -266,6 +326,7 @@ export async function produceScreen({ planned, brand, assets, history, render, g
       const repeated = repeatedLayout(result.gate);
       const other = ["left", "bottom", "top"].filter((layout) => layout !== repeated);
       layoutRetried = true;
+      generationCause = "posição do texto repetiu as peças recentes";
       correction = `O texto no layout '${repeated}' repetiu a composição das peças recentes da marca. Use obrigatoriamente o layout '${other[0]}' (ou '${other[1]}'), com a área de respiro nessa posição, e uma cena com enquadramento diferente.`;
     }
     else {
@@ -360,11 +421,26 @@ export function lowScores(scores) {
   return low.length ? low : mean < 7 ? values.filter((item) => item.value < 7) : [];
 }
 
+/**
+ * Notas que medem a MONTAGEM (texto, tela real, formato) e não a imagem gerada. 06/12/2026 (Rumo ao Altar): 3 cenas boas
+ * foram descartadas por "legibilidade 5/10, hierarquia 5/10" — defeito da composição, corrigível sem gerar outra imagem.
+ */
+export const COMPOSITION_SCORE_KEYS = new Set(["legibilidade", "hierarquia", "formato"]);
+/** Achado da revisão que aponta dado desenhado pela IA (gráfico, número, preço, estatística fora da captura real). */
+const INVENTED_DATA_FINDING = /^\s*dado inventado\b/i;
+
 export function sceneReviewFromVerdict(review) {
   if (!review || typeof review.paletteMatches !== "boolean" || typeof review.directionMatches !== "boolean" || !["approve", "reject"].includes(review.verdict)) return { verdict: "unavailable" };
-  const details = Array.isArray(review.findings) ? review.findings.filter((item) => typeof item === "string").join(" ").slice(0, 350) : "";
+  const all = Array.isArray(review.findings) ? review.findings.filter((item) => typeof item === "string") : [];
+  const invented = all.filter((item) => INVENTED_DATA_FINDING.test(item.normalize("NFD").replace(/[̀-ͯ]/g, "")));
+  const details = all.filter((item) => !invented.includes(item)).join(" ").slice(0, 350);
+  // Dado inventado na cena (gráfico/preço/estatística que parece verificado) é defeito da IMAGEM: reprova sempre.
+  if (invented.length) return { verdict: "reject", ...(review.scores ? { scores: review.scores } : {}), findings: [{ code: "INVENTED_DATA", message: `A cena desenhou dado que parece verificado e não vem da captura real: ${invented.join(" ").slice(0, 300)} Gere a cena SEM gráficos, números, preços ou estatísticas.` }] };
   const low = lowScores(review.scores);
-  if (low.length) return { verdict: "reject", scores: review.scores, findings: [{ code: "QUALITY_SCORE_LOW", message: `Abaixo do padrão de agência em: ${low.map((item) => `${item.label} (${item.value}/10)`).join(", ")}.${details ? ` ${details}` : ""}`.slice(0, 450) }] };
+  if (low.length) {
+    const compositionOnly = review.paletteMatches && review.directionMatches && low.every((item) => COMPOSITION_SCORE_KEYS.has(item.key));
+    return { verdict: "reject", scores: review.scores, findings: [{ code: compositionOnly ? "COMPOSITION_SCORE_LOW" : "QUALITY_SCORE_LOW", message: `${compositionOnly ? "Montagem abaixo do padrão" : "Abaixo do padrão de agência"} em: ${low.map((item) => `${item.label} (${item.value}/10)`).join(", ")}.${details ? ` ${details}` : ""}`.slice(0, 450) }] };
+  }
   if (review.verdict === "approve" && review.paletteMatches && review.directionMatches && !details) return { verdict: "approve", ...(review.scores ? { scores: review.scores } : {}) };
   const findings = [];
   if (!review.paletteMatches) findings.push({ code: "BRAND_PALETTE_MISMATCH", message: details || "Cores ou hierarquia da paleta divergentes do perfil da marca." });

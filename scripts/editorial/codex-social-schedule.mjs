@@ -6,6 +6,9 @@ import { createHash } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { parseCodexEvents } from "./codex-events.mjs";
 import { PENDING_VALIDATION_MAX_MS, previousReasonsOf, reasonIsRepetition, redoCriteria, redoDecision, redoPairs, redoVerdict, redoVerifyMode, redoVerifyPrompt, redoVerifySchema } from "./redo-verification.mjs";
+import { finalReviewDecision, finalReviewMode, finalReviewPrompt, finalReviewSchema, parseFinalReview } from "./final-review.mjs";
+import { ocrCheck, pricesIn } from "./ocr-check.mjs";
+import { createLedger, findInterrupted, interruptionKind, pruneLedger, tokenBreakdown } from "./run-ledger.mjs";
 import { addToReviewQueue, aiReviewFromVerdict, logoAdjustment, produceScreen, productReviewPrompt, reviewSkipIds, sceneReviewFromVerdict, screenApprovals } from "./creative-pipeline.mjs";
 
 const basedir = new URL("./", import.meta.url);
@@ -65,6 +68,22 @@ const engineArgs = ({ model, effort }) => ["-c", `model_reasoning_effort="${effo
 export const imageEngineFor = ({ retry = false, redo = false } = {}) => !AUTO_ENGINE || retry || redo ? CODEX_ENGINE.image : CODEX_ENGINE.imageFirst;
 /** Preflight antes de gerar (creative-pipeline.mjs): ligado por padrão; VORIX_PREFLIGHT=off volta ao fluxo anterior. */
 const PREFLIGHT = process.env.VORIX_PREFLIGHT !== "off";
+// Registro progressivo das execuções (ver run-ledger.mjs): um arquivo por execução, inclusive as interrompidas.
+const LEDGER_DIR = join(agentHome, "run-ledger");
+const ledgers = new Map();
+/** Retrato do que a execução fez até agora (ferramentas, imagens geradas × aproveitadas × descartadas, tokens). */
+function runSnapshot({ operations = [], usage = {}, results = [], redo = false, interrupted = false }) {
+  const generatedOps = operations.filter((op) => op.step === "base visual" && op.outcome === "ok");
+  const used = results.filter((item) => item?.generation && !item.generation.reused).length;
+  return {
+    tools: [...new Set(operations.map((op) => op.operation).filter(Boolean))],
+    operations: operations.length,
+    images: { generated: generatedOps.length, used, discarded: Math.max(0, generatedOps.length - used), causes: generatedOps.map((op) => op.cause ?? "não registrada"),
+      failed: operations.filter((op) => op.step === "base visual" && op.outcome === "failed").length },
+    localFixes: operations.filter((op) => op.outcome === "local_fix").length,
+    tokens: tokenBreakdown(usage, { redo, interrupted, generated: generatedOps.length, used }),
+  };
+}
 /**
  * COTA do Codex esgotada ("usage limit"): para de chamar na hora (cada chamada a mais só atrasa a peça) e diz até
  * quando. A geração cai na composição controlada; o que não tem alternativa falha com o motivo claro.
@@ -393,51 +412,55 @@ async function proveCorrection({ workspaceId, jobDir, idea, final, creative, ope
   }
 }
 
-const finalReviewSchema = {
-  type: "object", additionalProperties: false, required: ["screens", "set", "verdict", "summary"],
-  properties: {
-    screens: { type: "array", items: { type: "object", additionalProperties: false, required: ["screen", "ok", "problems"],
-      properties: { screen: { type: "integer" }, ok: { type: "boolean" }, problems: { type: "array", items: { type: "string" } } } } },
-    set: { type: "object", additionalProperties: false, required: ["ok", "problems"], properties: { ok: { type: "boolean" }, problems: { type: "array", items: { type: "string" } } } },
-    verdict: { type: "string", enum: ["approve", "reject"] }, summary: { type: "string" },
-  },
-};
-
 /**
- * REVISÃO DA ARTE FINAL (05/12/2026): a peça COMPLETA, como vai ao cliente — cada tela renderizada (logo, título, textos,
- * imagem, produto, capturas) e, no carrossel, o conjunto (continuidade, telas repetidas, tela vazia). Antes só a cena gerada
- * pela IA era revisada. VORIX_FINAL_REVIEW: observe (padrão — registra, não bloqueia, até ser validada em produções reais),
- * enforce (reprovação vai para revisão manual) ou off.
+ * REVISÃO DA ARTE FINAL: a peça COMPLETA, como vai ao cliente — cada tela renderizada (logo, título, textos, imagem,
+ * produto, capturas) e, no carrossel, o conjunto. VORIX_FINAL_REVIEW: selective (padrão desde 06/12/2026 — erro objetivo
+ * CONFIRMADO por verificação local bloqueia até ser corrigido; o resto só registra; ver final-review.mjs), observe
+ * (só registra), enforce (todo reject vai para revisão manual) ou off.
+ * Devolve { blocking } (selective) para o chamador corrigir e revalidar.
  */
-async function finalArtReview({ workspaceId, jobDir, idea, final, creative, operations, texts = [] }) {
-  const reviewMode = ["off", "observe", "enforce"].includes(process.env.VORIX_FINAL_REVIEW) ? process.env.VORIX_FINAL_REVIEW : "observe";
-  if (reviewMode === "off" || probeImage || !final.length) return;
+async function finalArtReview({ workspaceId, jobDir, idea, final, creative, operations, texts = [], screenTexts = [], results = [], screens: only, step = "revisão da arte final" }) {
+  const reviewMode = finalReviewMode(process.env.VORIX_FINAL_REVIEW);
+  if (reviewMode === "off" || probeImage || !final.length) return {};
   const started = Date.now();
   const images = [];
-  for (const [index, data] of final.slice(0, 10).entries()) {
+  const indexes = (only ?? final.map((_, index) => index)).slice(0, 10);
+  for (const index of indexes) {
     const file = join(jobDir, `arte-final-tela-${index + 1}.jpg`);
-    await writeFile(file, Buffer.from(data, "base64"), { mode: 0o644 });
+    await writeFile(file, Buffer.from(final[index], "base64"), { mode: 0o644 });
     images.push(file);
   }
-  const raw = await reviewWithCodex(jobDir, { images, schema: finalReviewSchema, step: "revisao-arte-final", prompt: [
-    `Você é o diretor de arte que aprova a peça FINAL antes de ir ao cliente (${images.length > 1 ? `carrossel de ${images.length} telas, anexadas na ordem` : "arte única"}). Pauta: "${String(idea.title ?? "").slice(0, 160)}".`,
-    ...(texts.length ? [`Texto previsto de cada tela: ${texts.map((text, index) => `${index + 1}) ${String(text ?? "").slice(0, 120)}`).join(" | ")}`] : []),
-    `Em cada tela confira só defeitos objetivos: logo cortado, ilegível ou cobrindo algo importante; título ou texto cortado, ilegível, sobreposto ou diferente do previsto; tela vazia (fundo liso com texto no canto); imagem sem relação reconhecível com o texto da tela; produto, interface ou aparelho inventado/deformado; aparelho com tela vazia; artefatos (esticado, tremido, mancha).`,
-    images.length > 1 ? `No conjunto: a mesma imagem/captura repetida entre telas, quebra de linguagem visual entre as telas, ordem que não faz sentido.` : `set: avalie a peça como um todo (hierarquia e leitura).`,
-    `Não avalie gosto. verdict "reject" só com defeito objetivo; summary em uma frase.`,
-  ].join("\n") });
-  const screens = Array.isArray(raw?.screens) ? raw.screens.map((item) => ({ screen: Number(item?.screen) || 0, ok: item?.ok === true, problems: (Array.isArray(item?.problems) ? item.problems : []).map((p) => String(p).slice(0, 160)).slice(0, 4) })) : [];
-  const verdict = raw?.verdict === "approve" || raw?.verdict === "reject" ? raw.verdict : "inconclusive";
-  creative.finalReview = { mode: reviewMode, verdict, summary: String(raw?.summary ?? "").slice(0, 240), screens: screens.filter((item) => !item.ok || item.problems.length),
-    set: raw?.set ? { ok: raw.set.ok === true, problems: (Array.isArray(raw.set.problems) ? raw.set.problems : []).map((p) => String(p).slice(0, 160)).slice(0, 4) } : undefined };
-  operations.push({ step: "revisão da arte final", operation: "final_review", engine: "codex", model: CODEX_ENGINE.routine.model, inputs: images.map((_, index) => `tela ${index + 1} renderizada`),
-    durationMs: Date.now() - started, outcome: verdict === "approve" ? "ok" : verdict === "reject" ? "rejected" : "failed", detail: `${reviewMode} · ${creative.finalReview.summary}`.slice(0, 300) });
-  console.error(JSON.stringify({ workspace: workspaceId, finalReview: creative.finalReview }));
-  if (reviewMode === "enforce" && verdict === "reject") {
-    const reason = `revisão da arte final: ${creative.finalReview.summary}`.slice(0, 600);
+  const contracts = indexes.map((index) => (results[index]?.quality?.contract?.required?.length ? results[index].quality.contract.line : undefined));
+  const raw = await reviewWithCodex(jobDir, { images, schema: finalReviewSchema, step: "revisao-arte-final",
+    prompt: finalReviewPrompt({ title: idea.title, count: images.length, texts: indexes.map((index) => texts[index]), contracts }) });
+  const review = parseFinalReview(raw);
+  // Numeração da revisão = posição na lista enviada; volta para a tela real da peça.
+  review.screens = review.screens.map((item) => ({ ...item, screen: indexes[item.screen - 1] !== undefined ? indexes[item.screen - 1] + 1 : item.screen }));
+  // Confirmação local (OCR + contrato) só das telas com problema bloqueante apontado.
+  const perScreen = [];
+  for (const item of review.screens) {
+    if (!item.problems.some((problem) => ["info_obrigatoria_ausente", "texto_cortado", "informacao_falsa", "sobreposicao_leitura"].includes(problem.code))) continue;
+    const index = item.screen - 1;
+    const contract = results[index]?.quality?.contract;
+    const priceCents = pricesIn(contract?.line ?? "")[0];
+    const ocr = await ocrCheck(join(jobDir, `arte-final-tela-${index + 1}.jpg`), { title: screenTexts[index]?.headline, body: screenTexts[index]?.body, ...(contract?.required?.includes("product_price") && priceCents ? { priceCents } : {}) }).catch(() => ({ available: false }));
+    perScreen[index] = { ocr, contract, mode: creative.mode };
+  }
+  const decision = finalReviewDecision(review, perScreen);
+  const record = { mode: reviewMode, source: "revisão automática", verdict: review.verdict, summary: review.summary, screens: review.screens.filter((item) => !item.ok || item.problems.length),
+    ...(review.set ? { set: review.set } : {}), blocking: decision.blocking, observed: decision.observed,
+    ocr: perScreen.map((item, index) => (item ? { screen: index + 1, ...item.ocr } : undefined)).filter(Boolean) };
+  if (only) (creative.finalReview ??= {}).revalidation = record; else creative.finalReview = record;
+  operations.push({ step, operation: "final_review", engine: "codex + OCR local", model: CODEX_ENGINE.routine.model, inputs: images.map((_, index) => `tela ${indexes[index] + 1} renderizada`),
+    durationMs: Date.now() - started, outcome: review.verdict === "approve" ? "ok" : review.verdict === "reject" ? "rejected" : "failed",
+    detail: `${reviewMode} · ${decision.blocking.length ? `bloqueia: ${decision.blocking.map((item) => `tela ${item.screen} ${item.code} (${item.evidence})`).join("; ")} · ` : ""}${review.summary}`.slice(0, 300) });
+  console.error(JSON.stringify({ workspace: workspaceId, finalReview: record }));
+  if (reviewMode === "enforce" && review.verdict === "reject") {
+    const reason = `revisão da arte final: ${review.summary}`.slice(0, 600);
     await sendToReview(workspaceId, { ideaId: idea.id, idea: idea.externalId, reason });
     throw new Error(`QUALITY_GATE: ${reason}`);
   }
+  return reviewMode === "selective" ? { blocking: decision.blocking } : {};
 }
 
 /**
@@ -458,10 +481,14 @@ function recordRunSummary({ workspaceId, creative, operations, memory, results, 
       applied: [...new Set((plan?.screens ?? []).flatMap((screen) => screen.spec?.learned ?? []))].map((line) => String(line).slice(0, 90)).slice(0, 8) } : null,
     strategy: { mode: creative.mode, archetypes: creative.archetypes, exhausted: (plan?.screens ?? []).map((screen, index) => (screen.assetsExhausted ? index + 1 : 0)).filter(Boolean) },
     tools: [...new Set(operations.map((op) => op.operation).filter(Boolean))],
-    preflight: { avoided: count("preflight_avoided"), warnings: count("preflight_warning"), blocked: count("preflight_blocked") },
+    preflight: { passed: count("preflight_pass"), avoided: count("preflight_avoided"), warnings: count("preflight_warning"), blocked: count("preflight_blocked"), inconclusive: count("preflight_inconclusive"),
+      measures: operations.filter((op) => op.outcome === "preflight_pass").map((op) => String(op.detail ?? "").replace(/^[^:]+:\s*/, "").slice(0, 120)).slice(0, 6) },
+    localFixes: operations.filter((op) => op.outcome === "local_fix").map((op) => `${op.step}: ${String(op.detail ?? "").slice(0, 120)}`).slice(0, 6),
+    generationCauses: operations.filter((op) => op.step === "base visual" && op.outcome === "ok").map((op) => op.cause ?? "não registrada"),
     images: { generated: generated.filter((op) => op.outcome === "ok").length, failed: generated.filter((op) => op.outcome === "failed").length,
       used: results.filter((item) => item.generation && !item.generation.reused).length, reused: results.filter((item) => item.generation?.reused).length },
     usage: creative.codexUsage ?? {},
+    tokens: tokenBreakdown(creative.codexUsage ?? {}, { redo: Boolean(redoJob), generated: generated.filter((op) => op.outcome === "ok").length, used: results.filter((item) => item.generation && !item.generation.reused).length }),
     finalReview: creative.finalReview ? `${creative.finalReview.mode}:${creative.finalReview.verdict}` : "não executada",
     redoVerification: creative.redoVerification ? `${creative.redoVerification.status}:${creative.redoVerification.decision}` : undefined,
     fallbacks: operations.filter((op) => op.operation === "screen_rescue" || /composição controlada|resgate/.test(String(op.detail ?? ""))).map((op) => `${op.step}: ${String(op.detail ?? "").slice(0, 120)}`).slice(0, 8),
@@ -523,6 +550,15 @@ async function runWorkspace(workspaceId) {
       files.set(id, name);
     }
     const operations = [];
+    // REGISTRO PROGRESSIVO: plano e memória já no 1º checkpoint (se a execução parar adiante, isso fica).
+    await pruneLedger(LEDGER_DIR);
+    const ledger = createLedger({ dir: LEDGER_DIR, workspaceId, slot, idea, redoJobId: redoJob?.id, resumeOf: await findInterrupted(LEDGER_DIR, workspaceId, idea.id) });
+    const ledgerState = { ledger, operations, results: [], redo: Boolean(redoJob) };
+    ledgers.set(workspaceId, ledgerState);
+    await ledger.checkpoint("plano", {
+      plan: { mode: plan.mode, format: idea.format, screens: plan.screens.length, archetypes: plan.screens.map((item) => item.spec.composition.archetype), references: (trace?.references ?? []).map((ref) => ref.id ?? ref).slice(0, 12) },
+      memory: memory ? { version: memory.version, retrieved: (memory.learnings ?? []).map((item) => `${item.id}:${item.status}`).slice(0, 12), positives: memory.positives?.length ?? 0 } : null,
+    });
     // DIRETOR CRIATIVO: uma chamada de texto concebe 3 conceitos internos (linguagem, gancho, encenação) e escolhe
     // um ANTES de qualquer geração; o backend confere a escolha (viabilidade, repetição, linguagem pedida). Refação
     // não troca o conceito (corrige só o que foi criticado) — SALVO quando o problema é o próprio conceito da imagem
@@ -559,6 +595,7 @@ FATOS REAIS PESQUISADOS AGORA (confirmados na página, com fonte — use no conc
       operations.push({ step: "direção criativa", operation: "creative_direction", engine: "codex", model: `${CODEX_ENGINE.creative.model} (${CODEX_ENGINE.creative.effort})`, promptChars: selection.creativeBrief.prompt.length, durationMs: Date.now() - started, outcome: direction ? "ok" : "failed",
         detail: (direction ? `${direction.record.name} (${direction.record.language})${direction.direction.typography ? ` · fonte ${direction.direction.typography.face}` : ""} · ${direction.direction.decision}${direction.direction.warnings.length ? ` · ${direction.direction.warnings.join("; ")}` : ""}` : "sem direção: segue o plano da pauta").slice(0, 300) });
     }
+    await ledger.checkpoint("diretor", { director: direction?.record ? { ...direction.record, ...(direction.direction?.mustShow?.length ? { mustShow: direction.direction.mustShow } : {}) } : null });
     // Cota acabou já na direção: nada de gerar a peça pela metade nem cair em composição sem cena (ver generateAi).
     if (codexQuota && plan.mode !== "physical_product") throw new Error(`COTA_CODEX: ${codexQuota} — peça pausada antes de gerar, para não sair pior.`);
     // REFAÇÃO herda a fonte que o Diretor escolheu na versão reprovada (04/12/2026, Preço Baixo AZ4J: a refação não
@@ -570,7 +607,7 @@ FATOS REAIS PESQUISADOS AGORA (confirmados na página, com fonte — use no conc
     // IA só quando o arquétipo pede (lifestyle com a foto original, cena conceitual). Sem teste de imagem.
     // Codex sem login (só a CMKV chega aqui nesse caso): a IA fica indisponível e a peça sai pela
     // composição controlada com a foto original, em vez de falhar o horário.
-    const generateAi = loginError ? async () => undefined : probeImage ? async () => ({ base: (await readFile(probeImage)).toString("base64"), layout: "top", logoPlacement: "bottom_right", protectedAreas: [] }) : async ({ instruction, transmitted, correction, archetype, spec }) => {
+    const generateAi = loginError ? async () => undefined : probeImage ? async () => ({ base: (await readFile(probeImage)).toString("base64"), layout: "top", logoPlacement: "bottom_right", protectedAreas: [] }) : async ({ instruction, transmitted, correction, archetype, spec, cause }) => {
       if (mode === "schedule" && localTime() >= slot) throw new Error(`A geração excedeu o horário ${slot}`);
       const refs = transmitted.filter(item => !(archetype === "device_scene" && item.role === "software_capture")).map(item => files.get(item.id)).filter(Boolean);
       // Imagem CONCEITUAL (resgate) não mostra a tela real: o pedido de refação que fala de tela/celular/site viraria um
@@ -605,7 +642,7 @@ FATOS REAIS PESQUISADOS AGORA (confirmados na página, com fonte — use no conc
         }
       }
       operations.push({ step: "base visual", operation: refs.length ? "image_edit" : "image_generation", engine: "codex:ferramenta nativa de imagem", model: imageEngineFor({ retry: Boolean(correction), redo: Boolean(redo) }).model,
-        inputs: transmitted.map(item => item.id), promptChars: prompt.length, promptSha256: sha(prompt), durationMs: Date.now() - started, outcome: "ok" });
+        inputs: transmitted.map(item => item.id), promptChars: prompt.length, promptSha256: sha(prompt), durationMs: Date.now() - started, outcome: "ok", cause: String(cause ?? (correction ? "correção" : "primeira geração")).slice(0, 160) });
       // Produto gerado pela IA: revisão visual contra a foto original antes do Quality Gate (sem ela = inconclusivo).
       const product = transmitted.find(item => item.role === "product_photo");
       let aiReview;
@@ -639,6 +676,9 @@ FATOS REAIS PESQUISADOS AGORA (confirmados na página, com fonte — use no conc
     };
     const final = [];
     const results = [];
+    // Tela planejada que gerou cada resultado (a correção da revisão final recompõe a partir dela).
+    const plannedScreens = [];
+    ledgerState.results = results;
     const qualityReports = [];
     const fingerprints = [];
     const runningHistory = [...history];
@@ -685,6 +725,11 @@ FATOS REAIS PESQUISADOS AGORA (confirmados na página, com fonte — use no conc
           Object.assign(planned, { spec: specFor(planned.spec, slide.screenId), transmitted: asCapture(slide.screenId) });
           staged = `janela com ${capture.label ?? slide.screenId}`;
         }
+        // Região que o Diretor apontou na janela (06/12/2026: era ignorada — a janela mostrava o foco cadastrado ou o topo).
+        if (slide.screenUse === "window" && capture && slide.region?.w > 0 && slide.region?.h > 0 && capture.width && capture.height) {
+          planned.captureRegion = { x: Math.round(slide.region.x * capture.width), y: Math.round(slide.region.y * capture.height), w: Math.round(slide.region.w * capture.width), h: Math.round(slide.region.h * capture.height) };
+          staged = `${staged ?? `janela com ${capture.label ?? slide.screenId}`} · região do Diretor`;
+        }
         if (staged) operations.push({ step: `tela ${i + 1}`, operation: "staging", engine: "diretor criativo", outcome: "ok", detail: `${staged}${slide.role ? ` · função: ${slide.role}` : ""}`.slice(0, 200) });
         composition = planned.spec.composition;
       }
@@ -710,6 +755,20 @@ FATOS REAIS PESQUISADOS AGORA (confirmados na página, com fonte — use no conc
           ? `${planned.instruction}\n\nLINGUAGEM DA SÉRIE (mesma família visual da capa "${direction.record?.name ?? "da campanha"}": mesma luz, paleta e acabamento): ESTA tela encena o assunto do PRÓPRIO texto ("${planned.screen?.headline ?? ""}${planned.screen?.body ? ` — ${planned.screen.body}` : ""}") com uma cena diferente das outras telas; não repita os objetos nem o enquadramento da capa.${narrative}`
           : `${planned.instruction}\n\n${direction.imageLines.join("\n")}${narrative}`;
       }
+      // CONTRATO DE COMPOSIÇÃO (produto físico): o renderizador confere o que o texto/Diretor promete (preço, nome) e
+      // desenha com o dado REAL do catálogo; o Quality Gate reprova o que faltar.
+      if (planned.spec.mode === "physical_product") {
+        const primary = planned.transmitted.find((ref) => ref.role === "product_photo") ?? planned.transmitted.find((ref) => ref.productCode);
+        const facts = primary?.productCode ? selection.productFacts?.[primary.productCode] : undefined;
+        const prices = Object.values(facts?.prices ?? {});
+        const price = facts ? facts.prices?.[primary.variantLabel] ?? facts.prices?.["*"] ?? (prices.length ? { priceCents: Math.min(...prices.map((item) => item.priceCents)), priceFrom: new Set(prices.map((item) => item.priceCents)).size > 1 } : undefined) : undefined;
+        planned.screen = { ...planned.screen, contractInput: {
+          mustShow: direction?.direction?.mustShow ?? [],
+          direction: direction?.record ? [direction.record.hook, direction.record.idea, direction.record.visualDevice] : [],
+          message: selection.idea?.keyMessage,
+          ...(facts ? { product: { code: primary.productCode, name: facts.name, variantLabel: primary.variantLabel, ...(price ?? {}) } } : {}),
+        } };
+      }
       // Sem escopo (versões antigas da API): a imagem de todas as telas pode mudar, como antes.
       const imageMayChange = !redoScope || redoScope.image.includes(i + 1);
       let reuse;
@@ -731,9 +790,10 @@ FATOS REAIS PESQUISADOS AGORA (confirmados na página, com fonte — use no conc
       const logAttempts = (r, tag = "") => {
         for (const attempt of r.attempts) {
           operations.push({ step: `tela ${i + 1}${tag}`, operation: "quality_gate", engine: "local:renderizador + Quality Gate", inputs: (tag ? planned.rescue : planned).transmitted.map(item => item.id),
-            outcome: attempt.outcome === "approved" ? "ok" : attempt.outcome === "rejected" ? "rejected" : attempt.outcome === "preflight" ? "preflight_avoided" : attempt.outcome === "preflight_warning" ? "preflight_warning" : attempt.outcome === "preflight_blocked" ? "preflight_blocked" : "failed", detail: `${attempt.archetype}: ${attempt.gate ? (attempt.gate.failures.map(item => item.code).join(", ") || "aprovada") : attempt.reason ?? ""}`.slice(0, 300) });
+            outcome: attempt.outcome === "approved" ? "ok" : attempt.outcome === "rejected" ? "rejected" : attempt.outcome === "preflight" ? "preflight_avoided" : attempt.outcome === "preflight_warning" ? "preflight_warning" : attempt.outcome === "preflight_blocked" ? "preflight_blocked" : attempt.outcome === "preflight_pass" ? "preflight_pass" : attempt.outcome === "preflight_inconclusive" ? "preflight_inconclusive" : attempt.outcome === "local_fix" ? "local_fix" : "failed", detail: `${attempt.archetype}: ${attempt.gate ? (attempt.gate.failures.map(item => item.code).join(", ") || "aprovada") : attempt.reason ?? ""}`.slice(0, 300) });
         }
       };
+      let rescuedResult;
       let result = await produceScreen({
         planned, brand, assets, history: screenHistory, archetypes, generateAi, seriesKey: planned.spec.seriesKey, ...(reuse ? { reuse } : {}),
         reviewScene: (args) => reviewScene({ ...args, screen: { index: i + 1, total: plan.screens.length } }),
@@ -773,6 +833,7 @@ FATOS REAIS PESQUISADOS AGORA (confirmados na página, com fonte — use no conc
         });
         logAttempts(rescued, " (resgate conceitual)");
         operations.push({ step: `tela ${i + 1}`, operation: "screen_rescue", engine: "codex", outcome: rescued.ok ? "ok" : "failed", detail: `barrada: ${String(firstReason ?? "").slice(0, 160)} → ${rescued.ok ? `refeita só ela como ${rescued.archetype}` : String(rescued.reason ?? "").slice(0, 120)}` });
+        if (rescued.ok) rescuedResult = rescued;
         result = rescued.ok ? rescued : { ...rescued, reason: `resgate conceitual também barrado (${String(rescued.reason ?? "").slice(0, 200)}) | antes: ${firstReason}` };
       }
       // Reprovada sem correção automática (ou inconclusiva): revisão manual — nunca agenda uma peça rejeitada.
@@ -782,10 +843,12 @@ FATOS REAIS PESQUISADOS AGORA (confirmados na página, com fonte — use no conc
         throw new Error(`QUALITY_GATE: ${reason}`);
       }
       results.push(result);
+      plannedScreens.push(result === rescuedResult ? { ...planned, ...planned.rescue, screen: planned.screen } : planned);
       final.push(result.image);
       fingerprints.push(result.fingerprint);
       runningHistory.unshift(result.fingerprint);
       if (reuse) operations.push({ step: `tela ${i + 1}`, operation: "reuse_base", engine: "refação direcionada", inputs: ["base aprovada da versão anterior"], outcome: result.generation?.reused ? "ok" : "regenerated" });
+      await ledger.checkpoint(`tela ${i + 1}`, { screensDone: results.length, ...runSnapshot({ operations, usage: usageStore.getStore() ?? {}, results, redo: Boolean(redoJob) }) });
       qualityReports.push({ screen: i + 1, archetype: result.archetype, attempts: result.attempts.length, gate: { approved: result.gate?.approved ?? true, passes: result.gate?.passes, warnings: result.gate?.warnings }, logo: result.quality.logo, textContrast: result.quality.textContrast });
     }
     const creative = {
@@ -806,7 +869,48 @@ FATOS REAIS PESQUISADOS AGORA (confirmados na página, com fonte — use no conc
       ...(item.generation.aiReview ? { aiReview: item.generation.aiReview } : {}), ...(item.generation.sceneReview ? { sceneReview: item.generation.sceneReview } : {}) } : null));
     // REVISÃO DA ARTE FINAL (1ª produção e refação): todas as telas renderizadas — logo, título, texto, imagem, capturas — e o
     // conjunto do carrossel. Ver finalArtReview (VORIX_FINAL_REVIEW).
-    await finalArtReview({ workspaceId, jobDir, idea, final, creative, operations, texts: plan.screens.map((item) => [item.screen?.headline, item.screen?.body].filter(Boolean).join(" — ")) });
+    const texts = plan.screens.map((item) => [item.screen?.headline, item.screen?.body].filter(Boolean).join(" — "));
+    const screenTexts = plan.screens.map((item) => ({ headline: item.screen?.headline, body: item.screen?.body }));
+    const reviewed = await finalArtReview({ workspaceId, jobDir, idea, final, creative, operations, texts, screenTexts, results });
+    if (reviewed.blocking?.length) {
+      // ERRO OBJETIVO CONFIRMADO: corrige no mecanismo responsável e revalida UMA vez; sem prova, revisão manual.
+      const fixes = [];
+      for (const screenNumber of [...new Set(reviewed.blocking.map((item) => item.screen))]) {
+        const index = screenNumber - 1;
+        const problems = reviewed.blocking.filter((item) => item.screen === screenNumber);
+        const regenerate = problems.some((item) => item.fix === "regenerate");
+        const previous = results[index];
+        const planned = structuredClone(plannedScreens[index]);
+        const archetypeUsed = previous.generation?.archetype ?? previous.archetype;
+        if (archetypes[archetypeUsed]) planned.spec.composition = { ...planned.spec.composition, archetype: archetypeUsed, alternatives: planned.spec.composition.alternatives.filter((id) => id !== archetypeUsed) };
+        const fixed = await produceScreen({
+          planned, brand, assets, history: runningHistory.filter((item) => item !== previous.fingerprint), archetypes, generateAi, seriesKey: planned.spec.seriesKey,
+          // Recompor = a MESMA base (sem gerar); informação falsa = nova imagem com a correção explícita.
+          ...(!regenerate && previous.generation ? { reuse: { ...previous.generation } } : {}),
+          initialStrongVeil: !regenerate, ...(regenerate ? { initialCorrection: `REVISÃO FINAL — informação falsa: ${problems.map((item) => item.detail).join(" ")} Não desenhe gráficos, números, preços nem estatísticas na cena.` } : {}),
+          reviewScene: (args) => reviewScene({ ...args, screen: { index: screenNumber, total: plan.screens.length } }),
+          render: request => callContainer(renderer, request), maxAttempts: 2, preflight: false,
+        });
+        for (const attempt of fixed.attempts) operations.push({ step: `tela ${screenNumber} (correção da revisão final)`, operation: "quality_gate", engine: "local:renderizador + Quality Gate", outcome: attempt.outcome === "approved" ? "ok" : attempt.outcome === "local_fix" ? "local_fix" : attempt.outcome === "rejected" ? "rejected" : "failed", detail: `${attempt.archetype}: ${attempt.gate ? (attempt.gate.failures.map(item => item.code).join(", ") || "aprovada") : attempt.reason ?? ""}`.slice(0, 300) });
+        fixes.push({ screen: screenNumber, codes: problems.map((item) => item.code), fix: regenerate ? "nova imagem com a correção" : "recomposição sobre a mesma base", ok: fixed.ok });
+        if (!fixed.ok) continue;
+        results[index] = fixed;
+        final[index] = fixed.image;
+        fingerprints[index] = fixed.fingerprint;
+      }
+      creative.finalReview.corrections = fixes;
+      const corrected = fixes.filter((item) => item.ok).map((item) => item.screen - 1);
+      const again = corrected.length === fixes.length ? await finalArtReview({ workspaceId, jobDir, idea, final, creative, operations, texts, screenTexts, results, screens: corrected, step: "revalidação da arte final" }) : { blocking: [{}] };
+      if (again.blocking?.length) {
+        const reason = `revisão da arte final: erro objetivo confirmado sem correção comprovada — ${reviewed.blocking.map((item) => `tela ${item.screen}: ${item.code} (${item.evidence})`).join("; ")}`.slice(0, 600);
+        recordRunSummary({ workspaceId, creative, operations, memory, results, plan });
+        await sendToReview(workspaceId, { ideaId: idea.id, idea: idea.externalId, reason });
+        throw new Error(`QUALITY_GATE: ${reason}`);
+      }
+      creative.approvals = screenApprovals(results);
+      creative.archetypes = results.map((item) => item.archetype);
+    }
+    await ledger.checkpoint("revisao_final", { finalReview: creative.finalReview ? { mode: creative.finalReview.mode, verdict: creative.finalReview.verdict, blocking: creative.finalReview.blocking?.length ?? 0, corrections: creative.finalReview.corrections ?? [] } : null });
     // Registro antes da prova: se a refação ficar em validação pendente, o resumo vai junto com a arte guardada.
     recordRunSummary({ workspaceId, creative, operations, memory, results, plan });
     // PROVA DE CORREÇÃO (refação): só volta ao cliente comprovada — ver proveCorrection.
@@ -814,7 +918,10 @@ FATOS REAIS PESQUISADOS AGORA (confirmados na página, com fonte — use no conc
       await proveCorrection({ workspaceId, jobDir, idea, final, creative, operations, redo, redoScope, pending: { qualityReports, productCodes, bases } });
       creative.runSummary.redoVerification = creative.redoVerification ? `${creative.redoVerification.status}:${creative.redoVerification.decision}` : undefined;
     }
-    return await submitArt(key, idea, brand, final, qualityReports, { creative, productCodes, bases, ...redoExtra });
+    const submitted = await submitArt(key, idea, brand, final, qualityReports, { creative, productCodes, bases, ...redoExtra });
+    await ledger.finish("complete", { stage: "enviada", ...runSnapshot({ operations, usage: usageStore.getStore() ?? {}, results, redo: Boolean(redoJob) }) });
+    ledgers.delete(workspaceId);
+    return submitted;
   } finally {
     await rm(jobDir, { recursive: true, force: true });
   }
@@ -838,6 +945,17 @@ for (const pair of [targets.slice(0,2), targets.slice(2)]) {
         output = await usageStore.run(codexUsage, () => runWorkspace(workspaceId));
       } catch (error) {
         console.error(JSON.stringify({ time: new Date().toISOString(), ...values, codexUsage }));
+        // Execução que parou no meio: o registro guarda o motivo, o estado para retomar e o que foi consumido.
+        const state = ledgers.get(workspaceId);
+        if (state) {
+          const kind = interruptionKind(error?.message);
+          await state.ledger.finish("interrupted", {
+            interruption: { kind, message: String(error?.message ?? error).replace(/([?&]sig=)[^&\s]+/g, "$1[redacted]").slice(0, 400) },
+            resumeState: { stage: state.ledger.entry.stage, screensDone: state.results.length, resumable: kind === "pausa_cota" || kind === "interrompida_tempo" || kind === "falha" },
+            ...runSnapshot({ operations: state.operations, usage: codexUsage, results: state.results, redo: state.redo, interrupted: true }),
+          });
+          ledgers.delete(workspaceId);
+        }
         throw error;
       }
       console.log(JSON.stringify({ time: new Date().toISOString(), ...values, ...output, codexUsage }));

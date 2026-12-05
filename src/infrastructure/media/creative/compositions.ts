@@ -3,6 +3,7 @@ import { sha256Prefix, type Rect } from "./image-analysis.js";
 import { quadScale, warpIntoQuad, type Quad } from "./perspective-warp.js";
 import { cutoutProduct, locatePrint, type ProductCutout } from "./product-cutout.js";
 import { composeIntoDevice, type DeviceCompositeEvidence, type DeviceKind } from "./device-screen.js";
+import { assessCaptureQuality } from "./capture-quality.js";
 
 /**
  * Composições controladas por arquétipo — montam a BASE da peça (sem texto) com os arquivos
@@ -27,9 +28,23 @@ export type CaptureInput = {
   devicePixelRatio?: number;
   /** Trecho que importa para a funcionalidade (px da captura). */
   focus?: Rect;
+  /** Trecho escolhido pelo Diretor para esta peça (px da captura) — tem prioridade sobre o foco cadastrado. */
+  region?: Rect;
+  /**
+   * Trechos a NÃO mostrar (px da captura): áreas vazias que a qualificação da captura achou no trecho mostrado
+   * (miniatura sem imagem, card vazio). Correção LOCAL da montagem — a mesma cena, outro trecho da tela real.
+   */
+  avoid?: Rect[];
   feature?: string;
   form?: "desktop" | "mobile";
 };
+
+const overlap = (a: Rect, b: Rect) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+/** O trecho mostraria alguma área a evitar (≥ 15% dela). */
+export function hitsAvoid(capture: CaptureInput, rect: Rect | undefined): boolean {
+  if (!rect || !capture.avoid?.length) return false;
+  return capture.avoid.some((area) => overlap(area, rect) > 0.15 * area.w * area.h);
+}
 
 export type CompositionLabel = { left: number; top: number; width: number; text: string; size?: number; align?: "left" | "center"; tone?: "foreground" | "accent" | "muted" };
 
@@ -47,7 +62,7 @@ export type CompositionResult = {
       /** Se a peça entrou recortada, e a qualidade do recorte (o gate reprova recorte com artefato). */
       cutout: { used: boolean; ok: boolean; reasons: string[] } };
     variants?: Array<{ sourceId: string; variantLabel?: string; rect: Rect }>;
-    screen?: { composited: true; captureId: string; captureSha256: string; feature?: string; quad: Quad; legibilityScale: number; renderedTextPx: number; screenRect: Rect; device?: DeviceCompositeEvidence["device"] };
+    screen?: { composited: true; captureId: string; captureSha256: string; feature?: string; quad: Quad; legibilityScale: number; renderedTextPx: number; screenRect: Rect; emptyAreaRatio?: number; emptyAreaCount?: number; emptyAreas?: Rect[]; sourceRegion?: Rect; device?: DeviceCompositeEvidence["device"] };
   };
 };
 
@@ -410,6 +425,98 @@ export async function composeProduct(archetype: string, input: { photos: Product
 
 /** CSS px de uma linha de texto típica de interface (corpo 13–14 px). */
 const UI_TEXT_CSS_PX = 13;
+/**
+ * Texto mínimo da interface NA ARTE (px do quadro 1080×1350) — o mesmo do Quality Gate (FIDELITY_LIMITS.minRenderedTextPx = 12)
+ * com folga. 06/12/2026: a página inteira do Rumo ao Altar (2560 px, sem foco) numa janela de 920 px deu ≈ 9,3 px e foi
+ * reprovada 3 vezes por legibilidade DEPOIS de gerar a cena; com foco (≈ 15,5 px) Vorix e PBC passaram.
+ */
+export const MIN_LEGIBLE_TEXT_PX = 12.5;
+
+/** Maior largura da captura (px) que cabe legível numa área de `boxWidth` px da arte. */
+export function maxLegibleSourceWidth(boxWidth: number, capture: Pick<CaptureInput, "devicePixelRatio">): number {
+  return Math.floor((boxWidth * UI_TEXT_CSS_PX * (capture.devicePixelRatio ?? 1)) / MIN_LEGIBLE_TEXT_PX);
+}
+
+/** Extensão horizontal do conteúdo em cada linha da captura (amostrada), contra a cor de fundo das bordas. */
+async function rowExtents(capture: CaptureInput, width: number) {
+  const sampleW = Math.min(480, width);
+  const k = sampleW / width;
+  const { data, info } = await sharp(capture.data).rotate().resize(sampleW).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  const at = (x: number, y: number) => (y * info.width + x) * info.channels;
+  const border: number[][] = [];
+  for (let x = 0; x < info.width; x += 4) { border.push([...data.subarray(at(x, 0), at(x, 0) + 3)], [...data.subarray(at(x, info.height - 1), at(x, info.height - 1) + 3)]); }
+  for (let y = 0; y < info.height; y += 4) { border.push([...data.subarray(at(0, y), at(0, y) + 3)], [...data.subarray(at(info.width - 1, y), at(info.width - 1, y) + 3)]); }
+  const median = (values: number[]) => values.sort((a, b) => a - b)[Math.floor(values.length / 2)]!;
+  const bg = [0, 1, 2].map((c) => median(border.map((px) => px[c]!)));
+  const rows: { min: number; max: number; ink: number }[] = [];
+  for (let y = 0; y < info.height; y += 1) {
+    let min = -1, max = -1, ink = 0;
+    for (let x = 0; x < info.width; x += 1) {
+      const i = at(x, y);
+      if (Math.abs(data[i]! - bg[0]!) + Math.abs(data[i + 1]! - bg[1]!) + Math.abs(data[i + 2]! - bg[2]!) > 36) { ink += 1; if (min < 0) min = x; max = x; }
+    }
+    rows.push({ min: min / k, max: max / k, ink });
+  }
+  return { rows, k };
+}
+
+/**
+ * RECORTE LEGÍVEL (06/12/2026): quando o trecho a mostrar não cabe legível na área, recorta a captura na largura
+ * máxima legível — região do Diretor > foco cadastrado > a FAIXA da página cujo conteúdo cabe inteiro nessa largura
+ * (sem cortar menu, botão ou card nas laterais: interface cortada é defeito). Nunca amplia além da captura nem inventa
+ * interface: é sempre um trecho real da tela. `aspect` = altura/largura da área visível (para escolher a faixa).
+ */
+export async function legibleCrop(capture: CaptureInput, size: { width: number; height: number }, maxWidth: number, anchor?: Rect, aspect = 0.5): Promise<Rect> {
+  const w = Math.round(Math.min(size.width, maxWidth));
+  const visibleSrc = Math.round(w * aspect);
+  // Âncora que cairia sobre uma área vazia (miniatura sem imagem) é descartada: a busca pela faixa escolhe outro trecho.
+  if (anchor && hitsAvoid(capture, { x: anchor.x + anchor.w / 2 - w / 2, y: anchor.y, w, h: visibleSrc })) anchor = undefined;
+  if (anchor && anchor.w > 0 && anchor.h > 0) {
+    const x = Math.round(Math.max(0, Math.min(size.width - w, anchor.x + anchor.w / 2 - w / 2)));
+    const y = Math.round(Math.max(0, Math.min(size.height - 1, anchor.y)));
+    return { x, y, w, h: size.height - y };
+  }
+  try {
+    const { rows, k } = await rowExtents(capture, size.width);
+    const visible = Math.max(8, Math.round(w * aspect * k));
+    let best: { score: number; x: number; y: number } | undefined;
+    for (let y0 = 0; y0 + 4 < rows.length; y0 += 2) {
+      // Começa numa linha sem conteúdo (não corta texto ao meio na horizontal), salvo o topo da página.
+      if (y0 > 0 && rows[y0 - 1]!.ink > 0) continue;
+      const band = rows.slice(y0, y0 + visible).filter((row) => row.ink > 0);
+      if (!band.length) continue;
+      const mins = band.map((row) => row.min).sort((a, b) => a - b), maxs = band.map((row) => row.max).sort((a, b) => a - b);
+      const center = (mins[Math.floor(mins.length * 0.2)]! + maxs[Math.floor(maxs.length * 0.8)]!) / 2;
+      const x = Math.max(0, Math.min(size.width - w, center - w / 2));
+      let fit = 0, cut = 0;
+      for (const row of band) (row.min >= x - 2 && row.max <= x + w + 2 ? (fit += row.ink) : (cut += row.ink));
+      // Área vazia dentro da janela pesa como conteúdo cortado (a montagem não deve mostrar o card sem imagem).
+      const window = { x: x, y: y0 / k, w, h: visible / k };
+      const empty = (capture.avoid ?? []).reduce((sum, area) => sum + overlap(area, window) * k * k, 0);
+      const score = fit - 4 * cut - 6 * empty - y0 * 0.02;
+      if (!best || score > best.score) best = { score, x, y: y0 };
+    }
+    if (best) {
+      const y = Math.round(Math.max(0, best.y / k - 12));
+      // A janela termina antes da primeira faixa que NÃO cabe na largura (card/menu cortado nas laterais): a tela fica
+      // mais baixa, mas inteira. Só quando sobra conteúdo suficiente (≥ 40% da altura visível).
+      let end = -1;
+      for (let row = best.y; row < Math.min(rows.length, best.y + visible); row += 1) {
+        const item = rows[row]!;
+        const blocked = (capture.avoid ?? []).some((area) => row / k >= area.y && row / k <= area.y + area.h && area.x < best!.x + w && area.x + area.w > best!.x);
+        if (blocked || (item.ink > 0 && (item.min < best.x - 2 || item.max > best.x + w + 2))) {
+          let blank = row;
+          while (blank > best.y && rows[blank - 1]!.ink > 0) blank -= 1;
+          end = blank;
+          break;
+        }
+      }
+      const h = end > best.y + visible * 0.4 ? Math.round(end / k + 8) - y : size.height - y;
+      return { x: Math.round(best.x), y, w, h: Math.max(1, Math.min(size.height - y, h)) };
+    }
+  } catch { /* sem análise: centro da página */ }
+  return { x: Math.round((size.width - w) / 2), y: 0, w, h: size.height };
+}
 
 async function captureRaw(capture: CaptureInput, region?: Rect) {
   let pipeline = sharp(capture.data).rotate();
@@ -424,11 +531,15 @@ async function screenLayer(capture: CaptureInput, quad: Quad, region?: Rect) {
   const dpr = capture.devicePixelRatio ?? 1;
   const xs = quad.map((point) => point.x);
   const ys = quad.map((point) => point.y);
+  // Qualificação do trecho MOSTRADO (não da captura inteira): miniatura vazia, card sem conteúdo, bloco de carregamento.
+  const quality = await assessCaptureQuality(capture.data, region).catch(() => undefined);
   return {
     input: await sharp(layer, { raw: { width: W, height: H, channels: 4 } }).png().toBuffer(),
     evidence: {
       composited: true as const, captureId: capture.id, captureSha256: sha256Prefix(capture.data), ...(capture.feature ? { feature: capture.feature } : {}),
       quad, legibilityScale: scale, renderedTextPx: UI_TEXT_CSS_PX * dpr * scale,
+      ...(quality ? { emptyAreaRatio: quality.emptyAreaRatio, emptyAreaCount: quality.emptyAreas.length, emptyAreas: quality.emptyAreas.slice(0, 12).map(({ x, y, w, h }) => ({ x, y, w, h })) } : {}),
+      ...(region ? { sourceRegion: region } : {}),
       screenRect: { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) },
     },
   };
@@ -501,13 +612,15 @@ export async function composeSoftware(archetype: string, input: { capture: Captu
     return { base: composed, layout: "left", labels: [], protectedAreas: [{ kind: "key_object", ...pct(phone) }], evidence: { screen: screenPart.evidence } };
   }
 
-  if (archetype === "ui_focus" && capture.focus) {
+  if (archetype === "ui_focus" && (capture.region || capture.focus)) {
     // UM recorte grande do trecho que importa, com cantos arredondados e sombra suave. Antes: janela escurecida +
     // cartão com contorno dourado ligado por tracejado — o cliente viu "um quadrado e um risco em cima da imagem"
     // (Rumo ao Altar, 02/12/2026).
     const base = await fitBase(input.scene, tones, flip ? { x: 0.5, y: 0.25, r: 0.6 } : { x: 0.5, y: 0.8, r: 0.6 });
-    const focus = capture.focus;
     const cardW = W - 128;
+    const wanted = (capture.region ?? capture.focus)!;
+    const focus = wanted.w > maxLegibleSourceWidth(cardW, capture) || hitsAvoid(capture, wanted)
+      ? await legibleCrop(capture, { width: captureW, height: captureH }, Math.min(wanted.w, maxLegibleSourceWidth(cardW, capture)), wanted) : wanted;
     const maxH = flip ? FLIP_BOTTOM - FLIP_TOP : H - 60 - 620;
     const naturalH = Math.round(cardW * (focus.h / focus.w));
     const cardH = Math.min(naturalH, maxH);
@@ -528,11 +641,15 @@ export async function composeSoftware(archetype: string, input: { capture: Captu
   if (archetype === "browser_window") {
     const base = await fitBase(input.scene, tones, flip ? { x: 0.5, y: 0.25, r: 0.6 } : { x: 0.5, y: 0.85, r: 0.6 });
     const width = 972;
-    const height = Math.round(width * (captureH / captureW)) + 40;
+    // Página larga demais para ler na janela: o trecho legível (região do Diretor/foco/conteúdo), não a página inteira.
+    const crop = captureW > maxLegibleSourceWidth(width, capture) || capture.avoid?.length ? await legibleCrop(capture, { width: captureW, height: captureH }, maxLegibleSourceWidth(width, capture), capture.region ?? capture.focus, (flip ? FLIP_BOTTOM - FLIP_TOP : H - 60 - 610) / width) : undefined;
+    const srcW = crop?.w ?? captureW, srcH = crop?.h ?? captureH;
+    const height = Math.round(width * (srcH / srcW)) + 40;
     const box = flip
       ? { x: Math.round((W - width) / 2), y: FLIP_TOP, w: width, h: Math.min(height, FLIP_BOTTOM - FLIP_TOP) }
       : { x: Math.round((W - width) / 2), y: Math.max(610, H - 60 - height), w: width, h: Math.min(height, H - 60 - 610) };
-    const region = box.h < height ? { x: 0, y: 0, w: captureW, h: Math.round(captureH * ((box.h - 40) / (height - 40))) } : undefined;
+    const visible = box.h < height ? Math.round(srcH * ((box.h - 40) / (height - 40))) : srcH;
+    const region = crop ? { x: crop.x, y: crop.y, w: srcW, h: visible } : box.h < height ? { x: 0, y: 0, w: captureW, h: visible } : undefined;
     const browser = await browserWindow(capture, box, tones, region);
     const composed = await compose(base, browser.layers);
     return { base: composed, layout: flip ? "bottom" : "top", labels: [], protectedAreas: [{ kind: "key_object", ...pct(box) }], evidence: { screen: browser.evidence } };
@@ -546,9 +663,12 @@ export async function composeSoftware(archetype: string, input: { capture: Captu
   // inteira; janela estreita deixava a letra miúda e recorte lateral decepava a página).
   const withScene = Boolean(input.scene);
   const base = await fitBase(input.scene, tones, flip ? { x: 0.5, y: withScene ? 0.6 : 0.25, r: 0.62 } : withScene ? { x: 0.5, y: 0.45, r: 0.62 } : { x: 0.5, y: 0.82, r: 0.62 });
-  const focus = withScene && capture.focus && capture.focus.w > 0 && capture.focus.h > 0 ? capture.focus : undefined;
-  const srcW = focus?.w ?? captureW, srcH = focus?.h ?? captureH;
   const width = withScene ? 920 : 900;
+  const anchor = capture.region ?? (withScene ? capture.focus : undefined);
+  let focus = anchor && anchor.w > 0 && anchor.h > 0 ? anchor : undefined;
+  // Trecho largo demais para ler (página inteira sem foco — Rumo ao Altar M4H4): recorte legível, centrado no que importa.
+  if ((focus?.w ?? captureW) > maxLegibleSourceWidth(width, capture) || hitsAvoid(capture, focus ?? { x: 0, y: 0, w: captureW, h: captureH })) focus = await legibleCrop(capture, { width: captureW, height: captureH }, Math.min(focus?.w ?? captureW, maxLegibleSourceWidth(width, capture)), capture.region ?? capture.focus, (Math.min(withScene ? 494 : 636, 600) - 40) / width);
+  const srcW = focus?.w ?? captureW, srcH = focus?.h ?? captureH;
   const height = Math.round(width * (srcH / srcW)) + 40;
   const top = withScene ? 800 : 630, bottomGap = withScene ? 56 : 84;
   const box = flip

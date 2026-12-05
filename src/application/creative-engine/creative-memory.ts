@@ -34,7 +34,15 @@ export type CreativeFeedbackEvent = {
   direction?: { name: string; language: string; typography?: string };
   /** Tipo da pauta (software, physical_product, conceptual). */
   mode?: string;
+  /**
+   * Diagnóstico da REVISÃO AUTOMÁTICA da arte final (06/12/2026), guardado SEPARADO da decisão humana: a pessoa pode
+   * aprovar a peça mesmo com um defeito objetivo apontado — aprovar a peça não aprova cada técnica dela.
+   */
+  automatedReview?: { verdict: string; objective: string[] };
 };
+
+/** Problemas objetivos da revisão automática (o resto é observação estética). */
+const AUTOMATED_OBJECTIVE = new Set(["info_obrigatoria_ausente", "texto_cortado", "informacao_falsa", "sobreposicao_leitura", "texto_ilegivel", "interface_inventada", "tela_vazia"]);
 
 export type LessonTarget = "image" | "video" | "redo";
 
@@ -95,6 +103,11 @@ export type PositiveLearning = {
   /** confirmed: aprovada em ≥ 2 pautas diferentes; tentative: 1 pauta. contested: reprovada depois, pela linguagem. */
   status: "confirmed" | "tentative" | "contested";
   approvals: number;
+  /** Aprovações em que a revisão automática apontou defeito objetivo (acerto "com ressalvas"). */
+  withReservations?: number;
+  reservations?: string[];
+  /** Reprovações pela linguagem DEPOIS da última aprovação (uma isolada não contesta um histórico bom). */
+  rejectionsSince?: number;
   lastAt: string;
   examples: string[];
   faces: string[];
@@ -140,6 +153,11 @@ export function languageFamily(language: string | undefined): { id: string; labe
 
 export type CreativeMemory = {
   workspaceId: string;
+  /**
+   * Diagnósticos da revisão automática (fonte: "revisão automática"), SEPARADOS do retorno humano: quantas peças
+   * decididas tinham defeito objetivo apontado, e quais, inclusive as que a pessoa aprovou.
+   */
+  automated?: { source: "revisão automática"; reviewed: number; withObjective: number; approvedWithObjective: number; codes: Record<string, number> };
   windowDays: number;
   sample: { approved: number; rejected: number; ignored: number };
   /** Erros recorrentes (≥ 2 pautas): entram nas próximas gerações. */
@@ -241,6 +259,15 @@ export function feedbackEventsFromRows(rows: ReadonlyArray<Record<string, unknow
       ...(rawDirection && typeof rawDirection.language === "string" && rawDirection.language.trim()
         ? { direction: { name: String(rawDirection.name ?? "").slice(0, 80), language: rawDirection.language.trim().slice(0, 60), ...(typeof typography === "string" ? { typography } : {}) } } : {}),
       ...(typeof creative.mode === "string" ? { mode: creative.mode } : {}),
+      ...(() => {
+        const review = (creative.finalReview && typeof creative.finalReview === "object" ? creative.finalReview : undefined) as Record<string, unknown> | undefined;
+        if (!review || typeof review.verdict !== "string") return {};
+        // Formato novo: problemas com código; antigo (05/12): texto livre — conta como "outro" só se houve reprovação.
+        const codes = (Array.isArray(review.screens) ? review.screens : []).flatMap((screen) => (Array.isArray((screen as Record<string, unknown>)?.problems) ? (screen as { problems: unknown[] }).problems : []))
+          .map((problem) => (problem && typeof problem === "object" ? String((problem as Record<string, unknown>).code ?? "outro") : review.verdict === "reject" ? "outro" : ""))
+          .filter((code) => code && (AUTOMATED_OBJECTIVE.has(code) || code === "outro"));
+        return { automatedReview: { verdict: review.verdict, objective: [...new Set(codes)] } };
+      })(),
     });
   }
   return events;
@@ -263,7 +290,7 @@ export function buildCreativeMemory(
   const productRejections = new Map<string, Set<string>>();
   const patternRejections = new Map<string, Set<string>>();
   const patternApprovals = new Map<string, Set<string>>();
-  const positiveByLanguage = new Map<string, { language: string; ideas: Set<string>; modes: Set<string>; examples: string[]; faces: Set<string>; evidence: string[]; lastAt: string; contestedAt?: string }>();
+  const positiveByLanguage = new Map<string, { language: string; ideas: Set<string>; modes: Set<string>; examples: string[]; faces: Set<string>; evidence: string[]; lastAt: string; contestedAt?: string; reserved: Set<string>; reservations: Set<string> }>();
   const languageRejections: Array<{ key: string; at: string }> = [];
   const languageKey = (event: CreativeFeedbackEvent) => languageFamily(event.direction?.language)?.id ?? "";
   for (const event of recent) {
@@ -279,8 +306,10 @@ export function buildCreativeMemory(
       for (const archetype of new Set(event.archetypes)) archetypeApprovals.set(archetype, (archetypeApprovals.get(archetype) ?? 0) + 1);
       const key = languageKey(event);
       if (key && event.format !== "video") {
-        const entry = positiveByLanguage.get(key) ?? { language: languageFamily(event.direction!.language)!.label, ideas: new Set<string>(), modes: new Set<string>(), examples: [], faces: new Set<string>(), evidence: [], lastAt: event.at };
+        const entry = positiveByLanguage.get(key) ?? { language: languageFamily(event.direction!.language)!.label, ideas: new Set<string>(), modes: new Set<string>(), examples: [], faces: new Set<string>(), evidence: [], lastAt: event.at, reserved: new Set<string>(), reservations: new Set<string>() };
         entry.ideas.add(idea);
+        // Aprovada pela pessoa, mas com defeito objetivo apontado pela revisão automática: acerto COM RESSALVAS.
+        if (event.automatedReview?.objective.length) { entry.reserved.add(idea); for (const code of event.automatedReview.objective) entry.reservations.add(code); }
         if (event.mode) entry.modes.add(event.mode);
         if (event.direction!.name && entry.examples.length < MAX_EXAMPLES && !entry.examples.includes(event.direction!.name)) entry.examples.push(event.direction!.name);
         if (event.direction!.typography) entry.faces.add(event.direction!.typography);
@@ -367,17 +396,33 @@ export function buildCreativeMemory(
     prefer: [...patternApprovals].filter(([pattern, ideas]) => ideas.size >= minDistinct && !patternRejections.has(pattern)).map(([pattern]) => pattern).sort(),
     observed: [...patternRejections].filter(([, ideas]) => ideas.size < minDistinct).map(([pattern]) => pattern).sort(),
   };
-  // Feedback POSTERIOR atualiza o acerto: reprovada pela imagem/conceito na mesma linguagem depois da última aprovação = contestado.
+  // Feedback POSTERIOR atualiza o acerto: reprovações pela imagem/conceito na mesma linguagem DEPOIS da última aprovação.
+  // 06/12/2026: uma reprovação isolada não elimina uma linguagem com bons resultados — contesta só com ≥ 2 reprovações
+  // posteriores, ou com mais reprovações posteriores do que aprovações (ex.: 1 aprovação e 1 reprovação não contesta).
+  const rejectionsSince = new Map<string, string[]>();
   for (const rejection of languageRejections) {
     const positive = positiveByLanguage.get(rejection.key);
-    if (positive && Date.parse(rejection.at) > Date.parse(positive.lastAt) && (!positive.contestedAt || rejection.at < positive.contestedAt)) positive.contestedAt = rejection.at;
+    if (positive && Date.parse(rejection.at) > Date.parse(positive.lastAt)) rejectionsSince.set(rejection.key, [...(rejectionsSince.get(rejection.key) ?? []), rejection.at].sort());
+  }
+  for (const [key, dates] of rejectionsSince) {
+    const positive = positiveByLanguage.get(key)!;
+    if (dates.length >= 2 || dates.length > positive.ideas.size) positive.contestedAt = dates[dates.length >= 2 ? 1 : 0];
   }
   const positives: PositiveLearning[] = [...positiveByLanguage].map(([key, entry]) => ({
     id: `brand:approved:${key}`, language: entry.language, modes: [...entry.modes],
     status: entry.contestedAt ? "contested" as const : entry.ideas.size >= minDistinct ? "confirmed" as const : "tentative" as const,
     approvals: entry.ideas.size, lastAt: entry.lastAt, examples: entry.examples, faces: [...entry.faces], evidence: entry.evidence, ...(entry.contestedAt ? { contestedAt: entry.contestedAt } : {}),
+    ...(entry.reserved.size ? { withReservations: entry.reserved.size, reservations: [...entry.reservations] } : {}),
+    ...(rejectionsSince.get(key)?.length ? { rejectionsSince: rejectionsSince.get(key)!.length } : {}),
   })).sort((a, b) => b.approvals - a.approvals || b.lastAt.localeCompare(a.lastAt));
-  return { workspaceId: options.workspaceId, windowDays, sample, lessons, observed, learnings, planRules, version: MEMORY_VERSION, archetypeBias, avoidProducts, videoPatterns, positives };
+  const reviewed = recent.filter((event) => event.automatedReview);
+  const automated = reviewed.length ? {
+    source: "revisão automática" as const, reviewed: reviewed.length,
+    withObjective: reviewed.filter((event) => event.automatedReview!.objective.length).length,
+    approvedWithObjective: reviewed.filter((event) => event.decision === "approve" && event.automatedReview!.objective.length).length,
+    codes: reviewed.flatMap((event) => event.automatedReview!.objective).reduce<Record<string, number>>((acc, code) => ({ ...acc, [code]: (acc[code] ?? 0) + 1 }), {}),
+  } : undefined;
+  return { workspaceId: options.workspaceId, ...(automated ? { automated } : {}), windowDays, sample, lessons, observed, learnings, planRules, version: MEMORY_VERSION, archetypeBias, avoidProducts, videoPatterns, positives };
 }
 
 /** Orientações da memória para um motor (imagem/carrossel, vídeo ou a reescrita da refação). */
@@ -391,7 +436,7 @@ export function memoryGuidance(memory: CreativeMemory | undefined, target: Lesso
     .map((item) => `(Observado 1 vez — considere, sem tratar como regra) ${GUIDANCE[item.category].text}${item.example ? ` Motivo: "${clip(item.example, 140)}".` : ""}`);
   // Acertos aprovados (memória positiva): só para a criação de imagem, do mesmo tipo de pauta, nunca os contestados.
   const good = target === "image" ? (memory?.positives ?? []).filter((item) => item.status !== "contested" && (!options.mode || !item.modes.length || item.modes.some((mode) => (mode === "physical_product") === (options.mode === "physical_product")))).slice(0, 2)
-    .map((item) => `${POSITIVE_LESSON_PREFIX} ${item.approvals}x nesta marca — referência, não modelo para repetir) Linguagem "${clip(item.language, 60)}"${item.examples.length ? `, ex.: ${item.examples.slice(0, 2).map((example) => `"${clip(example, 60)}"`).join(", ")}` : ""}. Aproveite o que funcionou (clareza, tom, tipo de imagem) com outra cena e outra composição.`) : [];
+    .map((item) => `${POSITIVE_LESSON_PREFIX} ${item.approvals}x nesta marca — referência, não modelo para repetir) Linguagem "${clip(item.language, 60)}"${item.examples.length ? `, ex.: ${item.examples.slice(0, 2).map((example) => `"${clip(example, 60)}"`).join(", ")}` : ""}. Aproveite o que funcionou (clareza, tom, tipo de imagem) com outra cena e outra composição.${item.withReservations ? ` Ressalva (revisão automática, ${item.withReservations}x): aprovada com ${item.reservations?.map((code) => code.replace(/_/g, " ")).join(", ")} — a linguagem funcionou, essa execução não; não repita esse defeito.` : ""}${item.rejectionsSince ? ` Atenção: ${item.rejectionsSince} reprovação posterior nesta linguagem (isolada — ainda vale, com cuidado).` : ""}`) : [];
   return [...firm, ...good, ...soft];
 }
 

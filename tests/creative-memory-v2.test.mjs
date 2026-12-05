@@ -101,7 +101,7 @@ test("ativo distinto (RA 05/12, 'mesmo print' reprovado 2x): telas reais esgotad
 
 // Memória POSITIVA (05/12/2026): aprovações também ensinam — com contexto, isoladas por empresa, atualizadas por
 // feedback posterior e sem virar molde de layout.
-test("memória positiva: aprovação vira acerto com contexto; reprovação posterior na mesma linguagem contesta", async () => {
+test("memória positiva: aprovação vira acerto com contexto; reprovações posteriores repetidas na mesma linguagem contestam", async () => {
   const { feedbackEventsFromRows, isPositiveLesson } = await import("../dist/application/creative-engine/creative-memory.js");
   const row = (id, decision, day, language, extra = {}) => ({ workspace_id: extra.ws ?? "ws-a", publication_id: id, decision, decided_at: `2026-12-0${day}T15:00:00Z`, reason: extra.reason,
     payload: { editorialIdeaId: `idea-${id}`, imageUrls: ["x"], creative: { archetypes: ["concept_scene"], mode: extra.mode ?? "conceptual", direction: { name: `Conceito ${id}`, language, typography: { face: "fraunces" } } } } });
@@ -109,6 +109,7 @@ test("memória positiva: aprovação vira acerto com contexto; reprovação post
     row("p1", "approve", 1, "Fotografia editorial"), row("p2", "approve", 2, "fotografia editorial"),
     row("p3", "approve", 2, "Metáfora visual"),
     row("p4", "reject", 3, "Metáfora visual", { reason: "não entendi a imagem, tem que se esforçar para entender" }),
+    row("p6", "reject", 4, "Metáfora visual", { reason: "de novo não entendi a imagem" }),
     row("p5", "approve", 3, "Tipografia manifesto", { ws: "ws-b" }),
   ]);
   const memory = buildCreativeMemory(events, { workspaceId: "ws-a", now: new Date("2026-12-05T12:00:00Z") });
@@ -117,7 +118,8 @@ test("memória positiva: aprovação vira acerto com contexto; reprovação post
   assert.equal(photo.approvals, 2);
   assert.deepEqual(photo.faces, ["fraunces"]);
   const metaphor = memory.positives.find((item) => /metafora|metáfora/i.test(item.language));
-  assert.equal(metaphor.status, "contested", "reprovada depois pelo conceito: o acerto é atualizado");
+  assert.equal(metaphor.status, "contested", "reprovada 2x depois pelo conceito: o acerto é atualizado");
+  assert.equal(metaphor.rejectionsSince, 2);
   assert.ok(!memory.positives.some((item) => /tipografia/i.test(item.language)), "isolada por empresa");
   const guidance = memoryGuidance(memory, "image", { mode: "software" });
   const positives = guidance.filter(isPositiveLesson);
@@ -148,4 +150,26 @@ test("memória positiva: linguagem em texto livre agrupa pela família principal
   assert.equal(languageFamily("Fotografia de produto com luz lateral")?.id, "fotografia_produto");
   assert.equal(languageFamily("Editorial de moda com montagem de look")?.id, "editorial_moda");
   assert.equal(languageFamily("algo sem família"), undefined);
+});
+
+test("memória positiva (06/12): UMA reprovação isolada não elimina linguagem com bons resultados; aprovação com ressalva da revisão automática", async () => {
+  const { feedbackEventsFromRows } = await import("../dist/application/creative-engine/creative-memory.js");
+  const row = (id, decision, day, reason, finalReview) => ({ workspace_id: "ws-a", publication_id: id, decision, decided_at: `2026-12-0${day}T15:00:00Z`, reason,
+    payload: { editorialIdeaId: `idea-${id}`, creative: { archetypes: ["concept_metaphor"], mode: "conceptual", direction: { name: id, language: "Metáfora visual" }, ...(finalReview ? { finalReview } : {}) } } });
+  const withIssue = { mode: "selective", verdict: "reject", screens: [{ screen: 1, ok: false, problems: [{ code: "texto_cortado", detail: "título cortado" }, { code: "estetica", detail: "luz fria" }] }] };
+  const events = feedbackEventsFromRows([row("a", "approve", 1), row("b", "approve", 2, undefined, withIssue), row("c", "reject", 3, "não entendi a imagem")]);
+  assert.deepEqual(events[1].automatedReview, { verdict: "reject", objective: ["texto_cortado"] }, "diagnóstico automático separado da decisão humana; estética fica fora");
+  const memory = buildCreativeMemory(events, { workspaceId: "ws-a", now: new Date("2026-12-05T12:00:00Z") });
+  const metaphor = memory.positives[0];
+  assert.equal(metaphor.status, "confirmed", "2 aprovações e 1 reprovação posterior isolada: continua valendo");
+  assert.equal(metaphor.rejectionsSince, 1);
+  assert.equal(metaphor.withReservations, 1);
+  assert.deepEqual(metaphor.reservations, ["texto_cortado"]);
+  const line = memoryGuidance(memory, "image", { mode: "conceptual" }).find((item) => item.includes("Acerto aprovado"));
+  assert.match(line, /Ressalva \(revisão automática, 1x\): aprovada com texto cortado/);
+  assert.match(line, /1 reprovação posterior nesta linguagem \(isolada/);
+  assert.deepEqual(memory.automated, { source: "revisão automática", reviewed: 1, withObjective: 1, approvedWithObjective: 1, codes: { texto_cortado: 1 } });
+  // 1 aprovação × 1 reprovação posterior: não contesta (reprovações posteriores não superam as aprovações).
+  const single = buildCreativeMemory(feedbackEventsFromRows([row("x", "approve", 1), row("y", "reject", 2, "não entendi a imagem")]), { workspaceId: "ws-a", now: new Date("2026-12-05T12:00:00Z") });
+  assert.notEqual(single.positives[0].status, "contested");
 });

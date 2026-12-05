@@ -263,7 +263,8 @@ async function brandMemory() {
         'catalogProductCodes', p.source_artifacts->0->'payload'->'catalogProductCodes',
         'creative', jsonb_build_object('archetypes', p.source_artifacts->0->'payload'->'creative'->'archetypes', 'mode', p.source_artifacts->0->'payload'->'creative'->'mode',
           'direction', jsonb_build_object('name', p.source_artifacts->0->'payload'->'creative'->'direction'->'name', 'language', p.source_artifacts->0->'payload'->'creative'->'direction'->'language',
-            'typography', p.source_artifacts->0->'payload'->'creative'->'direction'->'typography'))) as payload
+            'typography', p.source_artifacts->0->'payload'->'creative'->'direction'->'typography'),
+          'finalReview', p.source_artifacts->0->'payload'->'creative'->'finalReview')) as payload
     from publication_approval_requests q join publication_plans p on p.id=q.publication_id and p.tenant_id=q.tenant_id and p.workspace_id=q.workspace_id
     where q.tenant_id=$1 and q.workspace_id=$2 and q.decision is not null and q.decided_at > now() - interval '60 days'
     order by q.decided_at desc limit 120`, [tenantId, workspaceId]);
@@ -278,7 +279,9 @@ const memorySummary = memory => ({
   learnings: memory.learnings?.map(item => ({ id: item.id, status: item.status, occurrences: item.occurrences, evidence: item.evidence, lastAt: item.lastAt })),
   planRules: memory.planRules,
   // Memória positiva: acertos aprovados por linguagem (contestados ficam registrados, mas fora da orientação).
-  positives: memory.positives?.map(item => ({ id: item.id, status: item.status, approvals: item.approvals, modes: item.modes, examples: item.examples, lastAt: item.lastAt, ...(item.contestedAt ? { contestedAt: item.contestedAt } : {}) })),
+  positives: memory.positives?.map(item => ({ id: item.id, status: item.status, approvals: item.approvals, modes: item.modes, examples: item.examples, lastAt: item.lastAt, ...(item.contestedAt ? { contestedAt: item.contestedAt } : {}),
+    ...(item.withReservations ? { withReservations: item.withReservations, reservations: item.reservations } : {}), ...(item.rejectionsSince ? { rejectionsSince: item.rejectionsSince } : {}) })),
+  ...(memory.automated ? { automated: memory.automated } : {}),
   guidance: { software: memoryGuidance(memory, "image", { mode: "software" }), physical: memoryGuidance(memory, "image", { mode: "physical_product" }), redo: memoryGuidance(memory, "redo") },
 });
 
@@ -307,6 +310,31 @@ async function catalogPhotos() {
 }
 
 const variantName = color => String(color ?? "").replace(/\s*-\s*Logo.*$/i, "").trim();
+
+/**
+ * DADOS REAIS DO PRODUTO para o contrato de composição (06/12/2026, CMKV UY9L: o título prometia "o preço confirmado" e a
+ * arte saiu sem preço). Preço PÚBLICO pela mesma regra da loja (variante com preço próprio usa o dela; senão o do
+ * produto), por cor. Preços diferentes entre tamanhos da mesma cor = "a partir de" o menor. Nunca se inventa preço.
+ */
+async function productFactsFor(codes) {
+  const wanted = [...new Set((codes ?? []).filter(Boolean).map(String))];
+  if (!wanted.length) return {};
+  const { rows } = await db.query(`select p.code, p.name, p.price_cents, v.list_price_cents, v.price_override, v.option_values->>'color' as color
+    from products p join product_variants v on v.product_id=p.id and v.workspace_id=p.workspace_id and v.tenant_id=p.tenant_id
+    where p.tenant_id=$1 and p.workspace_id=$2 and p.active and v.active and p.code = any($3::text[])`, [tenantId, workspaceId, wanted]);
+  const facts = {};
+  for (const row of rows) {
+    const entry = facts[row.code] ??= { name: String(row.name ?? "").trim(), byColor: {} };
+    const price = Number(row.price_override === false ? row.price_cents : row.list_price_cents);
+    if (!Number.isFinite(price) || price <= 0) continue;
+    (entry.byColor[variantName(row.color) || "*"] ??= []).push(price);
+  }
+  for (const entry of Object.values(facts)) {
+    entry.prices = Object.fromEntries(Object.entries(entry.byColor).map(([color, list]) => [color, { priceCents: Math.min(...list), priceFrom: new Set(list).size > 1 }]));
+    delete entry.byColor;
+  }
+  return facts;
+}
 
 /**
  * Cores que foram destaque (foto principal) nas peças recentes da marca, da mais recente para a mais antiga.
@@ -1395,7 +1423,9 @@ async function run() {
       if (planned.blocked) { blocked.push({ ideaId: idea.id, idea: idea.externalId, mode: planned.plan.mode, reason: "REFERENCE_MISSING", guidance: planned.plan.blockers.filter(item => item.blocking).map(item => item.message) }); return undefined; }
       const screenCatalog = context.captures.length && planned.plan.mode === "software" ? await screenCatalogFor(context.captures, planned).catch(() => []) : [];
       const creativeBrief = await imageBrief(idea, planned, context, await brandLibrary().catch(() => ({ references: [], videos: [] })), screenCatalog).catch(() => undefined);
+      const productFacts = planned.plan.mode === "physical_product" ? await productFactsFor(planned.productCodes ?? planned.plan.screens.flatMap((screen) => screen.transmitted.map((ref) => ref.productCode))).catch(() => ({})) : {};
       return { idea, brand: await brandFor(workspace, brandConfig, context.profile), plan: planned.plan, assets: planned.assets, trace: { references: planned.traced }, productCodes: planned.productCodes, history: context.history, archetypes: ARCHETYPES, blocked,
+        ...(Object.keys(productFacts).length ? { productFacts } : {}),
         ...(creativeBrief ? { creativeBrief } : {}), ...(screenCatalog.length ? { screenCatalog } : {}), calendar, ...(brandConfig?.site ? { site: brandConfig.site } : {}),
         ...(redoScope ? { redoScope: { text: redoScope.text, image: redoScope.image, caption: redoScope.caption, product: redoScope.product, logo: redoScope.logo, changed: redoScope.changed, kept: redoScope.kept } } : {}),
         ...(context.memory ? { memory: memorySummary(context.memory) } : {}) };

@@ -1,5 +1,6 @@
 import { isPositiveLesson } from "./creative-memory.js";
 import { sanitizeTypography, typographyLines, typographySchema, type TypographyChoice } from "./typography.js";
+import { DIRECTOR_MUST_SHOW, type DirectorMustShow } from "./composition-contract.js";
 /**
  * DIRETOR CRIATIVO AUTÔNOMO — camada compartilhada ANTES da produção de imagem, carrossel e vídeo.
  *
@@ -264,6 +265,9 @@ export function creativeBriefLines(input: CreativeBriefInput): string[] {
     `A ideia decide as ferramentas, não o contrário: não escolha um recurso (relógio, contagem, tela dividida, máscara…) só porque ele existe — ele entra quando é a melhor forma de contar ESTE conceito. Os 3 conceitos não podem depender do mesmo recurso central.`,
     ...stagingLines(input),
     ...typographyLines(input.typography ?? {}),
+    // CONTRATO DE COMPOSIÇÃO (06/12/2026, CMKV UY9L): o Diretor planejou "cartão com nome e preço" e a composição não
+    // tinha como desenhar preço. O que a peça PRECISA mostrar agora é declarado num vocabulário fechado e conferido.
+    `ELEMENTOS OBRIGATÓRIOS (em mustShow): liste só o que a peça PRECISA mostrar como dado real para a ideia funcionar — "preco" (preço público do catálogo), "nome_produto" (nome do produto do catálogo), "dado_real_da_tela" (informação que só a captura real prova). O sistema desenha esses elementos com o dado do catálogo/captura e reprova a arte que não os mostrar; nunca invente preço, número ou estatística. Se o conceito não depende de nenhum, use [].`,
     `Antes de decidir, responda para você: ${QUESTIONS[input.medium].join(" ")}`,
     `Conceba 3 conceitos REALMENTE DIFERENTES entre si (linguagem, gancho e encenação distintos — não três variações do mesmo). Para cada um dê notas inteiras de 1 a 5, com rigor (5 é excepcional e raro; notas iguais em tudo não ajudam a escolher): impact (para o scroll e lembrança), originality (fora do óbvio do segmento e dos recentes), feasibility (executável com o que existe acima, sem material inexistente), brandFit (tom e posicionamento), clarity (entende-se em 1 segundo, sem decifrar). Escolha o melhor em chosen e justifique em rationale. Evite como padrão "produto centralizado + título + fundo + logo" e "abrir com logotipo"; use só quando for a melhor ideia.`,
   ];
@@ -296,7 +300,7 @@ const text = { type: "string" } as const;
 /** Schema ESTRITO (todas as chaves obrigatórias) para o `--output-schema` do Codex. */
 export const creativeDirectionSchema = {
   type: "object", additionalProperties: false,
-  required: ["intent", "objective", "emotion", "audienceInsight", "requiredCovered", "concepts", "chosen", "rationale", "staging", "typography"],
+  required: ["intent", "objective", "emotion", "audienceInsight", "requiredCovered", "concepts", "chosen", "rationale", "staging", "typography", "mustShow"],
   properties: {
     intent: text, objective: text, emotion: text, audienceInsight: text,
     requiredCovered: { type: "array", items: text },
@@ -315,6 +319,7 @@ export const creativeDirectionSchema = {
     chosen: { type: "string", enum: ["A", "B", "C"] }, rationale: text,
     // Tipografia do título escolhida pelo Diretor (ver typography.ts).
     typography: typographySchema,
+    mustShow: { type: "array", items: { type: "string", enum: [...DIRECTOR_MUST_SHOW] } },
     // Encenação da tela do conceito escolhido + narrativa dos slides (ver stagingLines).
     staging: {
       type: "object", additionalProperties: false, required: ["screenUse", "device", "screenId", "region", "framing", "reason", "slides"],
@@ -378,6 +383,8 @@ export type CreativeDirection = {
   staging?: CreativeStaging;
   /** Fonte, caixa e palavra de destaque do título (ausente = padrão do renderizador). */
   typography?: TypographyChoice;
+  /** Elementos que a peça precisa mostrar com dado real (contrato de composição). */
+  mustShow?: DirectorMustShow[];
 };
 
 const clamp15 = (value: unknown) => Math.max(1, Math.min(5, Math.round(Number(value) || 1)));
@@ -453,6 +460,7 @@ export function selectCreativeDirection(raw: unknown, ctx: { inventory: Pick<Mat
     warnings,
     ...((() => { const staging = sanitizeStaging(value?.staging, { screens: ctx.screens ?? [], slides: ctx.slides ?? 1 }); return staging ? { staging } : {}; })()),
     ...((() => { const typography = sanitizeTypography(value?.typography, { serifOnly: ctx.serifOnly, recent: ctx.recentFaces }); return typography ? { typography } : {}; })()),
+    ...((() => { const must = Array.isArray(value?.mustShow) ? [...new Set((value.mustShow as unknown[]).map(String).filter((item): item is DirectorMustShow => (DIRECTOR_MUST_SHOW as readonly string[]).includes(item)))] : []; return must.length ? { mustShow: must } : {}; })()),
   };
 }
 
@@ -501,6 +509,7 @@ export function directionRecord(direction: CreativeDirection) {
     name: direction.concept.name, language: direction.concept.language, idea: direction.concept.idea, hook: direction.concept.hook, visualDevice: direction.concept.visualDevice,
     emotion: direction.emotion, decision: direction.decision, score: direction.score, alternatives: direction.alternatives.map((item) => `${item.name}${item.rejected ? ` (descartado: ${item.rejected})` : ""}`),
     ...(direction.typography ? { typography: { face: direction.typography.face, case: direction.typography.case } } : {}),
+    ...(direction.mustShow?.length ? { mustShow: direction.mustShow } : {}),
     // Como a tela apareceu (a memória conta aparelho × janela × sem tela para pedir variedade ao Diretor).
     ...(direction.staging ? { staging: { screenUse: direction.staging.screenUse, ...(direction.staging.device ? { device: direction.staging.device } : {}), slides: direction.staging.slides.map((item) => ({ role: item.role, screenUse: item.screenUse, ...(item.device ? { device: item.device } : {}) })) } } : {}),
   };

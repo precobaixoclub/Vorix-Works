@@ -396,10 +396,25 @@ export async function renderArt(request) {
   const fixedPlacement = brandLogoPlacement(profile, logoConfig) ?? (darkFashionPoster ? "top_right" : undefined);
   const scale = clamp(Number(logoConfig?.scale) || (fashionCampaign ? 0.82 : 1), 0.6, 1.6);
 
+  // CONTRATO DE COMPOSIÇÃO (06/12/2026): o que a peça PRECISA mostrar (preço/nome prometidos pelo texto ou pelo Diretor)
+  // entra com o DADO REAL do catálogo na linha de chamada da coluna de texto — espaço medido junto com o título, em
+  // qualquer composição. Antes os rótulos da composição eram descartados calados nas campanhas de moda e a CMKV UY9L
+  // saiu sem o preço que o título prometia. Um cartão solto num canto não cabia: as fotos ocupam a arte inteira.
+  let contract;
+  let contractLine;
+  if (request.contractInput && request.fidelity?.spec?.mode) {
+    const { compositionContract } = await dist("application/creative-engine/composition-contract.js");
+    contract = compositionContract({ mode: request.fidelity.spec.mode, texts: [request.headline, body, request.cta, request.contractInput.message], direction: request.contractInput.direction, mustShow: request.contractInput.mustShow, product: request.contractInput.product });
+    if (contract.required.length) contractLine = [contract.content.product_name, contract.content.product_price].filter(Boolean).join(" · ");
+  }
+  const actionText = contractLine ? (cta ? `${contractLine} — ${cta}` : contractLine) : cta;
   const plan = chooseComposition({
     raw: canvas.data, channels: canvas.info.channels, protectedRects, requestedLayout: composition?.layout ?? layout, requestedPlacement: logoPlacement,
-    fixedPlacement, logoAspect: logos[0].aspect, logoScale: scale, headline, body, cta, fashionCampaign, titleFace,
+    fixedPlacement, logoAspect: logos[0].aspect, logoScale: scale, headline, body, cta: actionText, fashionCampaign, titleFace,
   });
+  // Conferência do que foi DESENHADO: cada conteúdo obrigatório precisa estar nas linhas planejadas (nada some calado).
+  const drawnAction = (plan.text.action?.lines ?? []).join(" ");
+  const contractRendered = contract ? contract.required.filter((element) => contract.content[element] && drawnAction.replace(/\s+/g, " ").includes(contract.content[element])) : [];
   const issues = [];
   const textZone = grow(plan.text.rect, 24);
   for (const area of protectedRects) {
@@ -531,6 +546,7 @@ export async function renderArt(request) {
     logo: { variant: chosen.logo.variant, placement: plan.placement, fixedByBrand: Boolean(fixedPlacement), treatment, ...(monoColor ? { color: monoColor } : {}), contrast: round(logoContrast), rawContrast: round(chosen.contrast), knockedOut: chosen.logo.knockedOut, rect },
     protectedAreas: protectedRects.map((area) => ({ kind: area.kind, x: Math.round(area.x), y: Math.round(area.y), w: Math.round(area.w), h: Math.round(area.h) })),
     issues: textContrast < 3 ? [`contraste do texto ${round(textContrast)}:1`] : [],
+    ...(contract ? { contract: { required: contract.required, rendered: contractRendered, unavailable: contract.unavailable, sources: contract.sources, ...(contractLine ? { line: contractLine } : {}) } } : {}),
     warnings: [...assetWarnings, ...legibilityWarnings, ...(chosen.contrast < minimumLogoContrast ? [`logo com contraste ${round(chosen.contrast)}:1 sem tratamento — falta uma versão oficial adequada a este fundo`] : [])],
   };
   // Quality Gate de fidelidade (quando o agendador manda o plano): produto, tela, texto e repetição.
@@ -577,7 +593,8 @@ async function fidelityReview({ request, jpeg, canvas, composition, protectedRec
   const screen = composition?.evidence.screen;
   if (screen) {
     const measured = await measureScreen(jpeg, screen.screenRect);
-    evidence.screen = { composited: true, captureId: screen.captureId, luminanceStd: measured.luminanceStd, edgeDensity: measured.edgeDensity, legibilityScale: screen.legibilityScale, renderedTextPx: screen.renderedTextPx, captureFeature: screen.feature, ...(screen.device ? { device: screen.device } : {}) };
+    evidence.screen = { composited: true, captureId: screen.captureId, luminanceStd: measured.luminanceStd, edgeDensity: measured.edgeDensity, legibilityScale: screen.legibilityScale, renderedTextPx: screen.renderedTextPx, captureFeature: screen.feature,
+      ...(Number.isFinite(screen.emptyAreaRatio) ? { emptyAreaRatio: screen.emptyAreaRatio, emptyAreaCount: screen.emptyAreaCount, emptyAreas: screen.emptyAreas ?? [] } : {}), ...(screen.sourceRegion ? { sourceRegion: screen.sourceRegion } : {}), ...(screen.device ? { device: screen.device } : {}) };
   }
   const textZone = grow(plan.text.rect, 24);
   evidence.text = {
@@ -585,6 +602,8 @@ async function fidelityReview({ request, jpeg, canvas, composition, protectedRec
     coversProduct: protectedRects.some((area) => area.kind === "product" && intersection(textZone, area) / (area.w * area.h) > 0.35),
     marginOk: plan.text.rect.x >= MARGIN - 1 && plan.text.rect.x + plan.text.rect.w <= WIDTH - MARGIN + 1,
   };
+  // Contrato de composição: o que era obrigatório × o que o renderizador desenhou (o gate reprova o que faltar).
+  if (quality.contract?.required?.length) evidence.contract = { required: quality.contract.required, rendered: quality.contract.rendered };
   evidence.logo = { ok: logoContrast >= (request.logoConfig?.preserveWordmarkContrast === true ? 4.5 : 1.6), warnings: quality.warnings };
   const fingerprint = await fingerprintArt(jpeg, {
     archetype: composition?.appliedArchetype ?? request.composition?.archetype ?? fidelity.archetype ?? "ai_scene", textLayout: plan.layout,

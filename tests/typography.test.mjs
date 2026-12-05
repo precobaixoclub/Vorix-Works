@@ -45,3 +45,19 @@ test("nada de fonte fina: sem escolha do Diretor o título usa fonte de título;
   const backend = fs.readFileSync("scripts/editorial/codex-social-backend.mjs", "utf8");
   assert.match(backend, /previousTypography: creative\.direction\?\.typography \?\? creative\.typography/);
 });
+
+test("rodízio medido (05/12/2026): fonte em 2 das últimas 3 peças sai desta peça; marca serifada segue serifada", async () => {
+  const { sanitizeTypography, typographyLines, overusedFaces } = await import("../dist/application/creative-engine/typography.js");
+  assert.deepEqual(overusedFaces(["space-grotesk", "sora", "space-grotesk", "space-grotesk"]), ["space-grotesk"]);
+  assert.deepEqual(overusedFaces(["space-grotesk", "sora", "inter-black"]), []);
+  const rotated = sanitizeTypography({ face: "space-grotesk", case: "upper", accentWord: "", reason: "tecnológica" }, { recent: ["space-grotesk", "space-grotesk"] });
+  assert.notEqual(rotated.face, "space-grotesk");
+  assert.match(rotated.reason, /rodízio/);
+  // Sem repetição medida, a escolha do Diretor fica como está.
+  assert.equal(sanitizeTypography({ face: "space-grotesk", case: "upper" }, { recent: ["sora", "space-grotesk"] }).face, "space-grotesk");
+  const serif = sanitizeTypography({ face: "fraunces", case: "sentence" }, { serifOnly: true, recent: ["fraunces", "fraunces"] });
+  assert.ok(["playfair", "dm-serif"].includes(serif.face));
+  const lines = typographyLines({ recent: ["space-grotesk", "space-grotesk", "sora"] }).join(" ");
+  assert.match(lines, /Fora desta peça.*space-grotesk/);
+  assert.doesNotMatch(lines, /inovador e tecnológico/);
+});

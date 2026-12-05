@@ -65,9 +65,18 @@ for (const workspaceId of workspaces) {
       await writeFile(file, JSON.stringify(job), { mode: 0o600 });
       // Vídeo (Reels) reprovado: o orquestrador de vídeo refaz a partir da versão reprovada (mesmo Codex, mesma trava).
       const video = Boolean(job.video);
-      const result = await run("/usr/bin/node", video ? [new URL("codex-social-video.mjs", basedir).pathname, "redo", workspaceId] : [new URL("codex-social-schedule.mjs", basedir).pathname, hour, mode, workspaceId], {
+      const runOnce = () => run("/usr/bin/node", video ? [new URL("codex-social-video.mjs", basedir).pathname, "redo", workspaceId] : [new URL("codex-social-schedule.mjs", basedir).pathname, hour, mode, workspaceId], {
         timeout: 40 * 60000, env: { ...process.env, VORIX_EDITORIAL_IDEA: job.idea.externalId ?? job.idea.id, VORIX_REDO_JOB: file },
       });
+      let result = await runOnce();
+      // PROVA DE CORREÇÃO: a refação não resolveu o motivo (o revisor comparou antes × depois) → UMA nova tentativa com o
+      // que faltou. Na segunda, o piloto manda para revisão manual em vez de reenviar (ver redo-verification.mjs).
+      const unproven = !video && result.code !== 0 ? result.stderr.match(/REFACAO_NAO_COMPROVADA: ([^"\n]{1,400})/) : null;
+      if (unproven) {
+        console.error(JSON.stringify({ workspace: workspaceId, redo: job.id, retry: "refação não comprovada", feedback: unproven[1].slice(0, 300) }));
+        await writeFile(file, JSON.stringify({ ...job, verifyFeedback: unproven[1].slice(0, 400) }), { mode: 0o600 });
+        result = await runOnce();
+      }
       const last = result.stdout.trim().split("\n").at(-1) ?? "";
       if (result.code !== 0 || !/"(scheduled|submitted)"/.test(last)) {
         const detail = result.stderr.trim().split("\n").at(-1) ?? "";
@@ -83,6 +92,12 @@ for (const workspaceId of workspaces) {
       failure = error.message;
     } finally {
       await rm(file, { force: true });
+    }
+    // Sem cota do Codex: a refação não falha nem sai pior — volta para a fila e é retomada a cada 30 min até a cota voltar.
+    if (failure && /COTA_CODEX|Cota do Codex/.test(failure)) {
+      await callContainer({ workspaceId, action: "finish_redo", jobId: job.id, status: "pending", detail: `COTA_CODEX: ${failure.replace(/^COTA_CODEX:\s*/, "")}`.slice(0, 600) })
+        .catch((error) => console.error(JSON.stringify({ workspace: workspaceId, redo: job.id, error: `falha ao devolver à fila: ${error.message}`.slice(0, 300) })));
+      break;
     }
     if (failure) {
       await callContainer({ workspaceId, action: "finish_redo", jobId: job.id, status: "failed", detail: failure.replace(/([?&]sig=)[^&\s]+/g, "$1[redacted]").slice(0, 600) })

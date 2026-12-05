@@ -23,6 +23,11 @@ export const FEEDBACK_CATEGORIES = [
   "logo",
   "repeticao",
   "informacao",
+  // 05/12/2026 (auditoria do histórico real): queixas que caíam em "imagem"/"texto" genéricos e ensinavam a coisa errada.
+  "sem_relacao_texto",
+  "conceito_confuso",
+  "material_real",
+  "tipografia",
   "audio",
   // Vídeo: o que mais pesa na qualidade percebida de uma peça audiovisual.
   "voz",
@@ -50,6 +55,10 @@ export const FEEDBACK_CATEGORY_LABELS: Readonly<Record<FeedbackCategory, string>
   logo: "logo",
   repeticao: "conteúdo repetido",
   informacao: "informação incorreta",
+  sem_relacao_texto: "imagem sem relação com o texto",
+  conceito_confuso: "imagem difícil de entender (metáfora/desenho)",
+  material_real: "pediu material real (telas, fotos, site)",
+  tipografia: "fonte/tipografia",
   audio: "áudio (música, narração)",
   voz: "voz/narração",
   trilha: "trilha sonora",
@@ -61,7 +70,7 @@ export const FEEDBACK_CATEGORY_LABELS: Readonly<Record<FeedbackCategory, string>
 };
 
 /** Categorias que falam da IMAGEM (cena, composição) — as que pesam contra uma linguagem visual. */
-export const IMAGE_CATEGORIES: readonly FeedbackCategory[] = ["imagem", "imagem_vazia", "tela_vazia", "tela_errada", "cores", "pessoas", "estilo_visual", "qualidade_imagem", "repeticao"];
+export const IMAGE_CATEGORIES: readonly FeedbackCategory[] = ["imagem", "imagem_vazia", "tela_vazia", "tela_errada", "cores", "pessoas", "estilo_visual", "qualidade_imagem", "repeticao", "sem_relacao_texto", "conceito_confuso", "material_real"];
 
 /** `audio`: música/narração — só existe no vídeo. */
 export type RejectionChanges = { text: boolean; caption: boolean; image: boolean; product: boolean; logo: boolean; audio: boolean };
@@ -111,20 +120,29 @@ export function referencedScreens(text: string, screenCount: number): number[] |
 // "3 vazias com um texto no canto" é queixa de IMAGEM: o texto aparece só como descrição do vazio.
 const EMPTY_DESCRIPTION = /\b(?:com|so|apenas|soh)(?: um| o)? (?:texto|frase)(?: no canto| solto| sozinho)?\b/g;
 const PATTERNS: Array<[FeedbackCategory, RegExp]> = [
+  // 05/12/2026 — casos reais: "as imagens nao tem nada a ver com a escrita", "não entendi a imagem usada na arte, não têm
+  // referência ao texto", "garfo e faca não tem nada a ver com os textos".
+  ["sem_relacao_texto", /\b(?:nada a ver com (?:o |a |os |as )?(?:texto|escrita|frase|titulo)\w*|nao (?:tem|tem nada|faz|fazem|tem a ver)\w* (?:a ver |sentido |referencia |relacao )?(?:com|ao|a) (?:o |a |os |as )?(?:texto|escrita|frase|titulo)\w*|sem (?:referencia|relacao) (?:ao|com o) texto|nao (?:tem|tem nenhuma) referencia ao texto|referencia ao texto)\b/],
+  // "muito ruim o desenho na imagem, tem que se esforçar para entender", "era para parecer dinheiro na imagem?".
+  ["conceito_confuso", /\b(?:nao entendi|nao (?:da|deu) (?:pra|para) entender|dificil de entender|(?:se )?esforcar (?:pra|para) entender|decifrar|(?:imagem|imagens|arte|cena|desenho) (?:ficou |ficaram |esta |muito )?(?:confus|abstrat)\w*|era (?:pra|para) parecer|o que (?:e|significa) (?:isso|essa imagem)|(?:ruim|feio|estranho) o desenho|desenho (?:na imagem|ruim|feio|estranho))\b/],
+  // "refaça utilizando na tela do computador telas reais do vorix", "poderia ter abrido o site e pegar essas informações".
+  ["material_real", /\b(?:telas? reais|prints? reais|fotos? reais|imagens? reais|produtos? reais|diretamente no site|abrir o site|abrido o site|do proprio site|pegar (?:essas )?informac\w* (?:diretamente )?(?:no|do) site|telas? do (?:sistema|app|aplicativo|site))\b/],
+  ["tipografia", /\b(?:fonte|fontes|tipografi\w*|letra fina|letras finas|fonte fina|letra grossa)\b/],
   // 03/12/2026: "por que não tem algo na tela do celular?", "as demais com tela vazia".
   ["tela_vazia", /\b(?:tela (?:do (?:celular|computador|notebook|aparelho) )?(?:vazia|apagada|preta|em branco|sem conteudo)|(?:celular|aparelho|notebook|computador|monitor)\w* (?:sem conteudo|vazi\w*|apagad\w*|sem nada)|nao tem (?:algo|nada|conteudo) na tela|sem conteudo na tela|com tela vazia|telas? vazias?)\b/],
   // "os prints usados não fazem sentido com o texto": a tela escolhida não é a do assunto do slide.
   ["tela_errada", /\b(?:prints?|capturas?|telas?)\b[^.;!?]{0,90}\bnao (?:faz|fazem|tem|teve) (?:sentido|nada a ver)|\bnao (?:combina|combinam|bate|batem|tem a ver)\b[^.;!?]{0,40}\b(?:prints?|capturas?|telas?)\b|\b(?:prints?|capturas?|telas?) (?:errad|trocad)\w*/],
   ["imagem_vazia", /\b(vazi[ao]s?|sem imagem|sem foto|so texto|apenas texto|sem nada|em branco|fundo liso|fundo chapado)\b/],
-  ["texto", /\b(frase\w*|texto\w*|titulo\w*|escrit[ao]s?|escrita|palavra\w*|portugues|ortografi\w*|digitac\w*|gramatic\w*|headline|chamada\w*|subtitulo\w*|letra\w*|fonte|fontes|tipografi\w*|redac\w*|acentu\w*|concordancia)\b/],
+  ["texto", /\b(frase\w*|texto\w*|titulo\w*|escrit[ao]s?|escrita|palavra\w*|portugues|ortografi\w*|digitac\w*|gramatic\w*|headline|chamada\w*|subtitulo\w*|letra\w*|redac\w*|acentu\w*|concordancia)\b/],
   ["legenda", /\b(legenda\w*|hashtag\w*|descricao do post|caption)\b/],
   ["produto", /\b(estampa\w*|produto\w*|camis\w*|peca|pecas|roupa\w*|modelo errado|item errado|catalogo)\b/],
   ["logo", /\b(logo\w*|logotipo\w*|marca d.?agua)\b/],
   ["cores", /\b(cor|cores|paleta|escur[oa]s?|clar[oa]s?|apagad[oa]s?|saturad\w*|tons|contraste|colorid\w*|desbotad\w*)\b/],
-  ["pessoas", /\b(pessoa\w*|rosto\w*|gente|mulher\w*|homem|homens|crianc\w*|maos?|dedos?|noiv[oa]s?|casal|olhos)\b/],
+  // "gente" fica de fora: no uso real é "a gente" = nós ("a gente fabrica"), não queixa de pessoas na imagem (CMKV, 05/12/2026).
+  ["pessoas", /\b(pessoa\w*|rosto\w*|mulher\w*|homem|homens|crianc\w*|maos?|dedos?|noiv[oa]s?|casal|olhos)\b/],
   ["estilo_visual", /\b(3d|render\w*|estilo|banco de imagens?|generic[oa]s?|artificial|fake|cara de ia|clich\w*|infantil|brega|cafona|feio|feia|sem graca|sem criatividade|pouco criativ\w*|mais criativ\w*|chat[oa]|sem vida|sem impacto)\b/],
-  ["qualidade_imagem", /\b(pixelad\w*|borrad\w*|desfocad\w*|serrilhad\w*|recorte\w*|recortad\w*|distorc\w*|deformad\w*|baixa qualidade|resoluc\w*|emenda\w*|costura)\b/],
-  ["repeticao", /\b(repetid\w*|repetiu|repete|igual|iguais|mesma coisa|parecid[oa]s?|sempre a mesma|sempre o mesmo|ja (?:foi |foram )?(?:usad|postad|publicad)\w*|ja (?:vi|usei|usamos|postei|postamos))\b/],
+  ["qualidade_imagem", /\b(pixelad\w*|borrad\w*|desfocad\w*|serrilhad\w*|recorte\w*|recortad\w*|distorc\w*|deformad\w*|baixa qualidade|resoluc\w*|emenda\w*|costura|tremid\w*|trepidad\w*|brinquedo|tripa|esticad\w*|achatad\w*|um risco|um quadrado|mancha\w*)\b/],
+  ["repeticao", /\b(mesmo print|mesmos prints|mesma (?:tela|foto|captura)|mesmas (?:telas|fotos)|repetid\w*|repetiu|repete|igual|iguais|mesma coisa|parecid[oa]s?|sempre a mesma|sempre o mesmo|ja (?:foi |foram )?(?:usad|postad|publicad)\w*|ja (?:vi|usei|usamos|postei|postamos))\b/],
   ["informacao", /\b(preco\w*|valor errado|informac\w* errad\w*|data errad\w*|nao existe|nao temos|nao vendemos|nao oferecemos|inventou|inventad[oa])\b/],
   ["voz", /\b(voz|narrac\w*|locuc\w*|locutor\w*|robotic\w*|robo|sotaque|pronunci\w*|entonac\w*|falad[oa]|fala)\b/],
   ["trilha", /\b(musica\w*|trilha\w*|batida|beat|melodia)\b/],
@@ -136,13 +154,14 @@ const PATTERNS: Array<[FeedbackCategory, RegExp]> = [
   ["audio", /\b(som|audio|volume|alto demais|baixo demais|estourad\w*)\b/],
   ["imagem", /\b(imagem|imagens|foto|fotos|fotografi\w*|cena\w*|visual|ilustrac\w*|desenho\w*|fundo|cenario|composic\w*|enquadr\w*)\b/],
 ];
-const NO_REDO = /\b(nao (quero|vou|precisa|e para|e pra|da para|da pra) (mais )?(postar|publicar|refazer|usar)|nao (posta|publica|refaz)\b|cancela\w*|deixa (pra|para) la|esquece|desist\w*|nao faz sentido (postar|publicar)|fora de (epoca|contexto)|nao combina com a gente|nao e (nosso|nossa) (publico|marca))/;
+const NO_REDO = /\b(nao (quero|vou|precisa|e para|e pra|da para|da pra) (mais )?(postar|publicar|refazer|usar)|nao (posta|publica|refaz)\b|cancela\w*|deixa (pra|para) la|esquece|desist\w*|nao faz sentido (postar|publicar)|fora de epoca|exclu(a|i|ir) (essa|esta|essa ideia|essa pauta)|(pegue|pega|escolha|use) outra (ideia|pauta)|outra ideia do bolsao|nao combina com a gente|nao e (nosso|nossa) (publico|marca))/;
 // A peça foi elogiada ou mandada manter ("mantenha a mesma camiseta", "a peça está certa", "não troque a estampa"):
 // citar o produto não é queixa dele — a refação corrige a imagem com a MESMA peça (29/11: a refação trocou a
 // camiseta de borboletas por outra porque o motivo dizia "estampa"). Pedido explícito de troca continua valendo.
 const KEEP_PRODUCT = /\b(?:mant(?:em|enha|enham|er|ive)|nao (?:troque|troca|trocar|troquem|mude|muda|mudar|mudem|altere|altera|alterar))\b[^.;!?]{0,40}\b(?:camis\w*|peca|pecas|estampa\w*|produto\w*|modelo|roupa\w*)\b|\b(?:camis\w*|peca|pecas|estampa\w*|produto\w*|modelo|roupa\w*)\b[^.;!?]{0,30}\b(?:esta|ta|ficou|e) (?:muito )?(?:cert[ao]|bo[ma]|otim[ao]|perfeit[ao]|lind[ao]|corret[ao])\b/;
 const CHANGE_PRODUCT = /(?<!nao )\b(?:troqu\w*|troca|trocar|mude|mudem|mudar|substitu\w*|outr[ao]s?)\b[^.;!?]{0,30}\b(?:camis\w*|peca|pecas|estampa\w*|produto\w*|modelo|roupa\w*)\b/;
-const ONE_OFF = /\b(hoje|so (dessa|desta|nessa|nesta) vez|dessa vez|desta vez|nessa vez|nesta vez|so (hoje|agora)|excepcionalmente|por enquanto|este post|esse post|nesse post|neste post)\b/;
+// "nesse post a imagem ficou vazia" é queixa, não pedido pontual (05/12/2026): só a vez/hoje explícitos contam.
+const ONE_OFF = /\b(hoje|so (dessa|desta|nessa|nesta) vez|dessa vez|desta vez|nessa vez|nesta vez|so (hoje|agora)|excepcionalmente|por enquanto)\b/;
 
 export function interpretRejection(reason: string | undefined, options: { screenCount?: number } = {}): RejectionInterpretation {
   const text = normalizeFeedback(reason ?? "");
@@ -151,7 +170,7 @@ export function interpretRejection(reason: string | undefined, options: { screen
   const categoryText = PATTERNS.find(([category]) => category === "imagem_vazia")![1].test(text) ? text.replace(EMPTY_DESCRIPTION, " ") : text;
   const matched = PATTERNS.filter(([category, pattern]) => pattern.test(category === "texto" ? categoryText : text)).map(([category]) => category);
   // "o print não faz sentido com o TEXTO": o texto é a referência da queixa, não o alvo dela.
-  const categories = matched.includes("tela_errada") && !/\b(?:mud|troc|corrig|reescrev|ajust)\w*[^.;!?]{0,20}\b(?:texto|frase|titulo)/.test(text) ? matched.filter((category) => category !== "texto") : matched;
+  const categories = (matched.includes("tela_errada") || matched.includes("sem_relacao_texto")) && !/\b(?:mud|troc|corrig|reescrev|ajust)\w*[^.;!?]{0,20}\b(?:texto|frase|titulo)/.test(text) ? matched.filter((category) => category !== "texto") : matched;
   // "imagem" genérica junto de uma queixa visual específica é redundante.
   const specific = categories.filter((category) => category !== "imagem" || !categories.some((other) => other !== "imagem" && IMAGE_CATEGORIES.includes(other)));
   const has = (...wanted: FeedbackCategory[]) => specific.some((category) => wanted.includes(category));
@@ -159,7 +178,7 @@ export function interpretRejection(reason: string | undefined, options: { screen
   const changes: RejectionChanges = unclear
     ? { text: true, caption: true, image: true, product: false, logo: false, audio: false }
     : {
-      text: has("texto", "informacao"),
+      text: has("texto", "informacao", "tipografia"),
       caption: has("legenda", "informacao"),
       image: has(...IMAGE_CATEGORIES) || has("produto"),
       product: has("produto") && (!KEEP_PRODUCT.test(text) || CHANGE_PRODUCT.test(text)),

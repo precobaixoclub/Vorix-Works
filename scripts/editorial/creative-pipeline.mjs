@@ -7,6 +7,30 @@
 
 const AI_OPERATIONS = new Set(["ai_edit_with_reference", "ai_generation", "ai_scene_with_composite", "ai_device_composite"]);
 
+/**
+ * PREFLIGHT (05/12/2026). No carrossel de software a arte final é decidida quase toda pela ESTRUTURA — janela com a
+ * captura real numa posição fixa, texto, véu, logo —; a cena gerada pela IA ocupa só a faixa do meio. Por isso o
+ * Quality Gate reprovava por repetição, DEPOIS de gerar, cenas que já nasciam condenadas (Rumo ao Altar CG6B: 7 imagens
+ * geradas, 1 aproveitada). Antes de pedir a cena, o renderizador monta a mesma tela com uma cena NEUTRA (custo zero, sem
+ * IA) e o mesmo Quality Gate confere só o que não depende da cena: repetição, tela ilegível, tela errada, margem e texto.
+ * Previsto o problema, a tela muda de composição ANTES de gastar a geração. Desligável: VORIX_PREFLIGHT=off.
+ */
+export const PREFLIGHT_SCENE = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAKCAIAAAAGpYjXAAAAD0lEQVR4nGMowwEYhrsEAAhEbqGRpbYlAAAAAElFTkSuQmCC";
+export const PREFLIGHT_CODES = new Set(["REPETITION", "UI_ILLEGIBLE", "FEATURE_MISMATCH", "MARGIN", "TEXT_OVERFLOW", "SCREEN_EMPTY", "UI_MISSING", "REFERENCE_MISSING"]);
+
+/** Uma renderização de prova da tela com cena neutra: { blocked, codes, reason, nearestDistance }. Falha do render = inconclusivo (segue). */
+export async function preflightProbe({ request, spec, transmitted, assets, render, textSide }) {
+  const composition = compositionRequest(spec, spec.composition.fallback ?? "device_laptop", transmitted, assets);
+  if (!composition) return { blocked: false, inconclusive: true };
+  try {
+    const probe = await render({ ...request, base: PREFLIGHT_SCENE, protectedAreas: [], composition: { ...composition, scene: PREFLIGHT_SCENE, ...(textSide ? { textSide } : {}) } });
+    const failures = (probe.gate?.failures ?? []).filter((failure) => PREFLIGHT_CODES.has(failure.code));
+    return { blocked: failures.length > 0, codes: [...new Set(failures.map((failure) => failure.code))], reason: failures.map((failure) => failure.message).join(" | ").slice(0, 300), nearestDistance: probe.evidence?.variety?.nearestDistance ?? null };
+  } catch (error) {
+    return { blocked: false, inconclusive: true, reason: String(error?.message ?? error).slice(0, 200) };
+  }
+}
+
 /** Monta a composição controlada a partir do arquétipo e dos arquivos originais do plano. */
 export function compositionRequest(spec, archetype, transmitted, assets, deviceChoice) {
   if (spec.mode === "physical_product") {
@@ -58,7 +82,9 @@ export function withoutRepeatedCta(screen) {
   return body && cta && (body === cta || body.endsWith(cta) && body.length - cta.length < 4) ? { ...screen, body: undefined } : screen;
 }
 
-export async function produceScreen({ planned, brand, assets, history, render, generateAi, reviewScene, archetypes, maxAttempts = 3, budgetUsd = 0, aiAttemptCostUsd = 0, seriesKey, reuse }) {
+export async function produceScreen({ planned, brand, assets, history, render, generateAi, reviewScene, archetypes, maxAttempts = 3, budgetUsd = 0, aiAttemptCostUsd = 0, seriesKey, reuse, preflight = false }) {
+  const preflightChecked = new Set();
+  const preflightLog = { checked: 0, avoided: 0 };
   const { spec, transmitted } = planned;
   const screen = withoutRepeatedCta(planned.screen);
   const fashionCampaign = spec.presentation === "fashion_campaign";
@@ -90,6 +116,22 @@ export async function produceScreen({ planned, brand, assets, history, render, g
       const kept = keepBase && keepBase.archetype === archetype ? keepBase : undefined;
       keepBase = undefined;
       const reusing = Boolean(reuse?.base) && reuse.archetype === archetype && !correction;
+      // PREFLIGHT: cena de software (a tela real entra por composição) conferida com cena neutra antes de gerar.
+      const probeKey = `${archetype}|${textSide ?? ""}`;
+      if (preflight && !kept && !reusing && generateAi && spec.mode === "software" && operation === "ai_scene_with_composite" && !preflightChecked.has(probeKey)) {
+        preflightChecked.add(probeKey);
+        preflightLog.checked += 1;
+        const probe = await preflightProbe({ request, spec, transmitted, assets, render, textSide });
+        // Sem alternativa, gera mesmo assim (como antes): o preflight só evita gasto, nunca derruba a tela sozinho.
+        const next = probe.blocked ? spec.composition.alternatives.find((id) => !tried.has(id)) : undefined;
+        if (next) {
+          preflightLog.avoided += 1;
+          attempts.push({ attempt, archetype, operation, outcome: "preflight", codes: probe.codes, reason: `Preflight (sem gerar): ${probe.reason}` });
+          attempt -= 1;
+          archetype = next;
+          continue;
+        }
+      }
       const generated = kept
         ? { base: kept.base, layout: kept.layout, logoPlacement: kept.logoPlacement, protectedAreas: kept.protectedAreas ?? [], costUsd: 0, reused: kept.reused === true, ...(kept.aiReview ? { aiReview: kept.aiReview } : {}) }
         : reusing

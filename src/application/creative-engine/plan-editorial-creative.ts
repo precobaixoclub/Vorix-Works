@@ -2,6 +2,7 @@ import { buildCreativeSpec, buildImageInstruction, COMPOSITION_ARCHETYPES, type 
 import { captureFeatureScore, classifyReference, resolveReferencesForMode, type BusinessKind, type ClassifiedReference, type ReferenceCandidate, type ResolvedReferences } from "./reference-roles.js";
 import { classifyVisualIntent, ideaCoreText, ideaText, type SoftwareFeature, type VisualIntentDecision, type VisualMode } from "./visual-intent.js";
 import type { VisualFingerprint } from "./visual-variety.js";
+import type { MemoryPlanRules } from "./creative-memory.js";
 
 /**
  * Plano criativo de uma pauta do Bolsão — a etapa que faltava entre "ideia selecionada" e "chamada
@@ -105,8 +106,10 @@ export type PlanEditorialCreativeInput = {
   /** Linguagens que a marca não usa (ex.: "concept_3d" numa marca de casamento). */
   avoidArchetypes?: readonly string[];
   /** Memória criativa da marca: pontos por linguagem e orientações aprendidas (ver creative-memory.ts). */
-  memory?: { archetypeBias?: Readonly<Record<string, number>>; guidance?: readonly string[] };
+  memory?: { archetypeBias?: Readonly<Record<string, number>>; guidance?: readonly string[]; planRules?: Partial<MemoryPlanRules> };
   explicitMode?: VisualMode;
+  /** Capturas usadas nas peças recentes desta marca (mais recente primeiro): com a regra distinctAssets, evitadas. */
+  recentCaptureIds?: readonly string[];
 };
 
 export type PlannedScreen = { screen: PlanScreen; spec: CreativeSpec; instruction: string; transmitted: ClassifiedReference[];
@@ -166,7 +169,10 @@ export function planEditorialCreative(input: PlanEditorialCreativeInput): Editor
   let references = input.ideaReferences.map((candidate) => classifyReference(candidate, input.businessKind));
   let decision = classifyVisualIntent({ businessKind: input.businessKind, idea: { ...input.idea, objective: input.idea.commercialObjective }, references, explicitMode: input.explicitMode, softwareFeatures: input.softwareFeatures });
   // Marca de produto ÚNICO (tela principal definida): pauta sem funcionalidade citada continua mostrando o produto.
-  if (input.coreFeature && input.businessKind === "software" && !input.explicitMode && decision.mode === "conceptual" && !decision.feature && (input.libraryCaptures ?? []).length) {
+  // MATERIAL REAL PRIMEIRO (05/12/2026, memória v2): a marca já reprovou metáfora/tela vazia e pediu "telas reais" —
+  // pauta de software que cairia no conceitual por palavra-chave ("frase", "reflexão") mostra o produto real.
+  const realFirst = input.memory?.planRules?.preferRealMaterial === true;
+  if ((input.coreFeature || realFirst) && input.businessKind === "software" && !input.explicitMode && decision.mode === "conceptual" && !decision.feature && (input.libraryCaptures ?? []).length) {
     decision = { ...decision, mode: "software", reasons: [...decision.reasons, "Marca de produto único: a peça mostra a tela principal."] };
   }
 
@@ -217,6 +223,22 @@ export function planEditorialCreative(input: PlanEditorialCreativeInput): Editor
       decision = { ...decision, feature: { feature: core, matched: [] }, reasons: [...decision.reasons, `A pauta não cita uma funcionalidade: entra a tela principal da marca ("${core.label}").`] };
     }
   }
+  // Material real primeiro, sem tela que case com o texto: uma captura da Biblioteca ainda não usada nas peças
+  // recentes (a que mais combina com a pauta, se houver) — em vez de cair na metáfora com celular vazio.
+  if (decision.mode === "software" && !resolved.primary && realFirst) {
+    const recent = new Set(input.recentCaptureIds ?? []);
+    const pool = (input.libraryCaptures ?? []).map((candidate) => classifyReference(candidate, input.businessKind))
+      .filter((reference) => reference.role === "software_capture" && reference.form !== "mobile" && !references.some((other) => other.id === reference.id));
+    const words = ideaCoreText(input.idea).split(/[^a-z0-9]+/).filter((word) => word.length > 4).map((word) => word.slice(0, 5));
+    const fit = (reference: ClassifiedReference) => { const hay = ideaText({ title: [reference.name, ...(reference.tags ?? []), reference.notes].filter(Boolean).join(" ") }); return words.filter((stem) => hay.includes(stem)).length; };
+    const pick = [...pool].sort((a, b) => fit(b) - fit(a) || Number(recent.has(a.id)) - Number(recent.has(b.id)))[0];
+    if (pick) {
+      resolved = resolveReferencesForMode("software", [...references, pick], { ideaText: ideaCoreText(input.idea) });
+      if (!resolved.primary) resolved = { ...resolved, primary: pick, transmitted: [pick, ...resolved.transmitted.filter((reference) => reference.id !== pick.id)] };
+      autoSelected.push({ id: pick.id, reason: `Material real primeiro (aprendido com a marca): tela "${pick.name ?? pick.id}" da Biblioteca${recent.has(pick.id) ? "" : ", ainda não usada nas peças recentes"}.` });
+      decision = { ...decision, reasons: [...decision.reasons, "Memória da marca: material real antes de cena inventada."] };
+    }
+  }
   // Sem tela real ligada à pauta (03/12/2026, pedido do usuário): em vez de travar, imagem CONCEITUAL que dá contexto ao
   // texto (cena, metáfora, objetos, ícones/emojis) — sem interface inventada. Refação que exige a tela real continua travando.
   if (decision.mode === "software" && !resolved.primary && input.allowAi) {
@@ -260,7 +282,8 @@ export function planEditorialCreative(input: PlanEditorialCreativeInput): Editor
   // "gratuito", "presentes" ≈ "presentear") e, no empate, a tela AINDA NÃO USADA na série — o nome do plano no título
   // ("Premium: convidados e presentes") empatava com o assunto e a tela da capa ganhava sempre.
   const usedCaptures = new Set<string>();
-  const stems = (text: string) => [...new Set(ideaText({ title: text }).split(/[^a-z0-9]+/).filter((word) => word.length > 4).map((word) => word.slice(0, 5)))];
+  const exhausted = new Set<number>();
+  const stems =(text: string) => [...new Set(ideaText({ title: text }).split(/[^a-z0-9]+/).filter((word) => word.length > 4).map((word) => word.slice(0, 5)))];
   const resolvedFor = (screen: PlanScreen, index: number): ResolvedReferences => {
     if (decision.mode === "physical_product" && screens.length > 1) return colorFor(index);
     if (screens.length < 2 || featureCaptures.length < 2 || !resolved.primary) return resolved;
@@ -271,7 +294,13 @@ export function planEditorialCreative(input: PlanEditorialCreativeInput): Editor
     const ranked = [...featureCaptures].sort((a, b) => score(b) - score(a) || Number(usedCaptures.has(a.id)) - Number(usedCaptures.has(b.id)) || Number(a.id === primaryId) - Number(b.id === primaryId));
     // Sem tela que case com o texto: uma AINDA NÃO USADA no carrossel, não a principal de novo (04/12/2026, Rumo ao Altar
     // X8NH: a capa "Ana & Bruno" saiu na tela 1 e na 4 — "Até quando o site fica disponível?" não casava com nenhuma).
-    const pick = ranked[0] && score(ranked[0]) > 0 ? ranked[0] : !usedCaptures.has(primaryId) ? resolved.primary : (ranked.find((reference) => !usedCaptures.has(reference.id)) ?? resolved.primary);
+    // ATIVO DISTINTO (05/12/2026, memória v2 — Rumo ao Altar Y5EV/CG6B: "mesmo print em mais de uma imagem", reprovado
+    // 2x): com a regra aprendida, a tela já usada no carrossel só volta quando não sobra nenhuma outra.
+    const fresh = input.memory?.planRules?.distinctAssets ? ranked.filter((reference) => !usedCaptures.has(reference.id)) : [];
+    const pick = fresh.length ? (fresh.find((reference) => score(reference) > 0) ?? fresh[0]!)
+      : ranked[0] && score(ranked[0]) > 0 ? ranked[0] : !usedCaptures.has(primaryId) ? resolved.primary : (ranked.find((reference) => !usedCaptures.has(reference.id)) ?? resolved.primary);
+    // Acabaram as telas reais distintas: esta tela vira imagem conceitual do PRÓPRIO texto (a repetida fica só de reserva).
+    if (input.memory?.planRules?.distinctAssets && !fresh.length && usedCaptures.has(pick.id)) exhausted.add(index);
     usedCaptures.add(pick.id);
     if (pick.id === primaryId) return resolved;
     return { ...resolved, primary: pick, transmitted: [pick, ...resolved.transmitted.filter((reference) => reference.id !== primaryId)] };
@@ -320,6 +349,12 @@ export function planEditorialCreative(input: PlanEditorialCreativeInput): Editor
         alternatives: ["software_scene", ...spec.composition.alternatives.filter((id) => id !== "software_scene" && id !== deviceArchetype.id)] } };
         return { spec: deviceSpec, instruction: buildImageInstruction(deviceSpec, screenReferences.transmitted) }; })()
       : undefined;
+    // Memória v2 (distinctAssets): sem tela real inédita para este slide, a imagem conceitual do texto dele é o plano
+    // principal e a captura repetida vira a reserva — antes o print se repetia e o cliente reprovou duas vezes (RA, 05/12/2026).
+    if (exhausted.has(index) && rescue) {
+      return { screen, spec: rescue.spec, instruction: rescue.instruction, transmitted: rescue.transmitted, assetsExhausted: true,
+        rescue: { spec, instruction: buildImageInstruction(spec, screenReferences.transmitted), transmitted: screenReferences.transmitted } };
+    }
     return { screen, spec, instruction: buildImageInstruction(spec, screenReferences.transmitted), transmitted: screenReferences.transmitted, ...(rescue ? { rescue } : {}), ...(device ? { device } : {}) };
   });
   return { decision, references, resolved, autoSelected, screens: planned, blocked: resolved.missing.some((item) => item.blocking) };

@@ -13,6 +13,7 @@ import { redactSecrets } from "./dist/application/creative-engine/creative-trace
 import { rankIdeasForSlot } from "./dist/application/creative-engine/editorial-calendar.js";
 import { matchesRejectedPiece, redoScopeViolations, resolveRedoScope, scopedText } from "./dist/application/creative-engine/redo-scope.js";
 import { applyProductMemory, buildCreativeMemory, feedbackEventsFromRows, memoryGuidance } from "./dist/application/creative-engine/creative-memory.js";
+import { expertiseFor } from "./dist/application/creative-engine/creative-expertise.js";
 import { verifyApprovedArt } from "./dist/application/creative-engine/publication-guard.js";
 import { screenUsageFrom, briefFromIdea, directionImageLines, directionRecord, directionVideoLines, materialInventory, preferredArchetypes, recentConceptsFrom, selectCreativeDirection } from "./dist/application/creative-engine/creative-director.js";
 import { catalogPhotoSignals } from "./dist/infrastructure/media/creative/catalog-photo-signals.js";
@@ -268,8 +269,13 @@ async function brandMemory() {
 }
 
 const memorySummary = memory => ({
+  version: memory.version,
   lessons: memory.lessons.map(lesson => ({ category: lesson.category, occurrences: lesson.occurrences, examples: lesson.examples })),
   observedOnce: memory.observed.map(item => item.category), archetypeBias: memory.archetypeBias, avoidProducts: memory.avoidProducts, sample: memory.sample,
+  // Memória v2: aprendizados com status (confirmado/em observação), evidência (peças de origem) e regras de plano.
+  learnings: memory.learnings?.map(item => ({ id: item.id, status: item.status, occurrences: item.occurrences, evidence: item.evidence, lastAt: item.lastAt })),
+  planRules: memory.planRules,
+  guidance: { software: memoryGuidance(memory, "image", { mode: "software" }), physical: memoryGuidance(memory, "image", { mode: "physical_product" }), redo: memoryGuidance(memory, "redo") },
 });
 
 // ---------------------------------------------------------------- motor criativo: plano da pauta
@@ -370,7 +376,13 @@ async function imageBrief(idea, planned, context, library, catalog = []) {
   const identity = context.profile?.identity ?? {};
   const medium = idea.format === "carousel" ? "carousel" : "image";
   const brief = briefFromIdea({
-    medium, brand: { name: context.brandName, positioning: identity.positioning, tone: identity.toneOfVoice ?? identity.tone, audience: identity.targetAudience, palette: palettePlanLines(palettePlan(identity)) },
+    // 05/12/2026: o Diretor não recebia o que a marca vende nem os diferenciais (iam só para o gerador de imagem).
+    medium, brand: { name: context.brandName, positioning: identity.positioning, tone: identity.toneOfVoice ?? identity.tone, audience: identity.targetAudience, palette: palettePlanLines(palettePlan(identity)),
+      ...(identity.businessDescription || identity.productsOrServices ? { offer: String(identity.businessDescription ?? [].concat(identity.productsOrServices).join(", ")).slice(0, 260) } : {}),
+      differentiators: (Array.isArray(identity.differentiators) ? identity.differentiators : identity.differentiators ? [identity.differentiators] : []).map((item) => String(item).slice(0, 160)).slice(0, 5) },
+    // Memória v2: repertório especializado do segmento (seletivo).
+    // As regras do plano (planRules) já agem no planejador e as lições da memória chegam em "lessons" — repeti-las aqui só gastava tokens.
+    expertise: expertiseFor({ businessKind: context.businessKind, presentation: context.presentation, mode: planned.plan.mode, format: idea.format, rules: context.memory?.planRules }),
     idea: { title: idea.title, objective: idea.commercialObjective, concept: idea.concept, keyMessage: idea.keyMessage, cta: idea.cta, audience: idea.targetAudience },
     instructions: [idea.creativePrompt, idea.visualDirection, idea.approach, idea.narrativeStructure],
     inventory: materialInventory({ medium, productPhotos: refs.filter((ref) => ref.role === "product_photo" || ref.role === "product_variant").length, screens: refs.filter((ref) => ref.role === "software_capture").length, logo: true, references: library.references.length }),
@@ -386,7 +398,8 @@ async function imageBrief(idea, planned, context, library, catalog = []) {
   });
   return { prompt: brief.prompt, schema: brief.schema, requestedLanguages: brief.briefing.requestedLanguages, footage: false, recentConcepts: recentConceptsFrom(context.used.map((row) => row.creative)),
     allowed: planned.plan.screens.map((screen) => [screen.spec.composition.archetype, ...screen.spec.composition.alternatives]),
-    screens: catalog.map((item) => ({ key: item.key, id: item.id })), slides: planned.plan.screens.length, serifOnly: identity.typography?.family === "SERIF" };
+    screens: catalog.map((item) => ({ key: item.key, id: item.id })), slides: planned.plan.screens.length, serifOnly: identity.typography?.family === "SERIF",
+    recentFaces: context.used.map((row) => row.creative?.direction?.typography?.face).filter(Boolean).slice(0, 4) };
 }
 
 /**
@@ -494,8 +507,15 @@ async function planIdea(idea, creative, context) {
     ideaReferences, libraryCaptures: libraryCandidates, editorialProducts, history: context.history, allowAi: !context.requireRealScreen,
     avoidArchetypes: context.requireRealScreen ? [...(creative.avoidArchetypes ?? []), "phone_conversation"] : creative.avoidArchetypes,
     ...(context.requireRealScreen ? { explicitMode: "software" } : {}),
-    ...(context.memory ? { memory: { archetypeBias: context.memory.archetypeBias, guidance: memoryGuidance(context.memory, "image") } } : {}),
+    ...(context.memory ? { memory: { archetypeBias: context.memory.archetypeBias, guidance: memoryGuidance(context.memory, "image", { mode: creative.businessKind === "physical_products" ? "physical_product" : "software" }), planRules: context.memory.planRules } } : {}),
+    // Telas reais usadas nas peças recentes (rastro de cada peça): a regra "ativo distinto" evita repeti-las.
+    recentCaptureIds: [...new Set(context.used.slice(0, 8).flatMap((row) => (row.creative?.trace?.references ?? []).filter((ref) => ref.role === "software_capture").map((ref) => ref.id)))],
   });
+  // Cliente pediu tela REAL em todas as artes: a troca por imagem conceitual (telas reais esgotadas) é desfeita — repetir
+  // um print é melhor que descumprir o pedido explícito.
+  if (context.requireRealScreen) {
+    plan.screens = plan.screens.map((item) => (item.assetsExhausted && item.rescue ? { ...item, spec: item.rescue.spec, instruction: item.rescue.instruction, transmitted: item.rescue.transmitted, rescue: undefined, assetsExhausted: false } : item));
+  }
   const assets = {};
   const traced = [];
   const screenReferences = [...new Map([...plan.resolved.transmitted, ...plan.screens.flatMap(item => [...item.transmitted, ...(item.rescue?.transmitted ?? [])])].map(reference => [reference.id, reference])).values()];
@@ -596,7 +616,8 @@ async function claimRedo() {
     where r.tenant_id=$1 and r.workspace_id=$2 and r.status='pending' and exists (select 1 from publication_redo_requests n
       where n.tenant_id=r.tenant_id and n.workspace_id=r.workspace_id and n.idea_id=r.idea_id and n.status='pending' and n.created_at > r.created_at)`, [tenantId, workspaceId]);
   const { rows: [job] } = await db.query(`update publication_redo_requests set status='running', updated_at=now() where id = (
-      select id from publication_redo_requests where tenant_id=$1 and workspace_id=$2 and status='pending' order by created_at limit 1 for update skip locked)
+      select id from publication_redo_requests where tenant_id=$1 and workspace_id=$2 and status='pending'
+        and not (coalesce(detail, '') like 'COTA_CODEX%' and updated_at > now() - interval '30 minutes') order by created_at limit 1 for update skip locked)
     returning id, publication_id, idea_id, reason, attempt, slot`, [tenantId, workspaceId]);
   if (!job) return { job: null };
   const idea = await c.editorialIdeaRepository.get(workspaceId, job.idea_id);
@@ -617,6 +638,13 @@ async function claimRedo() {
   const url = plan?.payload?.imageUrls?.[0];
   if (url) {
     try { previousImage = (await sharp(await ownedBytes(url)).resize({ width: 720, withoutEnlargement: true }).jpeg({ quality: 80 }).toBuffer()).toString("base64"); } catch { /* sem a arte anterior: o Codex refaz só pelo texto */ }
+  }
+  // Carrossel: TODAS as telas reprovadas (a reescrita e a prova de correção olham a série inteira, não só a capa).
+  const previousImages = [];
+  for (const [index, screenUrl] of (Array.isArray(plan?.payload?.imageUrls) ? plan.payload.imageUrls : []).slice(0, 10).entries()) {
+    if (index === 0 && previousImage) { previousImages.push(previousImage); continue; }
+    try { previousImages.push((await sharp(await ownedBytes(screenUrl)).resize({ width: 560, withoutEnlargement: true }).jpeg({ quality: 78 }).toBuffer()).toString("base64")); }
+    catch { previousImages.push(null); }
   }
   // Aprendizado da marca para a reescrita (texto, legenda, informação) — só erros recorrentes.
   const memory = await brandMemory().catch(() => undefined);
@@ -642,7 +670,7 @@ async function claimRedo() {
     ...(video ? { video, brand: (await c.workspaceRepository.getById(workspaceId))?.name } : {}),
     // Reprovação de um pedido SOMENTE APROVAÇÃO: a refação volta também só para aprovação (nunca agenda nem publica).
     ...(video && plan?.payload?.approvalOnly === true ? { approvalOnly: true } : {}),
-    id: job.id, reason: job.reason, attempt: job.attempt, slot: job.slot, previousImage, memory: memoryGuidance(memory, "redo"),
+    id: job.id, reason: job.reason, attempt: job.attempt, slot: job.slot, previousImage, ...(previousImages.length > 1 ? { previousImages } : {}), memory: memoryGuidance(memory, "redo"),
     // Fonte da versão reprovada (do Diretor ou herdada): a refação mantém a tipografia escolhida.
     ...((creative.direction?.typography ?? creative.typography)?.face ? { previousTypography: creative.direction?.typography ?? creative.typography } : {}),
     previousScreens, previousVersionProducts: Array.isArray(plan?.payload?.catalogProductCodes) ? plan.payload.catalogProductCodes.map(String) : [],
@@ -1217,10 +1245,11 @@ async function run() {
     // Diretor Criativo: confere e escolhe entre os conceitos que o Codex concebeu (regras objetivas no dist).
     const direction = selectCreativeDirection(request.raw, { inventory: { footage: request.footage === true },
       recentConcepts: Array.isArray(request.recentConcepts) ? request.recentConcepts : [], requestedLanguages: Array.isArray(request.requestedLanguages) ? request.requestedLanguages.map(String) : [],
-      screens: Array.isArray(request.screens) ? request.screens.filter((item) => item && typeof item.key === "string" && typeof item.id === "string") : [], slides: Number(request.slides) || 1, serifOnly: request.serifOnly === true });
+      screens: Array.isArray(request.screens) ? request.screens.filter((item) => item && typeof item.key === "string" && typeof item.id === "string") : [], slides: Number(request.slides) || 1, serifOnly: request.serifOnly === true,
+      recentFaces: Array.isArray(request.recentFaces) ? request.recentFaces.map(String).slice(0, 4) : [] });
     if (!direction) return { direction: null };
     const allowed = Array.isArray(request.allowed) ? request.allowed.map((list) => (Array.isArray(list) ? list.map(String) : [])) : [];
-    return { direction, record: directionRecord(direction), imageLines: directionImageLines(direction), videoLines: directionVideoLines(direction), preferred: allowed.map((list) => preferredArchetypes(direction, list)) };
+    return { direction, record: directionRecord(direction), imageLines: directionImageLines(direction), videoLines: directionVideoLines(direction), preferred: allowed.map((list, index) => preferredArchetypes(direction, list, index > 0 ? direction.staging?.slides?.[index]?.scene : undefined)) };
   }
   if (mode === "capture_asset") {
     // Tela escolhida pelo Diretor fora do plano: a captura em resolução cheia (só desta empresa, da Biblioteca).
@@ -1238,8 +1267,22 @@ async function run() {
   if (typeof mode === "string" && mode.startsWith("video_")) return videoAction(workspace, brandConfig);
   // Consulta (só leitura): o que a marca já ensinou ao piloto.
   if (mode === "memory") return { brand: workspace.name, memory: memorySummary(await brandMemory()) };
+  if (mode === "metrics") {
+    // Somente leitura: aprovações decididas + refações desta marca na janela pedida (padrão 30 dias, máx. 120).
+    const days = Math.min(120, Math.max(1, Number(request.days) || 30));
+    const { rows } = await db.query(`select q.workspace_id, q.publication_id, q.decision, q.decided_at, p.source_artifacts->0->'payload'->'creative' as creative
+      from publication_approval_requests q join publication_plans p on p.id=q.publication_id and p.tenant_id=q.tenant_id and p.workspace_id=q.workspace_id
+      where q.tenant_id=$1 and q.workspace_id=$2 and q.decision is not null and q.decided_at > now() - make_interval(days => $3)`, [tenantId, workspaceId, days]);
+    const { rows: redos } = await db.query(`select workspace_id, publication_id, result_publication_id, status from publication_redo_requests
+      where tenant_id=$1 and workspace_id=$2 and created_at > now() - make_interval(days => $3)`, [tenantId, workspaceId, days]);
+    const { creativeMetrics } = await import("./dist/application/creative-engine/creative-metrics.js");
+    const metrics = creativeMetrics(rows.map((row) => ({ workspaceId: row.workspace_id, publicationId: row.publication_id, decision: row.decision, decidedAt: row.decided_at, creative: row.creative })),
+      redos.map((row) => ({ workspaceId: row.workspace_id, publicationId: row.publication_id, resultPublicationId: row.result_publication_id, status: row.status })));
+    return { brand: workspace.name, days, metrics: metrics[workspaceId] ?? null };
+  }
   if (mode === "finish_redo") {
-    requireCondition(typeof request.jobId === "string" && ["done", "failed"].includes(request.status), "Conclusão de refação inválida");
+    // "pending" = sem cota do Codex: a refação volta para a fila (sem aviso de falha ao cliente) e é retomada quando a cota voltar.
+    requireCondition(typeof request.jobId === "string" && (["done", "failed"].includes(request.status) || (request.status === "pending" && /^COTA_CODEX/.test(String(request.detail ?? "")))), "Conclusão de refação inválida");
     await db.query(`update publication_redo_requests set status=$3, detail=$4, updated_at=now() where id=$1 and workspace_id=$2 and status='running'`,
       [request.jobId, workspaceId, request.status, typeof request.detail === "string" ? redactSecrets(request.detail).slice(0, 600) : null]);
     return { finished: true };
@@ -1326,6 +1369,7 @@ async function run() {
       heroColors: await recentHeroColors().catch(() => []),
       // Sem a memória (consulta falhou) o piloto segue como antes: ela só orienta, nunca é obrigatória.
       memory: await brandMemory().catch(() => undefined),
+      businessKind: creative.businessKind, presentation: creative.presentation,
     };
     // Primeira pauta viável: as bloqueadas (falta referência obrigatória) ficam no Bolsão com a orientação.
     const blocked = [];

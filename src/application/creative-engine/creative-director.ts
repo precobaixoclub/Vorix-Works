@@ -163,7 +163,8 @@ export function materialInventory(input: { medium: CreativeMedium; productPhotos
   const produceLocally = input.medium === "video"
     ? ["tipografia cinética", "relógio/cronômetro animado (clock)", "contagem ou número animado (counter — só número que a pauta traz)", "comparação em tela dividida (versus)", "revelação por máscara com paralaxe (mask_reveal)", "câmera simulada sobre foto (zoom, pan, macro→inteiro)", "callouts e destaque de região", "trilha composta e efeitos sonoros próprios", "narração local quando o fluxo tiver voz"]
     : ["composição programática com a foto/tela real", "tipografia com hierarquia", "elementos gráficos da marca"];
-  const imageEngine = input.conceptImages === false ? [] : ["imagem conceitual/metafórica gerada (cena, objeto, still life, 3D)", ...(input.productPhotos ? ["produto real em nova cena (edição com a foto oficial como referência)"] : [])];
+  // 05/12/2026: a descrição antiga ("conceitual/metafórica… 3D") empurrava toda pauta para metáfora e ícone 3D.
+  const imageEngine = input.conceptImages === false ? [] : ["cena fotográfica gerada: pessoas reais em situação do público, ambiente, o objeto do assunto em uso (metáfora, still life ou 3D só quando a relação com a mensagem for óbvia)", ...(input.productPhotos ? ["produto real em nova cena (edição com a foto oficial como referência)"] : [])];
   const unavailable = [
     ...(input.footage ? [] : ["filmagem real de pessoas, gestos ou processo (não existe material)"]),
     "vídeo realista gerado de pessoas (serviço pago não habilitado)",
@@ -179,7 +180,11 @@ export type RecentConcept = { name: string; language?: string; idea?: string };
 export type CreativeBriefInput = {
   medium: CreativeMedium;
   /** `palette`: linhas do PLANO DE CORES da marca (creative-spec.palettePlanLines) — os conceitos nascem dentro dele. */
-  brand: { name: string; positioning?: string; tone?: string; audience?: string; palette?: readonly string[] };
+  brand: { name: string; positioning?: string; tone?: string; audience?: string; palette?: readonly string[]; offer?: string; differentiators?: readonly string[] };
+  /** Princípios aprendidos com as reprovações desta marca (memória v2: regras de plano), aplicados pelo Diretor. */
+  rules?: readonly string[];
+  /** Conhecimento especializado do segmento (skills de direção de arte), carregado só quando relevante. */
+  expertise?: readonly string[];
   idea: { title: string; objective?: string; concept?: string; keyMessage?: string; cta?: string; audience?: string };
   briefing: BriefingClassification;
   inventory: MaterialInventory;
@@ -208,7 +213,7 @@ const QUESTIONS: Record<CreativeMedium, string[]> = {
   ],
   image: [
     "Qual é o gancho visual que faz parar o scroll?",
-    "Qual metáfora, situação ou encenação traduz a mensagem sem explicar demais?",
+    "O que a pessoa precisa entender em 1 segundo — e qual situação real, produto em uso ou encenação mostra isso sem precisar decifrar?",
     "Qual emoção a peça quer provocar?",
     "Onde fica o produto/benefício e como o texto completa a imagem?",
   ],
@@ -230,7 +235,13 @@ export function creativeBriefLines(input: CreativeBriefInput): string[] {
     // Paleta: a liberdade é de conceito e encenação, não de cor — os 3 conceitos usam o plano da marca (02/12/2026:
     // o Diretor propôs "vinho dominante" para uma marca de "fundo sempre claro" e a peça foi reprovada).
     ...(input.brand.palette?.length ? [...input.brand.palette, "Os 3 conceitos seguem este plano de cores: não proponha fundo, luz ou cor dominante fora dele."] : []),
+    ...(input.brand.offer ? [`O que a marca vende/faz: ${input.brand.offer}`] : []),
+    ...list("DIFERENCIAIS REAIS DA MARCA:", input.brand.differentiators ?? []),
     `Pauta: ${input.idea.title}${input.idea.keyMessage ? ` — ${input.idea.keyMessage}` : ""}${input.idea.objective ? ` · objetivo: ${input.idea.objective}` : ""}${input.idea.cta ? ` · chamada: ${input.idea.cta}` : ""}.`,
+    // CLAREZA PRIMEIRO (05/12/2026): primeiro O QUE comunicar, depois COMO. Não é proibição de metáfora — é justificativa.
+    `CLAREZA PRIMEIRO: decida o que se entende em 1 segundo, depois a forma; a imagem é reconhecível e ligada ao texto da tela. Moedas, esferas, ícones 3D, balões e objetos soltos só com relação óbvia e justificada. Produto, tela ou foto REAL que prova a mensagem vem antes de cena inventada. clarity (1–5): 5 = entende na hora; ≤2 = precisa decifrar (descartado).`,
+    ...list("REGRAS APRENDIDAS COM ESTA MARCA (aplique — vieram de reprovações reais):", input.rules ?? []),
+    ...list("REPERTÓRIO ESPECIALIZADO (use o que servir a esta pauta):", input.expertise ?? []),
     `Intenção do cliente: ${briefing.intent}`,
     ...list("OBRIGATÓRIO (cumpra à risca):", briefing.required),
     ...list("PREFERÊNCIAS (siga, salvo motivo forte):", briefing.preferences),
@@ -251,7 +262,7 @@ export function creativeBriefLines(input: CreativeBriefInput): string[] {
     ...stagingLines(input),
     ...typographyLines(input.typography ?? {}),
     `Antes de decidir, responda para você: ${QUESTIONS[input.medium].join(" ")}`,
-    `Conceba 3 conceitos REALMENTE DIFERENTES entre si (linguagem, gancho e encenação distintos — não três variações do mesmo). Para cada um dê notas inteiras de 1 a 5, com rigor (5 é excepcional e raro; notas iguais em tudo não ajudam a escolher): impact (para o scroll e lembrança), originality (fora do óbvio do segmento e dos recentes), feasibility (executável com o que existe acima, sem material inexistente), brandFit (tom e posicionamento). Escolha o melhor em chosen e justifique em rationale. Evite como padrão "produto centralizado + título + fundo + logo" e "abrir com logotipo"; use só quando for a melhor ideia.`,
+    `Conceba 3 conceitos REALMENTE DIFERENTES entre si (linguagem, gancho e encenação distintos — não três variações do mesmo). Para cada um dê notas inteiras de 1 a 5, com rigor (5 é excepcional e raro; notas iguais em tudo não ajudam a escolher): impact (para o scroll e lembrança), originality (fora do óbvio do segmento e dos recentes), feasibility (executável com o que existe acima, sem material inexistente), brandFit (tom e posicionamento), clarity (entende-se em 1 segundo, sem decifrar). Escolha o melhor em chosen e justifique em rationale. Evite como padrão "produto centralizado + título + fundo + logo" e "abrir com logotipo"; use só quando for a melhor ideia.`,
   ];
 }
 
@@ -268,7 +279,7 @@ function stagingLines(input: CreativeBriefInput): string[] {
       `TELAS REAIS DA EMPRESA (capturas do site/sistema, anexadas como imagem nesta mesma ordem): ${screens.map((item) => `${item.key} = ${item.label}${item.form ? ` (${item.form === "mobile" ? "tela de celular" : "tela de computador"})` : ""}`).join("; ")}.`,
       `ENCENAÇÃO DA TELA (em staging, decisão sua): (a) "device" — um aparelho FÍSICO na cena (phone, laptop, tablet ou monitor) com a tela REAL encaixada em perspectiva; (b) "window" — a tela real numa janela/recorte sobre a cena; (c) "none" — sem tela: vender pela situação, metáfora, emoção ou resultado. Use aparelho só quando ver o produto em uso for o argumento mais forte desta peça, nunca por hábito. Escolha o aparelho pelo contexto do público (no celular na rua, no notebook no trabalho, no monitor da loja…) e a tela que PROVA a mensagem: screenId (S1, S2…) e region = recorte da imagem anexada em frações 0..1 (x, y, w, h) mostrando o trecho que importa (w = 0 usa a página a partir do topo). Tela de celular combina com phone; tela de computador com laptop, monitor ou tablet. Em framing, descreva enquadramento, ângulo, contexto e luz da cena do aparelho. A IA nunca desenha a interface: o que aparece na tela é a captura real.`,
     );
-  } else lines.push(`Esta empresa não tem telas reais cadastradas: em staging use screenUse "none" e device "none".`);
+  } else lines.push(`Nenhuma tela real foi anexada para esta pauta: em staging use screenUse "none" e device "none" (não desenhe interface inventada).`);
   if (usage?.pieces) lines.push(`VARIEDADE: das últimas ${usage.pieces} peças desta marca, ${usage.device} mostraram a tela num aparelho, ${usage.window} numa janela e ${usage.none} sem tela — não troque um padrão repetitivo por outro; varie quando fizer sentido.`);
   if (input.slides?.length) {
     lines.push(`CARROSSEL — NARRATIVA COMERCIAL (em staging.slides, exatamente ${input.slides.length} itens, na ordem dos slides: ${input.slides.map((text, index) => `${index + 1}. "${text}"`).join(" | ")}). Para cada slide: role = a função dele na venda (você escolhe a estrutura que serve a ESTE conteúdo — gancho, problema, virada, prova, benefício, comparação, passo, objeção, chamada… sem fórmula fixa); scene = o que a imagem daquele slide mostra, encenando o PRÓPRIO texto, com a mesma família visual da capa (luz, paleta, acabamento) e progressão clara de um slide para o outro; e a encenação da tela daquele slide (screenUse, device, screenId, region). Não repita a mesma cena nem o mesmo recurso em slides seguidos.`);
@@ -290,11 +301,11 @@ export const creativeDirectionSchema = {
       type: "array", minItems: 3, maxItems: 3,
       items: {
         type: "object", additionalProperties: false,
-        required: ["id", "name", "language", "idea", "hook", "story", "reveal", "closing", "visualDevice", "resources", "usesRealisticFootage", "impact", "originality", "feasibility", "brandFit"],
+        required: ["id", "name", "language", "idea", "hook", "story", "reveal", "closing", "visualDevice", "resources", "usesRealisticFootage", "impact", "originality", "feasibility", "brandFit", "clarity"],
         properties: {
           id: { type: "string", enum: ["A", "B", "C"] }, name: text, language: text, idea: text, hook: text, story: text, reveal: text, closing: text, visualDevice: text,
           resources: { type: "array", items: text }, usesRealisticFootage: { type: "boolean" },
-          impact: int15, originality: int15, feasibility: int15, brandFit: int15,
+          impact: int15, originality: int15, feasibility: int15, brandFit: int15, clarity: int15,
         },
       },
     },
@@ -347,6 +358,8 @@ export function sanitizeStaging(raw: unknown, ctx: { screens: ReadonlyArray<{ ke
 export type CreativeConcept = {
   id: string; name: string; language: string; idea: string; hook: string; story: string; reveal: string; closing: string; visualDevice: string;
   resources: string[]; usesRealisticFootage: boolean; impact: number; originality: number; feasibility: number; brandFit: number;
+  /** 05/12/2026: quem vê entende a mensagem em 1 segundo, sem decifrar (ausente nas respostas antigas). */
+  clarity?: number;
 };
 
 export type CreativeDirection = {
@@ -379,15 +392,19 @@ export function conceptSimilarity(a: { name: string; idea?: string; visualDevice
 }
 
 /** Nota ponderada: impacto e originalidade pesam mais; viabilidade e marca garantem que dá para fazer bem. */
-export const conceptScore = (c: Pick<CreativeConcept, "impact" | "originality" | "feasibility" | "brandFit">) =>
-  Math.round((0.35 * c.impact + 0.3 * c.originality + 0.2 * c.feasibility + 0.15 * c.brandFit) * 100) / 100;
+export const conceptScore = (c: Pick<CreativeConcept, "impact" | "originality" | "feasibility" | "brandFit" | "clarity">) =>
+  // CLAREZA (05/12/2026): 58% das telas de 30 dias foram metáfora e o cliente reprovou o que "tem que se esforçar para
+  // entender". Com a nota de clareza, ela pesa tanto quanto o impacto — originalidade sozinha não ganha mais a peça.
+  typeof c.clarity === "number"
+    ? Math.round((0.3 * c.impact + 0.2 * c.originality + 0.15 * c.feasibility + 0.1 * c.brandFit + 0.25 * c.clarity) * 100) / 100
+    : Math.round((0.35 * c.impact + 0.3 * c.originality + 0.2 * c.feasibility + 0.15 * c.brandFit) * 100) / 100;
 
 /**
  * Confere a escolha do Codex com regras objetivas e escolhe: conceito inviável (filmagem que não existe,
  * viabilidade ≤ 2), repetido em relação aos recentes da marca ou que ignora a linguagem pedida pelo cliente
  * não passa. Mantém a escolha do Codex quando válida e perto da melhor nota (o julgamento criativo é dele).
  */
-export function selectCreativeDirection(raw: unknown, ctx: { inventory: Pick<MaterialInventory, "footage">; recentConcepts?: readonly RecentConcept[]; requestedLanguages?: readonly string[]; screens?: ReadonlyArray<{ key: string; id: string }>; slides?: number; serifOnly?: boolean }): CreativeDirection | undefined {
+export function selectCreativeDirection(raw: unknown, ctx: { inventory: Pick<MaterialInventory, "footage">; recentConcepts?: readonly RecentConcept[]; requestedLanguages?: readonly string[]; screens?: ReadonlyArray<{ key: string; id: string }>; slides?: number; serifOnly?: boolean; recentFaces?: readonly string[] }): CreativeDirection | undefined {
   const value = raw as Record<string, unknown> | undefined;
   const list = Array.isArray(value?.concepts) ? (value!.concepts as Array<Record<string, unknown>>) : [];
   const concepts: CreativeConcept[] = list.slice(0, 3).map((item, index) => ({
@@ -396,6 +413,7 @@ export function selectCreativeDirection(raw: unknown, ctx: { inventory: Pick<Mat
     resources: (Array.isArray(item.resources) ? item.resources : []).map((resource) => cut(resource, 80)).filter(Boolean).slice(0, 8),
     usesRealisticFootage: item.usesRealisticFootage === true,
     impact: clamp15(item.impact), originality: clamp15(item.originality), feasibility: clamp15(item.feasibility), brandFit: clamp15(item.brandFit),
+    ...(item.clarity !== undefined ? { clarity: clamp15(item.clarity) } : {}),
   })).filter((item) => item.name && item.idea);
   if (!concepts.length) return undefined;
   const requested = ctx.requestedLanguages ?? [];
@@ -407,6 +425,7 @@ export function selectCreativeDirection(raw: unknown, ctx: { inventory: Pick<Mat
     const recent = (ctx.recentConcepts ?? []).find((item) => conceptSimilarity(concept, item) >= 0.5);
     const rejected = concept.usesRealisticFootage && !ctx.inventory.footage ? "pede filmagem real que não existe"
       : concept.feasibility <= 2 ? "viabilidade baixa com os materiais disponíveis"
+        : typeof concept.clarity === "number" && concept.clarity <= 2 ? "difícil de entender sem decifrar (clareza baixa)"
         : recent ? `quase igual ao conceito recente "${recent.name}"`
           : requested.length && !requested.some((id) => languageOf(concept).includes(id) || concept.language.toLowerCase().includes((ADVERTISING_LANGUAGES.find((item) => item.id === id)?.label ?? id).toLowerCase().split(" ")[0]!))
             ? "não usa a linguagem pedida pelo cliente" : undefined;
@@ -430,7 +449,7 @@ export function selectCreativeDirection(raw: unknown, ctx: { inventory: Pick<Mat
     alternatives: judged.filter((item) => item !== pick).map((item) => ({ id: item.concept.id, name: item.concept.name, language: item.concept.language, score: item.score, ...(item.rejected ? { rejected: item.rejected } : {}) })),
     warnings,
     ...((() => { const staging = sanitizeStaging(value?.staging, { screens: ctx.screens ?? [], slides: ctx.slides ?? 1 }); return staging ? { staging } : {}; })()),
-    ...((() => { const typography = sanitizeTypography(value?.typography, { serifOnly: ctx.serifOnly }); return typography ? { typography } : {}; })()),
+    ...((() => { const typography = sanitizeTypography(value?.typography, { serifOnly: ctx.serifOnly, recent: ctx.recentFaces }); return typography ? { typography } : {}; })()),
   };
 }
 
@@ -460,8 +479,9 @@ export function directionVideoLines(direction: CreativeDirection): string[] {
  * Arquétipos de imagem a favorecer, na ordem, entre os PERMITIDOS para a peça (o motor determinístico decide
  * o que é possível; a direção só reordena dentro disso — nunca libera o que a marca ou o material vetam).
  */
-export function preferredArchetypes(direction: CreativeDirection, allowed: readonly string[]): string[] {
-  const text = `${direction.concept.language} ${direction.concept.name} ${direction.concept.visualDevice}`.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+export function preferredArchetypes(direction: CreativeDirection, allowed: readonly string[], slideScene?: string): string[] {
+  // Slide do carrossel: a CENA que o Diretor escreveu para ele pesa junto com o conceito (cada tela encena o próprio texto).
+  const text = `${slideScene ?? ""} ${direction.concept.language} ${direction.concept.name} ${direction.concept.visualDevice}`.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
   const fromLanguage = LANGUAGE_WORDS.filter(([, re]) => re.test(text)).flatMap(([id]) => IMAGE_ARCHETYPES_BY_LANGUAGE[id] ?? []);
   const fromDevice = [
     ...(/\b(macro|close|detalhe)\b/.test(text) ? ["concept_closeup", "print_detail"] : []),

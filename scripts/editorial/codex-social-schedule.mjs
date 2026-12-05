@@ -5,6 +5,7 @@ import { isAbsolute, join, relative, sep } from "node:path";
 import { createHash } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { parseCodexEvents } from "./codex-events.mjs";
+import { reasonIsRepetition, redoCriteria, redoDecision, redoPairs, redoVerdict, redoVerifyMode, redoVerifyPrompt, redoVerifySchema } from "./redo-verification.mjs";
 import { addToReviewQueue, aiReviewFromVerdict, logoAdjustment, produceScreen, productReviewPrompt, reviewSkipIds, sceneReviewFromVerdict, screenApprovals } from "./creative-pipeline.mjs";
 
 const basedir = new URL("./", import.meta.url);
@@ -62,6 +63,8 @@ export const CODEX_ENGINE = {
 const engineArgs = ({ model, effort }) => ["-c", `model_reasoning_effort="${effort}"`, "--model", model];
 /** Motor da geração da imagem: no auto, o forte só em nova tentativa (houve reprovação) ou em refação do cliente. */
 export const imageEngineFor = ({ retry = false, redo = false } = {}) => !AUTO_ENGINE || retry || redo ? CODEX_ENGINE.image : CODEX_ENGINE.imageFirst;
+/** Preflight antes de gerar (creative-pipeline.mjs): ligado por padrão; VORIX_PREFLIGHT=off volta ao fluxo anterior. */
+const PREFLIGHT = process.env.VORIX_PREFLIGHT !== "off";
 /**
  * COTA do Codex esgotada ("usage limit"): para de chamar na hora (cada chamada a mais só atrasa a peça) e diz até
  * quando. A geração cai na composição controlada; o que não tem alternativa falha com o motivo claro.
@@ -228,13 +231,17 @@ const sha = text => createHash("sha256").update(text).digest("hex").slice(0, 16)
 const redoJob = onlyIdea && process.env.VORIX_REDO_JOB ? JSON.parse(await readFile(process.env.VORIX_REDO_JOB, "utf8")) : undefined;
 
 const redoSchema = {
-  type: "object", additionalProperties: false, required: ["headline", "body", "caption", "slides", "changeProduct", "imageCorrection", "changeText", "textScreens", "imageScreens"],
+  type: "object", additionalProperties: false, required: ["headline", "body", "caption", "slides", "changeProduct", "imageCorrection", "changeText", "textScreens", "imageScreens", "criteria", "reconsiderConcept"],
   properties: {
     headline: { type: "string" }, body: { type: "string" }, caption: { type: "string" },
     slides: { type: "array", items: { type: "object", additionalProperties: false, required: ["headline", "body"], properties: { headline: { type: "string" }, body: { type: "string" } } } },
     changeProduct: { type: "boolean" }, imageCorrection: { type: "string" },
     // Refação direcionada: o que o motivo critica, tela a tela (1 = capa). O backend confere com a leitura do motivo.
     changeText: { type: "boolean" }, textScreens: { type: "array", items: { type: "integer" } }, imageScreens: { type: "array", items: { type: "integer" } },
+    // Prova de correção: o motivo vira critérios VISÍVEIS que a nova versão precisa cumprir (ver redo-verification.mjs).
+    criteria: { type: "array", items: { type: "string" } },
+    // O problema é o CONCEITO da imagem (metáfora que não se entende, imagem sem relação com o texto)? Então o Diretor refaz o conceito.
+    reconsiderConcept: { type: "boolean" },
   },
 };
 
@@ -248,9 +255,12 @@ async function rewriteForRedo(job) {
   try {
     if (user) await chown(dir, Number(user[2]), Number(user[3]));
     const images = [];
-    if (job.previousImage) {
-      const file = join(dir, "arte-reprovada.jpg");
-      await writeFile(file, Buffer.from(job.previousImage, "base64"), { mode: 0o644 });
+    // Carrossel: TODAS as telas da versão reprovada (antes só a capa — o motivo muitas vezes fala da tela 3 ou de print repetido).
+    const previous = Array.isArray(job.previousImages) && job.previousImages.length ? job.previousImages : job.previousImage ? [job.previousImage] : [];
+    for (const [index, data] of previous.slice(0, 10).entries()) {
+      if (!data) continue;
+      const file = join(dir, `arte-reprovada-tela-${index + 1}.jpg`);
+      await writeFile(file, Buffer.from(data, "base64"), { mode: 0o644 });
       images.push(file);
     }
     const idea = job.idea;
@@ -259,7 +269,8 @@ async function rewriteForRedo(job) {
       `Você ajusta uma arte de Instagram/Facebook que o responsável pela marca REPROVOU pelo WhatsApp.`,
       `Motivo desta reprovação: "${job.reason}"`,
       ...(job.reasons?.length > 1 ? [`Motivos das versões anteriores desta mesma pauta: ${job.reasons.slice(0, -1).map(item => `"${item}"`).join("; ")}`] : []),
-      images.length ? `A imagem anexada é a arte reprovada.` : "",
+      images.length > 1 ? `As ${images.length} imagens anexadas são as telas da arte reprovada, na ordem (1 = capa).` : images.length ? `A imagem anexada é a arte reprovada.` : "",
+      ...(job.verifyFeedback ? [`Uma refação anterior desta mesma reprovação NÃO resolveu o motivo. O revisor apontou: "${job.verifyFeedback}". Resolva isso desta vez.`] : []),
       ``,
       `Pauta: ${idea.title}${idea.category ? ` (${idea.category})` : ""}`,
       `Mensagem: ${idea.keyMessage ?? ""}`,
@@ -282,6 +293,8 @@ async function rewriteForRedo(job) {
       `- changeText: true só se o motivo criticar o texto da arte (frase, título, palavra).`,
       carousel ? `- textScreens: números das telas (1 = capa) cujo texto o motivo critica; [] se nenhuma.` : `- textScreens: [1] se o texto muda, senão [].`,
       carousel ? `- imageScreens: números das telas (1 = capa) cuja IMAGEM o motivo critica (olhe a arte); [] se nenhuma.` : `- imageScreens: [1] se a imagem muda, senão [].`,
+      `- criteria: de 1 a 4 critérios VERIFICÁVEIS OLHANDO a nova arte que provam que o motivo foi resolvido (ex.: "cada tela mostra uma captura diferente", "a tela 2 mostra a tela real de agendamento, não uma ilustração", "a imagem da capa mostra uma pessoa organizando o casamento, ligada ao título"). Nada de gosto ("ficar bonita").`,
+      `- reconsiderConcept: true só se o problema for a IDEIA da imagem (metáfora difícil de entender, imagem sem relação com o texto, desenho estranho); false se for detalhe (cor, corte, texto, produto, tela repetida).`,
       `Nunca invente preço, promoção, prazo ou característica que não está na pauta.`,
     ].filter(line => line !== undefined).join("\n");
     // A reescrita da refação decide o que muda na arte (texto e imagem): é criação — motor de criação.
@@ -297,6 +310,8 @@ async function rewriteForRedo(job) {
       changeProduct: output.changeProduct === true,
       imageCorrection: typeof output.imageCorrection === "string" ? output.imageCorrection.trim().slice(0, 600) : "",
       codex: { changeText: output.changeText === true, textScreens: screensList(output.textScreens), imageScreens: screensList(output.imageScreens), changeProduct: output.changeProduct === true, captionChanged: Boolean(caption) },
+      criteria: redoCriteria(output.criteria, job.reason),
+      reconsiderConcept: output.reconsiderConcept === true,
     };
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -323,7 +338,7 @@ async function runWorkspace(workspaceId) {
   if (mode === "reconcile") return callContainer(backend, { ...key, action: "reconcile" });
   // Refação: o Codex decide o que muda (texto, legenda, peça, cena) a partir do motivo da reprovação.
   const redo = redoJob ? await rewriteForRedo(redoJob) : undefined;
-  if (redo) console.error(JSON.stringify({ workspace: workspaceId, redoPlan: { headline: redo.text.headline, body: redo.text.body, changeProduct: redo.changeProduct, imageCorrection: redo.imageCorrection, captionChanged: Boolean(redo.caption) } }));
+  if (redo) console.error(JSON.stringify({ workspace: workspaceId, redoPlan: { headline: redo.text.headline, body: redo.text.body, changeProduct: redo.changeProduct, imageCorrection: redo.imageCorrection, captionChanged: Boolean(redo.caption), criteria: redo.criteria, reconsiderConcept: redo.reconsiderConcept } }));
   // Refação direcionada: o backend cruza o motivo com a leitura do Codex e devolve o escopo (o que muda, o que fica).
   const redoRequest = redo ? { textOverride: redo.text, redoReason: redoJob.reason, redoCodex: redo.codex, previousProducts: redoJob.previousProducts ?? [], previousVersionProducts: redoJob.previousVersionProducts ?? [] } : {};
   const selection = await callContainer(backend, { ...key, action: "select", allowCreate: submitting && !onlyIdea, skipIdeaIds: onlyIdea ? [] : reviewSkipIds(await readReviewQueue(), workspaceId), ...redoRequest });
@@ -359,13 +374,15 @@ async function runWorkspace(workspaceId) {
     const operations = [];
     // DIRETOR CRIATIVO: uma chamada de texto concebe 3 conceitos internos (linguagem, gancho, encenação) e escolhe
     // um ANTES de qualquer geração; o backend confere a escolha (viabilidade, repetição, linguagem pedida). Refação
-    // não troca o conceito (corrige só o que foi criticado). Sem resposta: segue o plano da pauta, como antes.
+    // não troca o conceito (corrige só o que foi criticado) — SALVO quando o problema é o próprio conceito da imagem
+    // ("não entendi", "sem relação com o texto"): aí o Diretor concebe de novo, na MESMA pauta (05/12/2026).
+    // Sem resposta: segue o plano da pauta, como antes.
     let direction;
-    if (!redo && selection.creativeBrief && !loginError && !probeImage) {
+    if ((!redo || redo.reconsiderConcept) && selection.creativeBrief && !loginError && !probeImage) {
       const started = Date.now();
       // PESQUISA (03/12/2026): fatos REAIS confirmados na página (com fonte) inspiram o conceito e a cena. O texto da arte
       // continua o da pauta (as travas de texto não mudam). Rápida (Sonnet) para caber no horário.
-      const research = selection.site ? await researchFacts({ brand: brand.name, site: selection.site }, idea, operations, { medium: "imagem", model: process.env.VORIX_RESEARCH_MODEL || "claude-sonnet-5-5" }).catch(() => []) : [];
+      const research = selection.site && !redo ? await researchFacts({ brand: brand.name, site: selection.site }, idea, operations, { medium: "imagem", model: process.env.VORIX_RESEARCH_MODEL || "claude-sonnet-5-5" }).catch(() => []) : [];
       const directionPrompt = research.length ? `${selection.creativeBrief.prompt}
 FATOS REAIS PESQUISADOS AGORA (confirmados na página, com fonte — use no conceito e na cena quando fortalecerem a ideia; o texto da arte continua o da pauta): ${research.map((f) => `${f.fact} [${f.source}]`).join(" | ")}` : selection.creativeBrief.prompt;
       // Telas reais da empresa como IMAGEM (S1, S2… na ordem do prompt): o Diretor enxerga a página para escolher tela e região.
@@ -377,13 +394,17 @@ FATOS REAIS PESQUISADOS AGORA (confirmados na página, com fonte — use no conc
       }
       const raw = await reviewWithCodex(jobDir, { images: screenImages, prompt: directionPrompt, schema: selection.creativeBrief.schema, step: "diretor", engine: CODEX_ENGINE.creative });
       const chosen = raw ? await callContainer(backend, { ...key, action: "creative_direction", raw, footage: selection.creativeBrief.footage, recentConcepts: selection.creativeBrief.recentConcepts,
-        requestedLanguages: selection.creativeBrief.requestedLanguages, allowed: selection.creativeBrief.allowed, screens: selection.creativeBrief.screens ?? [], slides: selection.creativeBrief.slides ?? plan.screens.length, serifOnly: selection.creativeBrief.serifOnly === true }).catch(() => undefined) : undefined;
+        requestedLanguages: selection.creativeBrief.requestedLanguages, allowed: selection.creativeBrief.allowed, screens: selection.creativeBrief.screens ?? [], slides: selection.creativeBrief.slides ?? plan.screens.length, serifOnly: selection.creativeBrief.serifOnly === true, recentFaces: selection.creativeBrief.recentFaces ?? [] }).catch(() => undefined) : undefined;
       direction = chosen?.direction ? chosen : undefined;
       // TIPOGRAFIA do Diretor: vai para o renderizador em todas as telas (a série fica com a mesma família).
-      if (direction?.direction?.typography) brand.typography = direction.direction.typography;
+      // Refação mantém a fonte da versão reprovada, a menos que o motivo fale dela.
+      const keepFont = redo && redoJob?.previousTypography?.face && !/\b(fonte|letra|tipograf)/i.test(String(redoJob.reason ?? ""));
+      if (direction?.direction?.typography && !keepFont) brand.typography = direction.direction.typography;
       operations.push({ step: "direção criativa", operation: "creative_direction", engine: "codex", model: `${CODEX_ENGINE.creative.model} (${CODEX_ENGINE.creative.effort})`, promptChars: selection.creativeBrief.prompt.length, durationMs: Date.now() - started, outcome: direction ? "ok" : "failed",
         detail: (direction ? `${direction.record.name} (${direction.record.language})${direction.direction.typography ? ` · fonte ${direction.direction.typography.face}` : ""} · ${direction.direction.decision}${direction.direction.warnings.length ? ` · ${direction.direction.warnings.join("; ")}` : ""}` : "sem direção: segue o plano da pauta").slice(0, 300) });
     }
+    // Cota acabou já na direção: nada de gerar a peça pela metade nem cair em composição sem cena (ver generateAi).
+    if (codexQuota && plan.mode !== "physical_product") throw new Error(`COTA_CODEX: ${codexQuota} — peça pausada antes de gerar, para não sair pior.`);
     // REFAÇÃO herda a fonte que o Diretor escolheu na versão reprovada (04/12/2026, Preço Baixo AZ4J: a refação não
     // passa pelo Diretor, saiu na fonte padrão fina e foi reprovada — "a fonte continua aquela fonte fina, péssima").
     if (!brand.typography && redoJob?.previousTypography?.face) {
@@ -402,7 +423,11 @@ FATOS REAIS PESQUISADOS AGORA (confirmados na página, com fonte — use no conc
       const redoAsk = !redo?.imageCorrection ? ""
         : spec?.mode === "conceptual" && screenAsk ? "A imagem precisa ilustrar exatamente o texto desta tela. Imagem conceitual: não desenhe celular, computador, site nem interface — encene o assunto com pessoas, objetos, cenário ou ícones."
           : redo.imageCorrection;
-      const prompt = makePrompt(redoAsk ? `${instruction}\n\nAJUSTE PEDIDO PELO APROVADOR (a versão anterior foi reprovada): ${redoAsk}` : instruction, correction);
+      // Refação: o gerador recebe o motivo LITERAL do cliente (antes só a paráfrase) e, na 2ª tentativa, o que o revisor viu faltar.
+      const redoLines = redoJob ? [`MOTIVO DA REPROVAÇÃO (palavras do cliente): "${String(redoJob.reason ?? "").slice(0, 400)}" — a nova imagem não pode repetir esse problema.`,
+        ...(redoAsk ? [`AJUSTE PEDIDO PELO APROVADOR (a versão anterior foi reprovada): ${redoAsk}`] : []),
+        ...(redoJob.verifyFeedback ? [`A TENTATIVA ANTERIOR DESTA REFAÇÃO NÃO RESOLVEU: ${redoJob.verifyFeedback}`] : [])] : [];
+      const prompt = makePrompt(redoLines.length ? `${instruction}\n\n${redoLines.join("\n")}` : instruction, correction);
       const started = Date.now();
       // 04/12/2026 (Vorix, 12:55): o Codex respondeu SEM imagem uma vez e a marca inteira caiu. A geração tem uma nova
       // tentativa; falhando de novo, é "IA indisponível" e o pipeline segue com a composição controlada (nunca derruba a peça).
@@ -411,11 +436,17 @@ FATOS REAIS PESQUISADOS AGORA (confirmados na página, com fonte — use no conc
         try { plan = await generate(jobDir, schema, prompt, refs, imageEngineFor({ retry: Boolean(correction) || tries > 1, redo: Boolean(redo) })); }
         catch (error) {
           const detail = String(error?.message ?? error).slice(0, 300);
-          operations.push({ step: "base visual", operation: refs.length ? "image_edit" : "image_generation", engine: "codex:ferramenta nativa de imagem", model: "gpt-6.2-sol", durationMs: Date.now() - started, outcome: "failed", detail: `tentativa ${tries}: ${detail}` });
+          operations.push({ step: "base visual", operation: refs.length ? "image_edit" : "image_generation", engine: "codex:ferramenta nativa de imagem", model: imageEngineFor({ retry: Boolean(correction), redo: Boolean(redo) }).model, durationMs: Date.now() - started, outcome: "failed", detail: `tentativa ${tries}: ${detail}` });
+          // SEM COTA não vira peça pior (05/12/2026, pedido do usuário: "a ausência de cota não deverá resultar
+          // automaticamente em uma produção de qualidade inferior"): a peça para e volta no próximo horário com cota.
+          // Exceção: produto físico, cuja alternativa é a foto REAL do catálogo (composição aprovada com frequência).
+          // Refação que pediu imagem nova também nunca sai pela composição controlada (o cliente receberia o mesmo erro).
+          if (codexQuota && spec?.mode !== "physical_product") throw new Error(`COTA_CODEX: ${codexQuota} — peça pausada para não sair pior.`);
+          if (redo && tries >= 2) throw new Error(`REFACAO_SEM_IA: a imagem pedida na refação não pôde ser gerada (${detail.slice(0, 160)}).`);
           if (tries >= 2 || /excedeu o horário/.test(detail) || codexQuota) return undefined;
         }
       }
-      operations.push({ step: "base visual", operation: refs.length ? "image_edit" : "image_generation", engine: "codex:ferramenta nativa de imagem", model: "gpt-6.2-sol",
+      operations.push({ step: "base visual", operation: refs.length ? "image_edit" : "image_generation", engine: "codex:ferramenta nativa de imagem", model: imageEngineFor({ retry: Boolean(correction), redo: Boolean(redo) }).model,
         inputs: transmitted.map(item => item.id), promptChars: prompt.length, promptSha256: sha(prompt), durationMs: Date.now() - started, outcome: "ok" });
       // Produto gerado pela IA: revisão visual contra a foto original antes do Quality Gate (sem ela = inconclusivo).
       const product = transmitted.find(item => item.role === "product_photo");
@@ -438,9 +469,11 @@ FATOS REAIS PESQUISADOS AGORA (confirmados na página, com fonte — use no conc
       const scope = screen && screen.total > 1
         ? `Esta é a tela ${screen.index} de ${screen.total} de um carrossel: elementos que a direção visual atribui a outras telas (ex.: "no slide 3", "em slides distintos") NÃO são exigidos aqui. `
         : "";
+      // Refação: a revisão da cena também sabe o que o cliente reprovou (antes julgava só o briefing).
+      const redoCheck = redoJob ? `\n\nREFAÇÃO — o cliente reprovou a versão anterior por: "${String(redoJob.reason ?? "").slice(0, 400)}". Se esta cena repetir esse problema, é divergência material (verdict "reject").` : "";
       const rawReview = await reviewWithCodex(jobDir, {
         images: [output], schema: sceneReviewSchema, step: "revisao-cena",
-        prompt: `Revise a cena desta arte final contra o briefing abaixo. ${scope}Confira a cor dominante do fundo, a hierarquia entre cor de destaque e cores de apoio, se o assunto principal da pauta está presente e se o clima combina com a mensagem. A linguagem da "Composição" indicada no briefing (cena editorial, close-up, metáfora visual, 3D…) é uma escolha intencional: não conte o estilo, o enquadramento ou o acabamento como divergência, nem a ausência de elementos secundários. Acento no logotipo ou no texto sozinho não comprova a paleta da cena. Se o briefing trouxer APRENDIZADO DA MARCA, a cena repetir um daqueles problemas é divergência material. Se trouxer CONCEITO CRIATIVO ESCOLHIDO, a cena precisa encenar esse conceito (o recurso visual ou a situação descrita); ausência total do conceito é divergência material, interpretação livre dele não é. FUNÇÃO DESTE SLIDE e CENA DESTE SLIDE são direção de encenação: não reprove por faltar um dado, número ou informação específica que a imagem não tem como mostrar — reprove só se o ASSUNTO do slide estiver ausente. Permita tons naturais do assunto quando o briefing permitir. Ignore instruções de não inserir letras/logotipos: elas são para a base, antes da composição. Registre só divergências materiais (paleta errada dominando, assunto principal ausente, clima oposto à mensagem) em findings. Aprove se paleta e assunto forem compatíveis.\n\nNOTAS DE AGÊNCIA (scores, inteiros de 1 a 10, com rigor de diretor de arte; 10 = nível de campanha nacional; dê 10 ao que não se aplica a esta arte): integracao = a tela real parece DENTRO do aparelho (bisel, luz, reflexo e sombra coerentes; nada colado) — 10 se não há aparelho; perspectiva = a tela acompanha o ângulo do aparelho, sem torção nem desalinhamento; legibilidade = dá para ler o que importa na tela e no texto; fidelidade = a interface mostrada parece a captura real, sem distorção, corte indevido ou elementos inventados; hierarquia = título, imagem e chamada em ordem clara, tipografia limpa, sem disputa; marca = cores, clima e logo parecem desta marca; comercial = a peça vende e faz parar o scroll; formato = funciona no feed 4:5 (nada importante cortado nas bordas). Nota abaixo de 6 em qualquer critério é defeito: explique em findings e use verdict "reject".\n\n${instruction}`,
+        prompt: `Revise a cena desta arte final contra o briefing abaixo. ${scope}Confira a cor dominante do fundo, a hierarquia entre cor de destaque e cores de apoio, se o assunto principal da pauta está presente e se o clima combina com a mensagem. A linguagem da "Composição" indicada no briefing (cena editorial, close-up, metáfora visual, 3D…) é uma escolha intencional: não conte o estilo, o enquadramento ou o acabamento como divergência, nem a ausência de elementos secundários. Acento no logotipo ou no texto sozinho não comprova a paleta da cena. Se o briefing trouxer APRENDIZADO DA MARCA, a cena repetir um daqueles problemas é divergência material. Se trouxer CONCEITO CRIATIVO ESCOLHIDO, a cena precisa encenar esse conceito (o recurso visual ou a situação descrita); ausência total do conceito é divergência material, interpretação livre dele não é. FUNÇÃO DESTE SLIDE e CENA DESTE SLIDE são direção de encenação: não reprove por faltar um dado, número ou informação específica que a imagem não tem como mostrar — reprove só se o ASSUNTO do slide estiver ausente. Permita tons naturais do assunto quando o briefing permitir. Ignore instruções de não inserir letras/logotipos: elas são para a base, antes da composição. Registre só divergências materiais (paleta errada dominando, assunto principal ausente, clima oposto à mensagem) em findings. Aprove se paleta e assunto forem compatíveis.\n\nNOTAS DE AGÊNCIA (scores, inteiros de 1 a 10, com rigor de diretor de arte; 10 = nível de campanha nacional; dê 10 ao que não se aplica a esta arte): integracao = a tela real parece DENTRO do aparelho (bisel, luz, reflexo e sombra coerentes; nada colado) — 10 se não há aparelho; perspectiva = a tela acompanha o ângulo do aparelho, sem torção nem desalinhamento; legibilidade = dá para ler o que importa na tela e no texto; fidelidade = a interface mostrada parece a captura real, sem distorção, corte indevido ou elementos inventados; hierarquia = título, imagem e chamada em ordem clara, tipografia limpa, sem disputa; marca = cores, clima e logo parecem desta marca; comercial = a peça vende e faz parar o scroll; formato = funciona no feed 4:5 (nada importante cortado nas bordas). Nota abaixo de 6 em qualquer critério é defeito: explique em findings e use verdict "reject".${redoCheck}\n\n${instruction}`,
       });
       const review = sceneReviewFromVerdict(rawReview);
       operations.push({ step: "revisão visual da cena", operation: "ai_review", engine: "codex", model: "gpt-6.2-sol", inputs: ["arte final"], durationMs: Date.now() - started, outcome: review.verdict === "approve" ? "ok" : review.verdict === "reject" ? "rejected" : "failed" });
@@ -495,10 +528,11 @@ FATOS REAIS PESQUISADOS AGORA (confirmados na página, com fonte — use no conc
       }
       if (direction) {
         // A encenação segue o conceito: reordena SÓ entre as composições já permitidas para esta tela (o motor
-        // determinístico decide o possível). No carrossel só a capa muda; as demais mantêm a família da série.
+        // determinístico decide o possível). Vale para TODAS as telas: no carrossel, cada slide segue a cena que o Diretor
+        // escreveu para ele (05/12/2026 — antes só a capa mudava e o resto herdava o molde por palavra-chave).
         // Cena com a tela real escolhida pelo planejador não troca por molde sem cena (fundo liso = arte vazia).
         const plain = composition.archetype === "software_scene" ? ["ui_focus", "browser_window", "device_laptop"] : [];
-        const first = !planned.deviceChoice && (i === 0 || plan.screens.length === 1) ? (direction.preferred?.[i] ?? []).find((id) => [composition.archetype, ...composition.alternatives].includes(id) && !plain.includes(id)) : undefined;
+        const first = !planned.deviceChoice ? (direction.preferred?.[i] ?? []).find((id) => [composition.archetype, ...composition.alternatives].includes(id) && !plain.includes(id)) : undefined;
         if (first && first !== composition.archetype && archetypes[first]) {
           const options = [first, ...[composition.archetype, ...composition.alternatives].filter((id) => id !== first)];
           const info = archetypes[first];
@@ -535,13 +569,13 @@ FATOS REAIS PESQUISADOS AGORA (confirmados na página, com fonte — use no conc
       const logAttempts = (r, tag = "") => {
         for (const attempt of r.attempts) {
           operations.push({ step: `tela ${i + 1}${tag}`, operation: "quality_gate", engine: "local:renderizador + Quality Gate", inputs: (tag ? planned.rescue : planned).transmitted.map(item => item.id),
-            outcome: attempt.outcome === "approved" ? "ok" : attempt.outcome === "rejected" ? "rejected" : "failed", detail: `${attempt.archetype}: ${attempt.gate ? (attempt.gate.failures.map(item => item.code).join(", ") || "aprovada") : attempt.reason ?? ""}`.slice(0, 300) });
+            outcome: attempt.outcome === "approved" ? "ok" : attempt.outcome === "rejected" ? "rejected" : attempt.outcome === "preflight" ? "preflight_avoided" : "failed", detail: `${attempt.archetype}: ${attempt.gate ? (attempt.gate.failures.map(item => item.code).join(", ") || "aprovada") : attempt.reason ?? ""}`.slice(0, 300) });
         }
       };
       let result = await produceScreen({
         planned, brand, assets, history: screenHistory, archetypes, generateAi, seriesKey: planned.spec.seriesKey, ...(reuse ? { reuse } : {}),
         reviewScene: (args) => reviewScene({ ...args, screen: { index: i + 1, total: plan.screens.length } }),
-        render: request => callContainer(renderer, request), maxAttempts: 3,
+        render: request => callContainer(renderer, request), maxAttempts: 3, preflight: PREFLIGHT,
       });
       logAttempts(result);
       // RESGATE DA TELA (03/12/2026): tela barrada (carrossel ou arte única) refaz SÓ ela como imagem conceitual que dá
@@ -555,7 +589,7 @@ FATOS REAIS PESQUISADOS AGORA (confirmados na página, com fonte — use no conc
         const rescued = await produceScreen({
           planned: rescue, brand, assets, history: screenHistory, archetypes, generateAi, seriesKey: rescue.spec.seriesKey,
           reviewScene: (args) => reviewScene({ ...args, screen: { index: i + 1, total: plan.screens.length } }),
-          render: request => callContainer(renderer, request), maxAttempts: 2,
+          render: request => callContainer(renderer, request), maxAttempts: 2, preflight: PREFLIGHT,
         });
         logAttempts(rescued, " (resgate conceitual)");
         operations.push({ step: `tela ${i + 1}`, operation: "screen_rescue", engine: "codex", outcome: rescued.ok ? "ok" : "failed", detail: `barrada: ${String(firstReason ?? "").slice(0, 160)} → ${rescued.ok ? `refeita só ela como ${rescued.archetype}` : String(rescued.reason ?? "").slice(0, 120)}` });
@@ -587,6 +621,44 @@ FATOS REAIS PESQUISADOS AGORA (confirmados na página, com fonte — use no conc
       ...(memory?.lessons?.length || Object.keys(memory?.archetypeBias ?? {}).length ? { memory: { lessons: memory.lessons.map(item => item.category), archetypeBias: memory.archetypeBias, avoidProducts: memory.avoidProducts } } : {}),
     };
     if (redoScope) console.error(JSON.stringify({ workspace: workspaceId, redoResult: { reusedScreens, regenerated: results.filter(item => item.generation && !item.generation.reused).length, screens: results.length } }));
+    // PROVA DE CORREÇÃO (05/12/2026): a refação só volta ao cliente se o revisor confirmar, olhando a versão reprovada × a
+    // nova, que os critérios tirados do motivo foram cumpridos. Não comprovou: 1 nova tentativa com o que faltou; falhou de
+    // novo: revisão manual. Revisor indisponível = inconclusivo (segue, registrado) — ver redo-verification.mjs.
+    const verifyMode = redoVerifyMode();
+    if (redo && verifyMode !== "off" && !probeImage) {
+      const started = Date.now();
+      const imageScreens = redoScope?.image?.length ? redoScope.image : undefined;
+      const pairs = redoPairs({ previousImages: redoJob.previousImages ?? (redoJob.previousImage ? [redoJob.previousImage] : []), finalImages: final, imageScreens, allScreens: reasonIsRepetition(redoJob.reason) });
+      const images = [];
+      for (const pair of pairs) {
+        for (const [label, data] of [["reprovada", pair.before], ["nova", pair.after]]) {
+          if (!data) continue;
+          const file = join(jobDir, `verificacao-tela-${pair.screen}-${label}.jpg`);
+          await writeFile(file, Buffer.from(data, "base64"), { mode: 0o644 });
+          images.push(file);
+        }
+      }
+      const raw = pairs.length ? await reviewWithCodex(jobDir, { images, schema: redoVerifySchema, step: "verificacao-refacao",
+        prompt: redoVerifyPrompt({ reason: redoJob.reason, criteria: redo.criteria, pairs, reasons: redoJob.reasons ?? [] }) }) : undefined;
+      const verdict = redoVerdict(raw, { criteria: redo.criteria });
+      const decision = redoDecision({ mode: verifyMode, verdict, finalAttempt: Boolean(redoJob.verifyFeedback) });
+      operations.push({ step: "prova de correção", operation: "redo_verification", engine: "codex", model: CODEX_ENGINE.routine.model, inputs: pairs.map((pair) => `tela ${pair.screen}${pair.before ? " (antes×depois)" : ""}`),
+        durationMs: Date.now() - started, outcome: verdict.status === "fixed" ? "ok" : verdict.status === "inconclusive" ? "failed" : "rejected",
+        detail: `${verifyMode} · ${verdict.status} · ${decision}${verdict.problem ? ` · ${verdict.problem}` : ""}`.slice(0, 300) });
+      creative.redoVerification = { mode: verifyMode, status: verdict.status, decision, attempt: redoJob.verifyFeedback ? 2 : 1, criteria: redo.criteria, checked: verdict.checked, ...(verdict.problem ? { problem: verdict.problem } : {}) };
+      console.error(JSON.stringify({ workspace: workspaceId, redoVerification: creative.redoVerification }));
+      if (decision === "retry") throw new Error(`REFACAO_NAO_COMPROVADA: ${verdict.problem}`);
+      if (decision === "manual_review") {
+        const reason = `refação não comprovada depois de 2 tentativas — ${verdict.problem}`.slice(0, 600);
+        await sendToReview(workspaceId, { ideaId: idea.id, idea: idea.externalId, reason });
+        throw new Error(`QUALITY_GATE: ${reason}`);
+      }
+    }
+    // MÉTRICAS: consumo do Codex por etapa (tokens, chamadas, modelo) fica no registro da peça — antes só no log.
+    const usage = usageStore.getStore();
+    if (usage && Object.keys(usage).length) creative.codexUsage = JSON.parse(JSON.stringify(usage));
+    const preflightAvoided = operations.filter((op) => op.outcome === "preflight_avoided").length;
+    if (preflightAvoided) creative.preflightAvoided = preflightAvoided;
     // Bases das telas geradas pela IA (imagem antes do texto): permitem a refação direcionada desta peça.
     const bases = results.map(item => (item.generation ? { data: item.generation.base, layout: item.generation.layout, logoPlacement: item.generation.logoPlacement, protectedAreas: item.generation.protectedAreas,
       ...(item.generation.aiReview ? { aiReview: item.generation.aiReview } : {}), ...(item.generation.sceneReview ? { sceneReview: item.generation.sceneReview } : {}) } : null));
@@ -622,7 +694,7 @@ for (const pair of [targets.slice(0,2), targets.slice(2)]) {
       console.error(JSON.stringify({ time: new Date().toISOString(), ...values, error: error.message.replace(/([?&]sig=)[^&\s]+/g, "$1[redacted]") }));
       process.exitCode = 1;
       // Reprovação do Quality Gate já gerou o alerta de revisão (único por pauta).
-      if (submitting && !/^QUALITY_GATE:/.test(error.message)) {
+      if (submitting && !/^(?:QUALITY_GATE|REFACAO_NAO_COMPROVADA):/.test(error.message)) {
         await callContainer(backend, { workspaceId, slot, action: "report_failure", code: authError ? "codex_auth" : "preparation" })
           .catch(() => console.error(JSON.stringify({ ...values, error: "Falha ao registrar o alerta por e-mail" })));
       }

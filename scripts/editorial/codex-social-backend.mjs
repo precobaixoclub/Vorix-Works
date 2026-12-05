@@ -261,7 +261,9 @@ async function brandMemory() {
   const { rows } = await db.query(`select q.workspace_id, q.publication_id, q.decision, q.reason, q.decided_at,
       jsonb_build_object('editorialIdeaId', p.source_artifacts->0->'payload'->'editorialIdeaId', 'imageUrls', p.source_artifacts->0->'payload'->'imageUrls',
         'catalogProductCodes', p.source_artifacts->0->'payload'->'catalogProductCodes',
-        'creative', jsonb_build_object('archetypes', p.source_artifacts->0->'payload'->'creative'->'archetypes')) as payload
+        'creative', jsonb_build_object('archetypes', p.source_artifacts->0->'payload'->'creative'->'archetypes', 'mode', p.source_artifacts->0->'payload'->'creative'->'mode',
+          'direction', jsonb_build_object('name', p.source_artifacts->0->'payload'->'creative'->'direction'->'name', 'language', p.source_artifacts->0->'payload'->'creative'->'direction'->'language',
+            'typography', p.source_artifacts->0->'payload'->'creative'->'direction'->'typography'))) as payload
     from publication_approval_requests q join publication_plans p on p.id=q.publication_id and p.tenant_id=q.tenant_id and p.workspace_id=q.workspace_id
     where q.tenant_id=$1 and q.workspace_id=$2 and q.decision is not null and q.decided_at > now() - interval '60 days'
     order by q.decided_at desc limit 120`, [tenantId, workspaceId]);
@@ -275,6 +277,8 @@ const memorySummary = memory => ({
   // Memória v2: aprendizados com status (confirmado/em observação), evidência (peças de origem) e regras de plano.
   learnings: memory.learnings?.map(item => ({ id: item.id, status: item.status, occurrences: item.occurrences, evidence: item.evidence, lastAt: item.lastAt })),
   planRules: memory.planRules,
+  // Memória positiva: acertos aprovados por linguagem (contestados ficam registrados, mas fora da orientação).
+  positives: memory.positives?.map(item => ({ id: item.id, status: item.status, approvals: item.approvals, modes: item.modes, examples: item.examples, lastAt: item.lastAt, ...(item.contestedAt ? { contestedAt: item.contestedAt } : {}) })),
   guidance: { software: memoryGuidance(memory, "image", { mode: "software" }), physical: memoryGuidance(memory, "image", { mode: "physical_product" }), redo: memoryGuidance(memory, "redo") },
 });
 
@@ -617,7 +621,7 @@ async function claimRedo() {
       where n.tenant_id=r.tenant_id and n.workspace_id=r.workspace_id and n.idea_id=r.idea_id and n.status='pending' and n.created_at > r.created_at)`, [tenantId, workspaceId]);
   const { rows: [job] } = await db.query(`update publication_redo_requests set status='running', updated_at=now() where id = (
       select id from publication_redo_requests where tenant_id=$1 and workspace_id=$2 and status='pending'
-        and not (coalesce(detail, '') like 'COTA_CODEX%' and updated_at > now() - interval '30 minutes') order by created_at limit 1 for update skip locked)
+        and not ((coalesce(detail, '') like 'COTA_CODEX%' or coalesce(detail, '') like 'VALIDACAO_PENDENTE%') and updated_at > now() - interval '30 minutes') order by created_at limit 1 for update skip locked)
     returning id, publication_id, idea_id, reason, attempt, slot`, [tenantId, workspaceId]);
   if (!job) return { job: null };
   const idea = await c.editorialIdeaRepository.get(workspaceId, job.idea_id);
@@ -734,7 +738,9 @@ async function videoRecentPieces(allIdeas) {
 async function videoBrandMemory(memory) {
   const { rows } = await db.query(`select q.workspace_id, q.publication_id, q.decision, q.reason, q.decided_at,
       jsonb_build_object('editorialIdeaId', p.source_artifacts->0->'payload'->'editorialIdeaId', 'catalogProductCodes', p.source_artifacts->0->'payload'->'catalogProductCodes',
-        'creative', jsonb_build_object('archetypes', p.source_artifacts->0->'payload'->'creative'->'archetypes')) as payload
+        'creative', jsonb_build_object('archetypes', p.source_artifacts->0->'payload'->'creative'->'archetypes', 'mode', p.source_artifacts->0->'payload'->'creative'->'mode',
+          'direction', jsonb_build_object('name', p.source_artifacts->0->'payload'->'creative'->'direction'->'name', 'language', p.source_artifacts->0->'payload'->'creative'->'direction'->'language',
+            'typography', p.source_artifacts->0->'payload'->'creative'->'direction'->'typography'))) as payload
     from publication_approval_requests q join publication_plans p on p.id=q.publication_id and p.tenant_id=q.tenant_id and p.workspace_id=q.workspace_id
     where q.tenant_id=$1 and q.workspace_id=$2 and q.decision is not null and q.decided_at > now() - interval '60 days' order by q.decided_at desc limit 120`, [tenantId, workspaceId]);
   return memory.buildCreativeMemory(memory.feedbackEventsFromRows(rows), { workspaceId });
@@ -1281,8 +1287,9 @@ async function run() {
     return { brand: workspace.name, days, metrics: metrics[workspaceId] ?? null };
   }
   if (mode === "finish_redo") {
-    // "pending" = sem cota do Codex: a refação volta para a fila (sem aviso de falha ao cliente) e é retomada quando a cota voltar.
-    requireCondition(typeof request.jobId === "string" && (["done", "failed"].includes(request.status) || (request.status === "pending" && /^COTA_CODEX/.test(String(request.detail ?? "")))), "Conclusão de refação inválida");
+    // "pending" = sem cota do Codex ou validação pendente (revisor indisponível, arte guardada): a refação volta para a
+    // fila (sem aviso de falha ao cliente) e é retomada a cada 30 min.
+    requireCondition(typeof request.jobId === "string" && (["done", "failed"].includes(request.status) || (request.status === "pending" && /^(?:COTA_CODEX|VALIDACAO_PENDENTE)/.test(String(request.detail ?? "")))), "Conclusão de refação inválida");
     await db.query(`update publication_redo_requests set status=$3, detail=$4, updated_at=now() where id=$1 and workspace_id=$2 and status='running'`,
       [request.jobId, workspaceId, request.status, typeof request.detail === "string" ? redactSecrets(request.detail).slice(0, 600) : null]);
     return { finished: true };

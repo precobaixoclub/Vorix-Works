@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { reasonIsRepetition, redoCriteria, redoDecision, redoPairs, redoVerdict, redoVerifyMode, redoVerifyPrompt } from "../scripts/editorial/redo-verification.mjs";
+import { previousReasonsOf, reasonIsRepetition, redoCriteria, redoDecision, redoPairs, redoVerdict, redoVerifyMode, redoVerifyPrompt } from "../scripts/editorial/redo-verification.mjs";
 
 test("modo: enforce por padrão; observe/off por variável; valor inválido volta a enforce", () => {
   assert.equal(redoVerifyMode({}), "enforce");
@@ -9,12 +9,22 @@ test("modo: enforce por padrão; observe/off por variável; valor inválido volt
   assert.equal(redoVerifyMode({ VORIX_REDO_VERIFY: "talvez" }), "enforce");
 });
 
-test("critérios: limpos, sem repetição, no máximo 5; sem critério usa o próprio motivo", () => {
+test("critérios: limpos, sem repetição, no máximo 6; sem critério usa o próprio motivo", () => {
   assert.deepEqual(redoCriteria(["  cada tela mostra uma captura diferente ", "cada tela mostra uma captura diferente", "ok"], "x"), ["cada tela mostra uma captura diferente"]);
-  assert.equal(redoCriteria(Array.from({ length: 9 }, (_, i) => `critério visível número ${i}`), "x").length, 5);
+  assert.equal(redoCriteria(Array.from({ length: 9 }, (_, i) => `critério visível número ${i}`), "x").length, 6);
   const fallback = redoCriteria([], "mesmo print em todas as telas");
   assert.equal(fallback.length, 1);
   assert.match(fallback[0], /mesmo print em todas as telas/);
+});
+
+test("motivos anteriores continuam valendo: entram nos critérios de reserva e saem sem o atual", () => {
+  const reasons = ["imagem sem relação com o texto", "mesmo print em todas as telas", "imagem sem relação com o texto", "fonte fina demais"];
+  assert.deepEqual(previousReasonsOf(reasons, "fonte fina demais"), ["imagem sem relação com o texto", "mesmo print em todas as telas"]);
+  assert.deepEqual(previousReasonsOf(undefined, "x"), []);
+  const fallback = redoCriteria([], "fonte fina demais", previousReasonsOf(reasons, "fonte fina demais"));
+  assert.equal(fallback.length, 3);
+  assert.match(fallback[1], /imagem sem relação/);
+  assert.match(fallback[2], /mesmo print/);
 });
 
 test("veredito: só 'fixed' com todos os critérios atendidos; critério sem resposta conta como não atendido", () => {
@@ -31,10 +41,11 @@ test("veredito: só 'fixed' com todos os critérios atendidos; critério sem res
   assert.equal(bad.problem, "a tela 3 repete o print da tela 1");
 });
 
-test("veredito: revisor indisponível (sem cota) ou resposta incoerente = inconclusivo, nunca trava a fila", () => {
+test("veredito: revisor indisponível (sem cota) ou resposta incoerente = inconclusivo → validação pendente, nunca reenvia sem prova", () => {
   assert.equal(redoVerdict(undefined, { criteria: ["x"] }).status, "inconclusive");
   assert.equal(redoVerdict({ fixed: "sim" }, { criteria: ["x"] }).status, "inconclusive");
-  assert.equal(redoDecision({ mode: "enforce", verdict: { status: "inconclusive" }, finalAttempt: false }), "submit");
+  assert.equal(redoDecision({ mode: "enforce", verdict: { status: "inconclusive" }, finalAttempt: false }), "pending_validation");
+  assert.equal(redoDecision({ mode: "enforce", verdict: { status: "inconclusive" }, finalAttempt: true }), "pending_validation");
 });
 
 test("decisão: não comprovada → 1 nova tentativa → revisão manual; observe e off só registram", () => {
@@ -67,4 +78,34 @@ test("pedido ao revisor: motivo literal, ordem das imagens e critérios numerado
   assert.match(prompt, /1\) tela 1 — VERSÃO REPROVADA \| 2\) tela 1 — VERSÃO NOVA \| 3\) tela 2 — VERSÃO NOVA/);
   assert.match(prompt, /1\. cada tela mostra uma captura diferente/);
   assert.match(prompt, /"anterior"/);
+});
+
+test("piloto: revisor indisponível guarda a arte (validação pendente) e a retomada só verifica — nunca gera de novo nem reenvia sem prova", async () => {
+  const fs = await import("node:fs");
+  const schedule = fs.readFileSync("scripts/editorial/codex-social-schedule.mjs", "utf8");
+  const redo = fs.readFileSync("scripts/editorial/codex-social-redo.mjs", "utf8");
+  const backend = fs.readFileSync("scripts/editorial/codex-social-backend.mjs", "utf8");
+  assert.match(schedule, /if \(decision === "pending_validation"\) \{[\s\S]{0,400}writeFile\(pendingFile\(redoJob\.id\)[\s\S]{0,300}throw new Error\("REFACAO_VALIDACAO_PENDENTE:/);
+  assert.match(schedule, /const pendingRedo = redoJob && submitting \? await readPendingValidation\(redoJob\.id\) : undefined;/);
+  assert.match(schedule, /const redo = pendingRedo\?\.redo \?\? \(redoJob \? await rewriteForRedo\(redoJob\) : undefined\);/, "retomada não reescreve");
+  assert.match(schedule, /if \(pendingRedo\) \{[\s\S]{0,900}await proveCorrection\([\s\S]{0,700}return await submitArt\(/, "retomada: prova e envio, sem gerar");
+  assert.match(schedule, /QUALITY_GATE\|REFACAO_NAO_COMPROVADA\|REFACAO_VALIDACAO_PENDENTE\):/, "validação pendente não dispara e-mail de falha");
+  assert.match(redo, /REFACAO_VALIDACAO_PENDENTE[\s\S]{0,200}status: "pending", detail: `VALIDACAO_PENDENTE:/);
+  assert.match(backend, /\^\(\?:COTA_CODEX\|VALIDACAO_PENDENTE\)/, "o backend aceita devolver à fila só nesses dois casos");
+  assert.match(backend, /like 'VALIDACAO_PENDENTE%'\) and updated_at > now\(\) - interval '30 minutes'/, "retomada a cada 30 min, sem concorrência");
+  // Motivos anteriores da pauta chegam ao gerador, à revisão da cena, aos critérios e ao revisor da prova.
+  assert.match(schedule, /MOTIVOS DE VERSÕES ANTERIORES DESTA PAUTA/);
+  assert.match(schedule, /Versões anteriores desta pauta também foram reprovadas por/);
+  assert.match(schedule, /redoCriteria\(output\.criteria, job\.reason, previousReasonsOf\(job\.reasons, job\.reason\)\)/);
+});
+
+test("piloto: revisão da arte final (todas as telas + conjunto) em observação por padrão; registro da execução completo", async () => {
+  const fs = await import("node:fs");
+  const schedule = fs.readFileSync("scripts/editorial/codex-social-schedule.mjs", "utf8");
+  assert.match(schedule, /\["off", "observe", "enforce"\]\.includes\(process\.env\.VORIX_FINAL_REVIEW\) \? process\.env\.VORIX_FINAL_REVIEW : "observe"/);
+  assert.match(schedule, /final\.slice\(0, 10\)/);
+  assert.match(schedule, /No conjunto: a mesma imagem\/captura repetida entre telas/);
+  assert.match(schedule, /await finalArtReview\(\{ workspaceId, jobDir, idea, final, creative, operations, texts:/);
+  for (const field of ["director", "memory", "strategy", "tools", "preflight", "images", "usage", "finalReview", "fallbacks", "problems"]) assert.match(schedule, new RegExp(`\n    ${field}: `), `runSummary.${field}`);
+  assert.match(schedule, /creative\.codexUsage = JSON\.parse\(JSON\.stringify\(usage\)\)/, "consumo por etapa continua no registro da peça");
 });

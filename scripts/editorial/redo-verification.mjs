@@ -5,7 +5,8 @@
  *  1. a reescrita transforma o motivo em critérios verificáveis (o que precisa estar VISÍVEL na nova versão);
  *  2. antes de reenviar, um revisor olha a versão reprovada × a nova, tela a tela, e marca cada critério;
  *  3. não comprovou → 1 nova tentativa com o que faltou; falhou de novo → revisão manual (nunca reenvia no escuro).
- * Revisor indisponível (sem cota, erro) = inconclusivo: segue como antes, registrado no rastro — nunca trava a fila.
+ * Revisor indisponível (sem cota, erro) = inconclusivo: a arte produzida fica GUARDADA numa fila de validação pendente e
+ * só é enviada depois de comprovada — nunca é reenviada como corrigida sem verificação, nem gerada de novo (05/12/2026).
  */
 
 export const REDO_VERIFY_MODES = ["off", "observe", "enforce"];
@@ -17,10 +18,20 @@ export function redoVerifyMode(env = process.env) {
 }
 
 /** Critérios vindos da reescrita: frases curtas, sem duplicatas, no máximo 5. Sem critério = usa o próprio motivo. */
-export function redoCriteria(raw, reason) {
+export function redoCriteria(raw, reason, previousReasons = []) {
   const list = (Array.isArray(raw) ? raw : []).map((item) => String(item ?? "").replace(/\s+/g, " ").trim()).filter((item) => item.length >= 8);
-  const unique = [...new Set(list)].slice(0, 5).map((item) => item.slice(0, 220));
-  return unique.length ? unique : [`O problema apontado pelo cliente não aparece mais: "${String(reason ?? "").trim().slice(0, 200)}"`];
+  const unique = [...new Set(list)].slice(0, 6).map((item) => item.slice(0, 220));
+  if (unique.length) return unique;
+  // Sem critério da reescrita: o motivo atual e os anteriores desta pauta viram os critérios (nenhum pode voltar).
+  return [...new Set([reason, ...previousReasons].map((item) => String(item ?? "").trim()).filter(Boolean))].slice(0, 4)
+    .map((item) => `O problema apontado pelo cliente não aparece: "${item.slice(0, 200)}"`);
+}
+
+/** Motivos ANTERIORES da mesma pauta (sem o atual), na ordem — continuam valendo em todas as refações seguintes. */
+export function previousReasonsOf(reasons, current) {
+  const now = String(current ?? "").trim();
+  const list = (Array.isArray(reasons) ? reasons : []).map((item) => String(item ?? "").trim()).filter((item) => item && item !== now);
+  return [...new Set(list)].slice(-4);
 }
 
 export const redoVerifySchema = {
@@ -74,14 +85,19 @@ export function redoVerdict(raw, { criteria }) {
 
 /**
  * Decisão depois do veredito. `finalAttempt`: já é a nova tentativa (feita com o que faltou na primeira).
- *  - fixed / inconclusive / observe → envia;
+ *  - fixed → envia; observe/off → envia (só registra);
+ *  - inconclusive (revisor indisponível) → validação pendente: a arte fica guardada e é conferida depois, sem gerar de novo;
  *  - not_fixed na 1ª → nova tentativa (retry);
  *  - not_fixed na última → revisão manual.
  */
 export function redoDecision({ mode, verdict, finalAttempt }) {
-  if (mode === "off" || mode === "observe" || verdict.status !== "not_fixed") return "submit";
+  if (mode === "off" || mode === "observe" || verdict.status === "fixed") return "submit";
+  if (verdict.status === "inconclusive") return "pending_validation";
   return finalAttempt ? "manual_review" : "retry";
 }
+
+/** Validação pendente guardada há mais de 3 dias é descartada (a refação já foi substituída ou cancelada). */
+export const PENDING_VALIDATION_MAX_MS = 3 * 24 * 60 * 60 * 1000;
 
 /**
  * Telas a comparar: as que o motivo criticou (imagem), ou todas quando o escopo não diz. Motivo de REPETIÇÃO

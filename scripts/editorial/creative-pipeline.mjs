@@ -17,6 +17,11 @@ const AI_OPERATIONS = new Set(["ai_edit_with_reference", "ai_generation", "ai_sc
  */
 export const PREFLIGHT_SCENE = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAKCAIAAAAGpYjXAAAAD0lEQVR4nGMowwEYhrsEAAhEbqGRpbYlAAAAAElFTkSuQmCC";
 export const PREFLIGHT_CODES = new Set(["REPETITION", "UI_ILLEGIBLE", "FEATURE_MISMATCH", "MARGIN", "TEXT_OVERFLOW", "SCREEN_EMPTY", "UI_MISSING", "REFERENCE_MISSING"]);
+/**
+ * Variedade visual (REPETITION) é ALERTA: com a cena neutra a estrutura parece repetida, mas a cena real pode resolver.
+ * Os demais códigos são BLOQUEIOS OBJETIVOS (qualidade, fidelidade, requisito obrigatório): sem alternativa, não gera.
+ */
+export const PREFLIGHT_VARIETY_CODES = new Set(["REPETITION"]);
 
 /** Uma renderização de prova da tela com cena neutra: { blocked, codes, reason, nearestDistance }. Falha do render = inconclusivo (segue). */
 export async function preflightProbe({ request, spec, transmitted, assets, render, textSide }) {
@@ -122,7 +127,7 @@ export async function produceScreen({ planned, brand, assets, history, render, g
         preflightChecked.add(probeKey);
         preflightLog.checked += 1;
         const probe = await preflightProbe({ request, spec, transmitted, assets, render, textSide });
-        // Sem alternativa, gera mesmo assim (como antes): o preflight só evita gasto, nunca derruba a tela sozinho.
+        const objective = (probe.codes ?? []).filter((code) => !PREFLIGHT_VARIETY_CODES.has(code));
         const next = probe.blocked ? spec.composition.alternatives.find((id) => !tried.has(id)) : undefined;
         if (next) {
           preflightLog.avoided += 1;
@@ -130,6 +135,18 @@ export async function produceScreen({ planned, brand, assets, history, render, g
           attempt -= 1;
           archetype = next;
           continue;
+        }
+        if (probe.blocked && objective.length) {
+          // BLOQUEIO OBJETIVO sem alternativa (05/12/2026): tela ilegível, tela errada, margem, texto estourado, captura
+          // ausente — a geração sairia condenada. Não gasta: devolve ao chamador, que leva a estratégia de volta ao Diretor.
+          preflightLog.blocked = (preflightLog.blocked ?? 0) + 1;
+          attempts.push({ attempt, archetype, operation, outcome: "preflight_blocked", codes: probe.codes, reason: `Preflight bloqueou sem gerar: ${probe.reason}` });
+          return { ok: false, preflightBlocked: true, codes: objective, attempts, preflight: preflightLog, reason: `Preflight: ${objective.join(", ")} sem composição alternativa — ${probe.reason}`.slice(0, 400) };
+        }
+        if (probe.blocked) {
+          // ALERTA DE VARIEDADE (só repetição de estrutura com cena neutra): a cena real muda a peça — gera, registrando o alerta.
+          preflightLog.warnings = (preflightLog.warnings ?? 0) + 1;
+          attempts.push({ attempt, archetype, operation, outcome: "preflight_warning", codes: probe.codes, reason: `Preflight (alerta de variedade, gera): ${probe.reason}` });
         }
       }
       const generated = kept

@@ -46,18 +46,20 @@ test("nada de fonte fina: sem escolha do Diretor o título usa fonte de título;
   assert.match(backend, /previousTypography: creative\.direction\?\.typography \?\? creative\.typography/);
 });
 
-test("rodízio medido (05/12/2026): fonte em 2 das últimas 3 peças sai desta peça; marca serifada segue serifada", async () => {
+test("fonte repetida vira contexto, não troca forçada (05/12/2026): identidade tipográfica consistente é permitida", async () => {
   const { sanitizeTypography, typographyLines, overusedFaces } = await import("../dist/application/creative-engine/typography.js");
   assert.deepEqual(overusedFaces(["space-grotesk", "sora", "space-grotesk", "space-grotesk"]), ["space-grotesk"]);
   assert.deepEqual(overusedFaces(["space-grotesk", "sora", "inter-black"]), []);
-  const rotated = sanitizeTypography({ face: "space-grotesk", case: "upper", accentWord: "", reason: "tecnológica" }, { recent: ["space-grotesk", "space-grotesk"] });
-  assert.notEqual(rotated.face, "space-grotesk");
-  assert.match(rotated.reason, /rodízio/);
-  // Sem repetição medida, a escolha do Diretor fica como está.
-  assert.equal(sanitizeTypography({ face: "space-grotesk", case: "upper" }, { recent: ["sora", "space-grotesk"] }).face, "space-grotesk");
-  const serif = sanitizeTypography({ face: "fraunces", case: "sentence" }, { serifOnly: true, recent: ["fraunces", "fraunces"] });
-  assert.ok(["playfair", "dm-serif"].includes(serif.face));
+  // A escolha do Diretor é mantida mesmo repetida; só fica marcada para auditoria.
+  const kept = sanitizeTypography({ face: "space-grotesk", case: "upper", accentWord: "", reason: "identidade da marca" }, { recent: ["space-grotesk", "space-grotesk"] });
+  assert.equal(kept.face, "space-grotesk");
+  assert.match(kept.reason, /identidade da marca.*mantida: repetida/);
+  assert.equal(sanitizeTypography({ face: "space-grotesk", case: "upper" }, { recent: ["sora", "space-grotesk"] }).reason, undefined);
+  // Marca serifada continua serifada (restrição do Perfil da Marca, não rodízio).
+  assert.equal(sanitizeTypography({ face: "fraunces", case: "sentence" }, { serifOnly: true, recent: ["fraunces", "fraunces"] }).face, "fraunces");
+  assert.ok(sanitizeTypography({ face: "space-grotesk", case: "sentence" }, { serifOnly: true }).face !== "space-grotesk");
   const lines = typographyLines({ recent: ["space-grotesk", "space-grotesk", "sora"] }).join(" ");
-  assert.match(lines, /Fora desta peça.*space-grotesk/);
+  assert.match(lines, /space-grotesk apareceu na maioria.*identidade tipográfica da marca/);
+  assert.doesNotMatch(lines, /Fora desta peça/);
   assert.doesNotMatch(lines, /inovador e tecnológico/);
 });

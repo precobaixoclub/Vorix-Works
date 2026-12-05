@@ -98,3 +98,54 @@ test("ativo distinto (RA 05/12, 'mesmo print' reprovado 2x): telas reais esgotad
     assert.ok(screen.rescue?.transmitted.some((ref) => ref.role === "software_capture"), "a captura fica como reserva");
   }
 });
+
+// Memória POSITIVA (05/12/2026): aprovações também ensinam — com contexto, isoladas por empresa, atualizadas por
+// feedback posterior e sem virar molde de layout.
+test("memória positiva: aprovação vira acerto com contexto; reprovação posterior na mesma linguagem contesta", async () => {
+  const { feedbackEventsFromRows, isPositiveLesson } = await import("../dist/application/creative-engine/creative-memory.js");
+  const row = (id, decision, day, language, extra = {}) => ({ workspace_id: extra.ws ?? "ws-a", publication_id: id, decision, decided_at: `2026-12-0${day}T15:00:00Z`, reason: extra.reason,
+    payload: { editorialIdeaId: `idea-${id}`, imageUrls: ["x"], creative: { archetypes: ["concept_scene"], mode: extra.mode ?? "conceptual", direction: { name: `Conceito ${id}`, language, typography: { face: "fraunces" } } } } });
+  const events = feedbackEventsFromRows([
+    row("p1", "approve", 1, "Fotografia editorial"), row("p2", "approve", 2, "fotografia editorial"),
+    row("p3", "approve", 2, "Metáfora visual"),
+    row("p4", "reject", 3, "Metáfora visual", { reason: "não entendi a imagem, tem que se esforçar para entender" }),
+    row("p5", "approve", 3, "Tipografia manifesto", { ws: "ws-b" }),
+  ]);
+  const memory = buildCreativeMemory(events, { workspaceId: "ws-a", now: new Date("2026-12-05T12:00:00Z") });
+  const photo = memory.positives.find((item) => /fotografia/i.test(item.language));
+  assert.equal(photo.status, "confirmed");
+  assert.equal(photo.approvals, 2);
+  assert.deepEqual(photo.faces, ["fraunces"]);
+  const metaphor = memory.positives.find((item) => /metafora|metáfora/i.test(item.language));
+  assert.equal(metaphor.status, "contested", "reprovada depois pelo conceito: o acerto é atualizado");
+  assert.ok(!memory.positives.some((item) => /tipografia/i.test(item.language)), "isolada por empresa");
+  const guidance = memoryGuidance(memory, "image", { mode: "software" });
+  const positives = guidance.filter(isPositiveLesson);
+  assert.equal(positives.length, 1);
+  assert.match(positives[0], /referência, não modelo para repetir.*outra cena e outra composição/);
+  assert.ok(!guidance.some((line) => isPositiveLesson(line) && /Metáfora/i.test(line)));
+  assert.equal(memoryGuidance(memory, "redo").filter(isPositiveLesson).length, 0, "acerto não entra na reescrita da refação");
+  assert.equal(memoryGuidance(memory, "image", { mode: "physical_product" }).filter(isPositiveLesson).length, 0, "contexto: só no mesmo tipo de pauta");
+});
+
+test("memória positiva: aprovação nova depois da reprovação reabilita a linguagem; prompts separam acerto de reprovação", async () => {
+  const { feedbackEventsFromRows } = await import("../dist/application/creative-engine/creative-memory.js");
+  const row = (id, decision, day, reason) => ({ workspace_id: "ws-a", publication_id: id, decision, decided_at: `2026-12-0${day}T15:00:00Z`, reason,
+    payload: { editorialIdeaId: `idea-${id}`, creative: { archetypes: ["concept_metaphor"], mode: "conceptual", direction: { name: id, language: "Metáfora visual" } } } });
+  const memory = buildCreativeMemory(feedbackEventsFromRows([row("a", "approve", 1), row("b", "reject", 2, "não entendi a imagem"), row("c", "approve", 4)]), { workspaceId: "ws-a", now: new Date("2026-12-05T12:00:00Z") });
+  assert.notEqual(memory.positives[0].status, "contested");
+  const fs = await import("node:fs");
+  const spec = fs.readFileSync("src/application/creative-engine/creative-spec.ts", "utf8");
+  assert.match(spec, /ACERTOS DESTA MARCA/);
+  const director = fs.readFileSync("src/application/creative-engine/creative-director.ts", "utf8");
+  assert.match(director, /ACERTOS DESTA MARCA \(aprovados pelo cliente — referência do que funciona, nunca molde de layout\)/);
+});
+
+test("memória positiva: linguagem em texto livre agrupa pela família principal (a primeira citada)", async () => {
+  const { languageFamily } = await import("../dist/application/creative-engine/creative-memory.js");
+  assert.equal(languageFamily("Metáfora visual de ensaio, storytelling e")?.id, "metafora");
+  assert.equal(languageFamily("Comparação criativa e publicidade minimalista com metáfora")?.id, "comparacao");
+  assert.equal(languageFamily("Fotografia de produto com luz lateral")?.id, "fotografia_produto");
+  assert.equal(languageFamily("Editorial de moda com montagem de look")?.id, "editorial_moda");
+  assert.equal(languageFamily("algo sem família"), undefined);
+});

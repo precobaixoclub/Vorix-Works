@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 /**
@@ -48,6 +48,15 @@ function plan(job) {
   return { hour: hour === "12" || hour === "19" ? hour : "19", mode: "publish" };
 }
 
+// Validação pendente guardada há mais de 3 dias (refação substituída ou cancelada): descartada.
+try {
+  const dir = join(agentHome, "redo-pending");
+  for (const name of await readdir(dir)) {
+    const info = await stat(join(dir, name)).catch(() => undefined);
+    if (info && Date.now() - info.mtimeMs > 3 * 24 * 60 * 60 * 1000) await rm(join(dir, name), { force: true });
+  }
+} catch { /* sem pasta de validação pendente */ }
+
 for (const workspaceId of workspaces) {
   for (let round = 0; round < 3; round += 1) {
     let job;
@@ -92,6 +101,13 @@ for (const workspaceId of workspaces) {
       failure = error.message;
     } finally {
       await rm(file, { force: true });
+    }
+    // Revisor indisponível na prova de correção: a arte refeita ficou guardada (redo-pending) e NÃO vai ao cliente sem
+    // verificação — a refação volta para a fila e a próxima rodada só confere e envia (sem gerar de novo).
+    if (failure && /REFACAO_VALIDACAO_PENDENTE/.test(failure)) {
+      await callContainer({ workspaceId, action: "finish_redo", jobId: job.id, status: "pending", detail: `VALIDACAO_PENDENTE: ${failure.replace(/^.*REFACAO_VALIDACAO_PENDENTE:\s*/, "")}`.slice(0, 600) })
+        .catch((error) => console.error(JSON.stringify({ workspace: workspaceId, redo: job.id, error: `falha ao devolver à fila: ${error.message}`.slice(0, 300) })));
+      break;
     }
     // Sem cota do Codex: a refação não falha nem sai pior — volta para a fila e é retomada a cada 30 min até a cota voltar.
     if (failure && /COTA_CODEX|Cota do Codex/.test(failure)) {

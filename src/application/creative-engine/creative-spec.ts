@@ -1,3 +1,4 @@
+import { isPositiveLesson } from "./creative-memory.js";
 import type { ClassifiedReference, ReferenceGuidance, ResolvedReferences } from "./reference-roles.js";
 import type { BrandIdentity } from "../../shared/utils/brand-identity.js";
 import { ideaText, VISUAL_MODE_LABELS, type VisualIntentDecision, type VisualIntentIdea, type VisualMode } from "./visual-intent.js";
@@ -77,7 +78,7 @@ export const COMPOSITION_ARCHETYPES: readonly CompositionArchetype[] = [
   { id: "concept_scene", mode: "conceptual", label: "Cena editorial", operation: "ai_generation", textLayout: "top", affinity: /^./, intent: "Fotografia editorial de uma cena real que traduz o conceito: pessoas ou ambiente com um momento verdadeiro, ângulo de revista, luz com intenção e as cores da marca na cena." },
   { id: "concept_closeup", mode: "conceptual", label: "Close-up fotográfico", operation: "ai_generation", textLayout: "bottom", affinity: /^./, intent: "Close-up fotográfico (macro) do objeto ou detalhe central do tema, profundidade de campo rasa, textura tátil e luz dramática lateral; o objeto ocupa a parte de cima e o fundo desfocado deixa a base livre para o texto." },
   { id: "concept_metaphor", mode: "conceptual", label: "Metáfora visual", operation: "ai_generation", textLayout: "left", affinity: /^./, intent: "Metáfora visual surpreendente: um único objeto ou situação simbólica que materializa a ideia de forma inesperada (still life conceitual), fotografado sobre fundo limpo nas cores da marca, com sombra marcada; o objeto fica à direita e a esquerda livre para o texto." },
-  { id: "concept_3d", mode: "conceptual", label: "3D tecnológico", operation: "ai_generation", textLayout: "bottom", affinity: /\b(render|3d|futur\w*|holograf\w*|neon|cyber\w*|sci-?fi|inteligencia artificial|gadget\w*|eletronic\w*|robo\w*)\b/, intent: "Render 3D estilizado e moderno: objetos do tema simplificados em vidro, metal fosco e acrílico, luz de recorte nas cores da marca, profundidade e brilho sutil; composição limpa com o objeto principal no alto e a base livre para o texto." },
+  { id: "concept_3d", mode: "conceptual", label: "3D tecnológico", operation: "ai_generation", textLayout: "bottom", affinity: /^.|\b(render|3d|futur\w*|holograf\w*|neon|cyber\w*|sci-?fi|inteligencia artificial|gadget\w*|eletronic\w*|robo\w*)\b/, intent: "Render 3D estilizado e moderno: objetos do tema simplificados em vidro, metal fosco e acrílico, luz de recorte nas cores da marca, profundidade e brilho sutil; composição limpa com o objeto principal no alto e a base livre para o texto." },
   { id: "typographic_statement", mode: "conceptual", label: "Manifesto tipográfico", operation: "deterministic_composite", textLayout: "top", onlyAsAlternative: true, affinity: /\b(frase|manifesto|pergunta|reflex\w*|valores|proposito|verdade)\b/, intent: "Peça tipográfica nas cores e fontes da marca, sem imagem gerada." },
 ];
 
@@ -255,7 +256,7 @@ export function buildCreativeSpec(input: BuildCreativeSpecInput): CreativeSpec {
         "Nada de tela vazia, painel genérico ou interface inventada pela IA.",
         "Captura legível: sem distorção que impeça a leitura.",
       ]
-      : ["Liberdade visual dentro da identidade da marca.", "Não simular produto ou interface reais: nada de página de site, app, botões, formulários ou cartões de interface desenhados na imagem.", "Não mostre celular nem computador com a tela vazia, genérica ou inventada: se o assunto pedir aparelho, encene de outro jeito (pessoas em situação real, ambiente, o objeto do assunto).", "Dar contexto ao texto da peça: a imagem precisa ser entendida em 1 segundo e mostrar o assunto do texto — de preferência pessoas reais em situação do público ou o objeto do assunto em uso; metáfora, ícone ou 3D só quando a relação com a mensagem for óbvia."];
+      : ["Liberdade visual dentro da identidade da marca.", "Não simular produto ou interface reais: nada de página de site, app, botões, formulários ou cartões de interface desenhados na imagem.", "Não mostre celular nem computador com a tela vazia, genérica ou inventada: se o assunto pedir aparelho, encene de outro jeito (pessoas em situação real, ambiente, o objeto do assunto).", "Dar contexto ao texto da peça: a imagem precisa ser entendida em 1 segundo e mostrar o assunto do texto. Fotografia com pessoas, objeto em uso, metáfora, 3D, editorial ou tipografia: use a linguagem que comunica melhor ESTA mensagem para ESTE público — o que se evita é o recurso genérico, repetido ou sem relação clara com o texto."];
   const avoid = decision.mode === "physical_product"
     ? ["prints de catálogo", "troca da estampa", "mudança de cor", "produto diferente", "cabides ou araras vazios", "repetir a composição das peças anteriores"]
     : decision.mode === "software"
@@ -451,7 +452,10 @@ export function buildImageInstruction(spec: CreativeSpec, referenceOrder: readon
     );
   }
   lines.push("Evite: " + spec.avoid.join(", ") + ".");
-  if (spec.learned?.length) lines.push("APRENDIZADO DA MARCA (problemas que o cliente já reprovou mais de uma vez — não repita):", ...spec.learned.map((item) => `- ${item}`));
+  const lessons = (spec.learned ?? []).filter((item) => !isPositiveLesson(item));
+  const positives = (spec.learned ?? []).filter(isPositiveLesson);
+  if (lessons.length) lines.push("APRENDIZADO DA MARCA (problemas que o cliente já reprovou mais de uma vez — não repita):", ...lessons.map((item) => `- ${item}`));
+  if (positives.length) lines.push("ACERTOS DESTA MARCA (referência do que o cliente aprovou — não copie o layout):", ...positives.map((item) => `- ${item}`));
   lines.push("Nenhum texto, letra, número, logotipo ou marca d'água na imagem — o texto é aplicado depois pelo renderizador.");
   if (correction) lines.push(`CORREÇÃO DIRECIONADA desta tentativa: ${correction}`);
   return lines.join("\n");

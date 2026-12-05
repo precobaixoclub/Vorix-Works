@@ -1,3 +1,4 @@
+import { isPositiveLesson } from "./creative-memory.js";
 import { sanitizeTypography, typographyLines, typographySchema, type TypographyChoice } from "./typography.js";
 /**
  * DIRETOR CRIATIVO AUTÔNOMO — camada compartilhada ANTES da produção de imagem, carrossel e vídeo.
@@ -163,8 +164,9 @@ export function materialInventory(input: { medium: CreativeMedium; productPhotos
   const produceLocally = input.medium === "video"
     ? ["tipografia cinética", "relógio/cronômetro animado (clock)", "contagem ou número animado (counter — só número que a pauta traz)", "comparação em tela dividida (versus)", "revelação por máscara com paralaxe (mask_reveal)", "câmera simulada sobre foto (zoom, pan, macro→inteiro)", "callouts e destaque de região", "trilha composta e efeitos sonoros próprios", "narração local quando o fluxo tiver voz"]
     : ["composição programática com a foto/tela real", "tipografia com hierarquia", "elementos gráficos da marca"];
-  // 05/12/2026: a descrição antiga ("conceitual/metafórica… 3D") empurrava toda pauta para metáfora e ícone 3D.
-  const imageEngine = input.conceptImages === false ? [] : ["cena fotográfica gerada: pessoas reais em situação do público, ambiente, o objeto do assunto em uso (metáfora, still life ou 3D só quando a relação com a mensagem for óbvia)", ...(input.productPhotos ? ["produto real em nova cena (edição com a foto oficial como referência)"] : [])];
+  // 05/12/2026: a descrição antiga ("conceitual/metafórica… 3D") empurrava toda pauta para metáfora e ícone 3D; a seguinte
+  // limitava o 3D demais. Agora o repertório é aberto — o que se evita é o uso genérico (ver CLAREZA no pedido do Diretor).
+  const imageEngine = input.conceptImages === false ? [] : ["imagem gerada: fotografia com pessoas em situação do público, ambiente, o objeto do assunto em uso, close-up, still life, metáfora visual, 3D estilizado ou composição editorial — a que comunicar melhor esta mensagem", ...(input.productPhotos ? ["produto real em nova cena (edição com a foto oficial como referência)"] : [])];
   const unavailable = [
     ...(input.footage ? [] : ["filmagem real de pessoas, gestos ou processo (não existe material)"]),
     "vídeo realista gerado de pessoas (serviço pago não habilitado)",
@@ -256,7 +258,8 @@ export function creativeBriefLines(input: CreativeBriefInput): string[] {
     ...list("NÃO DISPONÍVEL (troque por outra execução, nunca finja):", inventory.unavailable),
     ...list("REFERÊNCIAS DA MARCA (inspiram direção, ritmo e acabamento; não copie):", (input.references ?? []).map((item) => `${item.name}${item.guidance ? `: ${item.guidance}` : ""}`)),
     ...list("CONCEITOS RECENTES DESTA MARCA (não repita nem faça quase igual):", (input.recentConcepts ?? []).map((item) => `${item.name}${item.language ? ` (${item.language})` : ""}${item.idea ? ` — ${item.idea}` : ""}`)),
-    ...list("APRENDIZADO DA MARCA (reprovações recorrentes — não repita):", input.lessons ?? []),
+    ...list("APRENDIZADO DA MARCA (reprovações recorrentes — não repita):", (input.lessons ?? []).filter((item) => !isPositiveLesson(item))),
+    ...list("ACERTOS DESTA MARCA (aprovados pelo cliente — referência do que funciona, nunca molde de layout):", (input.lessons ?? []).filter(isPositiveLesson)),
     `LINGUAGENS (repertório aberto — combine ou crie outra; nenhuma é obrigatória): ${ADVERTISING_LANGUAGES.map((item) => `${item.label} (${item.what})`).join("; ")}.`,
     `A ideia decide as ferramentas, não o contrário: não escolha um recurso (relógio, contagem, tela dividida, máscara…) só porque ele existe — ele entra quando é a melhor forma de contar ESTE conceito. Os 3 conceitos não podem depender do mesmo recurso central.`,
     ...stagingLines(input),

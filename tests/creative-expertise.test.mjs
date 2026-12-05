@@ -28,10 +28,12 @@ test("composição por tela: a cena do slide escrita pelo Diretor pesa na escolh
   assert.ok(slide.every((id) => allowed.includes(id)), "nunca libera o que não é permitido");
 });
 
-test("3D só quando a pauta pede esse visual: pauta comum de software (sistema, app, dados, digital) não puxa 3D", async () => {
+test("3D disponível como qualquer linguagem conceitual (mesma base); pedido explícito de 3D só reforça", async () => {
   const { COMPOSITION_ARCHETYPES } = await import("../dist/application/creative-engine/creative-spec.js");
   const affinity = COMPOSITION_ARCHETYPES.find((item) => item.id === "concept_3d").affinity;
   const count = (text) => (text.match(new RegExp(affinity.source, "g")) ?? []).length;
-  assert.equal(count("sistema de gestao digital com dados no app e automacao"), 0);
-  assert.ok(count("visual futurista, render 3d, inteligencia artificial") >= 2);
+  const base = (id, text) => (text.match(new RegExp(COMPOSITION_ARCHETYPES.find((item) => item.id === id).affinity.source, "g")) ?? []).length;
+  // Pauta comum: 3D tem a mesma base das outras linguagens conceituais (nem puxado, nem barrado).
+  assert.equal(count("sistema de gestao digital com dados no app e automacao"), base("concept_scene", "sistema de gestao digital com dados no app e automacao"));
+  assert.ok(count("visual futurista, render 3d, inteligencia artificial") >= 3);
 });

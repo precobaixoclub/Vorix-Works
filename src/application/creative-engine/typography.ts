@@ -36,8 +36,9 @@ export const typographySchema = {
 } as const;
 
 /**
- * Fontes em excesso nas peças recentes (05/12/2026: ~90% das peças saíam em Space Grotesk). Bloqueia só o que a medição
- * mostra repetido — a fonte presente em 2 das últimas 3 peças — e nunca bloqueia todas as opções permitidas.
+ * Fontes repetidas nas peças recentes (05/12/2026: ~90% das peças saíam em Space Grotesk — hábito do modelo, não
+ * identidade). A fonte presente em 2 das últimas 3 peças vira CONTEXTO para o Diretor; nada é bloqueado nem trocado:
+ * uma marca pode ter identidade tipográfica consistente.
  */
 export function overusedFaces(recent: readonly string[] | undefined, serifOnly?: boolean): string[] {
   const last = (recent ?? []).slice(0, 3);
@@ -52,8 +53,8 @@ export function typographyLines(input: { serifOnly?: boolean; recent?: readonly 
   const over = overusedFaces(input.recent, input.serifOnly);
   return [
     `TIPOGRAFIA DO TÍTULO (em typography, decisão sua, vale para todas as telas da peça): escolha a fonte cujo caráter serve a ESTE conceito e a ESTA marca — o tom da mensagem decide (urgência, elegância, leveza, impacto, delicadeza), não um gosto fixo. Repertório: ${allowed.map((item) => `${item.id} = ${item.label} (${item.mood})`).join("; ")}.${input.serifOnly ? " O Perfil da Marca pede fonte serifada: escolha só entre as serifadas acima." : ""} case = "upper" (caixa alta) ou "sentence"; accentWord = UMA palavra do título que ganha a cor de destaque da marca ("" para nenhuma); reason = por que essa fonte serve a ESTE conceito.`,
-    ...(input.recent?.length ? [`Fontes dos títulos das últimas peças desta marca: ${input.recent.join(", ")} — varie, sem perder a identidade.`] : []),
-    ...(over.length ? [`Fora desta peça (repetida nas últimas): ${over.join(", ")}.`] : []),
+    ...(input.recent?.length ? [`Fontes dos títulos das últimas peças desta marca: ${input.recent.join(", ")} — manter é coerente quando é a identidade da marca; varie quando esta mensagem pede outro tom.`] : []),
+    ...(over.length ? [`${over.join(", ")} apareceu na maioria das últimas peças. Manter a mesma família é correto quando ela é a identidade tipográfica da marca ou serve claramente a este conceito — diga isso em reason. Se a repetição vier só de hábito, escolha pelo tom desta mensagem.`] : []),
   ];
 }
 
@@ -61,20 +62,12 @@ export function typographyLines(input: { serifOnly?: boolean; recent?: readonly 
 export function sanitizeTypography(raw: unknown, ctx: { serifOnly?: boolean; recent?: readonly string[] } = {}): TypographyChoice | undefined {
   const value = raw as Record<string, unknown> | undefined;
   if (!value || typeof value !== "object") return undefined;
-  let face = TYPE_REPERTOIRE.find((item) => item.id === value.face && (!ctx.serifOnly || item.serif)) ?? (ctx.serifOnly ? TYPE_REPERTOIRE.find((item) => item.serif) : undefined);
+  const face = TYPE_REPERTOIRE.find((item) => item.id === value.face && (!ctx.serifOnly || item.serif)) ?? (ctx.serifOnly ? TYPE_REPERTOIRE.find((item) => item.serif) : undefined);
   if (!face) return undefined;
-  // Rodízio medido: fonte repetida nas últimas peças troca pela permitida de largura mais próxima (mesmo papel no layout).
-  const over = overusedFaces(ctx.recent, ctx.serifOnly);
-  let rotated = false;
-  if (over.includes(face.id)) {
-    const chosen = face;
-    const options = TYPE_REPERTOIRE.filter((item) => (!ctx.serifOnly || item.serif) && !over.includes(item.id) && item.serif === chosen.serif);
-    const pool = options.length ? options : TYPE_REPERTOIRE.filter((item) => (!ctx.serifOnly || item.serif) && !over.includes(item.id));
-    const next = [...pool].sort((a, b) => Math.abs(a.lower - chosen.lower) - Math.abs(b.lower - chosen.lower))[0];
-    if (next) { face = next; rotated = true; }
-  }
+  // Fonte repetida nas últimas peças: decisão do Diretor (identidade ou conceito) — só fica marcada para auditoria.
+  const repeated = overusedFaces(ctx.recent, ctx.serifOnly).includes(face.id);
   const accent = String(value.accentWord ?? "").trim().split(/\s+/)[0]?.replace(/[^\p{L}\p{N}-]/gu, "") ?? "";
-  const reason = `${String(value.reason ?? "").trim()}${rotated ? " [rodízio: fonte repetida nas últimas peças]" : ""}`.trim().slice(0, 240);
+  const reason = `${String(value.reason ?? "").trim().slice(0, 220)}${repeated ? " [mantida: repetida nas últimas peças]" : ""}`.trim().slice(0, 260);
   return { face: face.id, case: value.case === "upper" ? "upper" : "sentence", ...(accent ? { accentWord: accent.slice(0, 30) } : {}), ...(reason ? { reason } : {}) };
 }
 

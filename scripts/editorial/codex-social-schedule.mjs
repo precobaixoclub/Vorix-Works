@@ -5,7 +5,7 @@ import { isAbsolute, join, relative, sep } from "node:path";
 import { createHash } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { parseCodexEvents } from "./codex-events.mjs";
-import { reasonIsRepetition, redoCriteria, redoDecision, redoPairs, redoVerdict, redoVerifyMode, redoVerifyPrompt, redoVerifySchema } from "./redo-verification.mjs";
+import { PENDING_VALIDATION_MAX_MS, previousReasonsOf, reasonIsRepetition, redoCriteria, redoDecision, redoPairs, redoVerdict, redoVerifyMode, redoVerifyPrompt, redoVerifySchema } from "./redo-verification.mjs";
 import { addToReviewQueue, aiReviewFromVerdict, logoAdjustment, produceScreen, productReviewPrompt, reviewSkipIds, sceneReviewFromVerdict, screenApprovals } from "./creative-pipeline.mjs";
 
 const basedir = new URL("./", import.meta.url);
@@ -293,7 +293,7 @@ async function rewriteForRedo(job) {
       `- changeText: true só se o motivo criticar o texto da arte (frase, título, palavra).`,
       carousel ? `- textScreens: números das telas (1 = capa) cujo texto o motivo critica; [] se nenhuma.` : `- textScreens: [1] se o texto muda, senão [].`,
       carousel ? `- imageScreens: números das telas (1 = capa) cuja IMAGEM o motivo critica (olhe a arte); [] se nenhuma.` : `- imageScreens: [1] se a imagem muda, senão [].`,
-      `- criteria: de 1 a 4 critérios VERIFICÁVEIS OLHANDO a nova arte que provam que o motivo foi resolvido (ex.: "cada tela mostra uma captura diferente", "a tela 2 mostra a tela real de agendamento, não uma ilustração", "a imagem da capa mostra uma pessoa organizando o casamento, ligada ao título"). Nada de gosto ("ficar bonita").`,
+      `- criteria: de 1 a 4 critérios VERIFICÁVEIS OLHANDO a nova arte que provam que o motivo foi resolvido (ex.: "cada tela mostra uma captura diferente", "a tela 2 mostra a tela real de agendamento, não uma ilustração", "a imagem da capa mostra uma pessoa organizando o casamento, ligada ao título"). Nada de gosto ("ficar bonita").${job.reasons?.length > 1 ? " Inclua também critério para os motivos das versões anteriores que ainda se aplicam (nenhum problema já reprovado pode voltar); no máximo 6 critérios." : ""}`,
       `- reconsiderConcept: true só se o problema for a IDEIA da imagem (metáfora difícil de entender, imagem sem relação com o texto, desenho estranho); false se for detalhe (cor, corte, texto, produto, tela repetida).`,
       `Nunca invente preço, promoção, prazo ou característica que não está na pauta.`,
     ].filter(line => line !== undefined).join("\n");
@@ -310,7 +310,7 @@ async function rewriteForRedo(job) {
       changeProduct: output.changeProduct === true,
       imageCorrection: typeof output.imageCorrection === "string" ? output.imageCorrection.trim().slice(0, 600) : "",
       codex: { changeText: output.changeText === true, textScreens: screensList(output.textScreens), imageScreens: screensList(output.imageScreens), changeProduct: output.changeProduct === true, captionChanged: Boolean(caption) },
-      criteria: redoCriteria(output.criteria, job.reason),
+      criteria: redoCriteria(output.criteria, job.reason, previousReasonsOf(job.reasons, job.reason)),
       reconsiderConcept: output.reconsiderConcept === true,
     };
   } finally {
@@ -333,11 +333,150 @@ async function sendToReview(workspaceId, entry) {
   return true;
 }
 
+// ---------------------------------------------------------------- prova de correção, revisão final e registro da execução
+
+// Refação que não pôde ser verificada (revisor indisponível): a arte produzida fica aqui até a verificação — nunca é
+// gerada de novo nem enviada como corrigida sem prova (05/12/2026).
+const pendingDir = join(agentHome, "redo-pending");
+const pendingFile = (jobId) => join(pendingDir, `${String(jobId).replace(/[^\w.-]+/g, "-")}.json`);
+async function readPendingValidation(jobId) {
+  try {
+    const saved = JSON.parse(await readFile(pendingFile(jobId), "utf8"));
+    if (saved.jobId === jobId && Date.now() - Date.parse(saved.savedAt) < PENDING_VALIDATION_MAX_MS) return saved;
+    await rm(pendingFile(jobId), { force: true });
+  } catch { /* sem validação pendente */ }
+  return undefined;
+}
+
+/**
+ * PROVA DE CORREÇÃO da refação: o revisor compara a versão reprovada × a nova contra os critérios do motivo ATUAL e dos
+ * anteriores desta pauta. fixed → envia; não comprovou → 1 nova tentativa com o que faltou, depois revisão manual;
+ * revisor indisponível → validação pendente (arte guardada, conferida na próxima rodada, sem gerar de novo).
+ */
+async function proveCorrection({ workspaceId, jobDir, idea, final, creative, operations, redo, redoScope, pending }) {
+  const verifyMode = redoVerifyMode();
+  if (verifyMode === "off" || probeImage) return;
+  const started = Date.now();
+  const imageScreens = redoScope?.image?.length ? redoScope.image : undefined;
+  const reasons = [...previousReasonsOf(redoJob.reasons, redoJob.reason), redoJob.reason];
+  const pairs = redoPairs({ previousImages: redoJob.previousImages ?? (redoJob.previousImage ? [redoJob.previousImage] : []), finalImages: final, imageScreens, allScreens: reasons.some(reasonIsRepetition) });
+  const images = [];
+  for (const pair of pairs) {
+    for (const [label, data] of [["reprovada", pair.before], ["nova", pair.after]]) {
+      if (!data) continue;
+      const file = join(jobDir, `verificacao-tela-${pair.screen}-${label}.jpg`);
+      await writeFile(file, Buffer.from(data, "base64"), { mode: 0o644 });
+      images.push(file);
+    }
+  }
+  const raw = pairs.length ? await reviewWithCodex(jobDir, { images, schema: redoVerifySchema, step: "verificacao-refacao",
+    prompt: redoVerifyPrompt({ reason: redoJob.reason, criteria: redo.criteria, pairs, reasons }) }) : undefined;
+  const verdict = redoVerdict(raw, { criteria: redo.criteria });
+  const decision = redoDecision({ mode: verifyMode, verdict, finalAttempt: Boolean(redoJob.verifyFeedback) });
+  operations.push({ step: "prova de correção", operation: "redo_verification", engine: "codex", model: CODEX_ENGINE.routine.model, inputs: pairs.map((pair) => `tela ${pair.screen}${pair.before ? " (antes×depois)" : ""}`),
+    durationMs: Date.now() - started, outcome: verdict.status === "fixed" ? "ok" : verdict.status === "inconclusive" ? "failed" : "rejected",
+    detail: `${verifyMode} · ${verdict.status} · ${decision}${verdict.problem ? ` · ${verdict.problem}` : ""}`.slice(0, 300) });
+  creative.redoVerification = { mode: verifyMode, status: verdict.status, decision, attempt: redoJob.verifyFeedback ? 2 : 1, criteria: redo.criteria, reasons, checked: verdict.checked, ...(verdict.problem ? { problem: verdict.problem } : {}) };
+  console.error(JSON.stringify({ workspace: workspaceId, redoVerification: creative.redoVerification }));
+  if (decision === "pending_validation") {
+    if (!submitting) return;
+    await mkdir(pendingDir, { recursive: true, mode: 0o700 });
+    await writeFile(pendingFile(redoJob.id), JSON.stringify({ savedAt: new Date().toISOString(), jobId: redoJob.id, ideaId: idea.id, final, creative, redo, ...pending }), { mode: 0o600 });
+    throw new Error("REFACAO_VALIDACAO_PENDENTE: revisor indisponível — a arte refeita ficou guardada e só será enviada depois de comprovada a correção");
+  }
+  await rm(pendingFile(redoJob.id), { force: true });
+  if (decision === "retry") throw new Error(`REFACAO_NAO_COMPROVADA: ${verdict.problem}`);
+  if (decision === "manual_review") {
+    const reason = `refação não comprovada depois de 2 tentativas — ${verdict.problem}`.slice(0, 600);
+    await sendToReview(workspaceId, { ideaId: idea.id, idea: idea.externalId, reason });
+    throw new Error(`QUALITY_GATE: ${reason}`);
+  }
+}
+
+const finalReviewSchema = {
+  type: "object", additionalProperties: false, required: ["screens", "set", "verdict", "summary"],
+  properties: {
+    screens: { type: "array", items: { type: "object", additionalProperties: false, required: ["screen", "ok", "problems"],
+      properties: { screen: { type: "integer" }, ok: { type: "boolean" }, problems: { type: "array", items: { type: "string" } } } } },
+    set: { type: "object", additionalProperties: false, required: ["ok", "problems"], properties: { ok: { type: "boolean" }, problems: { type: "array", items: { type: "string" } } } },
+    verdict: { type: "string", enum: ["approve", "reject"] }, summary: { type: "string" },
+  },
+};
+
+/**
+ * REVISÃO DA ARTE FINAL (05/12/2026): a peça COMPLETA, como vai ao cliente — cada tela renderizada (logo, título, textos,
+ * imagem, produto, capturas) e, no carrossel, o conjunto (continuidade, telas repetidas, tela vazia). Antes só a cena gerada
+ * pela IA era revisada. VORIX_FINAL_REVIEW: observe (padrão — registra, não bloqueia, até ser validada em produções reais),
+ * enforce (reprovação vai para revisão manual) ou off.
+ */
+async function finalArtReview({ workspaceId, jobDir, idea, final, creative, operations, texts = [] }) {
+  const reviewMode = ["off", "observe", "enforce"].includes(process.env.VORIX_FINAL_REVIEW) ? process.env.VORIX_FINAL_REVIEW : "observe";
+  if (reviewMode === "off" || probeImage || !final.length) return;
+  const started = Date.now();
+  const images = [];
+  for (const [index, data] of final.slice(0, 10).entries()) {
+    const file = join(jobDir, `arte-final-tela-${index + 1}.jpg`);
+    await writeFile(file, Buffer.from(data, "base64"), { mode: 0o644 });
+    images.push(file);
+  }
+  const raw = await reviewWithCodex(jobDir, { images, schema: finalReviewSchema, step: "revisao-arte-final", prompt: [
+    `Você é o diretor de arte que aprova a peça FINAL antes de ir ao cliente (${images.length > 1 ? `carrossel de ${images.length} telas, anexadas na ordem` : "arte única"}). Pauta: "${String(idea.title ?? "").slice(0, 160)}".`,
+    ...(texts.length ? [`Texto previsto de cada tela: ${texts.map((text, index) => `${index + 1}) ${String(text ?? "").slice(0, 120)}`).join(" | ")}`] : []),
+    `Em cada tela confira só defeitos objetivos: logo cortado, ilegível ou cobrindo algo importante; título ou texto cortado, ilegível, sobreposto ou diferente do previsto; tela vazia (fundo liso com texto no canto); imagem sem relação reconhecível com o texto da tela; produto, interface ou aparelho inventado/deformado; aparelho com tela vazia; artefatos (esticado, tremido, mancha).`,
+    images.length > 1 ? `No conjunto: a mesma imagem/captura repetida entre telas, quebra de linguagem visual entre as telas, ordem que não faz sentido.` : `set: avalie a peça como um todo (hierarquia e leitura).`,
+    `Não avalie gosto. verdict "reject" só com defeito objetivo; summary em uma frase.`,
+  ].join("\n") });
+  const screens = Array.isArray(raw?.screens) ? raw.screens.map((item) => ({ screen: Number(item?.screen) || 0, ok: item?.ok === true, problems: (Array.isArray(item?.problems) ? item.problems : []).map((p) => String(p).slice(0, 160)).slice(0, 4) })) : [];
+  const verdict = raw?.verdict === "approve" || raw?.verdict === "reject" ? raw.verdict : "inconclusive";
+  creative.finalReview = { mode: reviewMode, verdict, summary: String(raw?.summary ?? "").slice(0, 240), screens: screens.filter((item) => !item.ok || item.problems.length),
+    set: raw?.set ? { ok: raw.set.ok === true, problems: (Array.isArray(raw.set.problems) ? raw.set.problems : []).map((p) => String(p).slice(0, 160)).slice(0, 4) } : undefined };
+  operations.push({ step: "revisão da arte final", operation: "final_review", engine: "codex", model: CODEX_ENGINE.routine.model, inputs: images.map((_, index) => `tela ${index + 1} renderizada`),
+    durationMs: Date.now() - started, outcome: verdict === "approve" ? "ok" : verdict === "reject" ? "rejected" : "failed", detail: `${reviewMode} · ${creative.finalReview.summary}`.slice(0, 300) });
+  console.error(JSON.stringify({ workspace: workspaceId, finalReview: creative.finalReview }));
+  if (reviewMode === "enforce" && verdict === "reject") {
+    const reason = `revisão da arte final: ${creative.finalReview.summary}`.slice(0, 600);
+    await sendToReview(workspaceId, { ideaId: idea.id, idea: idea.externalId, reason });
+    throw new Error(`QUALITY_GATE: ${reason}`);
+  }
+}
+
+/**
+ * REGISTRO DA EXECUÇÃO (05/12/2026): o que a próxima produção normal precisa mostrar — decisões do Diretor, memória
+ * recuperada e aplicada, ferramentas acionadas, estratégia, preflight, imagens geradas × aproveitadas, consumo por etapa,
+ * revisão final, fallbacks e problemas. Vai no registro da peça (creative.runSummary) e numa linha do log.
+ */
+function recordRunSummary({ workspaceId, creative, operations, memory, results, plan }) {
+  const usage = usageStore.getStore();
+  if (usage && Object.keys(usage).length) creative.codexUsage = JSON.parse(JSON.stringify(usage));
+  const count = (outcome) => operations.filter((op) => op.outcome === outcome).length;
+  if (count("preflight_avoided")) creative.preflightAvoided = count("preflight_avoided");
+  const generated = operations.filter((op) => op.step === "base visual");
+  creative.runSummary = {
+    version: 1,
+    director: creative.direction ? { concept: creative.direction.name, language: creative.direction.language, decision: creative.direction.decision, typography: creative.direction.typography?.face, staging: creative.direction.staging?.screenUse } : null,
+    memory: memory ? { version: memory.version, retrieved: (memory.learnings ?? []).map((item) => `${item.id}:${item.status}`).slice(0, 12), planRules: memory.planRules, positives: memory.positives?.length ?? 0,
+      applied: [...new Set((plan?.screens ?? []).flatMap((screen) => screen.spec?.learned ?? []))].map((line) => String(line).slice(0, 90)).slice(0, 8) } : null,
+    strategy: { mode: creative.mode, archetypes: creative.archetypes, exhausted: (plan?.screens ?? []).map((screen, index) => (screen.assetsExhausted ? index + 1 : 0)).filter(Boolean) },
+    tools: [...new Set(operations.map((op) => op.operation).filter(Boolean))],
+    preflight: { avoided: count("preflight_avoided"), warnings: count("preflight_warning"), blocked: count("preflight_blocked") },
+    images: { generated: generated.filter((op) => op.outcome === "ok").length, failed: generated.filter((op) => op.outcome === "failed").length,
+      used: results.filter((item) => item.generation && !item.generation.reused).length, reused: results.filter((item) => item.generation?.reused).length },
+    usage: creative.codexUsage ?? {},
+    finalReview: creative.finalReview ? `${creative.finalReview.mode}:${creative.finalReview.verdict}` : "não executada",
+    redoVerification: creative.redoVerification ? `${creative.redoVerification.status}:${creative.redoVerification.decision}` : undefined,
+    fallbacks: operations.filter((op) => op.operation === "screen_rescue" || /composição controlada|resgate/.test(String(op.detail ?? ""))).map((op) => `${op.step}: ${String(op.detail ?? "").slice(0, 120)}`).slice(0, 8),
+    problems: operations.filter((op) => op.outcome === "failed" || op.outcome === "rejected").map((op) => `${op.step}: ${op.operation ?? ""} ${String(op.detail ?? "").slice(0, 110)}`.trim()).slice(0, 12),
+  };
+  console.error(JSON.stringify({ workspace: workspaceId, runSummary: creative.runSummary }));
+}
+
 async function runWorkspace(workspaceId) {
   const key = { workspaceId, slot, ...(onlyIdea ? { onlyIdea } : {}) };
   if (mode === "reconcile") return callContainer(backend, { ...key, action: "reconcile" });
   // Refação: o Codex decide o que muda (texto, legenda, peça, cena) a partir do motivo da reprovação.
-  const redo = redoJob ? await rewriteForRedo(redoJob) : undefined;
+  // Validação pendente desta refação (revisor estava indisponível): retoma com a arte guardada — sem reescrever nem gerar.
+  const pendingRedo = redoJob && submitting ? await readPendingValidation(redoJob.id) : undefined;
+  const redo = pendingRedo?.redo ?? (redoJob ? await rewriteForRedo(redoJob) : undefined);
   if (redo) console.error(JSON.stringify({ workspace: workspaceId, redoPlan: { headline: redo.text.headline, body: redo.text.body, changeProduct: redo.changeProduct, imageCorrection: redo.imageCorrection, captionChanged: Boolean(redo.caption), criteria: redo.criteria, reconsiderConcept: redo.reconsiderConcept } }));
   // Refação direcionada: o backend cruza o motivo com a leitura do Codex e devolve o escopo (o que muda, o que fica).
   const redoRequest = redo ? { textOverride: redo.text, redoReason: redoJob.reason, redoCodex: redo.codex, previousProducts: redoJob.previousProducts ?? [], previousVersionProducts: redoJob.previousVersionProducts ?? [] } : {};
@@ -362,6 +501,18 @@ async function runWorkspace(workspaceId) {
   if (!user) throw new Error("Usuário dedicado do Codex indisponível");
   try {
     await chown(jobDir, Number(user[2]), Number(user[3]));
+    const redoExtra = redoJob ? { ...redoRequest, redoJobId: redoJob.id, ...(redo?.caption && (!redoScope || redoScope.caption) ? { captionOverride: redo.caption } : {}) } : {};
+    if (pendingRedo) {
+      // RETOMADA (05/12/2026): a arte refeita já existe; só falta a prova de correção. Nada é gerado de novo.
+      const { final, creative, qualityReports = [], productCodes: savedCodes, bases } = pendingRedo;
+      const operations = creative.trace?.operations ?? [];
+      operations.push({ step: "validação pendente", operation: "redo_pending_resume", engine: "piloto", outcome: "ok", detail: `arte guardada em ${pendingRedo.savedAt}; retomada só para verificar, sem gerar de novo` });
+      await proveCorrection({ workspaceId, jobDir, idea, final, creative, operations, redo, redoScope, pending: { qualityReports, productCodes: savedCodes, bases, savedAt: pendingRedo.savedAt } });
+      if (creative.runSummary) creative.runSummary.redoVerification = `${creative.redoVerification?.status}:${creative.redoVerification?.decision}`;
+      if (creative.runSummary) creative.runSummary.resumedFromPending = pendingRedo.savedAt;
+      console.error(JSON.stringify({ workspace: workspaceId, runSummary: creative.runSummary }));
+      return await submitArt(key, idea, brand, final, qualityReports, { creative, productCodes: savedCodes, bases, ...redoExtra });
+    }
     const schema = join(jobDir, "image-plan.json");
     await writeFile(schema, JSON.stringify(outputSchema), { mode: 0o644 });
     // Arquivos originais das referências, na ordem do plano (o modelo recebe os bytes, não uma descrição).
@@ -378,24 +529,29 @@ async function runWorkspace(workspaceId) {
     // ("não entendi", "sem relação com o texto"): aí o Diretor concebe de novo, na MESMA pauta (05/12/2026).
     // Sem resposta: segue o plano da pauta, como antes.
     let direction;
+    let directionPrompt = selection.creativeBrief?.prompt ?? "";
+    const screenImages = [];
+    // Uma consulta ao Diretor (a 1ª, e o replanejamento quando o preflight barra uma tela — ver o laço das telas).
+    const consultDirector = async (note) => {
+      const raw = await reviewWithCodex(jobDir, { images: screenImages, prompt: note ? `${directionPrompt}\n\n${note}` : directionPrompt, schema: selection.creativeBrief.schema, step: note ? "diretor-replanejamento" : "diretor", engine: CODEX_ENGINE.creative });
+      const chosen = raw ? await callContainer(backend, { ...key, action: "creative_direction", raw, footage: selection.creativeBrief.footage, recentConcepts: selection.creativeBrief.recentConcepts,
+        requestedLanguages: selection.creativeBrief.requestedLanguages, allowed: selection.creativeBrief.allowed, screens: selection.creativeBrief.screens ?? [], slides: selection.creativeBrief.slides ?? plan.screens.length, serifOnly: selection.creativeBrief.serifOnly === true, recentFaces: selection.creativeBrief.recentFaces ?? [] }).catch(() => undefined) : undefined;
+      return chosen?.direction ? chosen : undefined;
+    };
     if ((!redo || redo.reconsiderConcept) && selection.creativeBrief && !loginError && !probeImage) {
       const started = Date.now();
       // PESQUISA (03/12/2026): fatos REAIS confirmados na página (com fonte) inspiram o conceito e a cena. O texto da arte
       // continua o da pauta (as travas de texto não mudam). Rápida (Sonnet) para caber no horário.
       const research = selection.site && !redo ? await researchFacts({ brand: brand.name, site: selection.site }, idea, operations, { medium: "imagem", model: process.env.VORIX_RESEARCH_MODEL || "claude-sonnet-5-5" }).catch(() => []) : [];
-      const directionPrompt = research.length ? `${selection.creativeBrief.prompt}
-FATOS REAIS PESQUISADOS AGORA (confirmados na página, com fonte — use no conceito e na cena quando fortalecerem a ideia; o texto da arte continua o da pauta): ${research.map((f) => `${f.fact} [${f.source}]`).join(" | ")}` : selection.creativeBrief.prompt;
+      if (research.length) directionPrompt = `${selection.creativeBrief.prompt}
+FATOS REAIS PESQUISADOS AGORA (confirmados na página, com fonte — use no conceito e na cena quando fortalecerem a ideia; o texto da arte continua o da pauta): ${research.map((f) => `${f.fact} [${f.source}]`).join(" | ")}`;
       // Telas reais da empresa como IMAGEM (S1, S2… na ordem do prompt): o Diretor enxerga a página para escolher tela e região.
-      const screenImages = [];
       for (const item of selection.screenCatalog ?? []) {
         const name = join(jobDir, `tela-${item.key}.jpg`);
         await writeFile(name, Buffer.from(item.thumb, "base64"), { mode: 0o644 });
         screenImages.push(name);
       }
-      const raw = await reviewWithCodex(jobDir, { images: screenImages, prompt: directionPrompt, schema: selection.creativeBrief.schema, step: "diretor", engine: CODEX_ENGINE.creative });
-      const chosen = raw ? await callContainer(backend, { ...key, action: "creative_direction", raw, footage: selection.creativeBrief.footage, recentConcepts: selection.creativeBrief.recentConcepts,
-        requestedLanguages: selection.creativeBrief.requestedLanguages, allowed: selection.creativeBrief.allowed, screens: selection.creativeBrief.screens ?? [], slides: selection.creativeBrief.slides ?? plan.screens.length, serifOnly: selection.creativeBrief.serifOnly === true, recentFaces: selection.creativeBrief.recentFaces ?? [] }).catch(() => undefined) : undefined;
-      direction = chosen?.direction ? chosen : undefined;
+      direction = await consultDirector();
       // TIPOGRAFIA do Diretor: vai para o renderizador em todas as telas (a série fica com a mesma família).
       // Refação mantém a fonte da versão reprovada, a menos que o motivo fale dela.
       const keepFont = redo && redoJob?.previousTypography?.face && !/\b(fonte|letra|tipograf)/i.test(String(redoJob.reason ?? ""));
@@ -424,7 +580,9 @@ FATOS REAIS PESQUISADOS AGORA (confirmados na página, com fonte — use no conc
         : spec?.mode === "conceptual" && screenAsk ? "A imagem precisa ilustrar exatamente o texto desta tela. Imagem conceitual: não desenhe celular, computador, site nem interface — encene o assunto com pessoas, objetos, cenário ou ícones."
           : redo.imageCorrection;
       // Refação: o gerador recebe o motivo LITERAL do cliente (antes só a paráfrase) e, na 2ª tentativa, o que o revisor viu faltar.
+      const earlier = redoJob ? previousReasonsOf(redoJob.reasons, redoJob.reason) : [];
       const redoLines = redoJob ? [`MOTIVO DA REPROVAÇÃO (palavras do cliente): "${String(redoJob.reason ?? "").slice(0, 400)}" — a nova imagem não pode repetir esse problema.`,
+        ...(earlier.length ? [`MOTIVOS DE VERSÕES ANTERIORES DESTA PAUTA (também não podem voltar): ${earlier.map((item) => `"${item.slice(0, 200)}"`).join("; ")}`] : []),
         ...(redoAsk ? [`AJUSTE PEDIDO PELO APROVADOR (a versão anterior foi reprovada): ${redoAsk}`] : []),
         ...(redoJob.verifyFeedback ? [`A TENTATIVA ANTERIOR DESTA REFAÇÃO NÃO RESOLVEU: ${redoJob.verifyFeedback}`] : [])] : [];
       const prompt = makePrompt(redoLines.length ? `${instruction}\n\n${redoLines.join("\n")}` : instruction, correction);
@@ -470,7 +628,7 @@ FATOS REAIS PESQUISADOS AGORA (confirmados na página, com fonte — use no conc
         ? `Esta é a tela ${screen.index} de ${screen.total} de um carrossel: elementos que a direção visual atribui a outras telas (ex.: "no slide 3", "em slides distintos") NÃO são exigidos aqui. `
         : "";
       // Refação: a revisão da cena também sabe o que o cliente reprovou (antes julgava só o briefing).
-      const redoCheck = redoJob ? `\n\nREFAÇÃO — o cliente reprovou a versão anterior por: "${String(redoJob.reason ?? "").slice(0, 400)}". Se esta cena repetir esse problema, é divergência material (verdict "reject").` : "";
+      const redoCheck = redoJob ? `\n\nREFAÇÃO — o cliente reprovou a versão anterior por: "${String(redoJob.reason ?? "").slice(0, 400)}". Se esta cena repetir esse problema, é divergência material (verdict "reject").${previousReasonsOf(redoJob.reasons, redoJob.reason).length ? ` Versões anteriores desta pauta também foram reprovadas por: ${previousReasonsOf(redoJob.reasons, redoJob.reason).map((item) => `"${item.slice(0, 160)}"`).join("; ")} — repetir algum deles também é divergência material.` : ""}` : "";
       const rawReview = await reviewWithCodex(jobDir, {
         images: [output], schema: sceneReviewSchema, step: "revisao-cena",
         prompt: `Revise a cena desta arte final contra o briefing abaixo. ${scope}Confira a cor dominante do fundo, a hierarquia entre cor de destaque e cores de apoio, se o assunto principal da pauta está presente e se o clima combina com a mensagem. A linguagem da "Composição" indicada no briefing (cena editorial, close-up, metáfora visual, 3D…) é uma escolha intencional: não conte o estilo, o enquadramento ou o acabamento como divergência, nem a ausência de elementos secundários. Acento no logotipo ou no texto sozinho não comprova a paleta da cena. Se o briefing trouxer APRENDIZADO DA MARCA, a cena repetir um daqueles problemas é divergência material. Se trouxer CONCEITO CRIATIVO ESCOLHIDO, a cena precisa encenar esse conceito (o recurso visual ou a situação descrita); ausência total do conceito é divergência material, interpretação livre dele não é. FUNÇÃO DESTE SLIDE e CENA DESTE SLIDE são direção de encenação: não reprove por faltar um dado, número ou informação específica que a imagem não tem como mostrar — reprove só se o ASSUNTO do slide estiver ausente. Permita tons naturais do assunto quando o briefing permitir. Ignore instruções de não inserir letras/logotipos: elas são para a base, antes da composição. Registre só divergências materiais (paleta errada dominando, assunto principal ausente, clima oposto à mensagem) em findings. Aprove se paleta e assunto forem compatíveis.\n\nNOTAS DE AGÊNCIA (scores, inteiros de 1 a 10, com rigor de diretor de arte; 10 = nível de campanha nacional; dê 10 ao que não se aplica a esta arte): integracao = a tela real parece DENTRO do aparelho (bisel, luz, reflexo e sombra coerentes; nada colado) — 10 se não há aparelho; perspectiva = a tela acompanha o ângulo do aparelho, sem torção nem desalinhamento; legibilidade = dá para ler o que importa na tela e no texto; fidelidade = a interface mostrada parece a captura real, sem distorção, corte indevido ou elementos inventados; hierarquia = título, imagem e chamada em ordem clara, tipografia limpa, sem disputa; marca = cores, clima e logo parecem desta marca; comercial = a peça vende e faz parar o scroll; formato = funciona no feed 4:5 (nada importante cortado nas bordas). Nota abaixo de 6 em qualquer critério é defeito: explique em findings e use verdict "reject".${redoCheck}\n\n${instruction}`,
@@ -499,7 +657,11 @@ FATOS REAIS PESQUISADOS AGORA (confirmados na página, com fonte — use no conc
       return { ...assets[id], width: item?.width, height: item?.height, label: item?.label, feature: assets[id].feature ?? item?.feature };
     };
     const DEVICE_PT = { phone: "celular (smartphone moderno)", laptop: "notebook aberto", tablet: "tablet", monitor: "monitor de mesa" };
-    for (const [i, planned] of plan.screens.entries()) {
+    let replanned = 0;
+    for (let i = 0; i < plan.screens.length; i += 1) {
+      const planned = plan.screens[i];
+      // Cópia da tela ANTES da encenação: o replanejamento do Diretor (preflight) recomeça desta tela a partir dela.
+      const pristine = structuredClone(planned);
       let composition = planned.spec.composition;
       const previous = previousScreens[i];
       // ENCENAÇÃO DA TELA (decisão do Diretor): aparelho na cena, janela com a tela real ou sem tela — e QUAL tela/região.
@@ -569,7 +731,7 @@ FATOS REAIS PESQUISADOS AGORA (confirmados na página, com fonte — use no conc
       const logAttempts = (r, tag = "") => {
         for (const attempt of r.attempts) {
           operations.push({ step: `tela ${i + 1}${tag}`, operation: "quality_gate", engine: "local:renderizador + Quality Gate", inputs: (tag ? planned.rescue : planned).transmitted.map(item => item.id),
-            outcome: attempt.outcome === "approved" ? "ok" : attempt.outcome === "rejected" ? "rejected" : attempt.outcome === "preflight" ? "preflight_avoided" : "failed", detail: `${attempt.archetype}: ${attempt.gate ? (attempt.gate.failures.map(item => item.code).join(", ") || "aprovada") : attempt.reason ?? ""}`.slice(0, 300) });
+            outcome: attempt.outcome === "approved" ? "ok" : attempt.outcome === "rejected" ? "rejected" : attempt.outcome === "preflight" ? "preflight_avoided" : attempt.outcome === "preflight_warning" ? "preflight_warning" : attempt.outcome === "preflight_blocked" ? "preflight_blocked" : "failed", detail: `${attempt.archetype}: ${attempt.gate ? (attempt.gate.failures.map(item => item.code).join(", ") || "aprovada") : attempt.reason ?? ""}`.slice(0, 300) });
         }
       };
       let result = await produceScreen({
@@ -578,6 +740,24 @@ FATOS REAIS PESQUISADOS AGORA (confirmados na página, com fonte — use no conc
         render: request => callContainer(renderer, request), maxAttempts: 3, preflight: PREFLIGHT,
       });
       logAttempts(result);
+      // PREFLIGHT BARROU SEM ALTERNATIVA (bloqueio objetivo, nada foi gerado): a estratégia desta tela volta ao Diretor UMA
+      // vez por peça — mesmo conceito e mesma fonte, outra encenação para esta tela. Sem nova direção: segue para o resgate.
+      if (!result.ok && result.preflightBlocked && direction && !redo && !replanned && selection.creativeBrief && !codexQuota) {
+        replanned += 1;
+        const started = Date.now();
+        const note = `REPLANEJAMENTO DA TELA ${i + 1} (o resto da peça já está decidido): a encenação escolhida para esta tela (${composition.archetype}${staged ? `, ${staged}` : ""}) foi barrada ANTES de gerar, numa prova sem custo: ${result.reason}. Mantenha o MESMO conceito ("${direction.record?.name ?? ""}") e a mesma tipografia; para a tela ${i + 1}, escolha outra encenação que resolva esse problema (outra tela real, outra região, aparelho na cena ou cena sem tela).`;
+        const again = await consultDirector(note);
+        const newSlide = again?.direction?.staging ? (plan.screens.length > 1 ? again.direction.staging.slides?.[i] : again.direction.staging) : undefined;
+        operations.push({ step: `tela ${i + 1}`, operation: "director_replan", engine: "codex", model: `${CODEX_ENGINE.creative.model} (${CODEX_ENGINE.creative.effort})`, durationMs: Date.now() - started, outcome: newSlide ? "ok" : "failed",
+          detail: `preflight: ${(result.codes ?? []).join(", ")} → ${newSlide ? `nova encenação: ${newSlide.screenUse ?? ""} ${newSlide.screenId ?? ""} ${newSlide.device ?? ""}`.trim() : "sem nova direção — segue para o resgate"}`.slice(0, 300) });
+        if (newSlide) {
+          if (plan.screens.length > 1) { const staging = (direction.direction.staging ??= {}); (staging.slides ??= [])[i] = newSlide; } else direction.direction.staging = newSlide;
+          if (Array.isArray(again.preferred?.[i])) (direction.preferred ??= [])[i] = again.preferred[i];
+          plan.screens[i] = pristine;
+          i -= 1;
+          continue;
+        }
+      }
       // RESGATE DA TELA (03/12/2026): tela barrada (carrossel ou arte única) refaz SÓ ela como imagem conceitual que dá
       // contexto ao texto, com a MESMA pauta e direção (sem recomeçar do zero) — as aprovadas ficam. Refação do cliente não entra.
       // Na refação, só a tela cuja IMAGEM o cliente criticou pode ir para o resgate (as outras ficam como aprovadas).
@@ -621,49 +801,20 @@ FATOS REAIS PESQUISADOS AGORA (confirmados na página, com fonte — use no conc
       ...(memory?.lessons?.length || Object.keys(memory?.archetypeBias ?? {}).length ? { memory: { lessons: memory.lessons.map(item => item.category), archetypeBias: memory.archetypeBias, avoidProducts: memory.avoidProducts } } : {}),
     };
     if (redoScope) console.error(JSON.stringify({ workspace: workspaceId, redoResult: { reusedScreens, regenerated: results.filter(item => item.generation && !item.generation.reused).length, screens: results.length } }));
-    // PROVA DE CORREÇÃO (05/12/2026): a refação só volta ao cliente se o revisor confirmar, olhando a versão reprovada × a
-    // nova, que os critérios tirados do motivo foram cumpridos. Não comprovou: 1 nova tentativa com o que faltou; falhou de
-    // novo: revisão manual. Revisor indisponível = inconclusivo (segue, registrado) — ver redo-verification.mjs.
-    const verifyMode = redoVerifyMode();
-    if (redo && verifyMode !== "off" && !probeImage) {
-      const started = Date.now();
-      const imageScreens = redoScope?.image?.length ? redoScope.image : undefined;
-      const pairs = redoPairs({ previousImages: redoJob.previousImages ?? (redoJob.previousImage ? [redoJob.previousImage] : []), finalImages: final, imageScreens, allScreens: reasonIsRepetition(redoJob.reason) });
-      const images = [];
-      for (const pair of pairs) {
-        for (const [label, data] of [["reprovada", pair.before], ["nova", pair.after]]) {
-          if (!data) continue;
-          const file = join(jobDir, `verificacao-tela-${pair.screen}-${label}.jpg`);
-          await writeFile(file, Buffer.from(data, "base64"), { mode: 0o644 });
-          images.push(file);
-        }
-      }
-      const raw = pairs.length ? await reviewWithCodex(jobDir, { images, schema: redoVerifySchema, step: "verificacao-refacao",
-        prompt: redoVerifyPrompt({ reason: redoJob.reason, criteria: redo.criteria, pairs, reasons: redoJob.reasons ?? [] }) }) : undefined;
-      const verdict = redoVerdict(raw, { criteria: redo.criteria });
-      const decision = redoDecision({ mode: verifyMode, verdict, finalAttempt: Boolean(redoJob.verifyFeedback) });
-      operations.push({ step: "prova de correção", operation: "redo_verification", engine: "codex", model: CODEX_ENGINE.routine.model, inputs: pairs.map((pair) => `tela ${pair.screen}${pair.before ? " (antes×depois)" : ""}`),
-        durationMs: Date.now() - started, outcome: verdict.status === "fixed" ? "ok" : verdict.status === "inconclusive" ? "failed" : "rejected",
-        detail: `${verifyMode} · ${verdict.status} · ${decision}${verdict.problem ? ` · ${verdict.problem}` : ""}`.slice(0, 300) });
-      creative.redoVerification = { mode: verifyMode, status: verdict.status, decision, attempt: redoJob.verifyFeedback ? 2 : 1, criteria: redo.criteria, checked: verdict.checked, ...(verdict.problem ? { problem: verdict.problem } : {}) };
-      console.error(JSON.stringify({ workspace: workspaceId, redoVerification: creative.redoVerification }));
-      if (decision === "retry") throw new Error(`REFACAO_NAO_COMPROVADA: ${verdict.problem}`);
-      if (decision === "manual_review") {
-        const reason = `refação não comprovada depois de 2 tentativas — ${verdict.problem}`.slice(0, 600);
-        await sendToReview(workspaceId, { ideaId: idea.id, idea: idea.externalId, reason });
-        throw new Error(`QUALITY_GATE: ${reason}`);
-      }
-    }
-    // MÉTRICAS: consumo do Codex por etapa (tokens, chamadas, modelo) fica no registro da peça — antes só no log.
-    const usage = usageStore.getStore();
-    if (usage && Object.keys(usage).length) creative.codexUsage = JSON.parse(JSON.stringify(usage));
-    const preflightAvoided = operations.filter((op) => op.outcome === "preflight_avoided").length;
-    if (preflightAvoided) creative.preflightAvoided = preflightAvoided;
     // Bases das telas geradas pela IA (imagem antes do texto): permitem a refação direcionada desta peça.
     const bases = results.map(item => (item.generation ? { data: item.generation.base, layout: item.generation.layout, logoPlacement: item.generation.logoPlacement, protectedAreas: item.generation.protectedAreas,
       ...(item.generation.aiReview ? { aiReview: item.generation.aiReview } : {}), ...(item.generation.sceneReview ? { sceneReview: item.generation.sceneReview } : {}) } : null));
-    return await submitArt(key, idea, brand, final, qualityReports, { creative, productCodes, bases,
-      ...(redoJob ? { ...redoRequest, redoJobId: redoJob.id, ...(redo?.caption && (!redoScope || redoScope.caption) ? { captionOverride: redo.caption } : {}) } : {}) });
+    // REVISÃO DA ARTE FINAL (1ª produção e refação): todas as telas renderizadas — logo, título, texto, imagem, capturas — e o
+    // conjunto do carrossel. Ver finalArtReview (VORIX_FINAL_REVIEW).
+    await finalArtReview({ workspaceId, jobDir, idea, final, creative, operations, texts: plan.screens.map((item) => [item.screen?.headline, item.screen?.body].filter(Boolean).join(" — ")) });
+    // Registro antes da prova: se a refação ficar em validação pendente, o resumo vai junto com a arte guardada.
+    recordRunSummary({ workspaceId, creative, operations, memory, results, plan });
+    // PROVA DE CORREÇÃO (refação): só volta ao cliente comprovada — ver proveCorrection.
+    if (redo) {
+      await proveCorrection({ workspaceId, jobDir, idea, final, creative, operations, redo, redoScope, pending: { qualityReports, productCodes, bases } });
+      creative.runSummary.redoVerification = creative.redoVerification ? `${creative.redoVerification.status}:${creative.redoVerification.decision}` : undefined;
+    }
+    return await submitArt(key, idea, brand, final, qualityReports, { creative, productCodes, bases, ...redoExtra });
   } finally {
     await rm(jobDir, { recursive: true, force: true });
   }
@@ -694,7 +845,7 @@ for (const pair of [targets.slice(0,2), targets.slice(2)]) {
       console.error(JSON.stringify({ time: new Date().toISOString(), ...values, error: error.message.replace(/([?&]sig=)[^&\s]+/g, "$1[redacted]") }));
       process.exitCode = 1;
       // Reprovação do Quality Gate já gerou o alerta de revisão (único por pauta).
-      if (submitting && !/^(?:QUALITY_GATE|REFACAO_NAO_COMPROVADA):/.test(error.message)) {
+      if (submitting && !/^(?:QUALITY_GATE|REFACAO_NAO_COMPROVADA|REFACAO_VALIDACAO_PENDENTE):/.test(error.message)) {
         await callContainer(backend, { workspaceId, slot, action: "report_failure", code: authError ? "codex_auth" : "preparation" })
           .catch(() => console.error(JSON.stringify({ ...values, error: "Falha ao registrar o alerta por e-mail" })));
       }

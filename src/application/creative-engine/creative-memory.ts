@@ -30,6 +30,10 @@ export type CreativeFeedbackEvent = {
   patterns?: readonly string[];
   /** De onde veio: aprovação pelo WhatsApp (publicação) ou revisão do vídeo na tela. */
   source?: "whatsapp" | "video_review";
+  /** Conceito do Diretor Criativo da peça (memória positiva: o que foi aprovado, com contexto). */
+  direction?: { name: string; language: string; typography?: string };
+  /** Tipo da pauta (software, physical_product, conceptual). */
+  mode?: string;
 };
 
 export type LessonTarget = "image" | "video" | "redo";
@@ -79,7 +83,60 @@ export type MemoryLearning = {
   examples: string[];
 };
 
-export const MEMORY_VERSION = 2;
+/**
+ * MEMÓRIA POSITIVA (05/12/2026): o que a marca APROVOU, com contexto (linguagem do conceito, tipo de pauta, exemplos).
+ * Serve de referência, nunca de molde: a orientação pede para reaproveitar o que funcionou com outra cena e outra
+ * composição. Reprovação POSTERIOR na mesma linguagem por problema de imagem/conceito contesta o acerto (sai da orientação).
+ */
+export type PositiveLearning = {
+  id: string;
+  language: string;
+  modes: string[];
+  /** confirmed: aprovada em ≥ 2 pautas diferentes; tentative: 1 pauta. contested: reprovada depois, pela linguagem. */
+  status: "confirmed" | "tentative" | "contested";
+  approvals: number;
+  lastAt: string;
+  examples: string[];
+  faces: string[];
+  evidence: string[];
+  contestedAt?: string;
+};
+
+export const MEMORY_VERSION = 3;
+
+/** Linha de orientação que vem de um ACERTO aprovado (memória positiva) — os prompts a separam das reprovações. */
+export const POSITIVE_LESSON_PREFIX = "(Acerto aprovado";
+export const isPositiveLesson = (line: string) => String(line).startsWith(POSITIVE_LESSON_PREFIX);
+
+/**
+ * A "linguagem" que o Diretor escreve é texto livre e quase sempre única por peça ("Metáfora visual de ensaio,
+ * storytelling e…"): agrupada assim, nenhum acerto se acumulava (teste real com as 4 marcas, 05/12/2026). O acerto é
+ * agrupado pela FAMÍLIA principal — a primeira citada no texto.
+ */
+const LANGUAGE_FAMILIES: ReadonlyArray<[string, string, RegExp]> = [
+  ["metafora", "metáfora visual", /\bmetafor\w*/],
+  ["comparacao", "comparação criativa", /\bcompara\w*|\bantes e depois\b|\bversus\b/],
+  ["humor", "humor", /\bhumor\b|\babsurd\w*|\bengracad\w*|\bcomedi\w*/],
+  ["storytelling", "storytelling / narrativa", /\bstorytelling\b|\bnarrativ\w*|\bhistoria\b/],
+  ["editorial_moda", "editorial de moda", /\beditorial de moda\b|\bpublicidade de moda\b|\bmontagem de look\b/],
+  ["fotografia_produto", "fotografia de produto", /\bfotografia de produto\b/],
+  ["fotografia", "fotografia editorial / reportagem", /\bfotografi\w*|\breportagem\b|\beditorial\b|\bdocumental\b/],
+  ["demonstracao", "demonstração do produto", /\bdemonstr\w*|\btutorial\b/],
+  ["tipografia", "tipografia / minimalismo", /\btipografi\w*|\bminimalis\w*|\bmanifesto\b/],
+  ["provocacao", "provocação", /\bprovoca\w*/],
+  ["educativo", "educativo", /\beducativ\w*|\bdica\w*|\bpasso a passo\b/],
+  ["transformacao", "transformação", /\btransforma\w*/],
+  ["tridimensional", "3D / motion", /\b3d\b|\brender\w*|\bmotion\b|\banimac\w*/],
+];
+export function languageFamily(language: string | undefined): { id: string; label: string } | undefined {
+  const text = String(language ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  let best: { id: string; label: string; at: number } | undefined;
+  for (const [id, label, re] of LANGUAGE_FAMILIES) {
+    const at = text.search(re);
+    if (at >= 0 && (!best || at < best.at)) best = { id, label, at };
+  }
+  return best ? { id: best.id, label: best.label } : undefined;
+}
 
 export type CreativeMemory = {
   workspaceId: string;
@@ -103,6 +160,8 @@ export type CreativeMemory = {
    * em ≥ 2 pautas sem reprovação. Uma crítica pontual fica só em `observedPatterns` (não proíbe nada).
    */
   videoPatterns: { avoid: string[]; prefer: string[]; observed: string[] };
+  /** Acertos aprovados (memória positiva), por linguagem do conceito. */
+  positives: PositiveLearning[];
 };
 
 export const MEMORY_WINDOW_DAYS = 60;
@@ -170,6 +229,8 @@ export function feedbackEventsFromRows(rows: ReadonlyArray<Record<string, unknow
     const images = Array.isArray(payload.imageUrls) ? payload.imageUrls.length : 0;
     const at = row.decided_at instanceof Date ? row.decided_at.toISOString() : typeof row.decided_at === "string" ? row.decided_at : undefined;
     if (!at) continue;
+    const rawDirection = (creative.direction && typeof creative.direction === "object" ? creative.direction : undefined) as Record<string, unknown> | undefined;
+    const typography = rawDirection?.typography && typeof rawDirection.typography === "object" ? (rawDirection.typography as Record<string, unknown>).face : undefined;
     events.push({
       workspaceId, publicationId, decision, at,
       ...(typeof payload.editorialIdeaId === "string" ? { ideaId: payload.editorialIdeaId } : {}),
@@ -177,6 +238,9 @@ export function feedbackEventsFromRows(rows: ReadonlyArray<Record<string, unknow
       format: payload.format === "video" ? "video" : Math.max(images, archetypes.length) > 1 ? "carousel" : "single_image",
       archetypes,
       productCodes: Array.isArray(payload.catalogProductCodes) ? payload.catalogProductCodes.map(String) : [],
+      ...(rawDirection && typeof rawDirection.language === "string" && rawDirection.language.trim()
+        ? { direction: { name: String(rawDirection.name ?? "").slice(0, 80), language: rawDirection.language.trim().slice(0, 60), ...(typeof typography === "string" ? { typography } : {}) } } : {}),
+      ...(typeof creative.mode === "string" ? { mode: creative.mode } : {}),
     });
   }
   return events;
@@ -199,6 +263,9 @@ export function buildCreativeMemory(
   const productRejections = new Map<string, Set<string>>();
   const patternRejections = new Map<string, Set<string>>();
   const patternApprovals = new Map<string, Set<string>>();
+  const positiveByLanguage = new Map<string, { language: string; ideas: Set<string>; modes: Set<string>; examples: string[]; faces: Set<string>; evidence: string[]; lastAt: string; contestedAt?: string }>();
+  const languageRejections: Array<{ key: string; at: string }> = [];
+  const languageKey = (event: CreativeFeedbackEvent) => languageFamily(event.direction?.language)?.id ?? "";
   for (const event of recent) {
     const idea = event.ideaId ?? event.publicationId;
     for (const pattern of new Set(event.patterns ?? [])) {
@@ -210,12 +277,24 @@ export function buildCreativeMemory(
     if (event.decision === "approve") {
       sample.approved += 1;
       for (const archetype of new Set(event.archetypes)) archetypeApprovals.set(archetype, (archetypeApprovals.get(archetype) ?? 0) + 1);
+      const key = languageKey(event);
+      if (key && event.format !== "video") {
+        const entry = positiveByLanguage.get(key) ?? { language: languageFamily(event.direction!.language)!.label, ideas: new Set<string>(), modes: new Set<string>(), examples: [], faces: new Set<string>(), evidence: [], lastAt: event.at };
+        entry.ideas.add(idea);
+        if (event.mode) entry.modes.add(event.mode);
+        if (event.direction!.name && entry.examples.length < MAX_EXAMPLES && !entry.examples.includes(event.direction!.name)) entry.examples.push(event.direction!.name);
+        if (event.direction!.typography) entry.faces.add(event.direction!.typography);
+        if (entry.evidence.length < 8) entry.evidence.push(event.publicationId);
+        positiveByLanguage.set(key, entry);
+      }
       continue;
     }
     const reading = interpretRejection(event.reason, { screenCount: Math.max(1, event.archetypes.length) });
     // Sem motivo, "não quero postar" ou pedido pontual: a reprovação fica registrada, mas não ensina nada.
     if (!event.reason || reading.noRedo || reading.oneOff || reading.unclear) { sample.ignored += 1; continue; }
     sample.rejected += 1;
+    // Reprovação por imagem/conceito numa linguagem do Diretor: conferida contra os acertos depois do laço (ver positives).
+    if (languageKey(event) && reading.categories.some((category) => COMPOSITION_FAULTS.includes(category) || category === "sem_relacao_texto")) languageRejections.push({ key: languageKey(event), at: event.at });
     // "continua com o mesmo problema", "de novo": a mesma queixa na refação vale como repetição (03/12/2026).
     const repeated = /\b(?:continua|de novo|novamente|outra vez|mesmo problema|mesmo erro|ainda (?:esta|ta|com|tem|ficou|nao))\b/.test(event.reason.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase());
     for (const category of reading.categories) {
@@ -288,7 +367,17 @@ export function buildCreativeMemory(
     prefer: [...patternApprovals].filter(([pattern, ideas]) => ideas.size >= minDistinct && !patternRejections.has(pattern)).map(([pattern]) => pattern).sort(),
     observed: [...patternRejections].filter(([, ideas]) => ideas.size < minDistinct).map(([pattern]) => pattern).sort(),
   };
-  return { workspaceId: options.workspaceId, windowDays, sample, lessons, observed, learnings, planRules, version: MEMORY_VERSION, archetypeBias, avoidProducts, videoPatterns };
+  // Feedback POSTERIOR atualiza o acerto: reprovada pela imagem/conceito na mesma linguagem depois da última aprovação = contestado.
+  for (const rejection of languageRejections) {
+    const positive = positiveByLanguage.get(rejection.key);
+    if (positive && Date.parse(rejection.at) > Date.parse(positive.lastAt) && (!positive.contestedAt || rejection.at < positive.contestedAt)) positive.contestedAt = rejection.at;
+  }
+  const positives: PositiveLearning[] = [...positiveByLanguage].map(([key, entry]) => ({
+    id: `brand:approved:${key}`, language: entry.language, modes: [...entry.modes],
+    status: entry.contestedAt ? "contested" as const : entry.ideas.size >= minDistinct ? "confirmed" as const : "tentative" as const,
+    approvals: entry.ideas.size, lastAt: entry.lastAt, examples: entry.examples, faces: [...entry.faces], evidence: entry.evidence, ...(entry.contestedAt ? { contestedAt: entry.contestedAt } : {}),
+  })).sort((a, b) => b.approvals - a.approvals || b.lastAt.localeCompare(a.lastAt));
+  return { workspaceId: options.workspaceId, windowDays, sample, lessons, observed, learnings, planRules, version: MEMORY_VERSION, archetypeBias, avoidProducts, videoPatterns, positives };
 }
 
 /** Orientações da memória para um motor (imagem/carrossel, vídeo ou a reescrita da refação). */
@@ -300,7 +389,10 @@ export function memoryGuidance(memory: CreativeMemory | undefined, target: Lesso
   const firm = (memory?.lessons ?? []).filter((lesson) => relevant(lesson.category)).slice(0, 5).map((lesson) => lesson.guidance);
   const soft = (memory?.observed ?? []).filter((item) => relevant(item.category)).slice(0, 2)
     .map((item) => `(Observado 1 vez — considere, sem tratar como regra) ${GUIDANCE[item.category].text}${item.example ? ` Motivo: "${clip(item.example, 140)}".` : ""}`);
-  return [...firm, ...soft];
+  // Acertos aprovados (memória positiva): só para a criação de imagem, do mesmo tipo de pauta, nunca os contestados.
+  const good = target === "image" ? (memory?.positives ?? []).filter((item) => item.status !== "contested" && (!options.mode || !item.modes.length || item.modes.some((mode) => (mode === "physical_product") === (options.mode === "physical_product")))).slice(0, 2)
+    .map((item) => `${POSITIVE_LESSON_PREFIX} ${item.approvals}x nesta marca — referência, não modelo para repetir) Linguagem "${clip(item.language, 60)}"${item.examples.length ? `, ex.: ${item.examples.slice(0, 2).map((example) => `"${clip(example, 60)}"`).join(", ")}` : ""}. Aproveite o que funcionou (clareza, tom, tipo de imagem) com outra cena e outra composição.`) : [];
+  return [...firm, ...good, ...soft];
 }
 
 /** Regras de plano em texto para o Diretor Criativo (só as ativas). */

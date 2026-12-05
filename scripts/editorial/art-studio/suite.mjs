@@ -32,6 +32,9 @@ const CODEX = "/opt/vorix-editorial/tools/node_modules/.bin/codex";
 const CODEX_AUTH = "/var/lib/vorix-codex/.codex/auth.json";
 const GPT_NET = "vorix-estudio-gpt", GPT_PROXY = "http://vorix-estudio-gpt-proxy:3128";
 const STUDIO_MINUTES = 30, STUDIO_TURNS = 60, MAX_ROUNDS = 2;
+// Revisor forçado (POC_REVIEWER=gpt|claude): quando a outra casa está sem cota — a revisão deixa de ser independente e
+// isso fica registrado no relatório (05/12/2026: Claude no limite semanal até 07/12 22h UTC).
+const FORCED_REVIEWER = process.env.POC_REVIEWER;
 
 const [ws, engine] = process.argv.slice(2);
 const sel = JSON.parse(await readFile(join(BASE, ws, "selecao.json"), "utf8"));
@@ -210,7 +213,8 @@ if (engine === "dry") {
 
 if (engine === "BC" || engine === "BG" || engine === "C") {
   const agent = engine === "BG" ? "gpt" : "claude";
-  const reviewer = agent === "claude" ? "gpt" : "claude";   // revisão INDEPENDENTE: a outra casa
+  const reviewer = FORCED_REVIEWER ?? (agent === "claude" ? "gpt" : "claude");   // revisão INDEPENDENTE: a outra casa
+  if (FORCED_REVIEWER) report.reviewNote = `revisão feita por ${FORCED_REVIEWER} (não independente nesta rodada)`;
   const tp = Date.now();
   const { kit, brief, writeBrief } = await prepareKit(out);
   log("materiais", Date.now() - tp, { materials: brief.materials.length });
@@ -283,7 +287,9 @@ if (engine === "A") {
     }
     const files = screens.map((_, i) => current[i + 1]).filter(Boolean);
     if (files.length < screens.length) { report.rounds.push({ round, error: `faltaram telas: ${screens.length - files.length}` }); if (round === MAX_ROUNDS) break; continue; }
-    const rv = await review("claude", files, undefined, `revisão claude (r${round})`);
+    const by = FORCED_REVIEWER ?? "claude";
+    if (FORCED_REVIEWER) report.reviewNote = `revisão feita por ${FORCED_REVIEWER} (não independente nesta rodada)`;
+    const rv = await review(by, files, undefined, `revisão ${by} (r${round})`);
     report.rounds.push({ round, review: rv });
     report.final = { files, round };
     await save();

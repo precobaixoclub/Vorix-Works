@@ -18,6 +18,7 @@ const list = (items) => items.filter(Boolean).join("\n");
 /** Pacote comum em texto (idêntico para todos os métodos). */
 export function packageText(pkg) {
   const p = pkg.pauta;
+  if (pkg.briefMode === "livre") return freeBriefText(pkg);
   return list([
     `MARCA: ${pkg.brand}. PRODUTO DA PAUTA: ${pkg.product ?? "Vorix Site"}.`,
     `PAUTA ${p.code} — "${p.title}". Objetivo comercial: ${p.objective}. Público: ${p.audience}. Mensagem central: ${p.keyMessage}. Progressão sugerida: ${p.narrative}. Chamada da pauta: "${p.cta}". Abordagem: ${p.approach}.`,
@@ -36,6 +37,35 @@ export function packageText(pkg) {
   ]);
 }
 
+/**
+ * Prova D2 (06/12/2026): MESMO pacote da D1, só a pauta muda de forma — briefing em camadas. O que é obrigatório
+ * (assunto, objetivo, público, destino da chamada, requisitos explícitos do cliente) fica separado do que é informação
+ * verdadeira (funcionalidades e benefícios) e do que vem do Bolsão como INSPIRAÇÃO OPCIONAL (abordagem, progressão,
+ * mensagem, chamada e sugestão visual), sem força de requisito.
+ */
+function freeBriefText(pkg) {
+  const p = pkg.pauta;
+  return list([
+    `MARCA: ${pkg.brand}. PRODUTO: ${pkg.product}.`,
+    `COMO LER ESTE BRIEFING: ele vem em camadas. OBRIGATÓRIO = o que a peça precisa cumprir. INFORMAÇÃO = o que é verdadeiro e pode ser dito. INSPIRAÇÃO OPCIONAL = ideias anteriores do banco de pautas, que você pode ignorar por completo. Todo o resto é decisão sua.`,
+    `OBRIGATÓRIO — Assunto: ${p.title}. Objetivo comercial: ${p.objective}. Público: ${p.audience}. Destino da chamada: o link da bio. Requisitos explícitos do cliente: ${pkg.userRequirements?.length ? pkg.userRequirements.join("; ") : "nenhum além das regras de conteúdo e dos ativos oficiais descritos abaixo"}.`,
+    `INFORMAÇÃO — FUNCIONALIDADES VERIFICADAS (as ÚNICAS afirmações permitidas sobre a empresa e o produto; numeradas, fonte entre parênteses):\n${pkg.facts.map((f, n) => `[${n + 1}] ${f.fact} (${f.source})`).join("\n")}`,
+    pkg.benefits?.length ? `INFORMAÇÃO — BENEFÍCIOS COMERCIAIS (consequências para o cliente, tiradas SÓ das funcionalidades acima; entre colchetes, os números que sustentam cada uma):\n${pkg.benefits.map((b) => `- ${b}`).join("\n")}` : "",
+    `RESSALVAS VERIFICADAS (não prometa o que depende delas): ${pkg.caveats.join(" | ")}`,
+    `IDENTIDADE: cores ${JSON.stringify(pkg.identity.colors)}. Tipografia da marca: ${pkg.identity.typography}. Padrões preferidos: ${pkg.identity.preferred}. Evitar: ${pkg.identity.forbidden}. Tom de voz: ${pkg.identity.tone}`,
+    `DIRETRIZES DA MARCA: ${pkg.identity.notes}`,
+    `LOGO OFICIAL: ${pkg.logos.map((l) => `${l.file} = ${l.desc}`).join(" | ")}. Nunca redesenhe, distorça, recorte ou recolora o logo além da versão negativa fornecida.`,
+    `MATERIAIS REAIS DISPONÍVEIS (telas reais do produto, ambiente de DEMONSTRAÇÃO, sem dados de cliente): ${pkg.materials.map((m) => `${m.id} = ${m.label} (${m.width}×${m.height})`).join(" | ")}. Se mostrar uma tela, ela é a captura real (pode ser recortada, ampliada com nitidez, emoldurada, posta em perspectiva) — nunca uma interface inventada ou redesenhada. Usar tela NÃO é obrigatório.`,
+    `RECURSOS GRÁFICOS: a prancha "recursos.jpg" mostra EXEMPLOS de recursos disponíveis (${pkg.resources.join("; ")}). São exemplos de técnica, não layouts: não copie a prancha.`,
+    `REFERÊNCIAS DE PUBLICIDADE PROFISSIONAL: ${pkg.references}`,
+    pkg.qualityRefs?.length ? `REFERÊNCIAS DE QUALIDADE (peças da própria Vorix, de OUTRA pauta, aprovadas pelo cliente): ${pkg.qualityRefs.map((q) => `${q.file} = ${q.label}`).join(" | ")}. Elas mostram o NÍVEL esperado — ideia com gancho humano, fotografia com presença, texto integrado à imagem, hierarquia limpa, acabamento de agência. NÃO são molde: não repita conceito, assunto, composição, paleta de cena, título nem estrutura; esta pauta pede uma ideia própria.` : "",
+    `REGRAS DE CONTEÚDO: texto em português do Brasil; sem URL, endereço de site ou QR code; não invente funções, números, depoimentos, indicadores, preços, descontos, prazos ou resultado garantido; não atribua à Vorix nada fora das funcionalidades verificadas. A chamada leva ao link da bio, com as palavras que você escolher.`,
+    `INSPIRAÇÃO OPCIONAL (ideias anteriores do banco de pautas — NÃO são requisito nem briefing de composição; use, transforme ou ignore por completo, sem precisar justificar): mensagem sugerida "${p.keyMessage}"; progressão sugerida "${p.narrative}"; chamada sugerida "${p.cta}"; abordagem sugerida "${p.approach}"; sugestão visual "${p.visualDirection}".`,
+  ]);
+}
+
+const FREE_AUTONOMY = `AUTONOMIA E AMBIÇÃO: você define a estratégia publicitária, o conceito, o título, a composição, a imagem, a tipografia e a mensagem visual. Antes de criar, entenda o que significa, para quem está comparando ferramentas, ter atendimento, oportunidades, tarefas e propostas integrados — e encontre uma maneira criativa de comunicar esse benefício. Não queremos uma imagem bonita acompanhada de uma descrição de funcionalidades: queremos uma PUBLICIDADE de alto nível, com impacto comercial e acabamento profissional (campanha de grande agência que vende), não uma apresentação de software, um slide ou um template. Nada é obrigatório nem proibido quanto à linguagem: o caminho é seu.`;
+
 const AUTONOMY = `AUTONOMIA: você decide TUDO — o conceito (a ideia que faz a pessoa parar), o texto (título, apoio opcional e chamada — escritos por você a partir dos fatos), a linguagem visual, a composição, a tipografia e o uso das cores. Nada é obrigatório: fotografia, captura de tela, metáfora, ilustração, 3D, tipografia pura — use o que servir à ideia. O objetivo é uma PUBLICIDADE de alto nível (campanha de grande agência que vende), não uma apresentação de software, um slide ou um template.`;
 
 const COPY_OUT = `copy = o texto EXATO que aparece na arte: headline (obrigatório), support (opcional, "" se não houver), cta (obrigatório).`;
@@ -49,7 +79,7 @@ export function gptImagePrompt({ pkg, fixes, previous }) {
   return list([
     `Você é o DIRETOR DE ARTE de uma grande agência e vai produzir, com a ferramenta nativa de geração de imagem, UM anúncio de feed (4:5) COMPLETO para a Vorix Works: imagem, luz, composição, elementos gráficos e a TIPOGRAFIA com o seu texto.`,
     packageText(pkg),
-    AUTONOMY,
+    pkg.briefMode === "livre" ? FREE_AUTONOMY : AUTONOMY,
     `IMAGENS ANEXAS (na ordem): ${["recursos.jpg (exemplos de recursos)", ...pkg.materials.map((m) => `${m.id} (${m.label})`), "logo oficial (só para você conhecer a marca — NÃO desenhe logotipo)", ...(pkg.qualityRefs ?? []).map((q) => `${q.file} (referência de qualidade — não copiar)`)].join(" | ")}${previous ? " | por último: a sua versão anterior" : ""}.`,
     pkg.qualityRefs ? `FORMATO: gere em retrato 1024×1536; a peça final é um recorte 4:5 (1080×1350) que perde ~17% da altura. Você decide ONDE fica o recorte: frame_offset = 0 (recorte encostado no topo, perde só embaixo), 0.5 (centro, perde ~8% em cima e ~8% embaixo) ou 1 (encostado embaixo, perde só em cima). Componha sabendo disso e mantenha margem de segurança no texto.` : `FORMATO: gere em retrato 1024×1536; a peça final é enquadrada em 1080×1350 cortando ~8% em cima e ~8% embaixo — mantenha texto e elementos essenciais fora dessas faixas.`,
     `TEXTO NA IMAGEM: Escreva o texto na imagem com ortografia e acentos corretos, tipografia profissional e legível no celular; nenhuma outra palavra.`,

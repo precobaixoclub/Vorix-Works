@@ -40,6 +40,8 @@ const GENERATED = "/var/lib/vorix-codex/.codex/generated_images";
 const GPT_NET = "vorix-estudio-gpt", GPT_PROXY = "http://vorix-estudio-gpt-proxy:3128";
 const STUDIO_MINUTES = 30, STUDIO_TURNS = 60, MAX_ROUNDS = 2;
 const PROOF_028E = "/var/tmp/vorix-prova-028e/VWX-CAMP-202612-028";
+// Prova D2: revisor da peça. "claude" = revisão INDEPENDENTE (outro modelo, outra cota); padrão = o próprio GPT (como na D1).
+const REVIEWER = process.env.CMP_REVIEWER === "claude" ? "claude" : "gpt";
 
 const [cmd, arg] = process.argv.slice(2);
 const t0 = Date.now();
@@ -276,6 +278,8 @@ if (cmd === "pacote") {
       { file: "simbolo.png", desc: "símbolo oficial (V roxo e preto, sem texto) — elemento gráfico opcional; não substitui o logo" }],
     materials: materials.map(({ id: mid, file, label, width, height }) => ({ id: mid, file, label, width, height })),
     resources: RESOURCES, references: CONFIG.references ?? REFERENCES, used: CONFIG.used ?? USED, qualityRefs,
+    // Prova D2: briefing em camadas (obrigatório / informação / inspiração opcional do Bolsão).
+    ...(CONFIG.briefMode ? { briefMode: CONFIG.briefMode, benefits: CONFIG.benefits ?? [], userRequirements: CONFIG.userRequirements ?? [] } : {}),
   };
   await writeFile(join(PKG, "pacote.json"), JSON.stringify(pkg, null, 1));
   await writeFile(join(PKG, "pacote.txt"), (await import("./comparativa-prompts.mjs")).packageText(pkg));
@@ -399,8 +403,8 @@ try {
     const r = JSON.parse(await readFile(join(dir, "relatorio.json"), "utf8"));
     const last = r.rounds.at(-1);
     if (cmd === "revisar") {
-      report.review = await selfReview("gpt", last.file, last.copy, `revisão própria GPT refeita (r${last.round})`);
-      await writeFile(join(dir, `revisao-refeita-r${last.round}.json`), JSON.stringify(report.review, null, 1));
+      report.review = await selfReview(REVIEWER, last.file, last.copy, `revisão ${REVIEWER === "claude" ? "independente (Claude)" : "própria GPT"} refeita (r${last.round})`);
+      await writeFile(join(dir, `revisao-refeita-r${last.round}${REVIEWER === "claude" ? "-claude" : ""}.json`), JSON.stringify(report.review, null, 1));
     } else {
       const rv = JSON.parse(await readFile(join(dir, `revisao-refeita-r${last.round}.json`), "utf8"));
       const round = last.round + 1;
@@ -470,7 +474,7 @@ try {
       ops.push({ op: "logo", in: base, out: fin, corner: res.logo_corner, width: 230, margin: 54, logos });
       const placed = await img(ops);
       const version = { round, file: fin, copy: res.copy, concept: res.concept, decisions: res.decisions, screenInsert: res.screen_insert, logo: placed.at(-1), paste: mat ? placed[1] : undefined };
-      version.review = await selfReview("gpt", fin, res.copy, `revisão própria GPT (r${round})`);
+      version.review = await selfReview(REVIEWER, fin, res.copy, `revisão ${REVIEWER === "claude" ? "independente (Claude)" : "própria GPT"} (r${round})`);
       report.rounds.push(version); best = better(best, version);
       await save();
       if (version.review.verdict === "approve" || round === MAX_ROUNDS) break;

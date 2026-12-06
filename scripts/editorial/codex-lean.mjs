@@ -21,3 +21,12 @@ export async function leanArgs(jobDir) {
   await writeFile(file, LEAN_INSTRUCTIONS, { mode: 0o644 });
   return [...LEAN_DISABLED.flatMap((f) => ["--disable", f]), "-c", `model_instructions_file="${file}"`, ...LEAN_CONFIG.flatMap((c) => ["-c", c])];
 }
+
+/**
+ * PERFIL ENXUTO DA GERAÇÃO DE IMAGEM (07/12/2026, opt-in VORIX_CODEX_LEAN_IMAGE=1): mantém a ferramenta de imagem, o
+ * shell e a instrução-base padrão; desliga só o que nunca é usado para desenhar (apps, plugins, navegador, computador,
+ * multiagente, busca, memórias). Ainda não medido em geração real — o piloto cai no perfil completo na 2ª tentativa.
+ */
+export const IMAGE_LEAN_DISABLED = ["apps", "plugins", "remote_plugin", "browser_use", "browser_use_external", "browser_annotation_api", "computer_use", "multi_agent", "goals", "tool_suggest", "sleep_tool", "skill_search", "in_app_browser", "hooks", "guardian_approval"];
+export const IMAGE_LEAN_CONFIG = ["web_search=\"disabled\"", "tools.web_search=false", "include_apps_instructions=false"];
+export const imageLeanArgs = () => [...IMAGE_LEAN_DISABLED.flatMap((f) => ["--disable", f]), ...IMAGE_LEAN_CONFIG.flatMap((c) => ["-c", c])];

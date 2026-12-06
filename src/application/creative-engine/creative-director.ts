@@ -1,6 +1,7 @@
 import { isPositiveLesson } from "./creative-memory.js";
 import { sanitizeTypography, typographyLines, typographySchema, type TypographyChoice } from "./typography.js";
 import { DIRECTOR_MUST_SHOW, type DirectorMustShow } from "./composition-contract.js";
+import { advertisingCopySchema, copyBriefLines, sanitizeAdvertisingCopy, type AdvertisingCopy } from "./advertising-copy.js";
 /**
  * DIRETOR CRIATIVO AUTÔNOMO — camada compartilhada ANTES da produção de imagem, carrossel e vídeo.
  *
@@ -78,6 +79,8 @@ export type BriefingClassification = {
   free: string[];
   /** Linguagens pedidas explicitamente (ex.: "usar suspense"). */
   requestedLanguages: string[];
+  /** Alternativas CONDICIONAIS do briefing ("Se não houver captura, use…"): valem só se a condição ocorrer. */
+  fallbacks?: string[];
 };
 
 const REQUIRED_RE = /\b(obrigat\w*|sempre|nunca|jamais|n[aã]o (use|usar|mostre|mostrar|fale|falar|coloque|colocar|invente|inventar|cite|citar|altere|alterar)|deve(m)?|precisa(m)?|tem que|t[eê]m que|exatamente|somente|apenas|proibid\w*|mantenha|manter|indispens\w*)\b/i;
@@ -94,7 +97,8 @@ const LANGUAGE_WORDS: ReadonlyArray<[string, RegExp]> = [
   ["problema_solucao", /\bproblema e solu[cç][aã]o\b|\bdor\b/i],
   ["comparacao", /\bcompara\w*|\bantes e depois\b|\bversus\b|\bvs\.?\b/i],
   ["revelacao", /\brevela\w*/i],
-  ["demonstracao", /\bdemonstr\w*|\btutorial\b|\bmostrar funcionando\b/i],
+  // "demonstrativos" (dados demonstrativos, loja de demonstração) não é pedido de linguagem (07/12/2026).
+  ["demonstracao", /\bdemonstra[cç][aã]o (?:do|da|de)\b|\bdemonstrar\b|\bdemonstrando\b|\btutorial\b|\bmostrar funcionando\b/i],
   ["provocacao", /\bprovoca\w*|\bpol[eê]mic\w*/i],
   ["motion_conceitual", /\bmotion\b|\banima[cç][aã]o\b|\bgr[aá]fico\w* animad\w*/i],
   ["minimalista", /\bminimalis\w*|\bclean\b/i],
@@ -115,6 +119,14 @@ const DECISIONS: ReadonlyArray<[string, RegExp]> = [
   ["revelação e encerramento", /\b(revela\w*|final|encerr\w*|fecha\w*)\b/i],
 ];
 
+/**
+ * Frase CONDICIONAL ("Se não houver captura adequada, use metáfora…", "Caso falte foto…", "Na falta de…") é plano B, não
+ * pedido. 07/12/2026 (prova VWX-028): o texto-padrão das pautas trazia essa frase e o classificador a leu como "linguagem
+ * pedida pelo cliente: metáfora" — o Diretor foi obrigado a fazer metáfora em todos os conceitos, mesmo com tela real.
+ */
+const CONDITIONAL_RE = /^\s*(?:se|caso)\s+(?:n[aã]o|faltar|faltarem|inexistir)\b|^\s*na falta\b|^\s*em caso de falta\b|^\s*quando n[aã]o houver\b/i;
+/** Menção negada não é pedido ("evite metáfora", "sem humor", "não use suspense"). */
+const NEGATED_LANGUAGE_RE = /\b(?:evite|evitar|sem|n[aã]o (?:use|usar|fa[cç]a|fazer|quero))\s+(?:\S+\s+){0,2}$/i;
 const sentences = (text: string) => text.split(/(?<=[.!?;])\s+|\n+/).map((item) => item.trim()).filter((item) => item.length > 2);
 
 /**
@@ -127,17 +139,26 @@ export function classifyBriefing(input: { intent: string; instructions: Readonly
   const required: string[] = [];
   const preferences: string[] = [];
   const suggestions: string[] = [];
+  const fallbacks: string[] = [];
+  const affirmative: string[] = [];
   for (const sentence of all.flatMap(sentences)) {
+    if (CONDITIONAL_RE.test(sentence)) { fallbacks.push(sentence); continue; }
+    affirmative.push(sentence);
     if (REQUIRED_RE.test(sentence)) required.push(sentence);
     else if (PREFERENCE_RE.test(sentence)) preferences.push(sentence);
     else if (SUGGESTION_RE.test(sentence)) suggestions.push(sentence);
     else preferences.push(sentence);
   }
   const text = `${input.intent} ${all.join(" ")}`;
-  const requestedLanguages = LANGUAGE_WORDS.filter(([, re]) => re.test(all.join(" "))).map(([id]) => id);
+  // Linguagem pedida = citada numa frase afirmativa e não negada logo antes ("evite metáfora" não pede metáfora).
+  const asked = (re: RegExp) => affirmative.some((sentence) => {
+    const global = new RegExp(re.source, re.flags.includes("g") ? re.flags : `${re.flags}g`);
+    return [...sentence.matchAll(global)].some((match) => !NEGATED_LANGUAGE_RE.test(sentence.slice(0, match.index ?? 0)));
+  });
+  const requestedLanguages = LANGUAGE_WORDS.filter(([, re]) => asked(re)).map(([id]) => id);
   const free = DECISIONS.filter(([, re]) => !re.test(all.join(" "))).map(([label]) => label);
   const cap = (list: string[]) => [...new Set(list)].slice(0, 8).map((item) => item.slice(0, 240));
-  return { intent: input.intent.trim().slice(0, 300) || text.slice(0, 300), required: cap(required), preferences: cap(preferences), suggestions: cap(suggestions), free, requestedLanguages };
+  return { intent: input.intent.trim().slice(0, 300) || text.slice(0, 300), required: cap(required), preferences: cap(preferences), suggestions: cap(suggestions), free, requestedLanguages, ...(fallbacks.length ? { fallbacks: cap(fallbacks) } : {}) };
 }
 
 // ----------------------------------------------------------------------------------- materiais disponíveis
@@ -188,7 +209,7 @@ export type CreativeBriefInput = {
   rules?: readonly string[];
   /** Conhecimento especializado do segmento (skills de direção de arte), carregado só quando relevante. */
   expertise?: readonly string[];
-  idea: { title: string; objective?: string; concept?: string; keyMessage?: string; cta?: string; audience?: string };
+  idea: { title: string; objective?: string; concept?: string; keyMessage?: string; cta?: string; audience?: string; caption?: string };
   briefing: BriefingClassification;
   inventory: MaterialInventory;
   facts?: readonly string[];
@@ -249,6 +270,7 @@ export function creativeBriefLines(input: CreativeBriefInput): string[] {
     ...list("OBRIGATÓRIO (cumpra à risca):", briefing.required),
     ...list("PREFERÊNCIAS (siga, salvo motivo forte):", briefing.preferences),
     ...list("SUGESTÕES (use se servirem ao conceito):", briefing.suggestions),
+    ...list("ALTERNATIVAS SÓ SE A CONDIÇÃO OCORRER (não são pedido do cliente):", briefing.fallbacks ?? []),
     ...(briefing.requestedLanguages.length ? [`Linguagem pedida pelo cliente: ${briefing.requestedLanguages.map((id) => ADVERTISING_LANGUAGES.find((item) => item.id === id)?.label ?? id).join(", ")} — honre isso em todos os conceitos.`] : []),
     `Decisões livres para você: ${briefing.free.join(", ") || "as que o briefing não fixou"}.`,
     ...list("FATOS COMPROVADOS (os únicos números, preços, prazos e benefícios que podem aparecer):", input.facts ?? []),
@@ -264,6 +286,10 @@ export function creativeBriefLines(input: CreativeBriefInput): string[] {
     `LINGUAGENS (repertório aberto — combine ou crie outra; nenhuma é obrigatória): ${ADVERTISING_LANGUAGES.map((item) => `${item.label} (${item.what})`).join("; ")}.`,
     `A ideia decide as ferramentas, não o contrário: não escolha um recurso (relógio, contagem, tela dividida, máscara…) só porque ele existe — ele entra quando é a melhor forma de contar ESTE conceito. Os 3 conceitos não podem depender do mesmo recurso central.`,
     ...stagingLines(input),
+    // SEMÂNTICA DA CENA (07/12/2026, prova VWX-028: telefone fixo com fio e catálogo impresso numa peça de loja virtual —
+    // bonito, mas anunciava outra coisa). Princípio geral, sem lista de objetos proibidos.
+    `CADA ELEMENTO DA CENA PRECISA TRABALHAR PELA MENSAGEM: tudo o que aparece contribui para entender o benefício anunciado e conversa com o produto real (se o produto é digital, a cena não pode parecer anúncio de um produto físico ou de uma tecnologia antiga). Nada genérico só porque combina com a cor da marca; nada visualmente datado sem que o conceito peça.`,
+    ...(input.medium === "video" ? [] : copyBriefLines({ slides: input.slides?.length ?? 1, keyMessage: input.idea.keyMessage, caption: input.idea.caption })),
     ...typographyLines(input.typography ?? {}),
     // CONTRATO DE COMPOSIÇÃO (06/12/2026, CMKV UY9L): o Diretor planejou "cartão com nome e preço" e a composição não
     // tinha como desenhar preço. O que a peça PRECISA mostrar agora é declarado num vocabulário fechado e conferido.
@@ -284,7 +310,7 @@ function stagingLines(input: CreativeBriefInput): string[] {
   if (screens.length) {
     lines.push(
       `TELAS REAIS DA EMPRESA (capturas do site/sistema, anexadas como imagem nesta mesma ordem): ${screens.map((item) => `${item.key} = ${item.label}${item.form ? ` (${item.form === "mobile" ? "tela de celular" : "tela de computador"})` : ""}`).join("; ")}.`,
-      `ENCENAÇÃO DA TELA (em staging, decisão sua): (a) "device" — um aparelho FÍSICO na cena (phone, laptop, tablet ou monitor) com a tela REAL encaixada em perspectiva; (b) "window" — a tela real numa janela/recorte sobre a cena; (c) "none" — sem tela: vender pela situação, metáfora, emoção ou resultado. Use aparelho só quando ver o produto em uso for o argumento mais forte desta peça, nunca por hábito. Escolha o aparelho pelo contexto do público (no celular na rua, no notebook no trabalho, no monitor da loja…) e a tela que PROVA a mensagem: screenId (S1, S2…) e region = recorte da imagem anexada em frações 0..1 (x, y, w, h) mostrando o trecho que importa (w = 0 usa a página a partir do topo). Tela de celular combina com phone; tela de computador com laptop, monitor ou tablet. Em framing, descreva enquadramento, ângulo, contexto e luz da cena do aparelho. A IA nunca desenha a interface: o que aparece na tela é a captura real.`,
+      `ENCENAÇÃO DA TELA (em staging, decisão sua): (a) "device" — um aparelho FÍSICO na cena (phone, laptop, tablet ou monitor) com a tela REAL encaixada em perspectiva; (b) "window" — a tela real numa janela/recorte sobre a cena; (c) "none" — sem tela: vender pela situação, metáfora, emoção ou resultado. Use aparelho só quando ver o produto em uso for o argumento mais forte desta peça, nunca por hábito. Escolha o aparelho pelo contexto do público (no celular na rua, no notebook no trabalho, no monitor da loja…) e a tela que PROVA a mensagem: screenId (S1, S2…) e region = recorte da imagem anexada em frações 0..1 (x, y, w, h) mostrando o trecho que importa (w = 0 usa a página a partir do topo) — o trecho precisa conter INTERFACE legível (menus, títulos, textos, botões, cards, preços), não só uma foto que está dentro da página; o sistema mede isso e recusa recorte sem interface. Se o conceito diz que algo "aparece na tela", isso precisa estar visível na captura anexada. Tela de celular combina com phone; tela de computador com laptop, monitor ou tablet. Em framing, descreva enquadramento, ângulo, contexto e luz da cena do aparelho. A IA nunca desenha a interface: o que aparece na tela é a captura real.`,
     );
   } else lines.push(`Nenhuma tela real foi anexada para esta pauta: em staging use screenUse "none" e device "none" (não desenhe interface inventada).`);
   if (usage?.pieces) lines.push(`VARIEDADE: das últimas ${usage.pieces} peças desta marca, ${usage.device} mostraram a tela num aparelho, ${usage.window} numa janela e ${usage.none} sem tela — não troque um padrão repetitivo por outro; varie quando fizer sentido.`);
@@ -330,6 +356,13 @@ export const creativeDirectionSchema = {
       },
     },
   },
+} as const;
+
+/** Imagem e carrossel: a mesma direção + o TEXTO DA PEÇA redigido pelo Diretor na mesma chamada (ver advertising-copy.ts). */
+export const imageDirectionSchema = {
+  ...creativeDirectionSchema,
+  required: [...creativeDirectionSchema.required, "copy"],
+  properties: { ...creativeDirectionSchema.properties, copy: advertisingCopySchema },
 } as const;
 
 export type ScreenUse = "device" | "window" | "none";
@@ -385,6 +418,8 @@ export type CreativeDirection = {
   typography?: TypographyChoice;
   /** Elementos que a peça precisa mostrar com dado real (contrato de composição). */
   mustShow?: DirectorMustShow[];
+  /** Texto da peça redigido pelo Diretor e conferido (ver advertising-copy.ts). */
+  copy?: AdvertisingCopy;
 };
 
 const clamp15 = (value: unknown) => Math.max(1, Math.min(5, Math.round(Number(value) || 1)));
@@ -414,7 +449,9 @@ export const conceptScore = (c: Pick<CreativeConcept, "impact" | "originality" |
  * viabilidade ≤ 2), repetido em relação aos recentes da marca ou que ignora a linguagem pedida pelo cliente
  * não passa. Mantém a escolha do Codex quando válida e perto da melhor nota (o julgamento criativo é dele).
  */
-export function selectCreativeDirection(raw: unknown, ctx: { inventory: Pick<MaterialInventory, "footage">; recentConcepts?: readonly RecentConcept[]; requestedLanguages?: readonly string[]; screens?: ReadonlyArray<{ key: string; id: string }>; slides?: number; serifOnly?: boolean; recentFaces?: readonly string[] }): CreativeDirection | undefined {
+export function selectCreativeDirection(raw: unknown, ctx: { inventory: Pick<MaterialInventory, "footage">; recentConcepts?: readonly RecentConcept[]; requestedLanguages?: readonly string[]; screens?: ReadonlyArray<{ key: string; id: string }>; slides?: number; serifOnly?: boolean; recentFaces?: readonly string[];
+  /** Texto que PODE ser dito (pauta + fatos) e a legenda original — conferência do texto da peça. */
+  copySource?: string; originalCaption?: string }): CreativeDirection | undefined {
   const value = raw as Record<string, unknown> | undefined;
   const list = Array.isArray(value?.concepts) ? (value!.concepts as Array<Record<string, unknown>>) : [];
   const concepts: CreativeConcept[] = list.slice(0, 3).map((item, index) => ({
@@ -460,6 +497,7 @@ export function selectCreativeDirection(raw: unknown, ctx: { inventory: Pick<Mat
     warnings,
     ...((() => { const staging = sanitizeStaging(value?.staging, { screens: ctx.screens ?? [], slides: ctx.slides ?? 1 }); return staging ? { staging } : {}; })()),
     ...((() => { const typography = sanitizeTypography(value?.typography, { serifOnly: ctx.serifOnly, recent: ctx.recentFaces }); return typography ? { typography } : {}; })()),
+    ...((() => { const copy = value?.copy && ctx.copySource !== undefined ? sanitizeAdvertisingCopy(value.copy, { source: ctx.copySource, originalCaption: ctx.originalCaption, slides: ctx.slides }) : undefined; return copy ? { copy } : {}; })()),
     ...((() => { const must = Array.isArray(value?.mustShow) ? [...new Set((value.mustShow as unknown[]).map(String).filter((item): item is DirectorMustShow => (DIRECTOR_MUST_SHOW as readonly string[]).includes(item)))] : []; return must.length ? { mustShow: must } : {}; })()),
   };
 }
@@ -510,6 +548,7 @@ export function directionRecord(direction: CreativeDirection) {
     emotion: direction.emotion, decision: direction.decision, score: direction.score, alternatives: direction.alternatives.map((item) => `${item.name}${item.rejected ? ` (descartado: ${item.rejected})` : ""}`),
     ...(direction.typography ? { typography: { face: direction.typography.face, case: direction.typography.case } } : {}),
     ...(direction.mustShow?.length ? { mustShow: direction.mustShow } : {}),
+    ...(direction.copy ? { copy: { headline: direction.copy.headline, support: direction.copy.support, captionProposed: Boolean(direction.copy.caption), rejected: direction.copy.rejected } } : {}),
     // Como a tela apareceu (a memória conta aparelho × janela × sem tela para pedir variedade ao Diretor).
     ...(direction.staging ? { staging: { screenUse: direction.staging.screenUse, ...(direction.staging.device ? { device: direction.staging.device } : {}), slides: direction.staging.slides.map((item) => ({ role: item.role, screenUse: item.screenUse, ...(item.device ? { device: item.device } : {}) })) } } : {}),
   };
@@ -545,5 +584,5 @@ export function recentConceptsFrom(records: ReadonlyArray<{ direction?: { name?:
 /** Monta o brief completo de uma pauta do Bolsão (usado pelo backend do piloto e pela API). */
 export function briefFromIdea(input: Omit<CreativeBriefInput, "briefing"> & { instructions: ReadonlyArray<string | undefined> }) {
   const briefing = classifyBriefing({ intent: [input.idea.title, input.idea.keyMessage, input.idea.concept].filter(Boolean).join(" — "), instructions: input.instructions });
-  return { briefing, prompt: creativeBriefLines({ ...input, briefing }).join("\n"), schema: creativeDirectionSchema };
+  return { briefing, prompt: creativeBriefLines({ ...input, briefing }).join("\n"), schema: input.medium === "video" ? creativeDirectionSchema : imageDirectionSchema };
 }

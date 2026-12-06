@@ -92,10 +92,10 @@ test("preflight sem alternativa: bloqueio objetivo (tela ilegível, tela errada)
   assert.ok(result.attempts.some((attempt) => attempt.outcome === "preflight_blocked"));
 });
 
-test("piloto: bloqueio objetivo do preflight volta UMA vez ao Diretor (mesmo conceito e fonte), depois resgate", async () => {
+test("piloto: bloqueio objetivo do preflight volta UMA vez ao Diretor (mesmo conceito e fonte); sem nova direção, nada de resgate silencioso", async () => {
   const fs = await import("node:fs");
   const schedule = fs.readFileSync("scripts/editorial/codex-social-schedule.mjs", "utf8");
   assert.match(schedule, /result\.preflightBlocked && direction && !redo && !replanned/);
-  assert.match(schedule, /step: note \? "diretor-replanejamento" : "diretor"/);
+  assert.match(schedule, /const consultDirector = async \(note, step = note \? "diretor-replanejamento" : "diretor"\)/);
   assert.match(schedule, /plan\.screens\[i\] = pristine;\s*i -= 1;/);
 });

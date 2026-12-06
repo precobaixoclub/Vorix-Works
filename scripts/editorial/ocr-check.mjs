@@ -55,6 +55,42 @@ export function coverage(read, expected) {
   return Math.round((found.length / wanted.length) * 100) / 100;
 }
 
+/**
+ * PALAVRAS COM POSIÇÃO (07/12/2026): o OCR em TSV devolve cada palavra com a caixa dela, em pixels do arquivo. Serve para
+ * saber se um TRECHO de uma captura real mostra interface (textos de menu, títulos, botões, cards) ou só uma foto/área
+ * lisa — prova VWX-028: a janela da "tela real" mostrou só a parede de uma foto da loja (fidelidade 3/10) e o motor
+ * regenerou a cena duas vezes, porque nada media o conteúdo do recorte.
+ */
+export async function ocrWordBoxes(file) {
+  if (!(await ocrAvailable())) return undefined;
+  const tsv = await new Promise((resolve) => execFile("tesseract", [file, "stdout", "-l", "por+eng", "--psm", "11", "tsv"], { timeout: 30000, maxBuffer: 8 * 1024 * 1024 }, (error, stdout) => resolve(error ? "" : String(stdout))));
+  if (!tsv) return undefined;
+  const boxes = [];
+  for (const line of tsv.split("\n").slice(1)) {
+    const cols = line.split("\t");
+    if (cols.length < 12) continue;
+    const [left, top, width, height, conf] = [6, 7, 8, 9, 10].map((index) => Number(cols[index]));
+    const word = normalizeWords(cols[11]).join("");
+    // Palavra de verdade: 3+ letras e confiança mínima (ruído de textura vira "ii", "—", "~").
+    if (!/[a-z]{3,}/.test(word) || !(conf >= 55)) continue;
+    boxes.push({ word, x: left, y: top, w: width, h: height });
+  }
+  return boxes;
+}
+
+/** Palavras cuja caixa está (pelo centro) dentro da região — { count, words } (até 12 para o registro). */
+export function wordsInRegion(boxes, region) {
+  if (!Array.isArray(boxes) || !region) return { count: 0, words: [] };
+  const inside = boxes.filter((box) => {
+    const cx = box.x + box.w / 2, cy = box.y + box.h / 2;
+    return cx >= region.x && cx <= region.x + region.w && cy >= region.y && cy <= region.y + region.h;
+  });
+  return { count: inside.length, words: inside.slice(0, 12).map((box) => box.word) };
+}
+
+/** Mínimo de palavras legíveis para um trecho de captura contar como INTERFACE (não só foto ou fundo). */
+export const MIN_INTERFACE_WORDS = 4;
+
 /** Valores em reais lidos na arte ("R$ 60,00" → 6000 centavos). */
 export function pricesIn(text) {
   const out = [];

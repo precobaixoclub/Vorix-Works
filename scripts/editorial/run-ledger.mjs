@@ -18,6 +18,7 @@ export function interruptionKind(message) {
   if (/^QUALITY_GATE/.test(text)) return "reprovacao_quality_gate";
   if (/^REFACAO_VALIDACAO_PENDENTE/.test(text)) return "validacao_pendente";
   if (/^REFACAO_/.test(text)) return "refacao_nao_comprovada";
+  if (/^DIRETOR_INDISPONIVEL/.test(text)) return "diretor_indisponivel";
   if (/excedeu o horário|timeout|ETIMEDOUT|SIGTERM|SIGKILL/i.test(text)) return "interrompida_tempo";
   return "falha";
 }
@@ -107,4 +108,70 @@ export async function pruneLedger(dir, now = Date.now()) {
       if (now - (await stat(file)).mtimeMs > LEDGER_KEEP_DAYS * 86_400_000) await rm(file, { force: true });
     }
   } catch { /* nada a limpar */ }
+}
+
+// ---------------------------------------------------------------- auditoria das composições (07/12/2026)
+//
+// Prova VWX-028: as 3 composições reprovadas e o motivo de cada uma não ficaram em lugar nenhum (só o contador). Agora
+// cada execução tem uma pasta de auditoria: toda composição (aprovada ou reprovada), o veredito bruto de cada revisão e o
+// pedido mandado a cada etapa. Homologação: imagens em resolução original, sem limpeza automática (a pasta é da prova).
+// Produção: prévias de 720 px, apagadas depois de AUDIT_KEEP_DAYS dias ou quando a pasta passa de AUDIT_MAX_BYTES.
+
+export const AUDIT_KEEP_DAYS = 7;
+export const AUDIT_MAX_BYTES = 400 * 1024 * 1024;
+
+/** Pasta de auditoria da execução. `full` = homologação (imagens originais). Nada aqui derruba a peça. */
+export function createAudit({ root, runId, full = false }) {
+  const dir = join(root, runId);
+  let count = 0;
+  const index = [];
+  const write = async (name, data) => {
+    try {
+      await mkdir(dir, { recursive: true, mode: 0o750 });
+      await writeFile(join(dir, name), data, { mode: 0o640 });
+    } catch { /* auditoria nunca derruba a peça */ }
+  };
+  return {
+    dir, full, index,
+    /** Composição renderizada: `image` (base64, original) e `preview` (base64, 720 px). */
+    async composition({ label, image, preview, meta = {} }) {
+      count += 1;
+      const name = `${String(count).padStart(2, "0")}-${String(label).replace(/[^\w.-]+/g, "-").slice(0, 60)}.jpg`;
+      const data = full ? image : preview ?? image;
+      if (data) await write(name, Buffer.from(data, "base64"));
+      index.push({ file: name, ...meta });
+      await write("indice.json", JSON.stringify(index, null, 1));
+      return name;
+    },
+    /** Texto/JSON bruto (pedido, veredito, contrato). */
+    async record(name, value) {
+      await write(String(name).replace(/[^\w.-]+/g, "-").slice(0, 80), typeof value === "string" ? value : JSON.stringify(value, null, 1));
+    },
+  };
+}
+
+/** Retenção da auditoria de produção: pastas com mais de `keepDays` dias e, passando de `maxBytes`, as mais antigas. */
+export async function pruneAudit(root, { now = Date.now(), keepDays = AUDIT_KEEP_DAYS, maxBytes = AUDIT_MAX_BYTES } = {}) {
+  const removed = [];
+  try {
+    const runs = [];
+    for (const name of await readdir(root)) {
+      const dir = join(root, name);
+      const info = await stat(dir);
+      if (!info.isDirectory()) continue;
+      let bytes = 0;
+      for (const file of await readdir(dir)) bytes += (await stat(join(dir, file))).size;
+      runs.push({ dir, name, mtimeMs: info.mtimeMs, bytes });
+    }
+    runs.sort((a, b) => a.mtimeMs - b.mtimeMs);
+    let total = runs.reduce((sum, run) => sum + run.bytes, 0);
+    for (const run of runs) {
+      if (now - run.mtimeMs > keepDays * 86_400_000 || total > maxBytes) {
+        await rm(run.dir, { recursive: true, force: true });
+        total -= run.bytes;
+        removed.push(run.name);
+      }
+    }
+  } catch { /* nada a limpar */ }
+  return removed;
 }

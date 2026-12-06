@@ -415,7 +415,7 @@ async function imageBrief(idea, planned, context, library, catalog = []) {
     // Memória v2: repertório especializado do segmento (seletivo).
     // As regras do plano (planRules) já agem no planejador e as lições da memória chegam em "lessons" — repeti-las aqui só gastava tokens.
     expertise: expertiseFor({ businessKind: context.businessKind, presentation: context.presentation, mode: planned.plan.mode, format: idea.format, rules: context.memory?.planRules }),
-    idea: { title: idea.title, objective: idea.commercialObjective, concept: idea.concept, keyMessage: idea.keyMessage, cta: idea.cta, audience: idea.targetAudience },
+    idea: { title: idea.title, objective: idea.commercialObjective, concept: idea.concept, keyMessage: idea.keyMessage, cta: idea.cta, audience: idea.targetAudience, caption: idea.caption },
     instructions: [idea.creativePrompt, idea.visualDirection, idea.approach, idea.narrativeStructure],
     inventory: materialInventory({ medium, productPhotos: refs.filter((ref) => ref.role === "product_photo" || ref.role === "product_variant").length, screens: refs.filter((ref) => ref.role === "software_capture").length, logo: true, references: library.references.length }),
     recentConcepts: recentConceptsFrom(context.used.map((row) => row.creative)),
@@ -438,9 +438,18 @@ async function imageBrief(idea, planned, context, library, catalog = []) {
  * Telas reais da empresa para o Diretor escolher (genérico: toda captura da Biblioteca). As do plano vêm primeiro;
  * miniatura leve para o Diretor ENXERGAR a página e apontar a região; a resolução cheia só é baixada se for escolhida.
  */
-async function screenCatalogFor(captures, planned) {
+// 07/12/2026 (auditoria de tokens): eram até 10 miniaturas por chamada do Diretor, as do plano primeiro e o resto em
+// qualquer ordem. Agora: as do plano, depois as da MESMA funcionalidade, depois as que mais compartilham palavras com a
+// pauta — no máximo 6. Cada miniatura a menos é imagem a menos no contexto do Diretor.
+const SCREEN_CATALOG_MAX = 6;
+async function screenCatalogFor(captures, planned, idea) {
   const planIds = new Set(planned.plan.screens.flatMap((screen) => screen.transmitted.map((ref) => ref.id)));
-  const ordered = [...captures].sort((a, b) => Number(planIds.has(b.candidate.id)) - Number(planIds.has(a.candidate.id))).slice(0, 10);
+  const planFeatures = new Set(captures.filter((item) => planIds.has(item.candidate.id)).map((item) => item.meta.feature).filter(Boolean));
+  const tokens = (text) => new Set(String(text ?? "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().split(/[^a-z0-9]+/).filter((word) => word.length > 3));
+  const ideaWords = tokens([idea?.title, idea?.keyMessage, idea?.category, idea?.visualDirection, idea?.concept].join(" "));
+  const relevance = (item) => (planIds.has(item.candidate.id) ? 100 : 0) + (item.meta.feature && planFeatures.has(item.meta.feature) ? 10 : 0)
+    + [...tokens(`${item.candidate.name} ${(item.candidate.tags ?? []).join(" ")}`)].filter((word) => ideaWords.has(word)).length;
+  const ordered = [...captures].sort((a, b) => relevance(b) - relevance(a)).slice(0, SCREEN_CATALOG_MAX);
   const out = [];
   for (const capture of ordered) {
     try {
@@ -1280,7 +1289,9 @@ async function run() {
     const direction = selectCreativeDirection(request.raw, { inventory: { footage: request.footage === true },
       recentConcepts: Array.isArray(request.recentConcepts) ? request.recentConcepts : [], requestedLanguages: Array.isArray(request.requestedLanguages) ? request.requestedLanguages.map(String) : [],
       screens: Array.isArray(request.screens) ? request.screens.filter((item) => item && typeof item.key === "string" && typeof item.id === "string") : [], slides: Number(request.slides) || 1, serifOnly: request.serifOnly === true,
-      recentFaces: Array.isArray(request.recentFaces) ? request.recentFaces.map(String).slice(0, 4) : [] });
+      recentFaces: Array.isArray(request.recentFaces) ? request.recentFaces.map(String).slice(0, 4) : [],
+      // Texto da peça redigido pelo Diretor: conferido contra o que a pauta (e os fatos) permitem dizer.
+      ...(typeof request.copySource === "string" ? { copySource: request.copySource.slice(0, 12000), originalCaption: typeof request.originalCaption === "string" ? request.originalCaption : undefined } : {}) });
     if (!direction) return { direction: null };
     const allowed = Array.isArray(request.allowed) ? request.allowed.map((list) => (Array.isArray(list) ? list.map(String) : [])) : [];
     return { direction, record: directionRecord(direction), imageLines: directionImageLines(direction), videoLines: directionVideoLines(direction), preferred: allowed.map((list, index) => preferredArchetypes(direction, list, index > 0 ? direction.staging?.slides?.[index]?.scene : undefined)) };
@@ -1421,7 +1432,7 @@ async function run() {
         return undefined;
       }
       if (planned.blocked) { blocked.push({ ideaId: idea.id, idea: idea.externalId, mode: planned.plan.mode, reason: "REFERENCE_MISSING", guidance: planned.plan.blockers.filter(item => item.blocking).map(item => item.message) }); return undefined; }
-      const screenCatalog = context.captures.length && planned.plan.mode === "software" ? await screenCatalogFor(context.captures, planned).catch(() => []) : [];
+      const screenCatalog = context.captures.length && planned.plan.mode === "software" ? await screenCatalogFor(context.captures, planned, idea).catch(() => []) : [];
       const creativeBrief = await imageBrief(idea, planned, context, await brandLibrary().catch(() => ({ references: [], videos: [] })), screenCatalog).catch(() => undefined);
       const productFacts = planned.plan.mode === "physical_product" ? await productFactsFor(planned.productCodes ?? planned.plan.screens.flatMap((screen) => screen.transmitted.map((ref) => ref.productCode))).catch(() => ({})) : {};
       return { idea, brand: await brandFor(workspace, brandConfig, context.profile), plan: planned.plan, assets: planned.assets, trace: { references: planned.traced }, productCodes: planned.productCodes, history: context.history, archetypes: ARCHETYPES, blocked,

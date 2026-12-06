@@ -147,7 +147,10 @@ export function logoLegibility(logo, backgroundLuminance) {
 export function mislabeled(logo) {
   const onlyDark = logo.backgrounds.includes("DARK") && !logo.backgrounds.includes("LIGHT");
   const onlyLight = logo.backgrounds.includes("LIGHT") && !logo.backgrounds.includes("DARK");
-  return (onlyDark && logo.luminance < 0.12) || (onlyLight && logo.luminance > 0.6);
+  // 07/12/2026: pelo TOM (não pela média). Versão para fundo escuro cujo tom mais claro ainda é escuro não aparece no
+  // escuro; para fundo claro, cujo tom mais escuro ainda é claro, não aparece no claro. A média escondia logos bicolores.
+  const tones = logo.tones?.length ? logo.tones : [logo.luminance];
+  return (onlyDark && Math.max(...tones) < 0.3) || (onlyLight && Math.min(...tones) > 0.6);
 }
 
 export function logoBox(aspect, scale = 1) {
@@ -547,12 +550,38 @@ export async function renderArt(request) {
     protectedAreas: protectedRects.map((area) => ({ kind: area.kind, x: Math.round(area.x), y: Math.round(area.y), w: Math.round(area.w), h: Math.round(area.h) })),
     issues: textContrast < 3 ? [`contraste do texto ${round(textContrast)}:1`] : [],
     ...(contract ? { contract: { required: contract.required, rendered: contractRendered, unavailable: contract.unavailable, sources: contract.sources, ...(contractLine ? { line: contractLine } : {}) } } : {}),
+    // Problemas do CADASTRO da marca (não da peça): vão ao resumo da execução para a pessoa corrigir o cadastro.
+    ...(() => {
+      const lightest = (logo) => Math.max(...(logo.tones?.length ? logo.tones : [logo.luminance]));
+      const darkest = (logo) => Math.min(...(logo.tones?.length ? logo.tones : [logo.luminance]));
+      const issues = [...assetWarnings,
+        ...(logos.every((logo) => lightest(logo) < 0.3) ? ["nenhuma versão CLARA da logo cadastrada (todas são escuras): em fundo escuro entra a versão monocromática gerada da oficial"] : []),
+        ...(logos.every((logo) => darkest(logo) > 0.6) ? ["nenhuma versão ESCURA da logo cadastrada (todas são claras): em fundo claro entra a versão monocromática gerada da oficial"] : [])];
+      return issues.length ? { assetIssues: issues } : {};
+    })(),
     warnings: [...assetWarnings, ...legibilityWarnings, ...(chosen.contrast < minimumLogoContrast ? [`logo com contraste ${round(chosen.contrast)}:1 sem tratamento — falta uma versão oficial adequada a este fundo`] : [])],
   };
   // Quality Gate de fidelidade (quando o agendador manda o plano): produto, tela, texto e repetição.
   const strictBackground = darkBackground ? "dark" : lightBackground ? "light" : undefined;
   const review = request.fidelity ? await fidelityReview({ request, jpeg, canvas, composition, protectedRects, plan, quality, logoContrast, strictBackground, colors }) : undefined;
-  return { image: jpeg.toString("base64"), quality, ...(review ?? {}) };
+  // PRÉVIAS PARA OS REVISORES (07/12/2026, auditoria de tokens): a arte 1080×1350 custava ~4,4 mil tokens por revisão;
+  // 720 px bastam para julgar (a peça é vista no celular com ~400 px). E o TRECHO ORIGINAL da captura que entrou na arte:
+  // o revisor de fidelidade compara a tela mostrada com o arquivo real (antes julgava "parece real?" sem ver o real).
+  const preview = (await sharp(jpeg).resize({ width: 720 }).jpeg({ quality: 82 }).toBuffer()).toString("base64");
+  const shown = composition?.evidence?.screen?.sourceRegion;
+  const captureData = request.composition?.capture?.data;
+  let capturePreview;
+  if (shown && captureData) {
+    try {
+      const source = sharp(Buffer.from(captureData, "base64")).rotate();
+      const meta = await source.metadata();
+      const box = { left: Math.max(0, Math.round(shown.x)), top: Math.max(0, Math.round(shown.y)) };
+      box.width = Math.max(1, Math.min(Math.round(shown.w), (meta.width ?? 1) - box.left));
+      box.height = Math.max(1, Math.min(Math.round(shown.h), (meta.height ?? 1) - box.top));
+      capturePreview = (await sharp(Buffer.from(captureData, "base64")).rotate().extract(box).resize({ width: 720, height: 720, fit: "inside", withoutEnlargement: true }).jpeg({ quality: 82 }).toBuffer()).toString("base64");
+    } catch { /* sem prévia do trecho: o revisor julga só a arte */ }
+  }
+  return { image: jpeg.toString("base64"), preview, ...(capturePreview ? { capturePreview } : {}), quality, ...(review ?? {}) };
 }
 
 const b64 = (value) => Buffer.from(value, "base64");

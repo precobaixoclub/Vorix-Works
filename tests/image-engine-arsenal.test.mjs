@@ -449,20 +449,22 @@ test("motor do GPT por etapa: criação no modelo mais capaz (raciocínio alto),
   assert.match(src, /creative: \{ model: process\.env\.VORIX_CODEX_CREATIVE_MODEL \|\| "gpt-6\.2-astra", effort: process\.env\.VORIX_CODEX_CREATIVE_EFFORT \|\| \(AUTO_ENGINE \? "medium" : "high"\) \}/);
   assert.match(src, /routine: \{ model: "gpt-6\.2-sol", effort: "low" \}/);
   assert.match(src, /image: \{ model: process\.env\.VORIX_CODEX_IMAGE_MODEL \|\| "gpt-6\.2-astra", effort: process\.env\.VORIX_CODEX_IMAGE_EFFORT \|\| "medium" \}/, "quem escreve o pedido à ferramenta de imagem também cria");
-  assert.match(src, /async function generate\(jobDir, schema, prompt, references, engine = CODEX_ENGINE\.image\)/, "a geração recebe o motor (auto: rápido na 1ª, forte na nova tentativa)");
+  assert.match(src, /async function generate\(jobDir, schema, prompt, references, engine = CODEX_ENGINE\.image, \{ lean = false \} = \{\}\)/, "a geração recebe o motor (auto: rápido na 1ª, forte só com diagnóstico)");
   assert.match(src, /ilustra de forma EVIDENTE a "Mensagem da peça"/, "a imagem tem de ter relação direta com o texto");
-  assert.match(src, /step: note \? "diretor-replanejamento" : "diretor", engine: CODEX_ENGINE\.creative/, "o Diretor Criativo (e o replanejamento) usa o motor de criação");
+  assert.match(src, /step = note \? "diretor-replanejamento" : "diretor"\) => \{[\s\S]{0,120}reviewWithCodex\(jobDir, \{ images: screenImages, [^\n]*step, engine: CODEX_ENGINE\.creative/, "o Diretor Criativo (e o replanejamento) usa o motor de criação");
   assert.doesNotMatch(src, /"exec", "--model", "gpt-6\.2-sol"/, "nenhuma chamada fica sem o motor explícito");
   assert.match(src, /usageStore\.run\(codexUsage, \(\) => runWorkspace\(workspaceId\)\)/, "consumo separado por marca");
   assert.match(src, /\.\.\.output, codexUsage \}/, "o consumo sai na linha final de cada marca");
 });
 
-test("motor AUTO do GPT: rápido primeiro, forte só em nova tentativa ou refação; cota esgotada para de chamar (04/12/2026)", async () => {
+test("motor AUTO do GPT: rápido primeiro, forte só com diagnóstico (mesmo defeito voltou) ou refação; cota esgotada para de chamar (04/12 e 07/12/2026)", async () => {
   const src = (await import("node:fs")).readFileSync("scripts/editorial/codex-social-schedule.mjs", "utf8");
   assert.match(src, /const AUTO_ENGINE = process\.env\.VORIX_CODEX_ENGINE_MODE !== "fixed";/);
   assert.match(src, /imageFirst: \{ model: "gpt-6\.2-sol", effort: "medium" \}/);
-  assert.match(src, /imageEngineFor = \(\{ retry = false, redo = false \} = \{\}\) => !AUTO_ENGINE \|\| retry \|\| redo \? CODEX_ENGINE\.image : CODEX_ENGINE\.imageFirst/);
-  assert.match(src, /imageEngineFor\(\{ retry: Boolean\(correction\) \|\| tries > 1, redo: Boolean\(redo\) \}\)/);
+  assert.match(src, /imageEngineFor = \(\{ escalate = false, redo = false \} = \{\}\) => !AUTO_ENGINE \|\| escalate \|\| redo \? CODEX_ENGINE\.image : CODEX_ENGINE\.imageFirst/);
+  // Nova tentativa técnica e correção comum ficam no mesmo motor; o forte só com o diagnóstico vindo de produceScreen.
+  assert.match(src, /const engine = imageEngineFor\(\{ escalate, redo: Boolean\(redo\) \}\);/);
+  assert.doesNotMatch(src, /imageEngineFor\(\{ retry/);
   assert.match(src, /\(AUTO_ENGINE \? "medium" : "high"\)/, "Diretor e refação no forte em médio");
   // Cota: a mensagem do Codex vira motivo claro e nenhuma chamada a mais é feita.
   const quotaMessage = new Function(`return ${/export const quotaMessage = (\(text\) => .*?);\r?\n/.exec(src)[1]}`)();

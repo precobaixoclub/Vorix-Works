@@ -21,7 +21,9 @@ import { resolveGeneratedImage } from "/opt/vorix-editorial/generated-image.mjs"
 import { claudeCost } from "./art-prompts.mjs";
 import { METHODS, gptImagePrompt, gptImageSchema, designerPrompt, designerSchema, hybridPlanPrompt, hybridPlanSchema, selfReviewPrompt, selfReviewSchema, blindPrompt, blindSchema, captionPrompt, captionSchema, codexCost, ARTISTIC, TECHNICAL } from "./comparativa-prompts.mjs";
 
-const BASE = "/var/tmp/arte-comparativa";
+// Prova controlada nova (06/12/2026): CMP_BASE aponta outra pasta, com config.json da pauta (fatos, materiais, referências).
+const BASE = process.env.CMP_BASE || "/var/tmp/arte-comparativa";
+const CONFIG = existsSync(join(BASE, "config.json")) ? JSON.parse(await readFile(join(BASE, "config.json"), "utf8")) : {};
 const PKG = join(BASE, "pacote");
 const WS = "workspace-mscc9pi2-jkvwbo";
 const IMAGE = "zuno-video-worker:latest";
@@ -41,8 +43,8 @@ const PROOF_028E = "/var/tmp/vorix-prova-028e/VWX-CAMP-202612-028";
 
 const [cmd, arg] = process.argv.slice(2);
 const t0 = Date.now();
-const out = cmd === "pacote" ? PKG : cmd === "historico" ? join(BASE, "historico") : ["letras", "enviar"].includes(cmd) ? join(BASE, `envio-${cmd}`) : cmd === "legenda" ? join(BASE, "legendas", String(arg)) : cmd === "avaliar" ? join(BASE, `avaliacao-${arg === "claude" ? "claude" : "gpt"}`) : join(BASE, "metodos", cmd);
-const KEY_FILE = "/root/arte-comparativa-chave.json";   // chave letra → método: fora do alcance dos avaliadores (vorix-codex/vorix-claude)
+const out = cmd === "pacote" ? PKG : ["revisar", "corrigir"].includes(cmd) ? join(BASE, `${cmd}-${arg}`) : cmd === "historico" ? join(BASE, "historico") : ["letras", "enviar", "enviarfinal"].includes(cmd) ? join(BASE, `envio-${cmd}`) : cmd === "legenda" ? join(BASE, "legendas", String(arg)) : cmd === "avaliar" ? join(BASE, `avaliacao-${arg === "claude" ? "claude" : "gpt"}`) : join(BASE, "metodos", cmd);
+const KEY_FILE = process.env.CMP_BASE ? `/root/${process.env.CMP_BASE.split("/").pop()}-chave.json` : "/root/arte-comparativa-chave.json";   // chave letra → método: fora do alcance dos avaliadores (vorix-codex/vorix-claude)
 const report = { method: cmd, description: METHODS[cmd], startedAt: new Date().toISOString(), steps: [], codex: [], claude: [], images: { generated: 0, used: 0 }, reviews: 0, corrections: 0, rounds: [], impediments: [] };
 
 // ------------------------------------------------------------------------------------------------ utilidades
@@ -54,7 +56,7 @@ const run = (c, args, { input, timeoutMs = 600_000, env } = {}) => new Promise((
 });
 const log = (name, ms, extra = {}) => { report.steps.push({ name, seconds: Math.round(ms / 1000), ...extra }); console.error(`[${new Date().toISOString().slice(11, 19)}] ${cmd} ${name} ${Math.round(ms / 1000)}s ${JSON.stringify(extra).slice(0, 260)}`); };
 const round3 = (n) => Math.round(n * 1000) / 1000;
-const codexUse = (stage, parsed, ms, model, effort) => report.codex.push({ stage, model, effort, seconds: Math.round(ms / 1000), turns: parsed.usage.turns, input: parsed.usage.inputTokens, cached: parsed.usage.cachedInputTokens, output: parsed.usage.outputTokens, usd: round3(codexCost(model, { input: parsed.usage.inputTokens, output: parsed.usage.outputTokens }) ?? 0) });
+const codexUse = (stage, parsed, ms, model, effort) => report.codex.push({ stage, model, effort, seconds: Math.round(ms / 1000), turns: parsed.usage.turns, input: parsed.usage.inputTokens, cached: parsed.usage.cachedInputTokens, output: parsed.usage.outputTokens, skillReads: parsed.skillReads ?? [], threadId: parsed.threadId, usd: round3(codexCost(model, { input: parsed.usage.inputTokens, output: parsed.usage.outputTokens }) ?? 0) });
 const claudeUse = (stage, x, ms, extra = {}) => report.claude.push({ stage, seconds: Math.round(ms / 1000), ...x, ...extra, usd: round3(claudeCost(OPUS, x)) });
 const totals = () => {
   const sum = (arr, k) => arr.reduce((a, c) => a + (c[k] ?? 0), 0);
@@ -224,17 +226,28 @@ if (cmd === "pacote") {
   const symbolKey = await psql("select storage_ref->>'objectKey' from assets where id='asset-mwmywoer-x8pwsm'");
   if (symbolKey && existsSync(UPLOADS + symbolKey)) await copyFile(UPLOADS + symbolKey, join(PKG, "public", "simbolo.png"));
   const materials = [];
-  for (const [n, c] of (sel.screenCatalog ?? []).entries()) {
-    const key = await psql(`select storage_ref->>'objectKey' from assets where id='${c.id}'`);
-    if (!key || !existsSync(UPLOADS + key)) continue;
-    await copyFile(UPLOADS + key, join(PKG, "public", `M${n + 1}.src`));
-    materials.push({ id: `M${n + 1}`, file: `M${n + 1}.jpg`, label: c.label.replace(/^Captura real — /, ""), assetId: c.id });
+  const catalog = CONFIG.materials ?? (sel.screenCatalog ?? []).map((c) => ({ id: c.id, label: c.label }));
+  for (const [n, c] of catalog.entries()) {
+    if (c.file) { if (!existsSync(c.file)) continue; await copyFile(c.file, join(PKG, "public", `M${n + 1}.src`)); }
+    else {
+      const key = await psql(`select storage_ref->>'objectKey' from assets where id='${c.id}'`);
+      if (!key || !existsSync(UPLOADS + key)) continue;
+      await copyFile(UPLOADS + key, join(PKG, "public", `M${n + 1}.src`));
+    }
+    materials.push({ id: `M${n + 1}`, file: `M${n + 1}.jpg`, label: c.label.replace(/^Captura real — /, ""), assetId: c.id ?? c.file });
   }
   const ops = [{ op: "negative", in: join(PKG, "public", "logo-1.png"), out: join(PKG, "public", "logo-negativo.png") }, { op: "meta", in: join(PKG, "public", "logo-1.png") },
     ...materials.flatMap((m) => [{ op: "jpeg", in: join(PKG, "public", `${m.id}.src`), out: join(PKG, "public", m.file) }, { op: "thumb", in: join(PKG, "public", m.file), out: join(PKG, "thumbs", m.file), max: 1024 }])];
   const res = await img(ops);
   materials.forEach((m, k) => Object.assign(m, { width: res[2 + k * 2].width, height: res[2 + k * 2].height }));
   for (const m of materials) await rm(join(PKG, "public", `${m.id}.src`), { force: true });
+  // Referências de QUALIDADE (peças da própria Vorix avaliadas pelo cliente) — nível, nunca molde.
+  const qualityRefs = [];
+  for (const [n, q] of (CONFIG.qualityRefs ?? []).entries()) { await copyFile(q.file, join(PKG, "public", `ref-${n + 1}${q.file.match(/\.\w+$/)[0]}`)); qualityRefs.push({ file: `ref-${n + 1}${q.file.match(/\.\w+$/)[0]}`, label: q.label }); }
+  if (CONFIG.resourcesBoard) {
+    await copyFile(CONFIG.resourcesBoard, join(PKG, "public", "recursos.jpg"));
+    await img([{ op: "contact", ins: [...materials.map((m) => join(PKG, "public", m.file)), join(PKG, "public", "logo-1.png")], out: join(PKG, "materiais.jpg"), cols: 4, cell: { w: 420, h: 300 } }]);
+  } else {
   // Prancha de recursos (render do kit de arte com recursos-board.tsx).
   const kit = join(PKG, "board-kit");
   await cp(join(KIT_SRC, "src"), join(kit, "src"), { recursive: true }); await copyFile(join(KIT_SRC, "render-art.mjs"), join(kit, "render-art.mjs"));
@@ -251,17 +264,18 @@ if (cmd === "pacote") {
   if (!r.result?.ok) throw new Error(`prancha de recursos: ${String(r.result?.error ?? r.stderr).slice(-400)}`);
   await img([{ op: "jpeg", in: join(fo, "arte-1.png"), out: join(PKG, "public", "recursos.jpg"), quality: 88 },
     { op: "contact", ins: [...materials.map((m) => join(PKG, "public", m.file)), join(PKG, "public", "logo-1.png")], out: join(PKG, "materiais.jpg"), cols: 4, cell: { w: 420, h: 300 } }]);
+  }
   pkg = {
     brand: sel.brand.name, workspaceId: WS,
     pauta: { id: i.id, code: i.externalId, title: i.title, objective: i.commercialObjective, audience: i.targetAudience, keyMessage: i.keyMessage, narrative: i.narrativeStructure, cta: i.cta, approach: i.approach, visualDirection: i.visualDirection, caption: i.caption },
-    facts: FACTS, caveats: CAVEATS,
+    facts: CONFIG.facts ?? FACTS, caveats: CONFIG.caveats ?? CAVEATS, product: CONFIG.product ?? "Vorix Site",
     identity: { colors: (id.colors ?? []).map((c) => ({ name: c.name, hex: c.hex, role: c.role })), typography: JSON.stringify(id.typography ?? {}), preferred: (id.preferredPatterns ?? []).join(", "), forbidden: (id.forbiddenPatterns ?? []).join(", "),
       tone: id.toneOfVoice ?? "", notes: String(id.notes ?? "").replace(/\s+/g, " ").slice(0, 1500) },
     logos: [{ file: "logo-1.png", desc: "logo oficial (símbolo V roxo e preto + assinatura escura) — para fundos CLAROS" },
       { file: "logo-negativo.png", desc: "versão NEGATIVA (branca, mesma forma) derivada do arquivo oficial — para fundos ESCUROS (não existe versão clara oficial cadastrada)" },
       { file: "simbolo.png", desc: "símbolo oficial (V roxo e preto, sem texto) — elemento gráfico opcional; não substitui o logo" }],
     materials: materials.map(({ id: mid, file, label, width, height }) => ({ id: mid, file, label, width, height })),
-    resources: RESOURCES, references: REFERENCES, used: USED,
+    resources: RESOURCES, references: CONFIG.references ?? REFERENCES, used: CONFIG.used ?? USED, qualityRefs,
   };
   await writeFile(join(PKG, "pacote.json"), JSON.stringify(pkg, null, 1));
   await writeFile(join(PKG, "pacote.txt"), (await import("./comparativa-prompts.mjs")).packageText(pkg));
@@ -377,6 +391,57 @@ try {
     report.sent = sending.map((k) => k.letter);
   }
 
+  if (cmd === "revisar" || cmd === "corrigir") {
+    // Prova D1 (06/12): a 1ª revisão usou um critério de público fixo da pauta anterior (defeito do código da prova).
+    // "revisar" refaz SÓ a revisão da versão existente; "corrigir" faz a rodada de correção com os pontos dessa revisão.
+    const m = String(arg);
+    const dir = join(BASE, "metodos", m);
+    const r = JSON.parse(await readFile(join(dir, "relatorio.json"), "utf8"));
+    const last = r.rounds.at(-1);
+    if (cmd === "revisar") {
+      report.review = await selfReview("gpt", last.file, last.copy, `revisão própria GPT refeita (r${last.round})`);
+      await writeFile(join(dir, `revisao-refeita-r${last.round}.json`), JSON.stringify(report.review, null, 1));
+    } else {
+      const rv = JSON.parse(await readFile(join(dir, `revisao-refeita-r${last.round}.json`), "utf8"));
+      const round = last.round + 1;
+      const atts = [join(PKG, "public", "recursos.jpg"), ...pkg.materials.map((x) => join(PKG, "thumbs", x.file)), join(PKG, "public", "logo-1.png"), ...(pkg.qualityRefs ?? []).map((q) => join(PKG, "public", q.file)), join(dir, `bruto-r${last.round}.png`)];
+      const logos = [{ file: join(PKG, "public", "logo-1.png"), backgrounds: ["LIGHT"] }, { file: join(PKG, "public", "logo-negativo.png"), backgrounds: ["DARK"] }];
+      const tg = Date.now();
+      const { output: res, threadId, startedMs } = await askCodex(`GPT Image peça completa (r${round})`, gptImagePrompt({ pkg, fixes: rv.must_fix, previous: true }), gptImageSchema, atts, { model: "gpt-6.2-astra", effort: "medium", timeoutMs: 2_400_000 });
+      const { asset } = await resolveGeneratedImage({ claimed: res.image_path, threadId, generatedDir: GENERATED, startedMs });
+      const raw = join(dir, `bruto-r${round}.png`); await copyFile(asset, raw); report.images.generated += 1;
+      log(`GPT Image r${round}`, Date.now() - tg, { corner: res.logo_corner, offset: res.frame_offset });
+      const fit = join(dir, `enquadrada-r${round}.png`), fin = join(dir, `final-r${round}.png`);
+      const ops = [{ op: "fit45", in: raw, out: fit, ...(typeof res.frame_offset === "number" ? { offset: Math.min(1, Math.max(0, res.frame_offset)) } : {}) }];
+      let base = fit;
+      const mat = res.screen_insert?.use ? pkg.materials.find((x) => x.id === res.screen_insert.material || x.file === res.screen_insert.material) : undefined;
+      if (mat) { ops.push({ op: "paste", in: fit, out: join(dir, `tela-r${round}.png`), src: join(PKG, "public", mat.file), crop: res.screen_insert.crop, box: res.screen_insert.box, radius: res.screen_insert.radius }); base = join(dir, `tela-r${round}.png`); }
+      ops.push({ op: "logo", in: base, out: fin, corner: res.logo_corner, width: 230, margin: 54, logos });
+      await img(ops);
+      const version = { round, file: fin, copy: res.copy, concept: res.concept, decisions: res.decisions, frameOffset: res.frame_offset };
+      version.review = await selfReview("gpt", fin, res.copy, `revisão própria GPT (r${round})`);
+      report.version = version;
+      // Melhor versão preservada: compara com a revisão REFEITA da versão anterior.
+      const prev = { ...last, review: { ...rv, artisticMean: mean(rv.artistic), technicalMean: mean(rv.technical) } };
+      report.best = better(prev, version) === version ? round : last.round;
+      await writeFile(join(dir, `correcao-r${round}.json`), JSON.stringify({ version, best: report.best }, null, 1));
+    }
+  }
+
+  if (cmd === "enviarfinal") {
+    // Prova controlada: WhatsApp recebe SÓ a arte final (resolução original) e a legenda.
+    const m = String(arg);
+    const r = JSON.parse(await readFile(join(BASE, "metodos", m, "relatorio.json"), "utf8"));
+    const { caption } = JSON.parse(await readFile(join(BASE, "metodos", m, "legenda.json"), "utf8"));
+    const jpg = join(out, "final.jpg");
+    await img([{ op: "jpeg", in: r.final.file, out: jpg, quality: 95, size: { w: 1080, h: 1350 } }]);
+    const sender = await readFile(new URL("./send-whatsapp.mjs", import.meta.url), "utf8");
+    const sr = await run("docker", ["exec", "-i", "zuno-zuno-api-1", "node", "--input-type=module"], { input: `const payload = ${JSON.stringify({ tenantId: "tenant-vorix", workspaceId: WS, items: [{ image: (await readFile(jpg)).toString("base64"), caption }] })};\n${sender}`, timeoutMs: 300_000 });
+    const res = JSON.parse(sr.stdout.trim().split("\n").at(-1) || "{}");
+    if (!res.ok) throw new Error(`WhatsApp: ${sr.stderr.slice(-300)}`);
+    report.sent = { method: m, at: new Date().toISOString(), captionChars: caption.length };
+  }
+
   if (cmd === "atual") {
     // Referência do motor atual: a arte da 028e, sem nova geração. Números do relatório da prova 028e.
     const r = JSON.parse(await readFile(join(PROOF_028E, "relatorio.json"), "utf8"));
@@ -388,7 +453,7 @@ try {
   }
 
   if (cmd === "gptimage") {
-    const atts = [join(PKG, "public", "recursos.jpg"), ...pkg.materials.map((m) => join(PKG, "thumbs", m.file)), join(PKG, "public", "logo-1.png")];
+    const atts = [join(PKG, "public", "recursos.jpg"), ...pkg.materials.map((m) => join(PKG, "thumbs", m.file)), join(PKG, "public", "logo-1.png"), ...(pkg.qualityRefs ?? []).map((q) => join(PKG, "public", q.file))];
     const logos = [{ file: join(PKG, "public", "logo-1.png"), backgrounds: ["LIGHT"] }, { file: join(PKG, "public", "logo-negativo.png"), backgrounds: ["DARK"] }];
     let fixes = [], previous, best;
     for (let round = 1; round <= MAX_ROUNDS; round += 1) {
@@ -398,7 +463,7 @@ try {
       const raw = join(out, `bruto-r${round}.png`); await copyFile(asset, raw); report.images.generated += 1;
       log(`GPT Image r${round}`, Date.now() - tg, { recovered: recovered ? recovered.slice(0, 120) : undefined, corner: res.logo_corner, screen: res.screen_insert?.use });
       const fit = join(out, `enquadrada-r${round}.png`), fin = join(out, `final-r${round}.png`);
-      const ops = [{ op: "fit45", in: raw, out: fit }];
+      const ops = [{ op: "fit45", in: raw, out: fit, ...(typeof res.frame_offset === "number" ? { offset: Math.min(1, Math.max(0, res.frame_offset)) } : {}) }];
       let base = fit;
       const mat = res.screen_insert?.use ? pkg.materials.find((m) => m.id === res.screen_insert.material || m.file === res.screen_insert.material || res.screen_insert.material?.startsWith(`${m.id} `)) : undefined;
       if (mat) { ops.push({ op: "paste", in: fit, out: join(out, `tela-r${round}.png`), src: join(PKG, "public", mat.file), crop: res.screen_insert.crop, box: res.screen_insert.box, radius: res.screen_insert.radius }); base = join(out, `tela-r${round}.png`); }

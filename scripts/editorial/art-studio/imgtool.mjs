@@ -34,7 +34,14 @@ try {
     let extra = {};
     if (o.op === "jpeg") await sharp(at(o.in)).rotate().flatten({ background: "#ffffff" }).jpeg({ quality: o.quality ?? 92 }).toFile(at(o.out));
     if (o.op === "thumb") await sharp(at(o.in)).flatten({ background: "#808080" }).resize({ width: o.max ?? 768, height: o.max ?? 768, fit: "inside", withoutEnlargement: true }).jpeg({ quality: 80 }).toFile(at(o.out));
-    if (o.op === "fit45") await sharp(at(o.in)).resize(W, H, { fit: "cover", position: "centre" }).png().toFile(at(o.out));
+    if (o.op === "fit45" && typeof o.offset !== "number") await sharp(at(o.in)).resize(W, H, { fit: "cover", position: "centre" }).png().toFile(at(o.out));
+    // Recorte 4:5 na posição que o MÉTODO escolheu (0 = topo, 1 = base) — ele sabe onde está a chamada.
+    if (o.op === "fit45" && typeof o.offset === "number") {
+      const m = await sharp(at(o.in)).metadata();
+      const k = Math.max(W / m.width, H / m.height), rw = Math.round(m.width * k), rh = Math.round(m.height * k);
+      const buf = await sharp(at(o.in)).resize(rw, rh).toBuffer();
+      await sharp(buf).extract({ left: Math.round((rw - W) / 2), top: Math.round(o.offset * (rh - H)), width: W, height: H }).png().toFile(at(o.out));
+    }
     if (o.op === "logo") extra = await placeLogo(o);
     // Prova comparativa (06/12/2026): ativo oficial colado EXATO num retângulo declarado pelo método (frações do quadro 4:5).
     if (o.op === "paste") {

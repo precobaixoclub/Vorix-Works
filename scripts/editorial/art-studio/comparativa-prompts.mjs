@@ -182,3 +182,15 @@ export function blindSchema(letters) {
 /** Preço público por milhão de tokens (US$) — base dos relatórios anteriores (028d/028e). Cache: cobrado como entrada (limite superior). */
 export const CODEX_PRICE = { "gpt-6.2-astra": { input: 8, output: 40 }, "gpt-6.2-sol": { input: 2, output: 10 } };
 export const codexCost = (model, u) => { const p = CODEX_PRICE[model]; return p ? ((u.input ?? 0) * p.input + (u.output ?? 0) * p.output) / 1e6 : undefined; };
+
+// ------------------------------------------------------------------------------------------------ legenda (mesmo pedido para todos)
+export function captionPrompt({ pkg, copy, concept }) {
+  return list([
+    `Você é o autor do anúncio anexo (feed do Instagram da Vorix Works) e vai escrever a LEGENDA que acompanha a peça.`,
+    packageText(pkg),
+    `TEXTO DA ARTE: ${JSON.stringify(copy)}. CONCEITO: ${JSON.stringify(concept ?? {})}.`,
+    `LEGENDA: português do Brasil, 2 a 4 frases, no tom da marca, complementando a arte (não repita o título palavra por palavra); só afirmações dos fatos verificados; termine com a chamada para o link da bio. Sem URL, sem hashtags, sem emoji.`,
+    `Responda JSON: caption.`,
+  ]);
+}
+export const captionSchema = { type: "object", additionalProperties: false, required: ["caption"], properties: { caption: { type: "string" } } };

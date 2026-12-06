@@ -19,7 +19,7 @@ import { STUDIO } from "/opt/vorix-editorial/programmatic-studio.mjs";
 import { parseCodexEvents } from "/opt/vorix-editorial/codex-events.mjs";
 import { resolveGeneratedImage } from "/opt/vorix-editorial/generated-image.mjs";
 import { claudeCost } from "./art-prompts.mjs";
-import { METHODS, gptImagePrompt, gptImageSchema, designerPrompt, designerSchema, hybridPlanPrompt, hybridPlanSchema, selfReviewPrompt, selfReviewSchema, blindPrompt, blindSchema, codexCost, ARTISTIC, TECHNICAL } from "./comparativa-prompts.mjs";
+import { METHODS, gptImagePrompt, gptImageSchema, designerPrompt, designerSchema, hybridPlanPrompt, hybridPlanSchema, selfReviewPrompt, selfReviewSchema, blindPrompt, blindSchema, captionPrompt, captionSchema, codexCost, ARTISTIC, TECHNICAL } from "./comparativa-prompts.mjs";
 
 const BASE = "/var/tmp/arte-comparativa";
 const PKG = join(BASE, "pacote");
@@ -41,7 +41,7 @@ const PROOF_028E = "/var/tmp/vorix-prova-028e/VWX-CAMP-202612-028";
 
 const [cmd, arg] = process.argv.slice(2);
 const t0 = Date.now();
-const out = cmd === "pacote" ? PKG : cmd === "historico" ? join(BASE, "historico") : cmd === "avaliar" ? join(BASE, `avaliacao-${arg === "claude" ? "claude" : "gpt"}`) : join(BASE, "metodos", cmd);
+const out = cmd === "pacote" ? PKG : cmd === "historico" ? join(BASE, "historico") : ["letras", "enviar"].includes(cmd) ? join(BASE, `envio-${cmd}`) : cmd === "legenda" ? join(BASE, "legendas", String(arg)) : cmd === "avaliar" ? join(BASE, `avaliacao-${arg === "claude" ? "claude" : "gpt"}`) : join(BASE, "metodos", cmd);
 const KEY_FILE = "/root/arte-comparativa-chave.json";   // chave letra → método: fora do alcance dos avaliadores (vorix-codex/vorix-claude)
 const report = { method: cmd, description: METHODS[cmd], startedAt: new Date().toISOString(), steps: [], codex: [], claude: [], images: { generated: 0, used: 0 }, reviews: 0, corrections: 0, rounds: [], impediments: [] };
 
@@ -307,8 +307,76 @@ async function renderFinal(kit, tag) {
   return { ok: true, problems: r.result.problems, file: join(fo, "arte-1.png") };
 }
 
+
+// ------------------------------------------------------------------------------------------------ letras (cegas) e envio
+const BLIND = join(BASE, "avaliacao-cega");
+async function collectFinals() {
+  const finals = [];
+  for (const m of Object.keys(METHODS)) {
+    const f = join(BASE, "metodos", m, "relatorio.json");
+    if (!existsSync(f)) continue;
+    const r = JSON.parse(await readFile(f, "utf8"));
+    if (r.final?.file && existsSync(r.final.file)) finals.push({ method: m, file: r.final.file, copy: r.copy });
+  }
+  return finals;
+}
+/** Letras sorteadas SÓ para as artes ainda sem letra; as já atribuídas (e enviadas) nunca mudam. Chave fora do alcance dos avaliadores. */
+async function assignLetters() {
+  await mkdir(join(BLIND, "cego"), { recursive: true });
+  const key = existsSync(KEY_FILE) ? JSON.parse(await readFile(KEY_FILE, "utf8")) : [];
+  const free = "ABCDE".split("").filter((l) => !key.some((k) => k.letter === l));
+  const fresh = [];
+  for (const f of (await collectFinals()).filter((x) => !key.some((k) => k.method === x.method))) {
+    const letter = free.splice(randomInt(free.length), 1)[0];
+    key.push({ letter, method: f.method, copy: f.copy, assignedAt: new Date().toISOString() }); fresh.push({ letter, file: f.file });
+  }
+  if (fresh.length) await img(fresh.map((f) => ({ op: "jpeg", in: f.file, out: join(BLIND, "cego", `${f.letter}.jpg`), quality: 95, size: { w: 1080, h: 1350 } })));
+  await writeFile(KEY_FILE, JSON.stringify(key, null, 1)); await chmod(KEY_FILE, 0o600);
+  report.lettersAssigned = fresh.map((f) => f.letter).sort();
+  return key;
+}
+
 // ------------------------------------------------------------------------------------------------ métodos
 try {
+
+  if (cmd === "letras") await assignLetters();
+
+  if (cmd === "legenda") {
+    // Legenda da arte, escrita pelo PRÓPRIO método (mesmo pedido para todos); o motor atual usa a legenda real da 028e.
+    const m = String(arg);
+    const r = JSON.parse(await readFile(join(BASE, "metodos", m, "relatorio.json"), "utf8"));
+    let caption, source;
+    if (m === "atual") { const p = JSON.parse(await readFile(join(PROOF_028E, "relatorio.json"), "utf8")); caption = p.caption?.applied ? p.caption.proposed : p.caption?.original; source = "legenda real da prova 028e"; }
+    else {
+      const prompt = captionPrompt({ pkg, copy: r.copy, concept: r.concept });
+      const res = ["gptimage", "gptcode"].includes(m) ? (await askCodex(`legenda (${m})`, prompt, captionSchema, [r.final.file], { model: "gpt-6.2-astra", effort: "medium" })).output : await askClaude(`legenda (${m})`, prompt, captionSchema, [r.final.file]);
+      caption = res.caption; source = ["gptimage", "gptcode"].includes(m) ? "gpt-6.2-astra (mesmo modelo do método)" : `${OPUS} (mesmo modelo do método)`;
+    }
+    await writeFile(join(BASE, "metodos", m, "legenda.json"), JSON.stringify({ caption, source, at: new Date().toISOString() }, null, 1));
+    report.caption = { method: m, chars: caption?.length };
+  }
+
+  if (cmd === "enviar") {
+    // WhatsApp: SÓ a arte (resolução original) + "Arte <letra>" + a legenda. Só as letras ainda não enviadas.
+    const key = JSON.parse(await readFile(KEY_FILE, "utf8"));
+    const items = [], sending = [];
+    for (const k of key.filter((x) => !x.sentAt).sort((a, b) => a.letter.localeCompare(b.letter))) {
+      const lf = join(BASE, "metodos", k.method, "legenda.json");
+      if (!existsSync(lf)) throw new Error(`legenda ausente para a arte ${k.letter}`);
+      const { caption } = JSON.parse(await readFile(lf, "utf8"));
+      items.push({ image: (await readFile(join(BLIND, "cego", `${k.letter}.jpg`))).toString("base64"), caption: `Arte ${k.letter}\n\n${caption}` }); sending.push(k);
+    }
+    if (items.length) {
+      const sender = await readFile(new URL("./send-whatsapp.mjs", import.meta.url), "utf8");
+      const r = await run("docker", ["exec", "-i", "zuno-zuno-api-1", "node", "--input-type=module"], { input: `const payload = ${JSON.stringify({ tenantId: "tenant-vorix", workspaceId: WS, items })};\n${sender}`, timeoutMs: 300_000 });
+      const res = JSON.parse(r.stdout.trim().split("\n").at(-1) || "{}");
+      if (!res.ok) throw new Error(`WhatsApp: ${r.stderr.slice(-300)}`);
+      for (const k of sending.slice(0, res.sent)) k.sentAt = new Date().toISOString();
+      await writeFile(KEY_FILE, JSON.stringify(key, null, 1)); await chmod(KEY_FILE, 0o600);
+    }
+    report.sent = sending.map((k) => k.letter);
+  }
+
   if (cmd === "atual") {
     // Referência do motor atual: a arte da 028e, sem nova geração. Números do relatório da prova 028e.
     const r = JSON.parse(await readFile(join(PROOF_028E, "relatorio.json"), "utf8"));
@@ -405,26 +473,9 @@ try {
   if (cmd === "avaliar") {
     const by = arg === "claude" ? "claude" : "gpt";
     const dir = join(BASE, "avaliacao-cega"); await mkdir(join(dir, "cego"), { recursive: true });
-    const keyFile = KEY_FILE;
-    let key;
-    if (existsSync(keyFile)) key = JSON.parse(await readFile(keyFile, "utf8"));
-    else {
-      const finals = [];
-      for (const m of Object.keys(METHODS)) {
-        const f = join(BASE, "metodos", m, "relatorio.json");
-        if (!existsSync(f)) continue;
-        const r = JSON.parse(await readFile(f, "utf8"));
-        if (r.final?.file && existsSync(r.final.file)) finals.push({ method: m, file: r.final.file, copy: r.copy });
-      }
-      // A chave é definitiva: só se monta com TODOS os métodos (falha de cota de um deles não pode fixar letras incompletas).
-      const missing = Object.keys(METHODS).filter((m) => !finals.some((f) => f.method === m));
-      if (missing.length && process.env.CMP_PARTIAL !== "1") throw new Error(`INCOMPLETO: faltam as artes de ${missing.join(", ")} — avaliação cega adiada`);
-      const letters = "ABCDEFG".split("").slice(0, finals.length);
-      for (let k = finals.length - 1; k > 0; k -= 1) { const j = randomInt(k + 1); [finals[k], finals[j]] = [finals[j], finals[k]]; }
-      key = finals.map((f, k) => ({ letter: letters[k], method: f.method, copy: f.copy }));
-      await img(finals.map((f, k) => ({ op: "jpeg", in: f.file, out: join(dir, "cego", `${letters[k]}.jpg`), quality: 90, size: { w: 1080, h: 1350 } })));
-      await writeFile(keyFile, JSON.stringify(key, null, 1)); await chmod(keyFile, 0o600);
-    }
+    const key = await assignLetters();
+    const missing = Object.keys(METHODS).filter((m) => !key.some((k) => k.method === m));
+    if (missing.length && process.env.CMP_PARTIAL !== "1") throw new Error(`INCOMPLETO: faltam ${missing.length} arte(s) — avaliação cega adiada`);
     // Ordem própria de cada avaliador (sorteada) — reduz o viés de posição; a chave nunca vai ao avaliador.
     const order = key.map((k) => k.letter);
     for (let k = order.length - 1; k > 0; k -= 1) { const j = randomInt(k + 1); [order[k], order[j]] = [order[j], order[k]]; }

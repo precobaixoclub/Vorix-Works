@@ -260,6 +260,10 @@ async function selectCmkvIdea({ slot, ideas, candidates, used, allowCreate }) {
 
 // ---------------------------------------------------------------- memória criativa da marca
 
+// PROVA EXPERIMENTAL (06/12/2026): decisões de peças marcadas como experimentais (payload.experimental = true — prova
+// operacional com outro motor, enviada só para aprovação) NÃO ensinam a memória criativa nem entram nas métricas de produção.
+// O motivo fica guardado no pedido de aprovação (para testar a refação depois); só não contamina a marca.
+const NOT_EXPERIMENTAL = "coalesce(p.source_artifacts->0->'payload'->>'experimental', '') <> 'true'";
 /**
  * Aprovações e reprovações (com motivo) desta marca pelo WhatsApp, com as linguagens e produtos de cada peça.
  * Só leitura e só deste workspace: a memória de uma marca nunca vê as decisões de outra.
@@ -273,7 +277,7 @@ async function brandMemory() {
             'typography', p.source_artifacts->0->'payload'->'creative'->'direction'->'typography'),
           'finalReview', p.source_artifacts->0->'payload'->'creative'->'finalReview')) as payload
     from publication_approval_requests q join publication_plans p on p.id=q.publication_id and p.tenant_id=q.tenant_id and p.workspace_id=q.workspace_id
-    where q.tenant_id=$1 and q.workspace_id=$2 and q.decision is not null and q.decided_at > now() - interval '60 days'
+    where q.tenant_id=$1 and q.workspace_id=$2 and q.decision is not null and q.decided_at > now() - interval '60 days' and ${NOT_EXPERIMENTAL}
     order by q.decided_at desc limit 120`, [tenantId, workspaceId]);
   return buildCreativeMemory(feedbackEventsFromRows(rows), { workspaceId });
 }
@@ -839,7 +843,7 @@ async function videoBrandMemory(memory) {
           'direction', jsonb_build_object('name', p.source_artifacts->0->'payload'->'creative'->'direction'->'name', 'language', p.source_artifacts->0->'payload'->'creative'->'direction'->'language',
             'typography', p.source_artifacts->0->'payload'->'creative'->'direction'->'typography'))) as payload
     from publication_approval_requests q join publication_plans p on p.id=q.publication_id and p.tenant_id=q.tenant_id and p.workspace_id=q.workspace_id
-    where q.tenant_id=$1 and q.workspace_id=$2 and q.decision is not null and q.decided_at > now() - interval '60 days' order by q.decided_at desc limit 120`, [tenantId, workspaceId]);
+    where q.tenant_id=$1 and q.workspace_id=$2 and q.decision is not null and q.decided_at > now() - interval '60 days' and ${NOT_EXPERIMENTAL} order by q.decided_at desc limit 120`, [tenantId, workspaceId]);
   return memory.buildCreativeMemory(memory.feedbackEventsFromRows(rows), { workspaceId });
 }
 
@@ -1388,7 +1392,7 @@ async function run() {
     const days = Math.min(120, Math.max(1, Number(request.days) || 30));
     const { rows } = await db.query(`select q.workspace_id, q.publication_id, q.decision, q.decided_at, p.source_artifacts->0->'payload'->'creative' as creative
       from publication_approval_requests q join publication_plans p on p.id=q.publication_id and p.tenant_id=q.tenant_id and p.workspace_id=q.workspace_id
-      where q.tenant_id=$1 and q.workspace_id=$2 and q.decision is not null and q.decided_at > now() - make_interval(days => $3)`, [tenantId, workspaceId, days]);
+      where q.tenant_id=$1 and q.workspace_id=$2 and q.decision is not null and q.decided_at > now() - make_interval(days => $3) and ${NOT_EXPERIMENTAL}`, [tenantId, workspaceId, days]);
     const { rows: redos } = await db.query(`select workspace_id, publication_id, result_publication_id, status from publication_redo_requests
       where tenant_id=$1 and workspace_id=$2 and created_at > now() - make_interval(days => $3)`, [tenantId, workspaceId, days]);
     const { creativeMetrics } = await import("./dist/application/creative-engine/creative-metrics.js");

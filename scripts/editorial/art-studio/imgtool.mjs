@@ -36,12 +36,46 @@ try {
     if (o.op === "thumb") await sharp(at(o.in)).flatten({ background: "#808080" }).resize({ width: o.max ?? 768, height: o.max ?? 768, fit: "inside", withoutEnlargement: true }).jpeg({ quality: 80 }).toFile(at(o.out));
     if (o.op === "fit45") await sharp(at(o.in)).resize(W, H, { fit: "cover", position: "centre" }).png().toFile(at(o.out));
     if (o.op === "logo") extra = await placeLogo(o);
+    // Prova comparativa (06/12/2026): ativo oficial colado EXATO num retângulo declarado pelo método (frações do quadro 4:5).
+    if (o.op === "paste") {
+      const src = await sharp(at(o.src)).metadata();
+      const c = o.crop ?? { x: 0, y: 0, w: 1, h: 1 };
+      const region = { left: Math.round(c.x * src.width), top: Math.round(c.y * src.height), width: Math.max(8, Math.round(c.w * src.width)), height: Math.max(8, Math.round(c.h * src.height)) };
+      region.width = Math.min(region.width, src.width - region.left); region.height = Math.min(region.height, src.height - region.top);
+      const box = { left: Math.round(o.box.x * W), top: Math.round(o.box.y * H), width: Math.round(o.box.w * W), height: Math.round(o.box.h * H) };
+      let piece = await sharp(at(o.src)).extract(region).resize(box.width, box.height, { fit: "cover", position: "top" }).png().toBuffer();
+      const radius = Math.max(0, Math.round(o.radius ?? 0));
+      if (radius) piece = await sharp(piece).composite([{ input: Buffer.from(`<svg width="${box.width}" height="${box.height}"><rect width="${box.width}" height="${box.height}" rx="${radius}" ry="${radius}"/></svg>`), blend: "dest-in" }]).png().toBuffer();
+      await sharp(at(o.in)).composite([{ input: piece, left: box.left, top: box.top }]).png().toFile(at(o.out));
+      extra = { box, crop: region, upscale: Math.round(Math.max(box.width / region.width, box.height / region.height) * 100) / 100 };
+    }
+    // Versão NEGATIVA (branca) do logo oficial, mesma forma e alfa — para fundo escuro, quando não há versão clara oficial.
+    if (o.op === "negative") {
+      const { width, height } = await sharp(at(o.in)).metadata();
+      const alpha = await sharp(at(o.in)).ensureAlpha().extractChannel(3).raw().toBuffer();
+      await sharp({ create: { width, height, channels: 3, background: "#ffffff" } }).joinChannel(alpha, { raw: { width, height, channels: 1 } }).png().toFile(at(o.out));
+    }
+    // Prancha de contato (inteira, sem cortar): materiais lado a lado, para o avaliador conferir fidelidade.
+    if (o.op === "contact") {
+      const cw = o.cell?.w ?? 480, ch = o.cell?.h ?? 360, n = o.ins.length, cols = Math.min(o.cols ?? 3, n), rows = Math.ceil(n / cols);
+      await sharp({ create: { width: cols * (cw + 12) + 12, height: rows * (ch + 12) + 12, channels: 3, background: o.bg ?? "#d9d9d9" } })
+        .composite(await Promise.all(o.ins.map(async (p, i) => ({ input: await sharp(at(p)).resize(cw, ch, { fit: "contain", background: o.bg ?? "#d9d9d9" }).toBuffer(), left: 12 + (i % cols) * (cw + 12), top: 12 + Math.floor(i / cols) * (ch + 12) }))))
+        .jpeg({ quality: 85 }).toFile(at(o.out));
+    }
+    // Assinatura perceptual (dHash 64 bits) para detectar composições repetidas entre peças.
+    if (o.op === "dhash") {
+      const px = await sharp(at(o.in)).flatten({ background: "#ffffff" }).greyscale().resize(9, 8, { fit: "fill" }).raw().toBuffer();
+      let bits = "";
+      for (let y = 0; y < 8; y += 1) for (let x = 0; x < 8; x += 1) bits += px[y * 9 + x] > px[y * 9 + x + 1] ? "1" : "0";
+      extra = { dhash: BigInt(`0b${bits}`).toString(16).padStart(16, "0") };
+    }
     if (o.op === "sheet") {
       const tw = 432, th = 540, n = o.ins.length, cols = Math.min(3, n), rows = Math.ceil(n / cols);
       await sharp({ create: { width: cols * (tw + 12) + 12, height: rows * (th + 12) + 12, channels: 3, background: "#ffffff" } })
         .composite(await Promise.all(o.ins.map(async (p, i) => ({ input: await sharp(at(p)).resize(tw, th, { fit: "cover" }).toBuffer(), left: 12 + (i % cols) * (tw + 12), top: 12 + Math.floor(i / cols) * (th + 12) }))))
         .jpeg({ quality: 82 }).toFile(at(o.out));
     }
+    if (o.op === "jpeg" && o.size) await sharp(at(o.in)).rotate().flatten({ background: "#ffffff" }).resize(o.size.w, o.size.h, { fit: "cover" }).jpeg({ quality: o.quality ?? 92 }).toFile(at(o.out));
     const m = await sharp(at(o.out ?? o.in)).metadata();
     results.push({ file: o.out ?? o.in, width: m.width, height: m.height, ...extra });
   }

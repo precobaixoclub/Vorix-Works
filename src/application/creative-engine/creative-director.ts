@@ -1,7 +1,8 @@
 import { isPositiveLesson } from "./creative-memory.js";
 import { sanitizeTypography, typographyLines, typographySchema, type TypographyChoice } from "./typography.js";
 import { DIRECTOR_MUST_SHOW, type DirectorMustShow } from "./composition-contract.js";
-import { advertisingCopySchema, copyBriefLines, sanitizeAdvertisingCopy, unsupportedClaim, type AdvertisingCopy } from "./advertising-copy.js";
+import { advertisingCopySchema, advertisingCopyWithCtaSchema, copyBriefLines, sanitizeAdvertisingCopy, unsupportedClaim, type AdvertisingCopy } from "./advertising-copy.js";
+import { ctaDestinationLabel, type ResolvedBrief } from "../../domain/editorial/idea-brief.js";
 import { artDirectionLines, layoutBriefLines, layoutSignature, layoutSpecSchema, layoutSummary, sanitizeLayoutSpec, type LayoutProduct, type LayoutScreen, type SanitizeLayoutContext, type SanitizedLayout } from "./layout-spec.js";
 /**
  * DIRETOR CRIATIVO AUTÔNOMO — camada compartilhada ANTES da produção de imagem, carrossel e vídeo.
@@ -230,6 +231,16 @@ export type CreativeBriefInput = {
    * Ausente = os arquétipos decidem a montagem (carrossel, vídeo, produto físico enquanto não for provado).
    */
   layout?: { screens: readonly LayoutScreen[]; products?: readonly LayoutProduct[]; hasCta: boolean };
+  /**
+   * RESTRIÇÕES COMERCIAIS da pauta (07/12/2026): valem SEMPRE — nunca são preferência. Antes, "sem afirmar integração
+   * não existente" caía em "PREFERÊNCIAS (siga, salvo motivo forte)" e nenhum revisor conferia.
+   */
+  restrictions?: readonly string[];
+  /**
+   * PAUTA EM CAMADAS (07/12/2026, atrás de VORIX_BRIEF_LAYERS): obrigatório × informação × inspiração. Com ela, a
+   * classificação por expressão regular não decide mais o que é exigência.
+   */
+  layers?: ResolvedBrief;
 };
 
 const QUESTIONS: Record<CreativeMedium, string[]> = {
@@ -261,7 +272,7 @@ export function creativeBriefLines(input: CreativeBriefInput): string[] {
   const list = (title: string, items: readonly string[]) => (items.length ? [title, ...items.map((item) => `- ${item}`)] : []);
   return [
     `DIREÇÃO CRIATIVA AUTÔNOMA — você CRIA a campanha (não preenche um modelo). O cliente disse o que quer comunicar; o conceito, a linguagem e a encenação são decisão sua, fundamentada.`,
-    `Marca: ${input.brand.name}${input.brand.positioning ? ` — ${input.brand.positioning}` : ""}${input.brand.tone ? ` · tom: ${input.brand.tone}` : ""}${input.brand.audience ?? input.idea.audience ? ` · público: ${input.brand.audience ?? input.idea.audience}` : ""}.`,
+    `Marca: ${input.brand.name}${input.brand.positioning ? ` — ${input.brand.positioning}` : ""}${input.brand.tone ? ` · tom: ${input.brand.tone}` : ""}${input.idea.audience ? ` · público DESTA publicação: ${input.idea.audience}` : input.brand.audience ? ` · público: ${input.brand.audience}` : ""}${input.idea.audience && input.brand.audience && input.idea.audience.trim() !== input.brand.audience.trim() ? ` (público geral da marca, como contexto: ${input.brand.audience})` : ""}.`,
     // Paleta: a liberdade é de conceito e encenação, não de cor — os 3 conceitos usam o plano da marca (02/12/2026:
     // o Diretor propôs "vinho dominante" para uma marca de "fundo sempre claro" e a peça foi reprovada).
     ...(input.brand.palette?.length ? [...input.brand.palette, "Os 3 conceitos seguem este plano de cores: não proponha fundo, luz ou cor dominante fora dele."] : []),
@@ -273,10 +284,13 @@ export function creativeBriefLines(input: CreativeBriefInput): string[] {
     ...list("REGRAS APRENDIDAS COM ESTA MARCA (aplique — vieram de reprovações reais):", input.rules ?? []),
     ...list("REPERTÓRIO ESPECIALIZADO (use o que servir a esta pauta):", input.expertise ?? []),
     `Intenção do cliente: ${briefing.intent}`,
-    ...list("OBRIGATÓRIO (cumpra à risca):", briefing.required),
-    ...list("PREFERÊNCIAS (siga, salvo motivo forte):", briefing.preferences),
-    ...list("SUGESTÕES (use se servirem ao conceito):", briefing.suggestions),
-    ...list("ALTERNATIVAS SÓ SE A CONDIÇÃO OCORRER (não são pedido do cliente):", briefing.fallbacks ?? []),
+    ...(input.layers ? layeredBriefLines(input.layers) : [
+      ...list("OBRIGATÓRIO (cumpra à risca):", briefing.required),
+      ...list("PREFERÊNCIAS (siga, salvo motivo forte):", briefing.preferences),
+      ...list("SUGESTÕES (use se servirem ao conceito):", briefing.suggestions),
+      ...list("ALTERNATIVAS SÓ SE A CONDIÇÃO OCORRER (não são pedido do cliente):", briefing.fallbacks ?? []),
+      ...list("RESTRIÇÕES COMERCIAIS DA PAUTA (valem sempre — não são preferência; a revisão confere):", input.restrictions ?? []),
+    ]),
     ...(briefing.requestedLanguages.length ? [`Linguagem pedida pelo cliente: ${briefing.requestedLanguages.map((id) => ADVERTISING_LANGUAGES.find((item) => item.id === id)?.label ?? id).join(", ")} — honre isso em todos os conceitos.`] : []),
     `Decisões livres para você: ${briefing.free.join(", ") || "as que o briefing não fixou"}.`,
     ...list("FATOS COMPROVADOS (os únicos números, preços, prazos e benefícios que podem aparecer):", input.facts ?? []),
@@ -300,7 +314,8 @@ export function creativeBriefLines(input: CreativeBriefInput): string[] {
     // SEMÂNTICA DA CENA (07/12/2026, prova VWX-028: telefone fixo com fio e catálogo impresso numa peça de loja virtual —
     // bonito, mas anunciava outra coisa). Princípio geral, sem lista de objetos proibidos.
     `CADA ELEMENTO DA CENA PRECISA TRABALHAR PELA MENSAGEM: tudo o que aparece contribui para entender o benefício anunciado e conversa com o produto real (se o produto é digital, a cena não pode parecer anúncio de um produto físico ou de uma tecnologia antiga). Nada genérico só porque combina com a cor da marca; nada visualmente datado sem que o conceito peça.`,
-    ...(input.medium === "video" ? [] : copyBriefLines({ slides: input.slides?.length ?? 1, keyMessage: input.idea.keyMessage, caption: input.idea.caption })),
+    ...(input.medium === "video" ? [] : copyBriefLines({ slides: input.slides?.length ?? 1, keyMessage: input.idea.keyMessage, caption: input.idea.caption,
+      ...(input.layers ? { cta: { destination: ctaDestinationLabel(input.layers.ctaDestination), ...(input.layers.ctaLiteral ? { literal: input.layers.ctaLiteral } : {}), ...(input.layers.ctaSuggestion ? { suggestion: input.layers.ctaSuggestion } : {}) } } : {}) })),
     ...typographyLines(input.typography ?? {}),
     // CONTRATO DE COMPOSIÇÃO (06/12/2026, CMKV UY9L): o Diretor planejou "cartão com nome e preço" e a composição não
     // tinha como desenhar preço. O que a peça PRECISA mostrar agora é declarado num vocabulário fechado e conferido.
@@ -308,6 +323,49 @@ export function creativeBriefLines(input: CreativeBriefInput): string[] {
     `Antes de decidir, responda para você: ${QUESTIONS[input.medium].join(" ")}`,
     `Conceba 3 conceitos REALMENTE DIFERENTES entre si (linguagem, gancho e encenação distintos — não três variações do mesmo). Para cada um dê notas inteiras de 1 a 5, com rigor (5 é excepcional e raro; notas iguais em tudo não ajudam a escolher): impact (para o scroll e lembrança), originality (fora do óbvio do segmento e dos recentes), feasibility (executável com o que existe acima, sem material inexistente), brandFit (tom e posicionamento), clarity (entende-se em 1 segundo, sem decifrar). Escolha o melhor em chosen e justifique em rationale. Evite como padrão "produto centralizado + título + fundo + logo" e "abrir com logotipo"; use só quando for a melhor ideia.`,
   ];
+}
+
+/**
+ * PAUTA EM CAMADAS para o Diretor: o que a pauta OBRIGA (objetivo, público, mensagem, informações, requisitos explícitos,
+ * destino da chamada), as RESTRIÇÕES comerciais (verificadas), as regras de FIDELIDADE (valem se o elemento aparecer),
+ * o que está PENDENTE de classificação (texto original preservado) e a INSPIRAÇÃO do Bolsão — que ele pode usar,
+ * transformar ou ignorar. Nenhuma sugestão vira exigência por estar escrita no imperativo.
+ */
+export function layeredBriefLines(brief: ResolvedBrief): string[] {
+  const list = (title: string, items: readonly string[], max = 8) => (items.length ? [title, ...items.slice(0, max).map((item) => `- ${item}`)] : []);
+  const required = [
+    ...(brief.objective ? [`Objetivo comercial: ${brief.objective}`] : []),
+    ...(brief.audience ? [`Público desta publicação: ${brief.audience}`] : []),
+    ...(brief.mainMessage ? [`Mensagem principal a comunicar (O QUE dizer, não o texto pronto): ${brief.mainMessage}`] : []),
+    ...brief.mandatoryInfo.map((item) => `Informação obrigatória: ${item}`),
+    ...brief.requirements.filter((item) => item.kind !== "fidelity").map((item) => item.kind === "literal_text" && item.literal ? `Texto EXATO exigido pelo cliente: "${item.literal}"` : item.kind === "real_capture" ? `Mostrar a tela/foto REAL (pedido do cliente): ${item.text}` : `Requisito do cliente: ${item.text}`),
+    `Destino da chamada: ${ctaDestinationLabel(brief.ctaDestination)}${brief.ctaLiteral ? ` — texto exigido: "${brief.ctaLiteral}"` : " (a frase da chamada é sua)"}.`,
+  ];
+  const s = brief.suggestions;
+  const inspiration = [
+    ...s.concept.map((item) => `conceito sugerido: ${item}`),
+    ...s.approach.map((item) => `abordagem sugerida: ${item}`),
+    ...s.narrative.map((item) => `estrutura sugerida: ${item}`),
+    ...s.composition.map((item) => `composição sugerida: ${item}`),
+    ...s.headline.map((item) => `título sugerido: ${item}`),
+    ...s.other.map((item) => `orientação do prompt da pauta: ${item}`),
+  ];
+  return [
+    ...list("OBRIGATÓRIO DA PAUTA (cumpra):", required, 12),
+    ...list("RESTRIÇÕES COMERCIAIS (valem sempre e a revisão confere — liberdade artística não é liberdade para inventar informação):", brief.restrictions.map((item) => item.text), 10),
+    ...list("REGRAS DE FIDELIDADE (valem SE o elemento aparecer — não obrigam a mostrá-lo):", brief.requirements.filter((item) => item.kind === "fidelity").map((item) => item.text), 6),
+    ...list("BENEFÍCIOS VERIFICÁVEIS (consequências reais para o público):", brief.benefits.map((item) => `${item.text}${item.source ? ` [${item.source}]` : ""}`), 8),
+    ...list("A CLASSIFICAR (frases antigas da pauta com palavra de obrigação; o cliente ainda não disse se são exigência — preserve a INTENÇÃO, a forma é sua; em requiredCovered diga como tratou cada uma):", brief.pending.map((item) => item.text), 6),
+    ...list("INSPIRAÇÃO OPCIONAL DO BOLSÃO (ideias anteriores, NÃO são briefing de composição: use, transforme ou ignore, sem precisar justificar):", inspiration, 10),
+    ...list("ALTERNATIVAS SÓ SE A CONDIÇÃO OCORRER (não são pedido do cliente):", brief.fallbacks, 3),
+  ];
+}
+
+/** Classificação equivalente à antiga, montada a partir das camadas (sem regex decidir obrigatoriedade). */
+export function briefingFromLayers(intent: string, brief: ResolvedBrief): BriefingClassification {
+  // Linguagem pedida só quando está num REQUISITO do cliente — sugestão do Bolsão não obriga linguagem.
+  const requested = classifyBriefing({ intent: "", instructions: brief.requirements.filter((item) => item.kind === "visual" || item.kind === "other").map((item) => item.text) }).requestedLanguages;
+  return { intent: intent.trim().slice(0, 300), required: [], preferences: [], suggestions: [], free: DECISIONS.map(([label]) => label), requestedLanguages: requested, ...(brief.fallbacks.length ? { fallbacks: brief.fallbacks.slice(0, 3) } : {}) };
 }
 
 /**
@@ -376,11 +434,22 @@ export const imageDirectionSchema = {
   properties: { ...creativeDirectionSchema.properties, copy: advertisingCopySchema },
 } as const;
 
+/** Pauta em camadas: o Diretor também escreve a CHAMADA (destino fixo; texto literal só se o cliente exigir). */
+export const imageDirectionCtaSchema = {
+  ...imageDirectionSchema,
+  properties: { ...imageDirectionSchema.properties, copy: advertisingCopyWithCtaSchema },
+} as const;
+
 /** Peça única com COMPOSIÇÃO LIVRE: + a especificação da composição (ver layout-spec.ts). */
 export const imageLayoutDirectionSchema = {
   ...imageDirectionSchema,
   required: [...imageDirectionSchema.required, "layout"],
   properties: { ...imageDirectionSchema.properties, layout: layoutSpecSchema },
+} as const;
+
+export const imageLayoutDirectionCtaSchema = {
+  ...imageLayoutDirectionSchema,
+  properties: { ...imageLayoutDirectionSchema.properties, copy: advertisingCopyWithCtaSchema },
 } as const;
 
 export type ScreenUse = "device" | "window" | "none";
@@ -612,6 +681,11 @@ export function recentConceptsFrom(records: ReadonlyArray<{ direction?: { name?:
 
 /** Monta o brief completo de uma pauta do Bolsão (usado pelo backend do piloto e pela API). */
 export function briefFromIdea(input: Omit<CreativeBriefInput, "briefing"> & { instructions: ReadonlyArray<string | undefined> }) {
-  const briefing = classifyBriefing({ intent: [input.idea.title, input.idea.keyMessage, input.idea.concept].filter(Boolean).join(" — "), instructions: input.instructions });
-  return { briefing, prompt: creativeBriefLines({ ...input, briefing }).join("\n"), schema: input.medium === "video" ? creativeDirectionSchema : input.layout && input.medium === "image" ? imageLayoutDirectionSchema : imageDirectionSchema };
+  // Camadas: a intenção é a do cliente (título e mensagem) — o conceito sugerido do Bolsão é inspiração, não intenção.
+  const briefing = input.layers
+    ? briefingFromLayers([input.idea.title, input.idea.keyMessage].filter(Boolean).join(" — "), input.layers)
+    : classifyBriefing({ intent: [input.idea.title, input.idea.keyMessage, input.idea.concept].filter(Boolean).join(" — "), instructions: input.instructions });
+  const layered = Boolean(input.layers) && input.medium !== "video";
+  return { briefing, prompt: creativeBriefLines({ ...input, briefing }).join("\n"),
+    schema: input.medium === "video" ? creativeDirectionSchema : input.layout && input.medium === "image" ? (layered ? imageLayoutDirectionCtaSchema : imageLayoutDirectionSchema) : (layered ? imageDirectionCtaSchema : imageDirectionSchema) };
 }

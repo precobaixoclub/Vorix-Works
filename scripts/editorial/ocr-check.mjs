@@ -133,7 +133,7 @@ export function pricesIn(text) {
  * Checagem de uma tela final: cobertura do título e do apoio previstos, preços lidos e o preço do contrato.
  * `priceCents` = preço obrigatório (contrato). Devolve { available, title, body, prices, priceFound }.
  */
-export async function ocrCheck(file, { title, body, priceCents } = {}) {
+export async function ocrCheck(file, { title, body, priceCents, quote, extra = [] } = {}) {
   if (!(await ocrAvailable())) return { available: false };
   const read = await ocrRead(file);
   const prices = pricesIn(read.text);
@@ -143,5 +143,8 @@ export async function ocrCheck(file, { title, body, priceCents } = {}) {
     body: body ? coverage(read, body) : undefined,
     prices,
     ...(priceCents ? { priceFound: prices.includes(priceCents) } : {}),
+    // Trecho citado por um revisor e textos exigidos pela pauta (06/12/2026): fração das palavras lidas na arte.
+    ...(quote ? { quote: coverage(read, quote) } : {}),
+    ...(extra.length ? { extra: extra.map((text) => coverage(read, text)) } : {}),
   };
 }

@@ -1,0 +1,745 @@
+{
+  "version": 1,
+  "workspaceId": "workspace-cee-prelaunch-mv47cmfh",
+  "brand": "CMKV Wears",
+  "checkedAt": "2026-12-06",
+  "items": [
+    {
+      "id": "cmkv-prontas",
+      "category": "produto",
+      "text": "Camisetas com estampas prontas no catálogo online, muitas à pronta entrega.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/s/cmkv-wears",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "cmkv-personalizadas",
+      "category": "produto",
+      "text": "Camisetas personalizadas com desenho, frase, imagem, logotipo ou arte enviada pelo cliente.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/s/cmkv-wears/como-personalizar",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "cmkv-catalogo",
+      "category": "produto",
+      "text": "Catálogo com 57 modelos ativos de camiseta (31 masculinos e 26 femininos), todos em 100% algodão.",
+      "commercial": true,
+      "source": {
+        "kind": "catalogo",
+        "ref": "products/product_variants/product_categories (workspace workspace-cee-prelaunch-mv47cmfh): 57 produtos ativos; categorias Masculino e Feminino",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "cmkv-linhas",
+      "category": "produto",
+      "text": "Camisetas masculinas, femininas e infantis, em diferentes modelos e cores.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/s/cmkv-wears/sobre",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "cmkv-serv-empresas",
+      "category": "servico",
+      "text": "Camisetas personalizadas para eventos, empresas e equipes, com orçamento por quantidade, modelos e personalização.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/s/cmkv-wears/duvidas-frequentes",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "cmkv-serv-ocasioes",
+      "category": "servico",
+      "text": "Peças personalizadas para o dia a dia, presentes, eventos, equipes, empresas e ocasiões especiais.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/s/cmkv-wears/sobre",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "cmkv-serv-casais",
+      "category": "servico",
+      "text": "Personalização de camisetas para casais e famílias.",
+      "commercial": true,
+      "source": {
+        "kind": "perfil_marca",
+        "ref": "Perfil da Marca (Clara) /app/uploads/vorix-tenant-data/knowledge.json no container zuno-zuno-api-1: knowledge-0433 (ProductContext.differentiators)",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "cmkv-posicoes",
+      "category": "funcionalidade",
+      "text": "Estampa na frente, nas costas ou nos dois lados da camiseta.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/s/cmkv-wears",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "cmkv-tamanhos",
+      "category": "funcionalidade",
+      "text": "Tamanhos no catálogo: P, M, G, GG, G1, G2, G3 e G4 (a grade varia por modelo).",
+      "commercial": true,
+      "source": {
+        "kind": "catalogo",
+        "ref": "products/product_variants/product_categories (workspace workspace-cee-prelaunch-mv47cmfh): details.options[size]",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "cmkv-cores",
+      "category": "funcionalidade",
+      "text": "Cores de camiseta no catálogo: Preto, Branco, Azul-Claro, Azul-Marinho, Bege, Cinza, Marrom e Verde-Militar, com variações de cor da estampa/logo (preta, branca ou vermelha) conforme o modelo.",
+      "commercial": true,
+      "source": {
+        "kind": "catalogo",
+        "ref": "products/product_variants/product_categories (workspace workspace-cee-prelaunch-mv47cmfh): details.options[color]",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "cmkv-tabela",
+      "category": "funcionalidade",
+      "text": "Tabela de medidas com guia para escolher o tamanho medindo uma camiseta própria.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/s/cmkv-wears/tabela-de-medidas",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "cmkv-fluxo",
+      "category": "funcionalidade",
+      "text": "Personalização em 5 passos: escolher a camiseta, escolher a estampa, definir onde estampar, pedir orçamento pelo WhatsApp e confirmar o pedido.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/s/cmkv-wears/como-personalizar",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "cmkv-qtd",
+      "category": "funcionalidade",
+      "text": "Preço por quantidade na loja: 3 ou mais por R$ 55,00 cada e 5 ou mais por R$ 50,00 cada, somando os produtos elegíveis no carrinho.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/s/cmkv-wears",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "cmkv-dtf",
+      "category": "funcionalidade",
+      "text": "Estamparia com tecnologia DTF (informado só no Perfil da Marca).",
+      "commercial": true,
+      "source": {
+        "kind": "perfil_marca",
+        "ref": "Perfil da Marca (Clara) /app/uploads/vorix-tenant-data/knowledge.json no container zuno-zuno-api-1: knowledge-0421 (BusinessContext.description) e knowledge-0433",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "cmkv-dif-duas-linhas",
+      "category": "diferencial",
+      "text": "Duas linhas com o mesmo peso: estampas prontas do catálogo e peças personalizadas conforme a proposta do cliente.",
+      "commercial": true,
+      "source": {
+        "kind": "perfil_marca",
+        "ref": "Perfil da Marca (Clara) /app/uploads/vorix-tenant-data/knowledge.json no container zuno-zuno-api-1: knowledge-0415 (BrandContext.positioning)",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "cmkv-dif-estilos",
+      "category": "diferencial",
+      "text": "Estampas de estilo urbano/streetwear, western/Texas/country e de academia/fitness.",
+      "commercial": true,
+      "source": {
+        "kind": "perfil_marca",
+        "ref": "Perfil da Marca (Clara) /app/uploads/vorix-tenant-data/knowledge.json no container zuno-zuno-api-1: knowledge-0433 (ProductContext.differentiators)",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "cmkv-dif-identidade",
+      "category": "diferencial",
+      "text": "Marca de vestuário que valoriza identidade, expressão individual e estilo próprio — não apenas uma empresa que imprime estampas.",
+      "commercial": true,
+      "source": {
+        "kind": "perfil_marca",
+        "ref": "Perfil da Marca (Clara) /app/uploads/vorix-tenant-data/knowledge.json no container zuno-zuno-api-1: knowledge-0415 (BrandContext.positioning)",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "cmkv-dif-personalizacao",
+      "category": "diferencial",
+      "text": "A personalização é apresentada como o diferencial da marca: \"Sua ideia, nossa estampa\".",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/s/cmkv-wears/sobre",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "cmkv-pub-streetwear",
+      "category": "publico",
+      "text": "Homens e mulheres que gostam de camisetas modernas, estampas diferenciadas, moda casual e streetwear.",
+      "commercial": true,
+      "source": {
+        "kind": "perfil_marca",
+        "ref": "Perfil da Marca (Clara) /app/uploads/vorix-tenant-data/knowledge.json no container zuno-zuno-api-1: knowledge-0427 (AudienceContext.targetAudience)",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "cmkv-pub-looks",
+      "category": "publico",
+      "text": "Jovens e adultos que montam looks para o dia a dia, lazer, encontros, viagens, academia e ocasiões informais.",
+      "commercial": true,
+      "source": {
+        "kind": "perfil_marca",
+        "ref": "Perfil da Marca (Clara) /app/uploads/vorix-tenant-data/knowledge.json no container zuno-zuno-api-1: knowledge-0427",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "cmkv-pub-personalizar",
+      "category": "publico",
+      "text": "Quem quer criar peças com frases, artes, símbolos e identidades próprias.",
+      "commercial": true,
+      "source": {
+        "kind": "perfil_marca",
+        "ref": "Perfil da Marca (Clara) /app/uploads/vorix-tenant-data/knowledge.json no container zuno-zuno-api-1: knowledge-0427",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "cmkv-pub-casais",
+      "category": "publico",
+      "text": "Casais e famílias que querem camisetas combinando ou personalizadas para momentos especiais.",
+      "commercial": true,
+      "source": {
+        "kind": "perfil_marca",
+        "ref": "Perfil da Marca (Clara) /app/uploads/vorix-tenant-data/knowledge.json no container zuno-zuno-api-1: knowledge-0427",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "cmkv-pub-fitness",
+      "category": "publico",
+      "text": "Público fitness que aprecia estampas de treino, musculação e estilo de vida ativo.",
+      "commercial": true,
+      "source": {
+        "kind": "perfil_marca",
+        "ref": "Perfil da Marca (Clara) /app/uploads/vorix-tenant-data/knowledge.json no container zuno-zuno-api-1: knowledge-0427",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "cmkv-pub-western",
+      "category": "publico",
+      "text": "Quem se identifica com a estética western, Texas e country.",
+      "commercial": true,
+      "source": {
+        "kind": "perfil_marca",
+        "ref": "Perfil da Marca (Clara) /app/uploads/vorix-tenant-data/knowledge.json no container zuno-zuno-api-1: knowledge-0427",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "cmkv-pub-empresas",
+      "category": "publico",
+      "text": "Empreendedores, pequenas e médias empresas, equipes e organizadores de eventos que precisam de camisetas para identificação, ações promocionais ou uso em grupo.",
+      "commercial": true,
+      "source": {
+        "kind": "perfil_marca",
+        "ref": "Perfil da Marca (Clara) /app/uploads/vorix-tenant-data/knowledge.json no container zuno-zuno-api-1: knowledge-0427",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "cmkv-prob-peca-unica",
+      "category": "problema_resolvido",
+      "text": "Quem tem uma ideia (desenho, frase, logo) e não encontra a camiseta pronta: a CMKV transforma a ideia em peça única.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/s/cmkv-wears/sobre",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "cmkv-prob-grupo",
+      "category": "problema_resolvido",
+      "text": "Equipes, empresas e eventos que precisam de camisetas para identificação ou uso em grupo.",
+      "commercial": true,
+      "source": {
+        "kind": "perfil_marca",
+        "ref": "Perfil da Marca (Clara) /app/uploads/vorix-tenant-data/knowledge.json no container zuno-zuno-api-1: knowledge-0427",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "cmkv-ben-escolha",
+      "category": "beneficio",
+      "text": "Na mesma loja, o cliente escolhe um modelo pronto ou cria uma peça própria.",
+      "commercial": true,
+      "source": {
+        "kind": "perfil_marca",
+        "ref": "Perfil da Marca (Clara) /app/uploads/vorix-tenant-data/knowledge.json no container zuno-zuno-api-1: knowledge-0421 (BusinessContext.description)",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "cmkv-ben-quantidade",
+      "category": "beneficio",
+      "text": "Comprando 3 ou mais camisetas elegíveis, o preço unitário cai (R$ 55,00; R$ 50,00 a partir de 5).",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/s/cmkv-wears",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "cmkv-ben-atendimento",
+      "category": "beneficio",
+      "text": "Dúvidas sobre modelos, disponibilidade e personalização são resolvidas pelo WhatsApp comercial.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/s/cmkv-wears",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "cmkv-res-preco",
+      "category": "restricao",
+      "text": "Preço de tabela no site em 06/12/2026: R$ 60,00 por camiseta do catálogo (R$ 55,00 a partir de 3; R$ 50,00 a partir de 5).",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/s/cmkv-wears",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "cmkv-res-whatsapp",
+      "category": "restricao",
+      "text": "O catálogo não tem compra online direta: o carrinho é enviado pelo WhatsApp (saleMode WHATSAPP_CART, canPurchaseOnline=false nos 57 produtos); não prometer checkout/pagamento no site.",
+      "commercial": true,
+      "source": {
+        "kind": "catalogo",
+        "ref": "products/product_variants/product_categories (workspace workspace-cee-prelaunch-mv47cmfh): details.saleMode/canPurchaseOnline",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "cmkv-res-orcamento",
+      "category": "restricao",
+      "text": "Peça personalizada: valor depende do modelo, da quantidade e da estampa, e o prazo é informado no orçamento; não anunciar preço ou prazo fixos para personalizados.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/s/cmkv-wears/duvidas-frequentes",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "cmkv-res-direitos",
+      "category": "restricao",
+      "text": "A estampa enviada pelo cliente passa por avaliação de viabilidade e de direitos de uso da arte.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/s/cmkv-wears/duvidas-frequentes",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "cmkv-res-estoque",
+      "category": "restricao",
+      "text": "O catálogo não controla estoque (track_stock=false; nenhuma das 3.976 variações com estoque registrado): não afirmar que uma peça específica está à pronta entrega.",
+      "commercial": true,
+      "source": {
+        "kind": "catalogo",
+        "ref": "products/product_variants/product_categories (workspace workspace-cee-prelaunch-mv47cmfh): products.track_stock, product_variants.stock_quantity",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "cmkv-res-conceituais",
+      "category": "restricao",
+      "text": "Não inventar estoque; estampas novas/conceituais não podem ser anunciadas como disponíveis sem confirmação; preservar fotos, estampas e características reais dos produtos existentes.",
+      "commercial": true,
+      "source": {
+        "kind": "perfil_marca",
+        "ref": "brand_visual_profiles.profile.identity.notes — workspace-cee-prelaunch-mv47cmfh",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "cmkv-res-infantil",
+      "category": "restricao",
+      "text": "Site e perfil citam modelos infantis, mas o catálogo atual só tem as categorias Masculino e Feminino: não mostrar peça infantil como item do catálogo.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/s/cmkv-wears/sobre x products/product_variants/product_categories (workspace workspace-cee-prelaunch-mv47cmfh)",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "cmkv-res-trocas",
+      "category": "restricao",
+      "text": "Trocas e devoluções seguem o Código de Defesa do Consumidor (direito de arrependimento, art. 49); pedidos personalizados são analisados conforme as características do pedido.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/s/cmkv-wears/trocas-e-devolucoes",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "cmkv-res-logo-terceiros",
+      "category": "restricao",
+      "text": "34 produtos do catálogo têm logo de outras marcas (códigos 000001–000007, 000010–000027, 000029–000031, 000051–000056): nunca usá-los em post.",
+      "commercial": false,
+      "source": {
+        "kind": "codigo",
+        "ref": "scripts/editorial/codex-social-backend.mjs (cmkvThirdPartyBrandProducts)",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "cmkv-res-logo-estampa",
+      "category": "restricao",
+      "text": "A logo CMKV Wears não deve ser usada como estampa de camiseta, salvo pedido expresso da campanha.",
+      "commercial": false,
+      "source": {
+        "kind": "biblioteca",
+        "ref": "assets (biblioteca do workspace-cee-prelaunch-mv47cmfh): asset-mwsmo03g-cwdwxz (usage_rule)",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "cmkv-res-tom",
+      "category": "restricao",
+      "text": "Tom moderno e autêntico; evitar formalidade excessiva, exageros promocionais, clichês, linguagem infantilizada e promessas sem comprovação; não depender só de descontos e promoções.",
+      "commercial": true,
+      "source": {
+        "kind": "perfil_marca",
+        "ref": "Perfil da Marca (Clara) /app/uploads/vorix-tenant-data/knowledge.json no container zuno-zuno-api-1: knowledge-0415 (BrandContext.toneOfVoice/positioning)",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "cmkv-ativo-logo",
+      "category": "ativo_oficial",
+      "text": "Logo oficial CMKV Wears (asset asset-mwsmo03g-cwdwxz), preta e dourada, para fundos claros; usar só o arquivo oficial, sem redesenhar nem aplicar efeitos.",
+      "commercial": true,
+      "source": {
+        "kind": "perfil_marca",
+        "ref": "brand_visual_profiles.profile.identity.logos[0] + assets (biblioteca do workspace-cee-prelaunch-mv47cmfh): asset-mwsmo03g-cwdwxz",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "cmkv-ativo-paleta",
+      "category": "ativo_oficial",
+      "text": "Paleta oficial: Preto principal #0A0A0A, Dourado CMKV #C9A227 (destaque), Branco #FFFFFF, Off-white #F5F2EB, Cinza grafite #333333.",
+      "commercial": true,
+      "source": {
+        "kind": "perfil_marca",
+        "ref": "brand_visual_profiles.profile.identity.colors — workspace-cee-prelaunch-mv47cmfh",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "cmkv-ativo-fotos",
+      "category": "ativo_oficial",
+      "text": "Fotos oficiais de produto no catálogo: de 3 a 14 imagens por produto, com foto por cor em products.details.options[color].images.",
+      "commercial": true,
+      "source": {
+        "kind": "catalogo",
+        "ref": "products/product_variants/product_categories (workspace workspace-cee-prelaunch-mv47cmfh): products.image_urls",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "cmkv-ativo-video",
+      "category": "ativo_oficial",
+      "text": "Vídeo de campanha \"Você reconhece a estampa pelo recorte?\" (asset asset-mwty7v2p-xvp0am, reels editorial CMKV-QUIZ-RECORTE; uso sob pedido).",
+      "commercial": false,
+      "source": {
+        "kind": "biblioteca",
+        "ref": "assets (biblioteca do workspace-cee-prelaunch-mv47cmfh): asset-mwty7v2p-xvp0am",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "cmkv-estampa-000028",
+      "category": "produto",
+      "text": "Camiseta 000028 (Masculino, R$ 60,00, 100% algodão), estampa própria com tema western/country (rodeio, fazenda, rancho, longhorn); liberada para posts.",
+      "commercial": true,
+      "source": {
+        "kind": "catalogo",
+        "ref": "products/product_variants/product_categories (workspace workspace-cee-prelaunch-mv47cmfh): code 000028 (ativo); tema: scripts/editorial/codex-social-backend.mjs (cmkvProductThemes, estampas conferidas nas fotos do catálogo em 26/11/2026)",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "cmkv-estampa-000032",
+      "category": "produto",
+      "text": "Camiseta 000032 (Feminino, R$ 60,00, 100% algodão), estampa própria com tema girassol / mudança / inspiração; liberada para posts.",
+      "commercial": true,
+      "source": {
+        "kind": "catalogo",
+        "ref": "products/product_variants/product_categories (workspace workspace-cee-prelaunch-mv47cmfh): code 000032 (ativo); tema: scripts/editorial/codex-social-backend.mjs (cmkvProductThemes, estampas conferidas nas fotos do catálogo em 26/11/2026)",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "cmkv-estampa-000033",
+      "category": "produto",
+      "text": "Camiseta 000033 (Feminino, R$ 60,00, 100% algodão), estampa própria com tema floral / natureza / recomeço; liberada para posts.",
+      "commercial": true,
+      "source": {
+        "kind": "catalogo",
+        "ref": "products/product_variants/product_categories (workspace workspace-cee-prelaunch-mv47cmfh): code 000033 (ativo); tema: scripts/editorial/codex-social-backend.mjs (cmkvProductThemes, estampas conferidas nas fotos do catálogo em 26/11/2026)",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "cmkv-estampa-000034",
+      "category": "produto",
+      "text": "Camiseta 000034 (Feminino, R$ 60,00, 100% algodão), estampa própria com tema fé / lua / gratidão; liberada para posts.",
+      "commercial": true,
+      "source": {
+        "kind": "catalogo",
+        "ref": "products/product_variants/product_categories (workspace workspace-cee-prelaunch-mv47cmfh): code 000034 (ativo); tema: scripts/editorial/codex-social-backend.mjs (cmkvProductThemes, estampas conferidas nas fotos do catálogo em 26/11/2026)",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "cmkv-estampa-000035",
+      "category": "produto",
+      "text": "Camiseta 000035 (Feminino, R$ 60,00, 100% algodão), estampa própria com tema coração minimalista / amor / carinho; liberada para posts.",
+      "commercial": true,
+      "source": {
+        "kind": "catalogo",
+        "ref": "products/product_variants/product_categories (workspace workspace-cee-prelaunch-mv47cmfh): code 000035 (ativo); tema: scripts/editorial/codex-social-backend.mjs (cmkvProductThemes, estampas conferidas nas fotos do catálogo em 26/11/2026)",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "cmkv-estampa-000036",
+      "category": "produto",
+      "text": "Camiseta 000036 (Feminino, R$ 60,00, 100% algodão), estampa própria com tema amor / coração / romântico; liberada para posts.",
+      "commercial": true,
+      "source": {
+        "kind": "catalogo",
+        "ref": "products/product_variants/product_categories (workspace workspace-cee-prelaunch-mv47cmfh): code 000036 (ativo); tema: scripts/editorial/codex-social-backend.mjs (cmkvProductThemes, estampas conferidas nas fotos do catálogo em 26/11/2026)",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "cmkv-estampa-000037",
+      "category": "produto",
+      "text": "Camiseta 000037 (Feminino, R$ 60,00, 100% algodão), estampa própria com tema fé / gratidão / oração; liberada para posts.",
+      "commercial": true,
+      "source": {
+        "kind": "catalogo",
+        "ref": "products/product_variants/product_categories (workspace workspace-cee-prelaunch-mv47cmfh): code 000037 (ativo); tema: scripts/editorial/codex-social-backend.mjs (cmkvProductThemes, estampas conferidas nas fotos do catálogo em 26/11/2026)",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "cmkv-estampa-000038",
+      "category": "produto",
+      "text": "Camiseta 000038 (Feminino, R$ 60,00, 100% algodão), estampa própria com tema Deus / fé / gratidão; liberada para posts.",
+      "commercial": true,
+      "source": {
+        "kind": "catalogo",
+        "ref": "products/product_variants/product_categories (workspace workspace-cee-prelaunch-mv47cmfh): code 000038 (ativo); tema: scripts/editorial/codex-social-backend.mjs (cmkvProductThemes, estampas conferidas nas fotos do catálogo em 26/11/2026)",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "cmkv-estampa-000039",
+      "category": "produto",
+      "text": "Camiseta 000039 (Feminino, R$ 60,00, 100% algodão), estampa própria com tema borboleta / leveza / liberdade; liberada para posts.",
+      "commercial": true,
+      "source": {
+        "kind": "catalogo",
+        "ref": "products/product_variants/product_categories (workspace workspace-cee-prelaunch-mv47cmfh): code 000039 (ativo); tema: scripts/editorial/codex-social-backend.mjs (cmkvProductThemes, estampas conferidas nas fotos do catálogo em 26/11/2026)",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "cmkv-estampa-000040",
+      "category": "produto",
+      "text": "Camiseta 000040 (Feminino, R$ 60,00, 100% algodão), estampa própria com tema praia / verão / drinks; liberada para posts.",
+      "commercial": true,
+      "source": {
+        "kind": "catalogo",
+        "ref": "products/product_variants/product_categories (workspace workspace-cee-prelaunch-mv47cmfh): code 000040 (ativo); tema: scripts/editorial/codex-social-backend.mjs (cmkvProductThemes, estampas conferidas nas fotos do catálogo em 26/11/2026)",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "cmkv-estampa-000041",
+      "category": "produto",
+      "text": "Camiseta 000041 (Feminino, R$ 60,00, 100% algodão), estampa própria com tema panda / fofura / amizade; liberada para posts.",
+      "commercial": true,
+      "source": {
+        "kind": "catalogo",
+        "ref": "products/product_variants/product_categories (workspace workspace-cee-prelaunch-mv47cmfh): code 000041 (ativo); tema: scripts/editorial/codex-social-backend.mjs (cmkvProductThemes, estampas conferidas nas fotos do catálogo em 26/11/2026)",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "cmkv-estampa-000042",
+      "category": "produto",
+      "text": "Camiseta 000042 (Feminino, R$ 60,00, 100% algodão), estampa própria com tema Paris / viagem / Torre Eiffel; liberada para posts.",
+      "commercial": true,
+      "source": {
+        "kind": "catalogo",
+        "ref": "products/product_variants/product_categories (workspace workspace-cee-prelaunch-mv47cmfh): code 000042 (ativo); tema: scripts/editorial/codex-social-backend.mjs (cmkvProductThemes, estampas conferidas nas fotos do catálogo em 26/11/2026)",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "cmkv-estampa-000043",
+      "category": "produto",
+      "text": "Camiseta 000043 (Feminino, R$ 60,00, 100% algodão), estampa própria com tema limão / verão / alegria; liberada para posts.",
+      "commercial": true,
+      "source": {
+        "kind": "catalogo",
+        "ref": "products/product_variants/product_categories (workspace workspace-cee-prelaunch-mv47cmfh): code 000043 (ativo); tema: scripts/editorial/codex-social-backend.mjs (cmkvProductThemes, estampas conferidas nas fotos do catálogo em 26/11/2026)",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "cmkv-estampa-000044",
+      "category": "produto",
+      "text": "Camiseta 000044 (Feminino, R$ 60,00, 100% algodão), estampa própria com tema love / casal / coração; liberada para posts.",
+      "commercial": true,
+      "source": {
+        "kind": "catalogo",
+        "ref": "products/product_variants/product_categories (workspace workspace-cee-prelaunch-mv47cmfh): code 000044 (ativo); tema: scripts/editorial/codex-social-backend.mjs (cmkvProductThemes, estampas conferidas nas fotos do catálogo em 26/11/2026)",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "cmkv-estampa-000045",
+      "category": "produto",
+      "text": "Camiseta 000045 (Feminino, R$ 60,00, 100% algodão), estampa própria com tema fitness / academia / capivara com humor; liberada para posts.",
+      "commercial": true,
+      "source": {
+        "kind": "catalogo",
+        "ref": "products/product_variants/product_categories (workspace workspace-cee-prelaunch-mv47cmfh): code 000045 (ativo); tema: scripts/editorial/codex-social-backend.mjs (cmkvProductThemes, estampas conferidas nas fotos do catálogo em 26/11/2026)",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "cmkv-estampa-000046",
+      "category": "produto",
+      "text": "Camiseta 000046 (Feminino, R$ 60,00, 100% algodão), estampa própria com tema Natal / fim de ano / trocadilho; liberada para posts.",
+      "commercial": true,
+      "source": {
+        "kind": "catalogo",
+        "ref": "products/product_variants/product_categories (workspace workspace-cee-prelaunch-mv47cmfh): code 000046 (ativo); tema: scripts/editorial/codex-social-backend.mjs (cmkvProductThemes, estampas conferidas nas fotos do catálogo em 26/11/2026)",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "cmkv-estampa-000047",
+      "category": "produto",
+      "text": "Camiseta 000047 (Feminino, R$ 60,00, 100% algodão), estampa própria com tema love / onça / animal print; liberada para posts.",
+      "commercial": true,
+      "source": {
+        "kind": "catalogo",
+        "ref": "products/product_variants/product_categories (workspace workspace-cee-prelaunch-mv47cmfh): code 000047 (ativo); tema: scripts/editorial/codex-social-backend.mjs (cmkvProductThemes, estampas conferidas nas fotos do catálogo em 26/11/2026)",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "cmkv-estampa-000048",
+      "category": "produto",
+      "text": "Camiseta 000048 (Feminino, R$ 60,00, 100% algodão), estampa própria com tema borboleta / autoestima / \"seja você\"; liberada para posts.",
+      "commercial": true,
+      "source": {
+        "kind": "catalogo",
+        "ref": "products/product_variants/product_categories (workspace workspace-cee-prelaunch-mv47cmfh): code 000048 (ativo); tema: scripts/editorial/codex-social-backend.mjs (cmkvProductThemes, estampas conferidas nas fotos do catálogo em 26/11/2026)",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "cmkv-estampa-000049",
+      "category": "produto",
+      "text": "Camiseta 000049 (Feminino, R$ 60,00, 100% algodão), estampa própria com tema borboleta / transformação / recomeço; liberada para posts.",
+      "commercial": true,
+      "source": {
+        "kind": "catalogo",
+        "ref": "products/product_variants/product_categories (workspace workspace-cee-prelaunch-mv47cmfh): code 000049 (ativo); tema: scripts/editorial/codex-social-backend.mjs (cmkvProductThemes, estampas conferidas nas fotos do catálogo em 26/11/2026)",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "cmkv-estampa-000050",
+      "category": "produto",
+      "text": "Camiseta 000050 (Feminino, R$ 60,00, 100% algodão), estampa própria com tema coração / amor / afeto; liberada para posts.",
+      "commercial": true,
+      "source": {
+        "kind": "catalogo",
+        "ref": "products/product_variants/product_categories (workspace workspace-cee-prelaunch-mv47cmfh): code 000050 (ativo); tema: scripts/editorial/codex-social-backend.mjs (cmkvProductThemes, estampas conferidas nas fotos do catálogo em 26/11/2026)",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "cmkv-estampa-000057",
+      "category": "produto",
+      "text": "Camiseta 000057 (Feminino, R$ 60,00, 100% algodão), estampa própria com tema pets / cachorro / gato / patinhas; liberada para posts.",
+      "commercial": true,
+      "source": {
+        "kind": "catalogo",
+        "ref": "products/product_variants/product_categories (workspace workspace-cee-prelaunch-mv47cmfh): code 000057 (ativo); tema: scripts/editorial/codex-social-backend.mjs (cmkvProductThemes, estampas conferidas nas fotos do catálogo em 26/11/2026)",
+        "checkedAt": "2026-12-06"
+      }
+    }
+  ],
+  "gaps": [
+    "Nenhum fato verificado armazenado pelo piloto (/var/lib/vorix-codex/brand-facts/ inexistente).",
+    "Todos os 57 produtos se chamam apenas \"Camisa\" e têm descrição \"100% de algodão\": o catálogo não nomeia nem descreve as estampas; os temas vêm de conferência interna das fotos (código), não do catálogo.",
+    "Estoque não é controlado (track_stock=false, estoque zero em todas as variações): \"pronta entrega\" não é verificável por peça.",
+    "Site e perfil citam linha infantil; catálogo não tem categoria nem produto infantil.",
+    "DTF só aparece no Perfil da Marca; o site público não menciona a técnica.",
+    "Perfil visual contraditório: forbiddenPatterns inclui NO_ALL_CAPS, mas typography.headlineCase = UPPERCASE.",
+    "Workspace marcado como kind=test e loja em vorixworks.com/s/cmkv-wears (sem domínio próprio verificado).",
+    "Biblioteca só tem 1 logo e 1 vídeo; sem fotos de modelo/lifestyle oficiais fora das fotos de produto do catálogo.",
+    "Página pública expõe e-mail, telefone e endereço pessoais do responsável — dados excluídos deste inventário."
+  ]
+}

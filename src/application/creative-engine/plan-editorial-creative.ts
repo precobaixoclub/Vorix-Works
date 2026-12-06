@@ -110,7 +110,21 @@ export type PlanEditorialCreativeInput = {
   explicitMode?: VisualMode;
   /** Capturas usadas nas peças recentes desta marca (mais recente primeiro): com a regra distinctAssets, evitadas. */
   recentCaptureIds?: readonly string[];
+  /**
+   * PAUTA EM CAMADAS (06/12/2026, chave VORIX_BRIEF_LAYERS — desligada até a validação artística). Presente: o modo
+   * visual é decidido só pelo assunto da pauta (título, objetivo, mensagem, público) — abordagem, conceito, direção
+   * visual e o prompt criativo são INSPIRAÇÃO do Diretor, não ordem ao planejador nem ao gerador. Palavra como "CRM",
+   * "sistema" ou "tela" não força interface: a captura real só vira obrigação com requisito explícito ou necessidade
+   * demonstrativa; a memória "material real primeiro" deixa de converter pauta conceitual em software.
+   */
+  layers?: { demonstrative: boolean; realCaptureRequired: boolean };
 };
+
+/** Só o ASSUNTO da pauta (sem as sugestões de abordagem, conceito, direção visual e o prompt criativo). */
+export function subjectOnlyIdea(idea: EditorialIdeaForPlan): EditorialIdeaForPlan {
+  const { approach: _approach, concept: _concept, visualDirection: _visual, creativePrompt: _prompt, ...subject } = idea;
+  return subject;
+}
 
 export type PlannedScreen = { screen: PlanScreen; spec: CreativeSpec; instruction: string; transmitted: ClassifiedReference[];
   /** Variante com APARELHO NA CENA (tela real encaixada em perspectiva) — só entra se o Diretor Criativo escolher. */
@@ -167,12 +181,21 @@ export function instructionScreens(screens: ReadonlyArray<PlanScreen>): Array<{ 
 export function planEditorialCreative(input: PlanEditorialCreativeInput): EditorialCreativePlan {
   const autoSelected: EditorialCreativePlan["autoSelected"] = [];
   let references = input.ideaReferences.map((candidate) => classifyReference(candidate, input.businessKind));
-  let decision = classifyVisualIntent({ businessKind: input.businessKind, idea: { ...input.idea, objective: input.idea.commercialObjective }, references, explicitMode: input.explicitMode, softwareFeatures: input.softwareFeatures });
+  const layers = input.layers;
+  // Pauta em camadas: o modo sai do assunto; as sugestões visuais ficam para o Diretor (como inspiração).
+  const intentIdea = layers ? subjectOnlyIdea(input.idea) : input.idea;
+  let decision = classifyVisualIntent({ businessKind: input.businessKind, idea: { ...intentIdea, objective: intentIdea.commercialObjective }, references, explicitMode: input.explicitMode, softwareFeatures: input.softwareFeatures });
+  // Captura real obrigatória (pauta em camadas): só com requisito explícito, necessidade demonstrativa ou tela anexada à pauta.
+  const captureNeeded = layers ? layers.realCaptureRequired || layers.demonstrative || references.some((reference) => reference.role === "software_capture") : true;
+  if (layers && !captureNeeded && !input.explicitMode && decision.mode === "software") {
+    decision = { ...decision, mode: "conceptual", demonstratesProduct: false, reasons: [...decision.reasons, "Pauta em camadas: o assunto cita o sistema, mas nada exige a tela real — a imagem é livre (o Diretor pode usar uma tela real se a estratégia dele depender disso)."] };
+  }
   // Marca de produto ÚNICO (tela principal definida): pauta sem funcionalidade citada continua mostrando o produto.
   // MATERIAL REAL PRIMEIRO (05/12/2026, memória v2): a marca já reprovou metáfora/tela vazia e pediu "telas reais" —
   // pauta de software que cairia no conceitual por palavra-chave ("frase", "reflexão") mostra o produto real.
-  const realFirst = input.memory?.planRules?.preferRealMaterial === true;
-  if ((input.coreFeature || realFirst) && input.businessKind === "software" && !input.explicitMode && decision.mode === "conceptual" && !decision.feature && (input.libraryCaptures ?? []).length) {
+  // Pauta em camadas: a memória não cria obrigação de tela real — a regra só vale no modo antigo.
+  const realFirst = !layers && input.memory?.planRules?.preferRealMaterial === true;
+  if ((input.coreFeature || realFirst) && captureNeeded && input.businessKind === "software" && !input.explicitMode && decision.mode === "conceptual" && !decision.feature && (input.libraryCaptures ?? []).length) {
     decision = { ...decision, mode: "software", reasons: [...decision.reasons, "Marca de produto único: a peça mostra a tela principal."] };
   }
 
@@ -207,7 +230,7 @@ export function planEditorialCreative(input: PlanEditorialCreativeInput): Editor
     }
   }
 
-  decision = classifyVisualIntent({ businessKind: input.businessKind, idea: { ...input.idea, objective: input.idea.commercialObjective }, references, explicitMode: input.explicitMode ?? decision.mode, softwareFeatures: input.softwareFeatures });
+  decision = classifyVisualIntent({ businessKind: input.businessKind, idea: { ...intentIdea, objective: intentIdea.commercialObjective }, references, explicitMode: input.explicitMode ?? decision.mode, softwareFeatures: input.softwareFeatures });
   const primaryProduct = references.find((reference) => reference.role === "product_photo")?.productCode;
   let resolved = resolveReferencesForMode(decision.mode, references, {
     productCode: primaryProduct, featureKeywords: decision.feature?.feature.keywords, featureLabel: decision.feature?.feature.label, ideaText: decision.mode === "software" ? ideaCoreText(input.idea) : ideaText(input.idea),
@@ -314,7 +337,7 @@ export function planEditorialCreative(input: PlanEditorialCreativeInput): Editor
   const rescueFor = (screen: PlanScreen) => {
     if (!conceptual) return undefined;
     const spec = buildCreativeSpec({
-      workspaceId: input.workspaceId, brand: { name: input.brandName, identity: input.brandIdentity, presentation: input.presentation }, idea: { ...input.idea, objective: input.idea.commercialObjective }, screen,
+      workspaceId: input.workspaceId, brand: { name: input.brandName, identity: input.brandIdentity, presentation: input.presentation }, idea: { ...intentIdea, objective: intentIdea.commercialObjective }, screen,
       decision: conceptual.decision, references: conceptual.references, history: input.history, allowAi: true, seriesKey, excludeArchetypes: ["typographic_statement"], avoidArchetypes: input.avoidArchetypes, memory: input.memory,
     });
     return { spec, instruction: buildImageInstruction(spec, conceptual.references.transmitted), transmitted: conceptual.references.transmitted };
@@ -326,7 +349,7 @@ export function planEditorialCreative(input: PlanEditorialCreativeInput): Editor
     const allowAi = input.allowAi;
     // Carrossel: cada tela com composição diferente (sem repetir a anterior); esgotou, recomeça.
     const spec = buildCreativeSpec({
-      workspaceId: input.workspaceId, brand: { name: input.brandName, identity: input.brandIdentity, presentation: input.presentation }, idea: { ...input.idea, objective: input.idea.commercialObjective }, screen,
+      workspaceId: input.workspaceId, brand: { name: input.brandName, identity: input.brandIdentity, presentation: input.presentation }, idea: { ...intentIdea, objective: intentIdea.commercialObjective }, screen,
       decision, references: screenReferences, history: input.history, allowAi, seriesKey, excludeArchetypes: used, avoidArchetypes: input.avoidArchetypes, memory: input.memory,
     });
     // Software com IA: toda tela COMEÇA pela cena de campanha com a tela real; os moldes sem cena (janela sobre fundo liso)

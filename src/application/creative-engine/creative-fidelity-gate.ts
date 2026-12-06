@@ -215,7 +215,9 @@ export function evaluateFidelityGate(spec: Pick<CreativeSpec, "mode" | "subject"
   if (evidence.scene?.reviewRequired) {
     const review = evidence.scene.review;
     if (review?.verdict === "approve") {
-      passes.push("Cena revisada conforme a identidade da marca e a direção visual da pauta.");
+      // 06/12/2026: o rótulo antigo dizia "conforme a direção visual da pauta" — a revisão julga o CONTRATO (conceito do
+      // Diretor, pauta, marca), não confere a sugestão visual do Bolsão. O registro diz o que foi de fato conferido.
+      passes.push("Cena aprovada na revisão por critérios contra o contrato da peça (conceito do Diretor, pauta e marca).");
     } else if (review?.verdict === "reject") {
       for (const finding of review.findings ?? [{ code: "VISUAL_DIRECTION_MISMATCH" as const, message: "A cena foi reprovada na revisão visual." }]) fail(finding.code, finding.message);
     } else {

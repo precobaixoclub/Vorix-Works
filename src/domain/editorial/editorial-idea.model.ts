@@ -8,6 +8,7 @@
  */
 
 import { DIRECTIVE_CTA_PREFIX, DIRECTIVE_PROMPT_END, DIRECTIVE_PROMPT_HEADER, formatArtTextBlock, splitArtTextLines } from "../../shared/utils/creative-directive.js";
+import { IdeaBriefError, parseIdeaBrief, type IdeaBrief } from "./idea-brief.js";
 
 export const EDITORIAL_IDEA_STATUSES = ["available", "in_production", "produced", "approved", "published", "archived"] as const;
 export type EditorialIdeaStatus = (typeof EDITORIAL_IDEA_STATUSES)[number];
@@ -61,6 +62,9 @@ export type EditorialIdeaContent = {
   referenceImages?: readonly string[];
   /** Vídeos profissionais de REFERÊNCIA (até 3), cada um com o papel que deve orientar a criação. */
   referenceVideos?: readonly ReferenceVideo[];
+  /** Classificação EXPLÍCITA da pauta (06/12/2026, opcional): obrigatório, requisitos, restrições, destino da chamada,
+   * benefícios e sugestões. Sem ela, o motor lê os campos antigos (ver idea-brief.ts). */
+  brief?: IdeaBrief;
 };
 
 /**
@@ -199,6 +203,7 @@ export function parseEditorialPack(input: unknown): EditorialIdeaContent[] {
       priority: priority as EditorialIdeaPriority,
       ...(typeof suggestedDate === "string" ? { suggestedDate } : {}),
       ...(normalizeCreativePrompt(item.creativePrompt, `${where} prompt criativo`) ? { creativePrompt: normalizeCreativePrompt(item.creativePrompt, where)! } : {}),
+      ...briefField(item.brief, where),
     };
   });
 }
@@ -301,7 +306,19 @@ export function parseManualEditorialIdea(input: unknown, externalId: string): Ed
     ...(creativePrompt ? { creativePrompt } : {}),
     ...(referenceImages.length ? { referenceImages } : {}),
     ...(referenceVideos.length ? { referenceVideos } : {}),
+    ...briefField(item.brief, "ideia"),
   };
+}
+
+/** Classificação explícita opcional (pacote ou cadastro): inválida = erro do pacote, com o lugar. */
+function briefField(value: unknown, where: string): { brief?: IdeaBrief } {
+  try {
+    const brief = parseIdeaBrief(value);
+    return brief ? { brief } : {};
+  } catch (error) {
+    if (error instanceof IdeaBriefError) throw new EditorialPackError(`${where}: ${error.message}`);
+    throw error;
+  }
 }
 
 // ---------------------------------------------------------------------------------------------

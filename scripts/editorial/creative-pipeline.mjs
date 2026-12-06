@@ -644,7 +644,8 @@ export function sceneReviewV2(review, { skip = [] } = {}) {
     .map((item) => ({ element: item.label, problem: `nota ${item.value}/10`, severity: item.value < 5 ? "grave" : "media", stage: CRITERION_STAGE[item.key] }))];
   // Erro objetivo que não é dado inventado também tem dono: obrigatório ausente → ativo real; texto cortado/coberto → layout.
   // sobreposicao_objeto (08/12/2026, prova VWX-028b): título sobre a poltrona/bule — antes nem era defeito.
-  const OBJECTIVE_STAGE = { obrigatorio_ausente: "ativo_real", texto_cortado: "layout", sobreposicao_leitura: "layout", sobreposicao_objeto: "layout" };
+  // restricao_violada (06/12/2026): o texto afirma o que a pauta proíbe (ex.: integração inexistente) — corrige o texto.
+  const OBJECTIVE_STAGE = { obrigatorio_ausente: "ativo_real", texto_cortado: "layout", sobreposicao_leitura: "layout", sobreposicao_objeto: "layout", restricao_violada: "texto" };
   for (const item of objective) {
     if (OBJECTIVE_STAGE[item.code] && !diagnosis.some((entry) => entry.stage === OBJECTIVE_STAGE[item.code] && entry.severity === "grave")) {
       diagnosis.push({ element: item.code.replace(/_/g, " "), problem: item.detail || item.code, severity: "grave", stage: OBJECTIVE_STAGE[item.code] });

@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { quotaBlocked, readQuotaState } from "./codex-quota.mjs";
 
 /**
  * Refação depois da reprovação no WhatsApp (timer a cada 2 min, mesma trava do piloto).
@@ -67,6 +68,14 @@ for (const workspaceId of workspaces) {
       break;
     }
     if (!job) break;
+    // Cota do Codex sabidamente esgotada (estado gravado, codex-quota.mjs): a refação de imagem volta para a fila SEM abrir
+    // o piloto — antes cada retomada (a cada 30 min) abria um processo só para descobrir a cota de novo. Vídeo segue.
+    const quota = job.video ? undefined : quotaBlocked(await readQuotaState(join(agentHome, "codex-quota.json")));
+    if (quota) {
+      await callContainer({ workspaceId, action: "finish_redo", jobId: job.id, status: "pending", detail: `COTA_CODEX: ${quota}`.slice(0, 600) })
+        .catch((error) => console.error(JSON.stringify({ workspace: workspaceId, redo: job.id, error: `falha ao devolver à fila: ${error.message}`.slice(0, 300) })));
+      break;
+    }
     const file = join(agentHome, "jobs", `redo-${job.id}.json`);
     const { hour, mode } = plan(job);
     let failure;

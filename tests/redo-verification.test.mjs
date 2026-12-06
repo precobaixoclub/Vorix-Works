@@ -106,7 +106,7 @@ test("piloto: revisão da arte final (todas as telas + conjunto) — seletiva po
   assert.match(review, /\["off", "observe", "selective", "enforce"\]\.includes\(value\) \? value : "selective"/);
   assert.match(schedule, /\.slice\(0, 10\)/);
   assert.match(review, /No conjunto \(set\): a mesma imagem\/captura repetida entre telas/);
-  assert.match(schedule, /await finalArtReview\(\{ workspaceId, jobDir, idea, final, creative, operations, texts, screenTexts, results \}\)/);
+  assert.match(schedule, /await finalArtReview\(\{ workspaceId, jobDir, idea, final, creative, operations, texts, screenTexts, results, creativeContract: contract \}\)/);
   for (const field of ["director", "memory", "strategy", "tools", "preflight", "images", "usage", "finalReview", "fallbacks", "problems"]) assert.match(schedule, new RegExp(`\n    ${field}: `), `runSummary.${field}`);
   assert.match(schedule, /creative\.codexUsage = JSON\.parse\(JSON\.stringify\(usage\)\)/, "consumo por etapa continua no registro da peça");
 });

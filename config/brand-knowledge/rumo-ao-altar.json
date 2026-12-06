@@ -1,0 +1,688 @@
+{
+  "version": 1,
+  "workspaceId": "workspace-mwmumsxd-fmvh3h",
+  "brand": "Rumo ao Altar",
+  "checkedAt": "2026-12-06",
+  "items": [
+    {
+      "id": "raa-site",
+      "category": "produto",
+      "text": "Plataforma brasileira para criar site de casamento personalizado, com presentes, convidados, fotos e informações do evento em um endereço.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://rumoaoaltar.com.br/",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "raa-planos",
+      "category": "produto",
+      "text": "Três planos de ativação — Essencial, Premium e Master — com pagamento único na ativação.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://rumoaoaltar.com.br/precos",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "raa-modelos",
+      "category": "funcionalidade",
+      "text": "Três modelos de site (Clássico, Minimalista e Moderno), com cores, fotos e textos personalizáveis.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://rumoaoaltar.com.br/",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "raa-conteudo",
+      "category": "funcionalidade",
+      "text": "Site com história do casal, fotos, data, horário e locais da cerimônia e da recepção (todos os planos).",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://rumoaoaltar.com.br/precos",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "raa-qr-convite",
+      "category": "funcionalidade",
+      "text": "QR Code do convite/site incluído em todos os planos.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://rumoaoaltar.com.br/precos",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "raa-rsvp",
+      "category": "funcionalidade",
+      "text": "Gerenciamento de convidados, grupos familiares e confirmação de presença (RSVP) nos planos Premium e Master.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://rumoaoaltar.com.br/",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "raa-presentes",
+      "category": "funcionalidade",
+      "text": "Lista de presentes com presentes prontos e cotas; no Pix o valor vai direto para a chave dos noivos (Premium e Master).",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://rumoaoaltar.com.br/",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "raa-cartao",
+      "category": "funcionalidade",
+      "text": "Pagamento de presentes por cartão é opcional, pela conta Mercado Pago conectada pelos noivos (Premium e Master).",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://rumoaoaltar.com.br/precos",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "raa-fotos-qr",
+      "category": "funcionalidade",
+      "text": "Fotos por QR Code: convidados enviam as fotos da festa e o casal aprova os registros para o álbum colaborativo (Master).",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://rumoaoaltar.com.br/",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "raa-gdrive",
+      "category": "funcionalidade",
+      "text": "Armazenamento das fotos no Google Drive quando conectado pelo casal (Master).",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://rumoaoaltar.com.br/precos",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "raa-telao",
+      "category": "funcionalidade",
+      "text": "Telão ao vivo (Master).",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://rumoaoaltar.com.br/precos",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "raa-acoes",
+      "category": "funcionalidade",
+      "text": "Ações da festa: gravata do noivo, rifas e sorteios numerados via Pix (Master).",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://rumoaoaltar.com.br/demo",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "raa-checkin-mesas",
+      "category": "funcionalidade",
+      "text": "Check-in no dia do evento e consulta de mesa pelo convidado (Master).",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://rumoaoaltar.com.br/precos",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "raa-mensagens",
+      "category": "funcionalidade",
+      "text": "Convidados podem deixar uma mensagem para o casal no site (visto na demonstração; o plano que libera não está explícito).",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://rumoaoaltar.com.br/demo",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "raa-previa",
+      "category": "funcionalidade",
+      "text": "Edição e prévia privada do site no computador e no celular antes da ativação.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://rumoaoaltar.com.br/",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "raa-edicao",
+      "category": "funcionalidade",
+      "text": "Depois de publicar, o casal continua ajustando textos, fotos e informações pelo painel, sem refazer o site.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://rumoaoaltar.com.br/",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "raa-upgrade",
+      "category": "funcionalidade",
+      "text": "Upgrade de plano sem perder o que já foi configurado.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://rumoaoaltar.com.br/precos",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "raa-guias",
+      "category": "funcionalidade",
+      "text": "Guias de planejamento com passo a passo para site, convidados, presentes e fotos.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://rumoaoaltar.com.br/",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "raa-dif-gratis",
+      "category": "diferencial",
+      "text": "Criação e personalização gratuitas, sem cartão de crédito; o casal paga só quando decide ativar e publicar.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://rumoaoaltar.com.br/criar-site",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "raa-dif-unico",
+      "category": "diferencial",
+      "text": "Pagamento único, sem mensalidades e sem renovação automática.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://rumoaoaltar.com.br/precos",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "raa-dif-pix",
+      "category": "diferencial",
+      "text": "Presentes via Pix sem comissão do Rumo ao Altar (Premium e Master).",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://rumoaoaltar.com.br/",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "raa-dif-validade",
+      "category": "diferencial",
+      "text": "A validade é contada a partir da data do casamento cadastrada, não da contratação: contratar antes não faz perder dias.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://rumoaoaltar.com.br/",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "raa-dif-mp",
+      "category": "diferencial",
+      "text": "Contratação segura via Mercado Pago, com Pix ou cartão.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://rumoaoaltar.com.br/precos",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "raa-dif-posicionamento",
+      "category": "diferencial",
+      "text": "Posicionamento: plataforma moderna, elegante, acessível e completa para a organização digital de casamentos, unindo tecnologia, praticidade e emoção.",
+      "commercial": true,
+      "source": {
+        "kind": "perfil_marca",
+        "ref": "Perfil da Marca (Clara) /app/uploads/vorix-tenant-data/knowledge.json no container zuno-zuno-api-1: knowledge-0001 (BrandContext.positioning)",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "raa-pub-noivos",
+      "category": "publico",
+      "text": "Casais brasileiros noivos ou planejando o casamento, principalmente adultos de 20 a 40 anos, que buscam praticidade, economia, personalização e soluções digitais.",
+      "commercial": true,
+      "source": {
+        "kind": "perfil_marca",
+        "ref": "Perfil da Marca (Clara) /app/uploads/vorix-tenant-data/knowledge.json no container zuno-zuno-api-1: knowledge-0012 (AudienceContext.targetAudience)",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "raa-pub-redes",
+      "category": "publico",
+      "text": "Público ativo no Instagram, TikTok, Facebook e em plataformas de inspiração para casamentos.",
+      "commercial": true,
+      "source": {
+        "kind": "perfil_marca",
+        "ref": "Perfil da Marca (Clara) /app/uploads/vorix-tenant-data/knowledge.json no container zuno-zuno-api-1: knowledge-0012 (AudienceContext.targetAudience)",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "raa-pub-convidados",
+      "category": "publico",
+      "text": "Convidados do casamento, que usam o site para ver informações, confirmar presença, presentear, enviar fotos e consultar a mesa.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://rumoaoaltar.com.br/demo",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "raa-prob-centralizar",
+      "category": "problema_resolvido",
+      "text": "Informações do casamento espalhadas: história, locais, presentes e fotos ficam em um único endereço.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://rumoaoaltar.com.br/",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "raa-prob-convidados",
+      "category": "problema_resolvido",
+      "text": "Organizar convidados, grupos familiares e confirmações de presença em um só lugar.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://rumoaoaltar.com.br/",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "raa-prob-fotos",
+      "category": "problema_resolvido",
+      "text": "Fotos espontâneas dos convidados espalhadas: o QR Code reúne tudo em um só lugar.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://rumoaoaltar.com.br/",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "raa-ben-sem-risco",
+      "category": "beneficio",
+      "text": "O casal monta o site inteiro antes de pagar e só paga quando decide publicar.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://rumoaoaltar.com.br/",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "raa-ben-pix",
+      "category": "beneficio",
+      "text": "Presentes em Pix chegam direto na chave do casal, sem comissão da plataforma.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://rumoaoaltar.com.br/",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "raa-ben-memorias",
+      "category": "beneficio",
+      "text": "O casal recebe em um só lugar as fotos que os convidados registraram na festa (Master).",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://rumoaoaltar.com.br/",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "raa-ben-mesa",
+      "category": "beneficio",
+      "text": "No dia do evento, o convidado descobre a própria mesa pelo celular (Master).",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://rumoaoaltar.com.br/demo",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "raa-res-precos",
+      "category": "restricao",
+      "text": "Preços promocionais até 31/12/2026 às 23h59 (Brasília): Essencial R$ 29,90 (de R$ 49,90), Premium R$ 49,90 (de R$ 99,90), Master R$ 99,90 (de R$ 149,90), pagamento único.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://rumoaoaltar.com.br/precos",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "raa-res-validade",
+      "category": "restricao",
+      "text": "O site fica disponível até 30 dias após o casamento (Essencial e Premium) ou até 60 dias (Master).",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://rumoaoaltar.com.br/precos",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "raa-res-essencial",
+      "category": "restricao",
+      "text": "O Essencial não inclui convidados, RSVP nem lista de presentes.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://rumoaoaltar.com.br/precos",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "raa-res-limites",
+      "category": "restricao",
+      "text": "Premium: até 300 convidados e até 80 presentes. Master: convidados e presentes ilimitados.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://rumoaoaltar.com.br/precos",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "raa-res-premium",
+      "category": "restricao",
+      "text": "O Premium não inclui fotos por QR, telão, check-in, mesas nem ações da festa.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://rumoaoaltar.com.br/precos",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "raa-res-cartao",
+      "category": "restricao",
+      "text": "Taxas de cartão, quando houver, são do Mercado Pago; cartão pode ter acréscimo e parcelamento informado antes de pagar.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://rumoaoaltar.com.br/",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "raa-res-adiamento",
+      "category": "restricao",
+      "text": "Se o casamento for adiado, a validade acompanha a nova data em até 12 meses além do vencimento original; adiamentos maiores são analisados pela equipe.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://rumoaoaltar.com.br/precos",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "raa-res-publicacao",
+      "category": "restricao",
+      "text": "A prévia é privada: o endereço só fica disponível para os convidados após ativação e publicação; o uso público dos recursos depende do plano.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://rumoaoaltar.com.br/",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "raa-res-inventar",
+      "category": "restricao",
+      "text": "Nunca inventar depoimentos, preços ou datas reais; nunca colocar links/URLs na legenda (usar \"link na bio\"); fundo sempre claro.",
+      "commercial": true,
+      "source": {
+        "kind": "perfil_marca",
+        "ref": "brand_visual_profiles.profile.identity.notes — workspace-mwmumsxd-fmvh3h",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "raa-res-tom",
+      "category": "restricao",
+      "text": "Tom romântico, elegante e acolhedor; evitar exageros, promessas enganosas e linguagem artificial.",
+      "commercial": true,
+      "source": {
+        "kind": "perfil_marca",
+        "ref": "Perfil da Marca (Clara) /app/uploads/vorix-tenant-data/knowledge.json no container zuno-zuno-api-1: knowledge-0001 (BrandContext.toneOfVoice)",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "raa-res-demo",
+      "category": "restricao",
+      "text": "O casal Ana & Bruno da demonstração é fictício e identificado como conteúdo ilustrativo; não apresentar como cliente real.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://rumoaoaltar.com.br/demo",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "raa-ativo-logo",
+      "category": "ativo_oficial",
+      "text": "Logo oficial do Rumo ao Altar (asset asset-mwmvyn5k-xovx95), para fundos claros; usar o arquivo original sem alterar cores, proporções ou tipografia.",
+      "commercial": true,
+      "source": {
+        "kind": "perfil_marca",
+        "ref": "brand_visual_profiles.profile.identity.logos[0] + assets (biblioteca do workspace-mwmumsxd-fmvh3h): asset-mwmvyn5k-xovx95",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "raa-ativo-paleta",
+      "category": "ativo_oficial",
+      "text": "Paleta oficial: Rosewood #7E3B45 (primária), Rosé-dourado #C98A6A, Blush #E9CAC9, Creme quente #F7EBE3, Branco #FFFFFF, Dourado suave #C7A06E (destaque), Taupe quente #6B5048.",
+      "commercial": true,
+      "source": {
+        "kind": "perfil_marca",
+        "ref": "brand_visual_profiles.profile.identity.colors — workspace-mwmumsxd-fmvh3h",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "raa-cap-capa",
+      "category": "ativo_oficial",
+      "text": "Captura real da página pública \"Capa do site do casal\" (/site/demo, desktop; demonstração oficial com casal fictício Ana & Bruno) — asset asset-mx6q9vv3-orjtyc, funcionalidade site_capa.",
+      "commercial": false,
+      "source": {
+        "kind": "biblioteca",
+        "ref": "assets (biblioteca do workspace-mwmumsxd-fmvh3h): asset-mx6q9vv3-orjtyc",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "raa-cap-capa-cel",
+      "category": "ativo_oficial",
+      "text": "Captura real da página pública \"Capa do site do casal no celular\" (/site/demo, celular; demonstração oficial com casal fictício Ana & Bruno) — asset asset-mx6q9vvb-s7jng0, funcionalidade site_capa.",
+      "commercial": false,
+      "source": {
+        "kind": "biblioteca",
+        "ref": "assets (biblioteca do workspace-mwmumsxd-fmvh3h): asset-mx6q9vvb-s7jng0",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "raa-cap-modelos",
+      "category": "ativo_oficial",
+      "text": "Captura real da página pública \"Escolha do modelo do site (Clássico, Minimalista, Moderno)\" (/demo; demonstração oficial com casal fictício Ana & Bruno) — asset asset-mx6q9vvk-xatn2i, funcionalidade modelos.",
+      "commercial": false,
+      "source": {
+        "kind": "biblioteca",
+        "ref": "assets (biblioteca do workspace-mwmumsxd-fmvh3h): asset-mx6q9vvk-xatn2i",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "raa-cap-historia",
+      "category": "ativo_oficial",
+      "text": "Captura real da página pública \"Seção da história do casal\" (/site/demo; demonstração oficial com casal fictício Ana & Bruno) — asset asset-mx6q9vvv-aqcyu2, funcionalidade historia.",
+      "commercial": false,
+      "source": {
+        "kind": "biblioteca",
+        "ref": "assets (biblioteca do workspace-mwmumsxd-fmvh3h): asset-mx6q9vvv-aqcyu2",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "raa-cap-evento",
+      "category": "ativo_oficial",
+      "text": "Captura real da página pública \"Cerimônia e recepção (data e locais)\" (/site/demo; demonstração oficial com casal fictício Ana & Bruno) — asset asset-mx6q9vw1-w6gpm2, funcionalidade evento.",
+      "commercial": false,
+      "source": {
+        "kind": "biblioteca",
+        "ref": "assets (biblioteca do workspace-mwmumsxd-fmvh3h): asset-mx6q9vw1-w6gpm2",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "raa-cap-presentes",
+      "category": "ativo_oficial",
+      "text": "Captura real da página pública \"Lista de presentes com Pix\" (/site/demo/presentes, desktop; demonstração oficial com casal fictício Ana & Bruno) — asset asset-mx6q9vw7-y54d41, funcionalidade presentes.",
+      "commercial": false,
+      "source": {
+        "kind": "biblioteca",
+        "ref": "assets (biblioteca do workspace-mwmumsxd-fmvh3h): asset-mx6q9vw7-y54d41",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "raa-cap-presentes-cel",
+      "category": "ativo_oficial",
+      "text": "Captura real da página pública \"Lista de presentes no celular\" (/site/demo/presentes, celular; demonstração oficial com casal fictício Ana & Bruno) — asset asset-mx6q9vwc-viheaq, funcionalidade presentes.",
+      "commercial": false,
+      "source": {
+        "kind": "biblioteca",
+        "ref": "assets (biblioteca do workspace-mwmumsxd-fmvh3h): asset-mx6q9vwc-viheaq",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "raa-cap-album",
+      "category": "ativo_oficial",
+      "text": "Captura real da página pública \"Álbum colaborativo dos convidados\" (/site/demo/fotos; demonstração oficial com casal fictício Ana & Bruno) — asset asset-mx6q9vwi-wjvl5p, funcionalidade fotos.",
+      "commercial": false,
+      "source": {
+        "kind": "biblioteca",
+        "ref": "assets (biblioteca do workspace-mwmumsxd-fmvh3h): asset-mx6q9vwi-wjvl5p",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "raa-cap-fotos-qr",
+      "category": "ativo_oficial",
+      "text": "Captura real da página pública \"Envio de fotos pelo celular (QR Code)\" (/site/demo/fotos/enviar; demonstração oficial com casal fictício Ana & Bruno) — asset asset-mx6q9vwp-qqsrp1, funcionalidade fotos.",
+      "commercial": false,
+      "source": {
+        "kind": "biblioteca",
+        "ref": "assets (biblioteca do workspace-mwmumsxd-fmvh3h): asset-mx6q9vwp-qqsrp1",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "raa-cap-mensagem",
+      "category": "ativo_oficial",
+      "text": "Captura real da página pública \"Mensagem dos convidados\" (/site/demo/mensagem; demonstração oficial com casal fictício Ana & Bruno) — asset asset-mx6q9vwu-yyxpck, funcionalidade mensagens.",
+      "commercial": false,
+      "source": {
+        "kind": "biblioteca",
+        "ref": "assets (biblioteca do workspace-mwmumsxd-fmvh3h): asset-mx6q9vwu-yyxpck",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "raa-cap-acoes",
+      "category": "ativo_oficial",
+      "text": "Captura real da página pública \"Ações da festa (rifa com Pix)\" (/site/demo/acoes; demonstração oficial com casal fictício Ana & Bruno) — asset asset-mx6q9vx2-uj3yxb, funcionalidade acoes.",
+      "commercial": false,
+      "source": {
+        "kind": "biblioteca",
+        "ref": "assets (biblioteca do workspace-mwmumsxd-fmvh3h): asset-mx6q9vx2-uj3yxb",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "raa-cap-mesa",
+      "category": "ativo_oficial",
+      "text": "Captura real da página pública \"Consulta de mesa pelo convidado\" (/site/demo/consultar-mesa; demonstração oficial com casal fictício Ana & Bruno) — asset asset-mx6q9vy1-zbskl5, funcionalidade mesas.",
+      "commercial": false,
+      "source": {
+        "kind": "biblioteca",
+        "ref": "assets (biblioteca do workspace-mwmumsxd-fmvh3h): asset-mx6q9vy1-zbskl5",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "raa-cap-planos",
+      "category": "ativo_oficial",
+      "text": "Captura real da página pública \"Planos e preços (Essencial, Premium e Master)\" (/precos; demonstração oficial com casal fictício Ana & Bruno) — asset asset-mx6q9vyk-z3kmz0, funcionalidade planos.",
+      "commercial": false,
+      "source": {
+        "kind": "biblioteca",
+        "ref": "assets (biblioteca do workspace-mwmumsxd-fmvh3h): asset-mx6q9vyk-z3kmz0",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "raa-cap-criar",
+      "category": "ativo_oficial",
+      "text": "Captura real da página pública \"Criar o site grátis\" (/criar-site; demonstração oficial com casal fictício Ana & Bruno) — asset asset-mx6q9vyr-nmj0z3, funcionalidade criar.",
+      "commercial": false,
+      "source": {
+        "kind": "biblioteca",
+        "ref": "assets (biblioteca do workspace-mwmumsxd-fmvh3h): asset-mx6q9vyr-nmj0z3",
+        "checkedAt": "2026-12-06"
+      }
+    }
+  ],
+  "gaps": [
+    "Nenhum fato verificado armazenado pelo piloto (/var/lib/vorix-codex/brand-facts/ inexistente).",
+    "Perfil da Marca: BrandContext (knowledge-0001) tem brandName \"Vorix Works\" embora o posicionamento seja do Rumo ao Altar — campo errado.",
+    "Perfil da Marca sem ProductContext (diferenciais) para o Rumo ao Altar.",
+    "Inconsistência no site: /demo diz \"A ativação começa em R$ 49,90\", enquanto a promoção vigente (até 31/12/2026) começa em R$ 29,90; preço após 31/12/2026 não está declarado (só o valor \"De\").",
+    "Plano que libera \"Deixar uma mensagem\" (mensagens dos convidados) não está explícito na tabela de planos.",
+    "Detalhes de \"Para profissionais\" e \"Guias do casamento\" não foram verificados (não abertos).",
+    "Sem fotos reais de casais/clientes na biblioteca; só capturas da demonstração fictícia Ana & Bruno."
+  ]
+}

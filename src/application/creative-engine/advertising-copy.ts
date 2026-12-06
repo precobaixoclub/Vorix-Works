@@ -16,9 +16,11 @@ export type AdvertisingCopy = {
   support?: string;
   /** Refinamento proposto da legenda (só é usado quando a marca autoriza — ver VORIX_CAPTION_REFINE no piloto). */
   caption?: string;
+  /** Pauta em camadas: a CHAMADA escrita pelo Diretor (o destino é da pauta; texto literal só quando o cliente exige). */
+  cta?: string;
   rationale?: string;
   /** Campos descartados e por quê (auditoria). */
-  rejected: Array<{ field: "headline" | "support" | "caption"; reason: string }>;
+  rejected: Array<{ field: "headline" | "support" | "caption" | "cta"; reason: string }>;
 };
 
 export const advertisingCopySchema = {
@@ -26,13 +28,29 @@ export const advertisingCopySchema = {
   properties: { headline: { type: "string" }, support: { type: "string" }, caption: { type: "string" }, rationale: { type: "string" } },
 } as const;
 
-/** Linhas do pedido ao Diretor sobre o texto da peça. */
-export function copyBriefLines(input: { slides: number; keyMessage?: string; caption?: string }): string[] {
+/** Pauta em camadas: + a chamada (cta). */
+export const advertisingCopyWithCtaSchema = {
+  type: "object", additionalProperties: false, required: ["headline", "support", "cta", "caption", "rationale"],
+  properties: { headline: { type: "string" }, support: { type: "string" }, cta: { type: "string" }, caption: { type: "string" }, rationale: { type: "string" } },
+} as const;
+
+/**
+ * Linhas do pedido ao Diretor sobre o texto da peça. `cta` (pauta em camadas): o destino é obrigatório, a frase é dele,
+ * salvo texto literal exigido pelo cliente.
+ */
+export function copyBriefLines(input: { slides: number; keyMessage?: string; caption?: string; cta?: { destination: string; literal?: string; suggestion?: string } }): string[] {
   const single = input.slides <= 1;
+  const ctaLine = input.cta
+    ? (input.cta.literal
+      ? `A chamada (cta) é exigida literalmente pelo cliente: devolva exatamente "${input.cta.literal}".`
+      : `cta = a chamada do anúncio escrita por você (até 60 caracteres), levando a ${input.cta.destination}${input.cta.suggestion ? ` — a da pauta ("${input.cta.suggestion}") é só sugestão` : ""}; sem URL nem endereço.`)
+    : "A chamada (CTA) da pauta continua a mesma.";
   return [
     `TEXTO DA PEÇA (em copy): a "Mensagem" da pauta${input.keyMessage ? ` ("${input.keyMessage.slice(0, 200)}")` : ""} é O QUE a peça precisa comunicar, não o texto pronto — pode estar escrita como instrução interna. ${single
-      ? `Escreva para o conceito escolhido: headline = título do anúncio (até ~9 palavras, no máximo 70 caracteres), falando com o público da pauta sobre o benefício dele, no tom da marca, coerente com o conceito e com a imagem; support = uma linha de apoio opcional (até 110 caracteres, "" se o título basta). A chamada (CTA) da pauta continua a mesma.`
+      ? `Escreva para o conceito escolhido: headline = título do anúncio (até ~9 palavras, no máximo 70 caracteres), falando com o público da pauta sobre o benefício dele, no tom da marca, coerente com o conceito e com a imagem; support = uma linha de apoio opcional (até 110 caracteres, "" se o título basta). ${ctaLine}`
       : `Carrossel: o texto dos slides é o da pauta — headline e support ficam "".`}`,
+    // LEGENDA ORIGINAL (07/12/2026): o Diretor era instruído a refinar a legenda sem nunca vê-la.
+    ...(input.caption?.trim() ? [`LEGENDA ORIGINAL DA PAUTA (base para o refinamento): "${input.caption.trim().slice(0, 1200)}"`] : []),
     `caption = a legenda da pauta refinada para publicidade, SÓ se houver ganho real (mesmo conteúdo e intenção, mesma chamada; "" para manter a original). Nunca acrescente URL/endereço se a legenda original não tem, nem benefício, função, número, preço, prazo ou promessa que não estejam na pauta ou nos fatos comprovados. rationale = por que esse texto vende para este público.`,
   ];
 }
@@ -67,7 +85,7 @@ export function sanitizeAdvertisingCopy(raw: unknown, ctx: { source: string; ori
   const rejected: AdvertisingCopy["rejected"] = [];
   const clean = (input: unknown, max: number) => String(input ?? "").replace(/\s+/g, " ").trim().slice(0, max);
   const allowUrl = ctx.allowUrl ?? URL_RE.test(ctx.originalCaption ?? "");
-  const check = (field: "headline" | "support" | "caption", text: string, limit: number) => {
+  const check = (field: "headline" | "support" | "caption" | "cta", text: string, limit: number) => {
     if (!text) return undefined;
     if (text.length > limit) { rejected.push({ field, reason: `longo demais (${text.length} > ${limit} caracteres)` }); return undefined; }
     if (!allowUrl && URL_RE.test(text)) { rejected.push({ field, reason: "contém URL/endereço, proibido pela regra da marca" }); return undefined; }
@@ -80,7 +98,9 @@ export function sanitizeAdvertisingCopy(raw: unknown, ctx: { source: string; ori
   const headline = single ? check("headline", clean(value.headline, 200), 70) : undefined;
   // Apoio sem título não vale (a peça ficaria com o título da pauta e um apoio escrito para outro título).
   const support = headline ? check("support", clean(value.support, 300), 110) : undefined;
+  // Chamada (pauta em camadas): mesmas travas do título — sem URL, sem promessa/número fora da fonte, não é orientação de produção.
+  const cta = single && typeof value.cta === "string" ? check("cta", clean(value.cta, 200), 60) : undefined;
   const captionText = clean(value.caption, 2600);
   const caption = captionText && norm(captionText) !== norm(ctx.originalCaption ?? "") ? check("caption", captionText, 2200) : undefined;
-  return { ...(headline ? { headline } : {}), ...(support ? { support } : {}), ...(caption ? { caption } : {}), ...(clean(value.rationale, 300) ? { rationale: clean(value.rationale, 300) } : {}), rejected };
+  return { ...(headline ? { headline } : {}), ...(support ? { support } : {}), ...(cta ? { cta } : {}), ...(caption ? { caption } : {}), ...(clean(value.rationale, 300) ? { rationale: clean(value.rationale, 300) } : {}), rejected };
 }

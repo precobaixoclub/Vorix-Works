@@ -18,6 +18,7 @@ import { isolatedRun } from "/opt/vorix-editorial/programmatic-video-host.mjs";
 import { STUDIO } from "/opt/vorix-editorial/programmatic-studio.mjs";
 import { parseCodexEvents } from "/opt/vorix-editorial/codex-events.mjs";
 import { resolveGeneratedImage } from "/opt/vorix-editorial/generated-image.mjs";
+import { experimentGate, quotaBlocked, readQuotaState, readRateLimits } from "/opt/vorix-editorial/codex-quota.mjs";
 import { claudeCost } from "./art-prompts.mjs";
 import { METHODS, gptImagePrompt, gptImageSchema, designerPrompt, designerSchema, hybridPlanPrompt, hybridPlanSchema, selfReviewPrompt, selfReviewSchema, blindPrompt, blindSchema, captionPrompt, captionSchema, codexCost, ARTISTIC, TECHNICAL } from "./comparativa-prompts.mjs";
 
@@ -45,6 +46,16 @@ const REVIEWER = process.env.CMP_REVIEWER === "claude" ? "claude" : "gpt";
 
 const [cmd, arg] = process.argv.slice(2);
 const t0 = Date.now();
+// TRAVA DE COTA (06/12/2026): etapa experimental que chama modelo só roda com folga — a produção normal tem prioridade.
+// Mede a conta (account/rateLimits/read, sem custo) e recusa com o motivo: cota esgotada, uso acima de 70% ou perto das
+// rodadas normais (18:15 e 11:15 BRT). Sem leitura da conta, não roda. Não há chave para pular a trava.
+if (!["pacote", "letras", "enviar", "enviarfinal", "historico"].includes(cmd)) {
+  const limits = await readRateLimits({ command: "runuser", args: ["-u", "vorix-codex", "--", "env", "-i", "PATH=/usr/local/bin:/usr/bin:/bin", "HOME=/var/lib/vorix-codex", "CODEX_HOME=/var/lib/vorix-codex/.codex", CODEX, "app-server"] });
+  const stored = quotaBlocked(await readQuotaState("/var/lib/vorix-codex/codex-quota.json"));
+  const gate = stored ? { ok: false, reason: stored } : experimentGate(limits, { productionSlotsUtc: ["21:15", "14:15"] });
+  if (!gate.ok) { console.error(`[trava de cota] ${cmd}: não executado — ${gate.reason}`); process.exit(3); }
+  console.error(`[trava de cota] ${cmd}: ${gate.reason}`);
+}
 const out = cmd === "pacote" ? PKG : ["revisar", "corrigir"].includes(cmd) ? join(BASE, `${cmd}-${arg}`) : cmd === "historico" ? join(BASE, "historico") : ["letras", "enviar", "enviarfinal"].includes(cmd) ? join(BASE, `envio-${cmd}`) : cmd === "legenda" ? join(BASE, "legendas", String(arg)) : cmd === "avaliar" ? join(BASE, `avaliacao-${arg === "claude" ? "claude" : "gpt"}`) : join(BASE, "metodos", cmd);
 const KEY_FILE = process.env.CMP_BASE ? `/root/${process.env.CMP_BASE.split("/").pop()}-chave.json` : "/root/arte-comparativa-chave.json";   // chave letra → método: fora do alcance dos avaliadores (vorix-codex/vorix-claude)
 const report = { method: cmd, description: METHODS[cmd], startedAt: new Date().toISOString(), steps: [], codex: [], claude: [], images: { generated: 0, used: 0 }, reviews: 0, corrections: 0, rounds: [], impediments: [] };

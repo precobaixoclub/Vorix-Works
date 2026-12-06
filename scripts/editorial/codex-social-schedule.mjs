@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { parseCodexEvents } from "./codex-events.mjs";
 import { PENDING_VALIDATION_MAX_MS, previousReasonsOf, reasonIsRepetition, redoCriteria, redoDecision, redoPairs, redoVerdict, redoVerifyMode, redoVerifyPrompt, redoVerifySchema } from "./redo-verification.mjs";
-import { finalReviewDecision, finalReviewMode, finalReviewPrompt, finalReviewSchema, parseFinalReview } from "./final-review.mjs";
+import { BLOCKING_CODES, finalReviewDecision, finalReviewMode, finalReviewPrompt, finalReviewSchema, parseFinalReview, requiredTextsCheck } from "./final-review.mjs";
 import { locatePhrase, ocrCheck, ocrWordBoxes, pricesIn, wordsInRegion } from "./ocr-check.mjs";
 import { createAudit, createLedger, findInterrupted, interruptionKind, pruneAudit, pruneLedger, tokenBreakdown } from "./run-ledger.mjs";
 import { addToReviewQueue, aiReviewFromVerdict, applyLayoutPatch, ART_CRITERIA, ART_TARGET, betterVersion, compareVersions, deterministicLayoutFix, layoutFingerprint, logoAdjustment, produceFreeScreen, produceScreen, productReviewPrompt, REVIEW_CRITERIA, REVIEW_EVIDENCE, REVIEW_STAGES, reviewSkipIds, sceneReviewFromVerdict, screenApprovals, strategyKey, versionOf } from "./creative-pipeline.mjs";
@@ -14,6 +14,9 @@ import { buildCreativeContract, contractBrief, requiresRealScreen } from "./crea
 import { imageLeanArgs, leanArgs } from "./codex-lean.mjs";
 import { imageSize, resolveGeneratedImage } from "./generated-image.mjs";
 import { loadCalibration as loadCalibrationFrom, saveBrandFacts as saveBrandFactsTo, storedBrandFacts as storedBrandFactsFrom } from "./brand-memory-files.mjs";
+import { quotaBlocked, readQuotaState, readRateLimits, recordQuotaExhausted } from "./codex-quota.mjs";
+import { knowledgeForIdea, knowledgeLines, loadBrandKnowledge } from "./brand-knowledge.mjs";
+import { loadCreativeReferences, referenceLines } from "./creative-references.mjs";
 
 const basedir = new URL("./", import.meta.url);
 const agentHome = "/var/lib/vorix-codex";
@@ -94,6 +97,10 @@ const DIRECTOR_REQUIRED = process.env.VORIX_DIRECTOR_REQUIRED !== "off";
 const CAPTION_REFINE = ["off", "propose", "apply", "auto"].includes(process.env.VORIX_CAPTION_REFINE) ? process.env.VORIX_CAPTION_REFINE : "auto";
 // COMPOSIÇÃO LIVRE (08/12/2026): o Diretor desenha a composição da peça única e o compositor executa (layout-spec.ts).
 const FREE_LAYOUT = process.env.VORIX_FREE_LAYOUT !== "off";
+// PAUTA EM CAMADAS (06/12/2026): DESLIGADA por padrão até a validação artística real ("on" liga). Ligada, a sugestão visual
+// do Bolsão vira inspiração do Diretor (não ordem ao planejador/gerador), a memória não força tela real, o Diretor escreve a
+// chamada (salvo texto literal exigido) e só o requisito classificado exige captura. Ver src/domain/editorial/idea-brief.ts.
+const BRIEF_LAYERS = process.env.VORIX_BRIEF_LAYERS === "on";
 // Revisões da COMPOSIÇÃO pelo Diretor por peça (bloqueio antes de gerar ou defeito de montagem na revisão).
 const MAX_LAYOUT_REVISIONS = 2;
 /** Fatos verificados mais novos que isto dispensam a pesquisa na internet da peça (VORIX_RESEARCH_FRESH_DAYS). */
@@ -271,7 +278,7 @@ const sceneReviewSchemaV2 = {
     elements: { type: "array", items: { type: "object", additionalProperties: false, required: ["element", "problem", "severity", "stage", "evidence"],
       properties: { element: { type: "string" }, problem: { type: "string" }, severity: { type: "string", enum: ["grave", "media", "leve"] }, stage: { type: "string", enum: REVIEW_STAGES }, evidence: { type: "string", enum: REVIEW_EVIDENCE } } } },
     objective: { type: "array", items: { type: "object", additionalProperties: false, required: ["code", "detail", "evidence"],
-      properties: { code: { type: "string", enum: ["informacao_falsa", "obrigatorio_ausente", "texto_cortado", "sobreposicao_leitura", "sobreposicao_objeto"] }, detail: { type: "string" }, evidence: { type: "string", enum: REVIEW_EVIDENCE } } } },
+      properties: { code: { type: "string", enum: ["informacao_falsa", "obrigatorio_ausente", "texto_cortado", "sobreposicao_leitura", "sobreposicao_objeto", "restricao_violada"] }, detail: { type: "string" }, evidence: { type: "string", enum: REVIEW_EVIDENCE } } } },
     verdict: { type: "string", enum: ["approve", "reject"] }, summary: { type: "string" },
     // Legenda (autonomia do Diretor): qual publicar — a do Bolsão ou a proposta (quando houver) — e por quê.
     captionChoice: { type: "string", enum: ["original", "proposta"] }, captionReason: { type: "string" },
@@ -415,7 +422,8 @@ async function rewriteForRedo(job) {
       ``,
       `Pauta: ${idea.title}${idea.category ? ` (${idea.category})` : ""}`,
       `Mensagem: ${idea.keyMessage ?? ""}`,
-      ...(idea.visualDirection ? [`Direção visual: ${idea.visualDirection}`] : []),
+      // Pauta em camadas: a sugestão visual do Bolsão é inspiração também na refação — não concorre com o motivo da reprovação.
+      ...(idea.visualDirection ? [BRIEF_LAYERS ? `Sugestão visual original da pauta (inspiração, não obrigação): ${idea.visualDirection}` : `Direção visual: ${idea.visualDirection}`] : []),
       carousel
         ? `Telas atuais do carrossel (${idea.carouselScript.length}): ${idea.carouselScript.map((slide, index) => `${index + 1}) ${slide.headline}${slide.body ? ` — ${slide.body}` : ""}`).join(" | ")}`
         : `Texto atual da arte: título "${idea.screens?.[0]?.headline ?? ""}"${idea.screens?.[0]?.body ? `, subtítulo "${idea.screens[0].body}"` : ""}`,
@@ -541,7 +549,7 @@ async function proveCorrection({ workspaceId, jobDir, idea, final, creative, ope
  * (só registra), enforce (todo reject vai para revisão manual) ou off.
  * Devolve { blocking } (selective) para o chamador corrigir e revalidar.
  */
-async function finalArtReview({ workspaceId, jobDir, idea, final, creative, operations, texts = [], screenTexts = [], results = [], screens: only, step = "revisão da arte final" }) {
+async function finalArtReview({ workspaceId, jobDir, idea, final, creative, operations, texts = [], screenTexts = [], results = [], screens: only, step = "revisão da arte final", creativeContract }) {
   const reviewMode = finalReviewMode(process.env.VORIX_FINAL_REVIEW);
   if (reviewMode === "off" || probeImage || !final.length) return {};
   const started = Date.now();
@@ -554,19 +562,22 @@ async function finalArtReview({ workspaceId, jobDir, idea, final, creative, oper
   }
   const contracts = indexes.map((index) => (results[index]?.quality?.contract?.required?.length ? results[index].quality.contract.line : undefined));
   const raw = await reviewWithCodex(jobDir, { images, schema: finalReviewSchema, step: "revisao-arte-final",
-    prompt: finalReviewPrompt({ title: idea.title, count: images.length, texts: indexes.map((index) => texts[index]), contracts }) });
+    prompt: finalReviewPrompt({ title: idea.title, count: images.length, texts: indexes.map((index) => texts[index]), contracts,
+      // Restrições e texto exigido da pauta: a revisão final confere (antes só o título e o texto previsto).
+      restrictions: (creativeContract?.restrictions ?? []).slice(2), requiredTexts: creativeContract?.requiredTexts ?? [] }) });
   const review = parseFinalReview(raw);
   // Numeração da revisão = posição na lista enviada; volta para a tela real da peça.
   review.screens = review.screens.map((item) => ({ ...item, screen: indexes[item.screen - 1] !== undefined ? indexes[item.screen - 1] + 1 : item.screen }));
   // Confirmação local (OCR + contrato) só das telas com problema bloqueante apontado.
   const perScreen = [];
   for (const item of review.screens) {
-    if (!item.problems.some((problem) => ["info_obrigatoria_ausente", "texto_cortado", "informacao_falsa", "sobreposicao_leitura"].includes(problem.code))) continue;
+    if (!item.problems.some((problem) => BLOCKING_CODES.has(problem.code))) continue;
     const index = item.screen - 1;
     const contract = results[index]?.quality?.contract;
     const priceCents = pricesIn(contract?.line ?? "")[0];
-    const ocr = await ocrCheck(join(jobDir, `arte-final-tela-${index + 1}.jpg`), { title: screenTexts[index]?.headline, body: screenTexts[index]?.body, ...(contract?.required?.includes("product_price") && priceCents ? { priceCents } : {}) }).catch(() => ({ available: false }));
-    perScreen[index] = { ocr, contract, mode: creative.mode };
+    const quote = item.problems.find((problem) => problem.code === "restricao_violada" && problem.quote)?.quote;
+    const ocr = await ocrCheck(join(jobDir, `arte-final-tela-${index + 1}.jpg`), { title: screenTexts[index]?.headline, body: screenTexts[index]?.body, ...(quote ? { quote } : {}), ...(contract?.required?.includes("product_price") && priceCents ? { priceCents } : {}) }).catch(() => ({ available: false }));
+    perScreen[index] = { ocr, contract, mode: creative.mode, copyText: [screenTexts[index]?.headline, screenTexts[index]?.body, screenTexts[index]?.cta].filter(Boolean).join(" ") };
   }
   const decision = finalReviewDecision(review, perScreen);
   const record = { mode: reviewMode, source: "revisão automática", verdict: review.verdict, summary: review.summary, screens: review.screens.filter((item) => !item.ok || item.problems.length),
@@ -638,7 +649,7 @@ async function runWorkspace(workspaceId) {
   if (redo) console.error(JSON.stringify({ workspace: workspaceId, redoPlan: { headline: redo.text.headline, body: redo.text.body, changeProduct: redo.changeProduct, imageCorrection: redo.imageCorrection, captionChanged: Boolean(redo.caption), criteria: redo.criteria, reconsiderConcept: redo.reconsiderConcept } }));
   // Refação direcionada: o backend cruza o motivo com a leitura do Codex e devolve o escopo (o que muda, o que fica).
   const redoRequest = redo ? { textOverride: redo.text, redoReason: redoJob.reason, redoCodex: redo.codex, previousProducts: redoJob.previousProducts ?? [], previousVersionProducts: redoJob.previousVersionProducts ?? [] } : {};
-  const selection = await callContainer(backend, { ...key, action: "select", allowCreate: submitting && !onlyIdea, skipIdeaIds: onlyIdea ? [] : reviewSkipIds(await readReviewQueue(), workspaceId), ...(FREE_LAYOUT ? { freeLayout: true } : {}), ...redoRequest });
+  const selection = await callContainer(backend, { ...key, action: "select", allowCreate: submitting && !onlyIdea, skipIdeaIds: onlyIdea ? [] : reviewSkipIds(await readReviewQueue(), workspaceId), ...(FREE_LAYOUT ? { freeLayout: true } : {}), ...(BRIEF_LAYERS ? { briefLayers: true } : {}), ...redoRequest });
   // Pautas bloqueadas (sem material obrigatório ou referência que não carrega): revisão manual, sem gerar.
   for (const item of selection.blocked ?? []) {
     if (item.ideaId) await sendToReview(workspaceId, { ideaId: item.ideaId, idea: item.idea, reason: `${item.reason}: ${(item.guidance ?? []).join(" ")}` });
@@ -649,6 +660,9 @@ async function runWorkspace(workspaceId) {
   // Motivo que falou da logo: ajusta tamanho/tratamento no renderizador (sem IA).
   const brand = redoScope?.logo ? { ...selection.brand, logoConfig: logoAdjustment(redoJob?.reason, selection.brand?.logoConfig ?? {}) } : selection.brand;
   if (redoScope) console.error(JSON.stringify({ workspace: workspaceId, redoScope }));
+  // COTA JÁ SABIDA ESGOTADA (estado gravado ou descoberta nesta execução): a peça pausa ANTES de começar — sem pesquisa
+  // (Claude) nem Diretor. Produto físico segue (a composição controlada com a foto do catálogo não depende do Codex).
+  if (codexQuota && mode !== "select" && plan.mode !== "physical_product" && !pendingRedo) throw new Error(`COTA_CODEX: ${codexQuota} — peça pausada antes de começar (nenhuma chamada ao Codex).`);
   if (mode === "select") {
     return { brand: brand.name, idea: idea.externalId, title: idea.title, mode: plan.mode, modeReasons: plan.modeReasons, autoSelected: plan.autoSelected,
       screens: plan.screens.map(item => ({ archetype: item.spec.composition.archetype, operation: item.spec.composition.operation, references: item.transmitted.map(ref => `${ref.role}:${ref.id}`) })),
@@ -709,7 +723,9 @@ async function runWorkspace(workspaceId) {
     // Uma consulta ao Diretor (a 1ª, e o replanejamento quando o preflight barra uma tela — ver o laço das telas).
     // Fonte do que o texto da peça PODE dizer (o backend confere o texto do Diretor contra ela: nada de número, preço,
     // prazo ou promessa que não esteja aqui). Os fatos da pesquisa entram quando houver.
-    let copySource = [idea.title, idea.keyMessage, idea.concept, idea.commercialObjective, idea.targetAudience, idea.cta, idea.caption, idea.visualDirection].filter(Boolean).join("\n");
+    // Pauta em camadas: conceito e direção visual são SUGESTÃO artística, não fonte de fato — liberdade artística não é
+    // liberdade para inventar informação (o que o texto pode afirmar vem da pauta, do cadastro e dos fatos verificados).
+    let copySource = [idea.title, idea.keyMessage, ...(selection.ideaBrief?.layered ? [] : [idea.concept]), idea.commercialObjective, idea.targetAudience, idea.cta, idea.caption, ...(selection.ideaBrief?.layered ? [] : [idea.visualDirection])].filter(Boolean).join("\n");
     let directorCalls = 0;
     const consultDirector = async (note, step = note ? "diretor-replanejamento" : "diretor") => {
       directorCalls += 1;
@@ -748,6 +764,20 @@ async function runWorkspace(workspaceId) {
 ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com fonte — use no conceito, na cena e no texto quando fortalecerem a ideia)" : "FATOS VERIFICADOS ARMAZENADOS (confirmados em pesquisas anteriores na página da fonte, com a data em que foram vistos — use quando fortalecerem a ideia; não trate como novidade)"}: ${facts.map((f) => `${f.fact} [${f.source}${!research.length && f.seenAt ? `, visto em ${String(f.seenAt).slice(0, 10)}` : ""}]`).join(" | ")}`;
         copySource = `${copySource}\n${facts.map((f) => f.fact).join("\n")}`;
       }
+      // PAUTA EM CAMADAS: inteligência verificada da empresa (inventário com origem, sem pesquisa nova) — benefícios e
+      // diferenciais que o Diretor PODE usar e que o texto pode afirmar; restrições da empresa valem sempre.
+      if (selection.ideaBrief?.layered) {
+        const knowledge = knowledgeForIdea(await loadBrandKnowledge(new URL("brand-knowledge/", import.meta.url).pathname, workspaceId), `${idea.title} ${idea.keyMessage ?? ""}`);
+        const lines = knowledgeLines(knowledge);
+        if (lines.length) {
+          directionPrompt = `${directionPrompt}\n${lines.join("\n")}`;
+          copySource = `${copySource}\n${knowledge.facts.map((fact) => fact.text).join("\n")}`;
+          operations.push({ step: "inteligência da empresa", operation: "brand_knowledge", outcome: "ok", detail: `${knowledge.facts.length} fato(s) verificados e ${knowledge.restrictions.length} restrição(ões) do inventário da empresa` });
+        }
+        // Referências de princípio e capacidades do compositor (texto, sem imagem): inspiração, nunca molde nem aprovação.
+        const references = referenceLines(await loadCreativeReferences(new URL("creative-references/index.json", import.meta.url).pathname), { mode: plan.mode });
+        if (references.length) directionPrompt = `${directionPrompt}\n${references.join("\n")}`;
+      }
       // Telas reais da empresa como IMAGEM (S1, S2… na ordem do prompt): o Diretor enxerga a página para escolher tela e região.
       for (const item of selection.screenCatalog ?? []) {
         const name = join(jobDir, `tela-${item.key}.jpg`);
@@ -785,9 +815,20 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
     // VWX-028: "Apresente o catálogo e configure o canal…" saiu como título). Conferido pelo backend (sem fato novo, sem URL
     // proibida, sem instrução de produção). Carrossel: o roteiro da pauta continua. Refação: mantém o texto dela.
     const singleImage = plan.screens.length === 1 && idea.format !== "carousel";
+    // Texto que a pauta exige LITERALMENTE (requisito classificado / chamada literal): o texto do Diretor só entra se o mantiver.
+    const plainText = (text) => String(text ?? "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+    const requiredTexts = [...(selection.ideaBrief?.requiredTexts ?? []), ...(selection.ideaBrief?.ctaLiteral ? [selection.ideaBrief.ctaLiteral] : [])].filter(Boolean);
     const applyDirectorCopy = (target, copy, source) => {
       if (!singleImage || redo || !copy?.headline || !target.screen) return false;
-      target.screen = { ...target.screen, headline: copy.headline, body: copy.support || undefined, copySource: source };
+      // Pauta em camadas: a chamada é do Diretor (destino conferido pelo backend), salvo chamada literal exigida pela pauta.
+      const cta = selection.ideaBrief?.layered ? (selection.ideaBrief.ctaLiteral || copy.cta || target.screen.cta) : target.screen.cta;
+      const written = plainText([copy.headline, copy.support, cta].join(" "));
+      const missing = requiredTexts.filter((text) => !written.includes(plainText(text)));
+      if (missing.length) {
+        operations.push({ step: "texto da peça", operation: "required_text", outcome: "kept", detail: `texto do Diretor sem o texto exigido pela pauta (${missing.map((text) => `"${text}"`).join("; ")}) — mantido o texto da pauta`.slice(0, 300) });
+        return false;
+      }
+      target.screen = { ...target.screen, headline: copy.headline, body: copy.support || undefined, ...(cta ? { cta } : {}), copySource: source };
       return true;
     };
     const directorCopy = direction?.direction?.copy;
@@ -801,7 +842,9 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
     // CONTRATO CRIATIVO: o que a peça TEM de entregar, montado uma vez e conferido em cada etapa (ver creative-contract.mjs).
     const contract = buildCreativeContract({ idea, mode: plan.mode, format: idea.format, direction, screens: plan.screens.map((item) => item.screen),
       screensAvailable: (selection.screenCatalog?.length ?? 0) > 0 || plan.screens.some((item) => item.transmitted.some((ref) => ref.role === "software_capture")),
-      palette: (plan.screens[0]?.spec?.brandIdentity?.colors ?? []).map((color) => `${color.name ?? color.role ?? ""} ${color.hex ?? ""}`.trim()), typography: brand.typography });
+      palette: (plan.screens[0]?.spec?.brandIdentity?.colors ?? []).map((color) => `${color.name ?? color.role ?? ""} ${color.hex ?? ""}`.trim()), typography: brand.typography,
+      // Restrições, texto exigido e destino da chamada da pauta (sempre — com ou sem a pauta em camadas).
+      ...(selection.ideaBrief ? { ideaBrief: selection.ideaBrief } : {}) });
     contract.degradations = degradations;
     await ledger.checkpoint("contrato", { contract });
     await audit.record("contrato.json", contract);
@@ -938,7 +981,7 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
         `- naturalidade: cada elemento da cena é atual e trabalha pela mensagem — nada datado, decorativo, aleatório ou de banco de imagem.`,
         `DEFEITOS em elements: cada problema concreto com o ELEMENTO (o que na imagem), o problema, a severidade (grave = impede publicar; media = baixa a qualidade; leve = detalhe) e a ETAPA que corrige: texto (frase do título/apoio), tipografia (fonte, tamanho, peso), layout (posição, respiro, véu, corte), logo (aplicação da logo), ativo_real (trecho ou inserção da tela/produto real), fotografia (a imagem gerada: luz, objeto, pessoa, cenário), conceito (a ideia não funciona ou não é a aprovada). Não liste como defeito o estilo escolhido pelo conceito.`,
         `EVIDÊNCIA de cada defeito e erro (evidence): "visto_na_arte" = está na arte e está inadequado (cortado, ilegível, mal posicionado…); "ausente_comprovado" = você conferiu a arte E os trechos originais e o item não está lá; "nao_verificavel" = as imagens não permitem confirmar (resolução da prévia, trecho não anexado). Falta de evidência NÃO é defeito: item não verificável não reprova a peça — antes de marcar, confira a Imagem 2.`,
-        `ERROS OBJETIVOS em objective: informacao_falsa (número, preço, gráfico, depoimento ou função que não vem da pauta nem da tela real), obrigatorio_ausente, texto_cortado, sobreposicao_leitura (algo cobre o texto), sobreposicao_objeto (título, apoio, chamada ou logo passando por cima de pessoa, rosto, produto ou objeto importante da cena — uma cadeira, um bule — sem que isso seja um efeito intencional e bem resolvido). Lista vazia se não houver.`,
+        `ERROS OBJETIVOS em objective: informacao_falsa (número, preço, gráfico, depoimento ou função que não vem da pauta nem da tela real), obrigatorio_ausente, texto_cortado, sobreposicao_leitura (algo cobre o texto), sobreposicao_objeto (título, apoio, chamada ou logo passando por cima de pessoa, rosto, produto ou objeto importante da cena — uma cadeira, um bule — sem que isso seja um efeito intencional e bem resolvido), restricao_violada (o texto ou a imagem afirma ou mostra o que uma RESTRIÇÃO do contrato proíbe — em detail, a restrição e o trecho). Lista vazia se não houver.`,
         `NOTAS DE ARTE em art (inteiros 1–10) — régua de AGÊNCIA, independente das técnicas: uma peça pode ser 9 em correção e 6 em arte. Âncoras: 9–10 = peça de campanha premiável, ideia visual própria e memorável; 8 = anúncio de agência forte (protagonista dominante, tipografia trabalhada, tensão ou profundidade, nada sobrando); 6–7 = correta e limpa, mas previsível — estrutura de apresentação de sistema (título + imagem + rodapé empilhados), protagonista tímido, espaço sobrando sem função, pouco impacto; 4–5 = amadora; 1–3 = quebrada. Não dê 8+ sem apontar o que a torna de agência.`,
         `- direcao_arte: parece peça de agência ou slide/apresentação do produto; - originalidade: solução visual própria ou o óbvio do segmento; - impacto: para o scroll no feed; - tipografia: contraste de escala e peso, título trabalhado, hierarquia profissional; - equilibrio: equilíbrio e aproveitamento do espaço (vazio com função × sobra); - integracao: os elementos (tela/produto real, foto, formas, texto) formam uma imagem só ou estão apenas colocados lado a lado.`,
         ...(anchors.length ? [`RÉGUA REAL DESTA MARCA — imagens ${anchors.map((_, index) => anchorStart + index).join(" e ")}: peças avaliadas pelo cliente: ${anchors.map((item, index) => `imagem ${anchorStart + index} = nota ${item.grade} do cliente ("${item.note}")`).join("; ")}. Compare a direção de arte da imagem 1 com elas antes de dar as notas de arte.`] : []),
@@ -1522,7 +1565,7 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
     // REVISÃO DA ARTE FINAL (1ª produção e refação): todas as telas renderizadas — logo, título, texto, imagem, capturas — e o
     // conjunto do carrossel. Ver finalArtReview (VORIX_FINAL_REVIEW).
     const texts = plan.screens.map((item) => [item.screen?.headline, item.screen?.body].filter(Boolean).join(" — "));
-    const screenTexts = plan.screens.map((item) => ({ headline: item.screen?.headline, body: item.screen?.body }));
+    const screenTexts = plan.screens.map((item) => ({ headline: item.screen?.headline, body: item.screen?.body, cta: item.screen?.cta }));
     // Arte única cuja revisão por critérios foi feita na MESMA imagem final (o hash confere no gate): a revisão final
     // repetiria o mesmo julgamento (07/12/2026, auditoria de tokens) — reaproveita e registra. Carrossel: revisa o conjunto.
     // Composição livre sem foto não tem "generation": a revisão por critérios vem no próprio resultado.
@@ -1534,13 +1577,33 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
         operations.push({ step: "revisão da arte final", operation: "final_review", engine: "reaproveitada", outcome: "ok", detail: `mesma imagem aprovada na revisão por critérios (média ${approvedReview.mean})` });
         return {};
       })()
-      : await finalArtReview({ workspaceId, jobDir, idea, final, creative, operations, texts, screenTexts, results });
+      : await finalArtReview({ workspaceId, jobDir, idea, final, creative, operations, texts, screenTexts, results, creativeContract: contract });
+    // TEXTO EXIGIDO PELA PAUTA (literal): conferido por OCR local em todas as telas, mesmo quando a revisão final foi
+    // reaproveitada — não custa token. Faltou em todas: erro objetivo (recompõe e revalida; sem prova, revisão manual).
+    if (contract.requiredTexts?.length && ["selective", "enforce"].includes(finalReviewMode(process.env.VORIX_FINAL_REVIEW)) && !probeImage) {
+      const coverages = [];
+      for (const [index, image] of final.entries()) {
+        const file = join(jobDir, `arte-final-tela-${index + 1}.jpg`);
+        await writeFile(file, Buffer.from(image, "base64"), { mode: 0o644 });
+        const ocr = await ocrCheck(file, { extra: contract.requiredTexts }).catch(() => ({ available: false }));
+        coverages.push(ocr.available ? ocr.extra : undefined);
+      }
+      const literal = requiredTextsCheck(contract.requiredTexts, coverages, { copyText: screenTexts.map((item) => [item.headline, item.body, item.cta].filter(Boolean).join(" ")).join(" ") });
+      operations.push({ step: "texto exigido pela pauta", operation: "required_text_ocr", engine: "OCR local", outcome: !literal.checked ? "skipped" : literal.blocking.length ? "rejected" : "ok",
+        detail: (!literal.checked ? "OCR indisponível — não verificado" : literal.blocking.length ? literal.blocking.map((item) => `${item.detail} (${item.evidence})`).join("; ") : `${contract.requiredTexts.length} texto(s) exigido(s) lido(s) na arte`).slice(0, 300) });
+      if (literal.blocking.length) {
+        reviewed.blocking = [...(reviewed.blocking ?? []), ...literal.blocking];
+        if (creative.finalReview) creative.finalReview.blocking = [...(creative.finalReview.blocking ?? []), ...literal.blocking];
+      }
+    }
     if (reviewed.blocking?.length) {
       // ERRO OBJETIVO CONFIRMADO: corrige no mecanismo responsável e revalida UMA vez; sem prova, revisão manual.
       const fixes = [];
       for (const screenNumber of [...new Set(reviewed.blocking.map((item) => item.screen))]) {
         const index = screenNumber - 1;
         const problems = reviewed.blocking.filter((item) => item.screen === screenNumber);
+        // Restrição da pauta violada (comprovado que o trecho está na arte): nada é reescrito sozinho — revisão humana.
+        if (problems.some((item) => item.fix === "manual")) { fixes.push({ screen: screenNumber, codes: problems.map((item) => item.code), fix: "revisão humana (restrição da pauta)", ok: false }); continue; }
         const regenerate = problems.some((item) => item.fix === "regenerate");
         const previous = results[index];
         const planned = structuredClone(plannedScreens[index]);
@@ -1563,7 +1626,7 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
       }
       creative.finalReview.corrections = fixes;
       const corrected = fixes.filter((item) => item.ok).map((item) => item.screen - 1);
-      const again = corrected.length === fixes.length ? await finalArtReview({ workspaceId, jobDir, idea, final, creative, operations, texts, screenTexts, results, screens: corrected, step: "revalidação da arte final" }) : { blocking: [{}] };
+      const again = corrected.length === fixes.length ? await finalArtReview({ workspaceId, jobDir, idea, final, creative, operations, texts, screenTexts, results, screens: corrected, step: "revalidação da arte final", creativeContract: contract }) : { blocking: [{}] };
       if (again.blocking?.length) {
         const reason = `revisão da arte final: erro objetivo confirmado sem correção comprovada — ${reviewed.blocking.map((item) => `tela ${item.screen}: ${item.code} (${item.evidence})`).join("; ")}`.slice(0, 600);
         recordRunSummary({ workspaceId, creative, operations, memory, results, plan });
@@ -1601,6 +1664,10 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
 }
 
 const targets = workspace ? [workspace] : workspaces;
+// Estado da cota gravado por uma execução anterior (codex-quota.mjs): ainda vale = nenhuma chamada ao Codex nesta execução.
+const QUOTA_FILE = join(agentHome, "codex-quota.json");
+const storedQuota = probeImage ? undefined : quotaBlocked(await readQuotaState(QUOTA_FILE));
+if (storedQuota) { codexQuota = storedQuota; console.error(JSON.stringify({ time: new Date().toISOString(), slot, quota: storedQuota })); }
 let loginError;
 if (mode === "schedule" && targets.some(workspaceId => workspaceId !== cmkvWorkspaceId)) {
   try { await processOutput("runuser", [...agent, "login", "status"], "", 15000); }
@@ -1642,4 +1709,12 @@ for (const pair of [targets.slice(0,2), targets.slice(2)]) {
       }
     }
   }));
+}
+// Cota DESCOBERTA nesta execução (uma chamada falhou por limite): grava até quando — a próxima rodada, a refação e a prova
+// experimental nem tentam. O horário vem da conta (leitura sem custo); sem leitura, recuo curto. Falha aqui não muda nada.
+if (codexQuota && !storedQuota && !probeImage) {
+  const limits = await readRateLimits({ command: "runuser", args: [...agent, "app-server"] }).catch(() => undefined);
+  await recordQuotaExhausted(QUOTA_FILE, codexQuota, { limits })
+    .then((state) => console.error(JSON.stringify({ time: new Date().toISOString(), slot, quotaRecorded: state })))
+    .catch((error) => console.error(JSON.stringify({ slot, error: `estado da cota não gravado: ${String(error?.message ?? error).slice(0, 200)}` })));
 }

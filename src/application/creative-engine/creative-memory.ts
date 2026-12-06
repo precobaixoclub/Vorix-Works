@@ -373,6 +373,12 @@ export function buildCreativeMemory(
     scope: "brand" as const, occurrences: entry.ideas.size, lastAt: entry.lastAt, evidence: entry.evidence.slice(0, 8), examples: entry.examples,
   })).sort((a, b) => (a.status === b.status ? 0 : a.status === "confirmed" ? -1 : 1) || b.occurrences - a.occurrences || b.lastAt.localeCompare(a.lastAt));
   const seen = (category: FeedbackCategory) => byCategory.has(category);
+  // AUDITORIA (06/12/2026, dados reais das 4 marcas): as regras ligam com UMA ocorrência (inclusive "tentativa").
+  // - preferRealMaterial: na Vorix veio de 1 pedido ("telas reais do vorix" NA TELA DO COMPUTADOR) e no Preço Baixo de
+  //   "tela vazia" — a lição real é "aparelho na cena só com a tela real", não "toda pauta mostra o software". No
+  //   planejador ela convertia pauta conceitual em software; na pauta em camadas (VORIX_BRIEF_LAYERS) não converte mais.
+  // - clarityFirst, noEmptyDevices, assetMatchesSlide: válidas como lição, mas a FLAG não é lida por nenhum componente
+  //   (a orientação chega pelas lições/GUIDANCE); planRuleLines não tem chamador. distinctAssets: válida e em uso.
   const planRules: MemoryPlanRules = {
     distinctAssets: byCategory.get("repeticao")?.assets === true,
     assetMatchesSlide: seen("tela_errada") || seen("sem_relacao_texto"),

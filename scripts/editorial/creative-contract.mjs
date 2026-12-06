@@ -30,15 +30,19 @@ function pautaStatements(idea) {
  * Tela real: exigida pela pauta (texto afirmativo), pelo Diretor (mustShow dado_real_da_tela) ou pela encenação escolhida
  * (tela na janela ou no aparelho: o conceito depende dela). Produto físico: a foto oficial; preço/nome quando o Diretor pede.
  */
-export function mandatoryAssets({ idea, mode, direction, screensAvailable = false }) {
+export function mandatoryAssets({ idea, mode, direction, screensAvailable = false, ideaBrief }) {
   const out = [];
   const must = direction?.mustShow ?? [];
   const staging = direction?.staging;
-  if (mode === "software" && screensAvailable) {
+  // PAUTA EM CAMADAS (06/12/2026): a exigência da pauta vem só do requisito classificado (real_capture), nunca da palavra
+  // "tela real" solta na sugestão visual; a do Diretor vale em qualquer modo (a estratégia dele depende da tela).
+  const layered = ideaBrief?.layered === true;
+  const stagedScreen = Boolean(staging && ["window", "device"].includes(staging.screenUse));
+  if (screensAvailable && (mode === "software" || (layered && (stagedScreen || must.includes("dado_real_da_tela"))))) {
     const sources = [];
-    if (pautaStatements(idea).some((sentence) => REAL_SCREEN_RE.test(sentence))) sources.push("pauta");
+    if (layered ? (ideaBrief.requirements ?? []).some((item) => item.kind === "real_capture") : pautaStatements(idea).some((sentence) => REAL_SCREEN_RE.test(sentence))) sources.push("pauta");
     if (must.includes("dado_real_da_tela")) sources.push("diretor: mustShow");
-    if (staging && ["window", "device"].includes(staging.screenUse)) sources.push(`diretor: encenação (${staging.screenUse})`);
+    if (stagedScreen) sources.push(`diretor: encenação (${staging.screenUse})`);
     if (sources.length) out.push({ id: "tela_real", kind: "real_capture", sources, detail: `tela real do produto com interface legível (mín. ${MIN_INTERFACE_WORDS} palavras no trecho mostrado)` });
   }
   if (mode === "physical_product") {
@@ -54,7 +58,14 @@ export function mandatoryAssets({ idea, mode, direction, screensAvailable = fals
  * Monta o contrato depois da direção. `direction` = resposta conferida do Diretor ({ record, direction }) ou undefined
  * (refação sem Diretor). `screen` = texto final da tela (headline/body/cta já com o texto do Diretor, se aprovado).
  */
-export function buildCreativeContract({ idea, mode, format, direction, screens = [], screensAvailable = false, palette = [], typography, degradations = [] }) {
+/** A pauta proíbe URL/endereço (texto antigo do prompt ou restrição classificada). Antes só "não inclua url"/"sem url":
+ * o "Nenhuma URL…" e o "legenda não pode conter URL" do Preço Baixo passavam (06/12/2026). */
+const NO_URL_RE = /\bsem (?:url|urls|dom[ií]nio|endere[cç]o)\b|\bn[aã]o (?:\S+\s+){0,2}?(?:urls?|endere[cç]o de site|dom[ií]nio)\b|\bnenhuma url\b|\bn[aã]o inclua url\b|\bn[aã]o escrever urls?\b|n[aã]o pode conter url/i;
+export const forbidsUrl = (idea, ideaBrief) => ideaBrief?.noUrl === true || NO_URL_RE.test(idea?.creativePrompt ?? "");
+/** Restrições comerciais da pauta (cada uma com até 220 caracteres; no máximo 8): valem sempre, a revisão confere. */
+const pautaRestrictions = (ideaBrief) => (ideaBrief?.restrictions ?? []).map((text) => String(text).replace(/\s+/g, " ").trim().replace(/[.;]+$/, "").slice(0, 220)).filter(Boolean).slice(0, 8);
+
+export function buildCreativeContract({ idea, mode, format, direction, screens = [], screensAvailable = false, palette = [], typography, degradations = [], ideaBrief }) {
   const d = direction?.direction;
   const record = direction?.record;
   return {
@@ -66,12 +77,16 @@ export function buildCreativeContract({ idea, mode, format, direction, screens =
     narrative: d?.concept ? [d.concept.story, d.concept.reveal, d.concept.closing].filter(Boolean).join(" → ").slice(0, 400) : (idea?.narrativeStructure ?? null),
     concept: record ? { name: record.name, language: record.language, idea: record.idea, hook: record.hook, visualDevice: record.visualDevice, emotion: record.emotion } : null,
     copy: screens.map((screen) => ({ headline: screen?.headline ?? null, body: screen?.body ?? null, cta: screen?.cta ?? null, source: screen?.copySource ?? "pauta" })),
-    mandatory: mandatoryAssets({ idea, mode, direction: d, screensAvailable }),
+    mandatory: mandatoryAssets({ idea, mode, direction: d, screensAvailable, ideaBrief }),
     restrictions: [
       "nenhum preço, número, prazo, depoimento, função ou promessa fora da pauta e dos fatos comprovados",
       "interfaces, produtos cadastrados, logos e dados comerciais entram pelo arquivo real (a IA não redesenha)",
-      ...(/\bn[aã]o inclua url\b|\bsem url\b/i.test(idea?.creativePrompt ?? "") ? ["sem URL/endereço na peça e na legenda"] : []),
+      ...(forbidsUrl(idea, ideaBrief) ? ["sem URL/endereço na peça e na legenda"] : []),
+      ...pautaRestrictions(ideaBrief),
     ],
+    // Texto que a pauta exige LITERALMENTE (requisito classificado) e a chamada literal, quando houver: a revisão final confere.
+    requiredTexts: [...(ideaBrief?.requiredTexts ?? []), ...(ideaBrief?.ctaLiteral ? [ideaBrief.ctaLiteral] : [])].map((text) => String(text).trim()).filter(Boolean).slice(0, 4),
+    ctaDestination: ideaBrief?.ctaDestination ?? null,
     identity: { palette: palette.slice(0, 4), typography: typography ? { face: typography.face, case: typography.case } : null },
     composition: { mode, format, screenUse: d?.staging?.screenUse ?? null, screenId: d?.staging?.screenId ?? null },
     reformulations: [],
@@ -111,6 +126,7 @@ export function contractBrief(contract, { screenIndex = 0, total = 1, scene } = 
     `TEXTO DA ARTE: título "${copy.headline ?? ""}"${copy.body ? ` · apoio "${copy.body}"` : ""}${copy.cta ? ` · chamada "${copy.cta}"` : ""}.`,
     `OBRIGATÓRIOS: ${(contract?.mandatory ?? []).map((item) => `${item.id} (${item.detail})`).join("; ") || "nenhum"}.`,
     `RESTRIÇÕES: ${(contract?.restrictions ?? []).join("; ")}.`,
+    ...(contract?.requiredTexts?.length ? [`TEXTO EXIGIDO PELA PAUTA (literal): ${contract.requiredTexts.map((text) => `"${text}"`).join("; ")}.`] : []),
     ...(contract?.identity?.palette?.length ? [`IDENTIDADE: ${contract.identity.palette.join(" ")}`] : []),
   ].join("\n");
 }

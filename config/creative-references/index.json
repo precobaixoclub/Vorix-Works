@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "note": "Referências de PRINCÍPIO e de CAPACIDADE do compositor para o Diretor Criativo (só com VORIX_BRIEF_LAYERS=on). Não são modelos de layout, não são aprovações de produção e não entram na memória nem na calibração de notas. Material: só próprio ou autorizado.",
+  "references": [
+    {
+      "id": "exp-arte-d-028",
+      "kind": "principle",
+      "scope": "all",
+      "origin": "prova comparativa isolada de 06/12/2026 (pauta VWX-028), método D",
+      "evaluation": "avaliação experimental — NÃO é aprovação humana de produção",
+      "authorized": true,
+      "principle": "Gancho humano antes do produto: uma cena real do público (a mão de quem produz, o momento do negócio) carrega a mensagem; o produto digital não precisa aparecer em tela para a peça vender. Título curto com UMA palavra-chave destacada na cor da marca, no espaço negativo da foto; poucos elementos, luz lateral, paleta coerente com o assunto.",
+      "doNotCopy": "não repita a ceramista, a jarra nem a paleta de argila — é o princípio, não a cena"
+    },
+    {
+      "id": "exp-arte-a-028",
+      "kind": "principle",
+      "scope": "all",
+      "origin": "prova comparativa isolada de 06/12/2026 (pauta VWX-028), método A",
+      "evaluation": "avaliação experimental — NÃO é aprovação humana de produção",
+      "authorized": true,
+      "principle": "Título que reproduz a fala do cliente final (entre aspas) cria identificação imediata; foto do objeto do pedido, não do software; hierarquia medida (margens, corpo mínimo, nada cortado).",
+      "doNotCopy": "não repita o bolo, as cerejas nem a frase — é o princípio, não a peça"
+    },
+    {
+      "id": "cap-interface-window",
+      "kind": "capability",
+      "scope": "software",
+      "origin": "compositor de produção (layout-spec.ts)",
+      "authorized": true,
+      "principle": "O compositor insere a tela REAL da empresa num recorte escolhido (janela com barra, cartão com sombra ou celular), sem redesenhar a interface — use quando mostrar a tela for a estratégia, não por obrigação."
+    },
+    {
+      "id": "cap-device-scene",
+      "kind": "capability",
+      "scope": "software",
+      "origin": "compositor de aparelho (device_scene)",
+      "authorized": true,
+      "principle": "Aparelho físico em perspectiva numa foto gerada recebe a tela real encaixada pelo compositor — só quando o aparelho na cena é o argumento."
+    },
+    {
+      "id": "cap-product-cutout",
+      "kind": "capability",
+      "scope": "physical_product",
+      "origin": "compositor de produto",
+      "authorized": true,
+      "principle": "A foto oficial do produto entra recortada ou emoldurada, preservando cor, estampa e etiqueta; a cena ao redor é livre."
+    }
+  ]
+}

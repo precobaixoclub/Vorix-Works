@@ -18,6 +18,7 @@ import { verifyApprovedArt } from "./dist/application/creative-engine/publicatio
 import { layoutSummary, sanitizeLayoutSpec, sceneInstructionLines } from "./dist/application/creative-engine/layout-spec.js";
 import { screenUsageFrom, briefFromIdea, directionImageLines, directionRecord, directionVideoLines, materialInventory, preferredArchetypes, recentConceptsFrom, selectCreativeDirection } from "./dist/application/creative-engine/creative-director.js";
 import { catalogPhotoSignals } from "./dist/infrastructure/media/creative/catalog-photo-signals.js";
+import { briefSummary, forbidsUrl, resolveIdeaBrief, stripCaptionUrls } from "./dist/domain/editorial/idea-brief.js";
 import { versionPublishBlock, humanReviewRequired } from "./dist/application/video-editing/programmatic/publication-guard.js";
 import { mergeBrandText } from "./dist/application/knowledge/brand-intelligence.js";
 import { dHash, sha256Prefix, siteCaptureScore } from "./dist/infrastructure/media/creative/image-analysis.js";
@@ -113,6 +114,11 @@ async function brandProfileFor(workspaceId, profile) {
 }
 const db = c.pool;
 const mode = request.action;
+// PAUTA EM CAMADAS (06/12/2026): pedida pelo piloto só com VORIX_BRIEF_LAYERS=on (desligada até a validação artística).
+// Desligada, o motor segue como antes — exceto as correções objetivas (restrições, público, legenda original).
+const briefLayers = request.briefLayers === true;
+/** Camadas da pauta (classificação explícita ou leitura das pautas antigas). Nunca derruba o piloto: falhou, segue sem. */
+const layersOf = (idea) => { try { return resolveIdeaBrief(idea); } catch { return undefined; } };
 const workspaceId = request.workspaceId;
 const scope = { tenantId, workspaceId };
 
@@ -422,6 +428,9 @@ async function imageBrief(idea, planned, context, library, catalog = []) {
     expertise: expertiseFor({ businessKind: context.businessKind, presentation: context.presentation, mode: planned.plan.mode, format: idea.format, rules: context.memory?.planRules }),
     idea: { title: idea.title, objective: idea.commercialObjective, concept: idea.concept, keyMessage: idea.keyMessage, cta: idea.cta, audience: idea.targetAudience, caption: idea.caption },
     instructions: [idea.creativePrompt, idea.visualDirection, idea.approach, idea.narrativeStructure],
+    // Restrições comerciais da pauta: SEMPRE (não são preferência). Pauta em camadas: o Diretor recebe as camadas.
+    restrictions: (layersOf(idea)?.restrictions ?? []).map((item) => item.text),
+    ...(briefLayers && layersOf(idea) ? { layers: layersOf(idea) } : {}),
     inventory: materialInventory({ medium, productPhotos: refs.filter((ref) => ref.role === "product_photo" || ref.role === "product_variant").length, screens: refs.filter((ref) => ref.role === "software_capture").length, logo: true, references: library.references.length }),
     recentConcepts: recentConceptsFrom(context.used.map((row) => row.creative)),
     lessons: planned.plan.screens[0]?.spec.learned ?? [],
@@ -592,7 +601,9 @@ async function planIdea(idea, creative, context) {
       if (measured.length) { editorialProducts.push({ code, themes, photos: measured }); break; }
     }
   }
+  const layered = briefLayers ? layersOf(idea) : undefined;
   const plan = planEditorialCreative({
+    ...(layered ? { layers: { demonstrative: layered.demonstrative, realCaptureRequired: layered.requirements.some((item) => item.kind === "real_capture") } } : {}),
     workspaceId, brandName: context.brandName, brandIdentity: context.profile?.identity, presentation: creative.presentation, businessKind: creative.businessKind, softwareFeatures: siteFeature ? [siteFeature] : creative.features, ...(creative.coreFeature && !siteFeature ? { coreFeature: creative.coreFeature } : {}), idea,
     ideaReferences, libraryCaptures: libraryCandidates, editorialProducts, history: context.history, allowAi: !context.requireRealScreen,
     avoidArchetypes: context.requireRealScreen ? [...(creative.avoidArchetypes ?? []), "phone_conversation"] : creative.avoidArchetypes,
@@ -1492,11 +1503,18 @@ async function run() {
         return undefined;
       }
       if (planned.blocked) { blocked.push({ ideaId: idea.id, idea: idea.externalId, mode: planned.plan.mode, reason: "REFERENCE_MISSING", guidance: planned.plan.blockers.filter(item => item.blocking).map(item => item.message) }); return undefined; }
-      const screenCatalog = context.captures.length && planned.plan.mode === "software" ? await screenCatalogFor(context.captures, planned, idea).catch(() => []) : [];
+      // Pauta em camadas: na peça única de software que ficou conceitual, as telas reais continuam DISPONÍVEIS ao Diretor
+      // (composição livre) — usar ou não é decisão da estratégia dele, nunca obrigação da palavra "sistema" na pauta.
+      const offerScreens = planned.plan.mode === "software" || (briefLayers && request.freeLayout === true && creative.businessKind === "software" && planned.plan.mode === "conceptual" && idea.format !== "carousel");
+      const screenCatalog = context.captures.length && offerScreens ? await screenCatalogFor(context.captures, planned, idea).catch(() => []) : [];
       const creativeBrief = await imageBrief(idea, planned, context, await brandLibrary().catch(() => ({ references: [], videos: [] })), screenCatalog).catch(() => undefined);
       const productFacts = planned.plan.mode === "physical_product" ? await productFactsFor(planned.productCodes ?? planned.plan.screens.flatMap((screen) => screen.transmitted.map((ref) => ref.productCode))).catch(() => ({})) : {};
       const registeredFacts = registeredFactsFrom(context.profile?.identity);
-      return { idea, brand: await brandFor(workspace, brandConfig, context.profile), plan: planned.plan, ...(registeredFacts.length ? { registeredFacts } : {}), assets: planned.assets, trace: { references: planned.traced }, productCodes: planned.productCodes, history: context.history, archetypes: ARCHETYPES, blocked,
+      const layers = layersOf(idea);
+      // O que a pauta EXIGE e PROÍBE, para o contrato e a revisão final do piloto (sempre; não depende da chave).
+      const ideaBrief = layers ? { restrictions: layers.restrictions.map((item) => item.text), requiredTexts: layers.requirements.filter((item) => item.kind === "literal_text").map((item) => item.literal ?? item.text),
+        requirements: layers.requirements.map(({ kind, text }) => ({ kind, text })), ctaLiteral: layers.ctaLiteral, ctaDestination: layers.ctaDestination, noUrl: forbidsUrl(idea), layered: briefLayers, summary: briefSummary(layers) } : undefined;
+      return { idea, brand: await brandFor(workspace, brandConfig, context.profile), plan: planned.plan, ...(registeredFacts.length ? { registeredFacts } : {}), ...(ideaBrief ? { ideaBrief } : {}), assets: planned.assets, trace: { references: planned.traced }, productCodes: planned.productCodes, history: context.history, archetypes: ARCHETYPES, blocked,
         ...(Object.keys(productFacts).length ? { productFacts } : {}),
         ...(creativeBrief ? { creativeBrief } : {}), ...(screenCatalog.length ? { screenCatalog } : {}), calendar, ...(brandConfig?.site ? { site: brandConfig.site } : {}),
         ...(redoScope ? { redoScope: { text: redoScope.text, image: redoScope.image, caption: redoScope.caption, product: redoScope.product, logo: redoScope.logo, changed: redoScope.changed, kept: redoScope.kept } } : {}),
@@ -1552,7 +1570,11 @@ async function run() {
   const captionAllowed = !pieceRedoScope || pieceRedoScope.caption;
   const baseCaption = captionAllowed && typeof request.captionOverride === "string" && request.captionOverride.trim() ? request.captionOverride.trim().slice(0, 2200) : idea.caption;
   const campaignCta = brandConfig.creative?.presentation === "fashion_campaign" && idea.cta && !baseCaption.includes(idea.cta) ? idea.cta : undefined;
-  const caption = campaignCta ? `${baseCaption}\n\n${campaignCta}` : baseCaption;
+  const joinedCaption = campaignCta ? `${baseCaption}\n\n${campaignCta}` : baseCaption;
+  // Pauta que PROÍBE URL na legenda (06/12/2026: o Preço Baixo escreve "Nenhuma URL…"): endereço sai da legenda aqui, no
+  // último ponto antes de publicar — vale para piloto, refação e recuperação. Restrição da pauta não é preferência.
+  const strippedCaption = forbidsUrl(idea) ? stripCaptionUrls(joinedCaption) : undefined;
+  const caption = strippedCaption?.removed.length && strippedCaption.caption.length >= 10 ? strippedCaption.caption : joinedCaption;
   const input = { ...scope, base: { caption, media }, destinations: accounts.map(accountId => ({ accountId, format })) };
   const checks = await c.social.posts.validate(input);
   for (const check of checks) requireCondition(!check.issues.length && !check.warnings.length, `${check.network}: ${[...check.issues.map(issue => issue.message), ...check.warnings].join(". ")}`);

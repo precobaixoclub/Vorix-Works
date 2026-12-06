@@ -1,0 +1,869 @@
+{
+  "version": 1,
+  "workspaceId": "workspace-mscc9pi2-jkvwbo",
+  "brand": "Vorix Works",
+  "checkedAt": "2026-12-06",
+  "items": [
+    {
+      "id": "vx-plataforma",
+      "category": "produto",
+      "text": "A Vorix reúne atendimento, vendas, marketing, sites e reuniões em uma única plataforma, contratada por módulos (Conversas, Marketing, Site e Meetings).",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-conversas",
+      "category": "produto",
+      "text": "Vorix Conversas: atendimento pelo WhatsApp em equipe, acompanhamento de oportunidades e preparo de propostas sem perder o histórico dos clientes.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/produtos/conversas",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-marketing",
+      "category": "produto",
+      "text": "Vorix Marketing: organiza ideias, produz artes e legendas com IA, revisa materiais e planeja publicações em um único ambiente.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/produtos/marketing",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-site",
+      "category": "produto",
+      "text": "Vorix Site: cria um site profissional para apresentar e vender, com modelo, identidade da empresa, produtos organizados e publicação.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/produtos/site",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-meetings",
+      "category": "produto",
+      "text": "Vorix Meetings: grava reuniões, gera transcrições e resumos com IA e registra decisões e próximos passos.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/produtos/meetings",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-sob-medida",
+      "category": "servico",
+      "text": "Segundo o Perfil da Marca, a Vorix Works desenvolve sistemas, plataformas SaaS, automações inteligentes e soluções digitais para empresas (não aparece como oferta no site público; ver restrição vx-res-sob-medida).",
+      "commercial": true,
+      "source": {
+        "kind": "perfil_marca",
+        "ref": "Perfil da Marca (Clara) /app/uploads/vorix-tenant-data/knowledge.json no container zuno-zuno-api-1: knowledge-0414 (BusinessContext.description)",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-conv-caixa",
+      "category": "funcionalidade",
+      "text": "Caixa de entrada da equipe: acompanha a fila, mostra quem está atendendo e o contexto do cliente na própria conversa.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/produtos/conversas",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-conv-funil",
+      "category": "funcionalidade",
+      "text": "Funil comercial: oportunidades por etapa, com o responsável por cada negociação visível para a equipe.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/produtos/conversas",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-conv-propostas",
+      "category": "funcionalidade",
+      "text": "Propostas comerciais montadas na mesma operação, com acompanhamento do aceite e do próximo passo da negociação.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/produtos/conversas",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-conv-crm",
+      "category": "funcionalidade",
+      "text": "O CRM faz parte do Conversas: atendimento, oportunidades, tarefas e propostas no mesmo fluxo comercial compartilhado.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/produtos/conversas",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-conv-recursos",
+      "category": "funcionalidade",
+      "text": "Recursos do Conversas listados no site: atendimento em equipe, histórico centralizado, funil de oportunidades, propostas comerciais, tarefas e acompanhamento, indicadores operacionais.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/produtos/conversas",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-mkt-bolsao",
+      "category": "funcionalidade",
+      "text": "Bolsão de ideias: organiza as pautas da equipe por formato e acompanha o status de cada ideia.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/produtos/marketing",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-mkt-criacao",
+      "category": "funcionalidade",
+      "text": "Criação com IA: parte de uma ideia e orienta a criação de arte e legenda com as referências da marca.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/produtos/marketing",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-mkt-revisao",
+      "category": "funcionalidade",
+      "text": "Revisão da peça: arte e legenda aparecem juntas para a equipe decidir se a peça está pronta.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/produtos/marketing",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-mkt-calendario",
+      "category": "funcionalidade",
+      "text": "Calendário editorial que distingue as ideias previstas das publicações da equipe.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/produtos/marketing",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-mkt-identidade",
+      "category": "funcionalidade",
+      "text": "Marketing inclui identidade visual da marca e publicações nas integrações liberadas.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/produtos/marketing",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-site-editor",
+      "category": "funcionalidade",
+      "text": "Editor visual do Site: configura modelo, aparência, conteúdo, vendas, publicação e domínio.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/produtos/site",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-site-catalogo",
+      "category": "funcionalidade",
+      "text": "Catálogo e loja: apresenta fotos, preços e variações, e o lojista escolhe como o visitante entra em contato ou compra.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/produtos/site",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-site-dominio",
+      "category": "funcionalidade",
+      "text": "Domínio próprio: o editor tem configuração e verificação de domínio para publicação.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/produtos/site",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-site-recursos",
+      "category": "funcionalidade",
+      "text": "Site responsivo, modelos e personalização e prévia antes da publicação.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/produtos/site",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-meet-gravar",
+      "category": "funcionalidade",
+      "text": "Meetings grava de três formas: envio de arquivo, áudio presencial pelo microfone ou robô no Google Meet (quando habilitado).",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/produtos/meetings",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-meet-transcricao",
+      "category": "funcionalidade",
+      "text": "Transcrição por trecho, com marcações de tempo e identificação de falantes quando disponível.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/produtos/meetings",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-meet-ia",
+      "category": "funcionalidade",
+      "text": "Análise por IA com o resumo e os principais assuntos tratados na reunião.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/produtos/meetings",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-meet-decisoes",
+      "category": "funcionalidade",
+      "text": "Consulta das decisões, tarefas e responsáveis que saíram da reunião.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/produtos/meetings",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-meet-historico",
+      "category": "funcionalidade",
+      "text": "Histórico de gravações, com o estado de processamento de cada uma.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/produtos/meetings",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-acessos",
+      "category": "funcionalidade",
+      "text": "Responsabilidades divididas pelo acesso de cada colaborador: quem atende, cria, revisa e administra.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-dif-modular",
+      "category": "diferencial",
+      "text": "É possível começar por um módulo e ampliar na mesma conta quando a equipe precisar.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-dif-integrado",
+      "category": "diferencial",
+      "text": "As ferramentas trabalham juntas: a equipe mantém a vitrine, atende quem chega pelo WhatsApp e registra os próximos passos na mesma conta.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-dif-missao",
+      "category": "diferencial",
+      "text": "Missão declarada: eliminar as rupturas entre atender, negociar e vender, conectando conversas, contatos e gestão comercial em uma única operação.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/empresa",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-dif-principios",
+      "category": "diferencial",
+      "text": "Princípios do produto: contexto antes de complexidade, automação sem perder controle, simples por fora, resultado acima de ferramenta.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/empresa",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-dif-adicional-so-acima",
+      "category": "diferencial",
+      "text": "O configurador cobra adicionais de usuários e WhatsApps somente acima da capacidade incluída no plano.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/produtos/conversas",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-pub-perfil",
+      "category": "publico",
+      "text": "Empreendedores, pequenas e médias empresas, gestores, startups e profissionais que buscam plataformas SaaS, automações com IA, integração de ferramentas e soluções digitais.",
+      "commercial": true,
+      "source": {
+        "kind": "perfil_marca",
+        "ref": "Perfil da Marca (Clara) /app/uploads/vorix-tenant-data/knowledge.json no container zuno-zuno-api-1: knowledge-0017 (AudienceContext.targetAudience)",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-pub-equipes",
+      "category": "publico",
+      "text": "Empresas com equipe de atendimento e vendas que usam WhatsApp e querem dividir atendimento, criação, revisão e administração por colaborador.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-prob-rupturas",
+      "category": "problema_resolvido",
+      "text": "Quando atendimento e vendas ficam em sistemas separados, o time perde histórico, repete trabalho e deixa oportunidades sem próxima ação.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/empresa",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-prob-contexto",
+      "category": "problema_resolvido",
+      "text": "O contexto do cliente se perde no caminho entre conversa, contato, oportunidade e proposta.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/empresa",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-prob-manual",
+      "category": "problema_resolvido",
+      "text": "Trabalhos manuais e operações complexas que travam o crescimento do negócio.",
+      "commercial": true,
+      "source": {
+        "kind": "perfil_marca",
+        "ref": "Perfil da Marca (Clara) /app/uploads/vorix-tenant-data/knowledge.json no container zuno-zuno-api-1: knowledge-0006 (BrandContext.positioning)",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-ben-historico",
+      "category": "beneficio",
+      "text": "A equipe atende sem perder o histórico do cliente, porque conversa, oportunidade, tarefas e proposta ficam no mesmo fluxo.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/produtos/conversas",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-ben-reuniao",
+      "category": "beneficio",
+      "text": "Depois de cada reunião, a equipe consulta resumo, decisões, tarefas e responsáveis já registrados.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/produtos/meetings",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-ben-conteudo",
+      "category": "beneficio",
+      "text": "Ideia, arte, legenda, revisão e calendário ficam no mesmo ambiente, sem alternar entre ferramentas.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/produtos/marketing",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-ben-crescer",
+      "category": "beneficio",
+      "text": "A empresa contrata o que resolve o trabalho de hoje e amplia a capacidade depois, na mesma conta.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-ben-previa",
+      "category": "beneficio",
+      "text": "O site pode ser conferido em prévia antes de ir ao ar.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/produtos/site",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-res-conversas-planos",
+      "category": "restricao",
+      "text": "Planos do Conversas (valores do site): Start R$ 149/mês (2 usuários, 1 número, 500 créditos/mês); Pro R$ 299/mês (5 usuários, 2 números, 2,5 mil créditos/mês); Business R$ 599/mês (10 usuários, 5 números, 10 mil créditos/mês). Anual: R$ 1.490, R$ 2.990 e R$ 5.990 por ciclo.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/precos",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-res-adicionais",
+      "category": "restricao",
+      "text": "Adicionais do Conversas: +1 usuário R$ 39/mês; +1 conexão de WhatsApp R$ 79/mês.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/precos",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-res-teste",
+      "category": "restricao",
+      "text": "Planos do Conversas têm 7 dias de teste apenas no cadastro elegível; não prometer teste grátis para todos os módulos.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/precos",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-res-sob-consulta",
+      "category": "restricao",
+      "text": "Marketing e Site têm preço sob consulta, com o time comercial; não divulgar valores para esses módulos.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/precos",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-res-meetings-preco",
+      "category": "restricao",
+      "text": "Meetings: gravações a partir de R$ 147/mês, 1 gravação simultânea no preço-base, simultânea adicional R$ 67/mês; é capacidade adicional ao plano da conta.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/produtos/meetings",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-res-meetings-robo",
+      "category": "restricao",
+      "text": "O robô do Meet e a conexão Google dependem de liberação e configuração; minutos e retenção seguem a oferta habilitada.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/produtos/meetings",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-res-mkt-publicacao",
+      "category": "restricao",
+      "text": "Não prometer publicação automática pela IA: a publicação depende das permissões, da configuração de aprovação e da rede habilitada.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/produtos/marketing",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-res-integracoes",
+      "category": "restricao",
+      "text": "WhatsApp, redes sociais, gravação Google, pagamentos, frete e marketplaces seguem a configuração e a liberação de cada conta.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-res-site-pedidos",
+      "category": "restricao",
+      "text": "No Site, WhatsApp, carrinho, checkout online com Mercado Pago e frete dependem dos recursos habilitados para a operação.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/produtos/site",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-res-combinacoes",
+      "category": "restricao",
+      "text": "Nem toda combinação de módulos é contratável pela internet; as demais são encaminhadas ao time comercial.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/precos",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-res-demo",
+      "category": "restricao",
+      "text": "As telas exibidas no site são interfaces com dados demonstrativos.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://vorixworks.com/",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-res-tom",
+      "category": "restricao",
+      "text": "Tom: evitar linguagem excessivamente técnica, promessas exageradas e textos genéricos; abordagem comercial sem ser agressiva.",
+      "commercial": true,
+      "source": {
+        "kind": "perfil_marca",
+        "ref": "Perfil da Marca (Clara) /app/uploads/vorix-tenant-data/knowledge.json no container zuno-zuno-api-1: knowledge-0006 (BrandContext.toneOfVoice)",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-res-sob-medida",
+      "category": "restricao",
+      "text": "Desenvolvimento sob medida aparece só no Perfil da Marca; o site público vende quatro módulos SaaS — não anunciar projetos sob medida sem confirmação comercial.",
+      "commercial": true,
+      "source": {
+        "kind": "perfil_marca",
+        "ref": "Perfil da Marca (Clara) /app/uploads/vorix-tenant-data/knowledge.json no container zuno-zuno-api-1: knowledge-0414 e knowledge-0017 x https://vorixworks.com/",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-res-visual",
+      "category": "restricao",
+      "text": "Peças sem emoji, sem bordas grossas, sem sombras fortes e sem caixa alta; preservar a logo original.",
+      "commercial": true,
+      "source": {
+        "kind": "perfil_marca",
+        "ref": "brand_visual_profiles.profile.identity (forbiddenPatterns, notes) — workspace-mscc9pi2-jkvwbo",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-ativo-logo",
+      "category": "ativo_oficial",
+      "text": "Logo oficial da Vorix Works (asset asset-mwmysmt4-sb5bza, versão preta, para fundos claros; não aplicar direto em fundo escuro sem área clara de proteção).",
+      "commercial": true,
+      "source": {
+        "kind": "perfil_marca",
+        "ref": "brand_visual_profiles.profile.identity.logos[0] + assets (biblioteca do workspace-mscc9pi2-jkvwbo): asset-mwmysmt4-sb5bza",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-ativo-simbolo",
+      "category": "ativo_oficial",
+      "text": "Símbolo oficial \"Fivecon\" (asset asset-mwmywoer-x8pwsm): V estilizado preto e roxo, fundo transparente; uso como favicon/avatar, nunca no lugar da logo completa quando o nome for necessário.",
+      "commercial": true,
+      "source": {
+        "kind": "perfil_marca",
+        "ref": "brand_visual_profiles.profile.identity.logos[1] + assets (biblioteca do workspace-mscc9pi2-jkvwbo): asset-mwmywoer-x8pwsm",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-ativo-paleta",
+      "category": "ativo_oficial",
+      "text": "Paleta oficial: Roxo Vorix #9333EA (primária), Lavanda #B990FC (destaque), Preto tecnológico #0B0F19, Branco #FFFFFF, Grafite #1F2937, Cinza claro #E5E7EB.",
+      "commercial": true,
+      "source": {
+        "kind": "perfil_marca",
+        "ref": "brand_visual_profiles.profile.identity.colors — workspace-mscc9pi2-jkvwbo",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-cap-whatsapp",
+      "category": "ativo_oficial",
+      "text": "Captura real do produto: \"Atendimento pelo WhatsApp\" (asset asset-mwwlaejx-l3pj3h; ambiente de demonstração, sem dados de cliente; usar só por composição, nunca redesenhar). Funcionalidade: atendimento_whatsapp (desktop).",
+      "commercial": false,
+      "source": {
+        "kind": "biblioteca",
+        "ref": "assets (biblioteca do workspace-mscc9pi2-jkvwbo): asset-mwwlaejx-l3pj3h",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-cap-whatsapp-cel",
+      "category": "ativo_oficial",
+      "text": "Captura real do produto: \"Conversa do WhatsApp no celular\" (asset asset-mwwlaejj-8y6fto; ambiente de demonstração, sem dados de cliente; usar só por composição, nunca redesenhar). Funcionalidade: atendimento_whatsapp (celular).",
+      "commercial": false,
+      "source": {
+        "kind": "biblioteca",
+        "ref": "assets (biblioteca do workspace-mscc9pi2-jkvwbo): asset-mwwlaejj-8y6fto",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-cap-historico",
+      "category": "ativo_oficial",
+      "text": "Captura real do produto: \"Histórico e continuidade do atendimento\" (asset asset-mwwlaejr-mzk6ys; ambiente de demonstração, sem dados de cliente; usar só por composição, nunca redesenhar). Funcionalidade: continuidade_atendimento.",
+      "commercial": false,
+      "source": {
+        "kind": "biblioteca",
+        "ref": "assets (biblioteca do workspace-mscc9pi2-jkvwbo): asset-mwwlaejr-mzk6ys",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-cap-bolsao",
+      "category": "ativo_oficial",
+      "text": "Captura real do produto: \"Bolsão de ideias e produção de conteúdo\" (asset asset-mwwjl439-snspl9; ambiente de demonstração, sem dados de cliente; usar só por composição, nunca redesenhar). Funcionalidade: conteudo_ia.",
+      "commercial": false,
+      "source": {
+        "kind": "biblioteca",
+        "ref": "assets (biblioteca do workspace-mscc9pi2-jkvwbo): asset-mwwjl439-snspl9",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-cap-calendario",
+      "category": "ativo_oficial",
+      "text": "Captura real do produto: \"Calendário de conteúdos produzidos e agendados\" (asset asset-mwwlaek4-j3kssh; ambiente de demonstração, sem dados de cliente; usar só por composição, nunca redesenhar). Funcionalidade: conteudo_ia.",
+      "commercial": false,
+      "source": {
+        "kind": "biblioteca",
+        "ref": "assets (biblioteca do workspace-mscc9pi2-jkvwbo): asset-mwwlaek4-j3kssh",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-cap-reuniao-resumo",
+      "category": "ativo_oficial",
+      "text": "Captura real do produto: \"Resumo e decisões da reunião gravada\" (asset asset-mwwlaekc-khfv8l; ambiente de demonstração, sem dados de cliente; usar só por composição, nunca redesenhar). Funcionalidade: reunioes_analise.",
+      "commercial": false,
+      "source": {
+        "kind": "biblioteca",
+        "ref": "assets (biblioteca do workspace-mscc9pi2-jkvwbo): asset-mwwlaekc-khfv8l",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-cap-reuniao-transcricao",
+      "category": "ativo_oficial",
+      "text": "Captura real do produto: \"Transcrição da reunião com quem falou\" (asset asset-mwwlaekh-of9hsh; ambiente de demonstração, sem dados de cliente; usar só por composição, nunca redesenhar). Funcionalidade: reunioes_analise.",
+      "commercial": false,
+      "source": {
+        "kind": "biblioteca",
+        "ref": "assets (biblioteca do workspace-mscc9pi2-jkvwbo): asset-mwwlaekh-of9hsh",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-cap-editor-loja",
+      "category": "ativo_oficial",
+      "text": "Captura real do produto: \"Editor de site da Vorix com prévia da loja\" (asset asset-mwz3ss1b-v96xnn; ambiente de demonstração, sem dados de cliente; usar só por composição, nunca redesenhar). Funcionalidade: editor_site.",
+      "commercial": false,
+      "source": {
+        "kind": "biblioteca",
+        "ref": "assets (biblioteca do workspace-mscc9pi2-jkvwbo): asset-mwz3ss1b-v96xnn",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-cap-editor-controles",
+      "category": "ativo_oficial",
+      "text": "Captura real do produto: \"Editor de site da Vorix — prévia e controles\" (asset asset-mwz410n9-7ceheu; ambiente de demonstração, sem dados de cliente; usar só por composição, nunca redesenhar). Funcionalidade: editor_site.",
+      "commercial": false,
+      "source": {
+        "kind": "biblioteca",
+        "ref": "assets (biblioteca do workspace-mscc9pi2-jkvwbo): asset-mwz410n9-7ceheu",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-cap-home-destaque",
+      "category": "ativo_oficial",
+      "text": "Captura real do produto: \"Página inicial da Vorix — destaque e chamada\" (asset asset-mwz410nr-gcs8d0; ambiente de demonstração, sem dados de cliente; usar só por composição, nunca redesenhar). Funcionalidade: editor_site.",
+      "commercial": false,
+      "source": {
+        "kind": "biblioteca",
+        "ref": "assets (biblioteca do workspace-mscc9pi2-jkvwbo): asset-mwz410nr-gcs8d0",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-cap-loja-home",
+      "category": "ativo_oficial",
+      "text": "Captura real do produto: \"Página inicial da loja de demonstração da Vorix (vorixworks.com/modelos/aura)\" (asset asset-mwz3ss1r-q9t91u; ambiente de demonstração, sem dados de cliente; usar só por composição, nunca redesenhar). Funcionalidade: editor_site.",
+      "commercial": false,
+      "source": {
+        "kind": "biblioteca",
+        "ref": "assets (biblioteca do workspace-mscc9pi2-jkvwbo): asset-mwz3ss1r-q9t91u",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-cap-loja-catalogo",
+      "category": "ativo_oficial",
+      "text": "Captura real do produto: \"Catálogo navegável da loja de demonstração da Vorix\" (asset asset-mwz3ss21-4r84c7; ambiente de demonstração, sem dados de cliente; usar só por composição, nunca redesenhar). Funcionalidade: editor_site.",
+      "commercial": false,
+      "source": {
+        "kind": "biblioteca",
+        "ref": "assets (biblioteca do workspace-mscc9pi2-jkvwbo): asset-mwz3ss21-4r84c7",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-cap-loja-navegacao",
+      "category": "ativo_oficial",
+      "text": "Captura real do produto: \"Catálogo da Vorix — navegação após o clique\" (asset asset-mwz410on-xtilte; ambiente de demonstração, sem dados de cliente; usar só por composição, nunca redesenhar). Funcionalidade: editor_site.",
+      "commercial": false,
+      "source": {
+        "kind": "biblioteca",
+        "ref": "assets (biblioteca do workspace-mscc9pi2-jkvwbo): asset-mwz410on-xtilte",
+        "checkedAt": "2026-12-06"
+      }
+    }
+  ],
+  "nao_confirmado_comercialmente": [
+    {
+      "id": "vx-nc-meta-ads",
+      "category": "funcionalidade",
+      "text": "Criação e sincronização de campanhas, conjuntos, anúncios, públicos e pixel da Meta (Meta Ads) — existe no código, não aparece no site público.",
+      "commercial": false,
+      "source": {
+        "kind": "codigo",
+        "ref": "src/application/meta-ads/",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-nc-instagram-dm",
+      "category": "funcionalidade",
+      "text": "Recebimento de mensagens diretas do Instagram e regras de automação de DM — existe no código, não aparece no site público.",
+      "commercial": false,
+      "source": {
+        "kind": "codigo",
+        "ref": "src/application/instagram-dm/ (tabelas instagram_dm_*)",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-nc-radar",
+      "category": "funcionalidade",
+      "text": "Radar de risco das conversas (palavras-chave e análise por IA) — existe no código, não aparece no site público.",
+      "commercial": false,
+      "source": {
+        "kind": "codigo",
+        "ref": "src/application/radar/radar-use-cases.ts",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-nc-metas-vendas",
+      "category": "funcionalidade",
+      "text": "Metas e desempenho de vendas, insights de negociação e risco de estoque — existe no código, não aparece no site público.",
+      "commercial": false,
+      "source": {
+        "kind": "codigo",
+        "ref": "src/application/sales/ (sales-performance-use-cases.ts, deal-insights-use-cases.ts, product-stock-risk.ts)",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-nc-video-ia",
+      "category": "funcionalidade",
+      "text": "Criação/edição de vídeo com IA (roteiro, narração, direção audiovisual) — existe no código e em uso interno; não aparece no site público.",
+      "commercial": false,
+      "source": {
+        "kind": "codigo",
+        "ref": "src/application/video-editing/",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "vx-nc-marketplaces",
+      "category": "funcionalidade",
+      "text": "Integração com marketplaces (pedidos e publicação de anúncios) — o site só cita marketplaces como integração sujeita a liberação; detalhes não confirmados comercialmente.",
+      "commercial": false,
+      "source": {
+        "kind": "codigo",
+        "ref": "src/application/marketplaces/ + https://vorixworks.com/ (FAQ integrações)",
+        "checkedAt": "2026-12-06"
+      }
+    }
+  ],
+  "gaps": [
+    "Nenhum fato verificado armazenado pelo piloto: /var/lib/vorix-codex/brand-facts/ não existe no servidor (06/12/2026).",
+    "Perfil da Marca sem ProductContext (diferenciais) para a Vorix Works.",
+    "Texto de notas visuais (brand_visual_profiles.identity.notes) truncado no meio da frase (\"...sem di\").",
+    "Perfil descreve a Vorix como desenvolvedora de sistemas sob medida; o site público só vende os 4 módulos SaaS — confirmar se ainda há oferta sob medida.",
+    "Preços de Marketing e Site não são públicos (sob consulta); não há como verificar limites desses módulos.",
+    "Site não detalha quantos créditos de IA cada peça consome nem quais redes sociais estão liberadas no Marketing.",
+    "Páginas /sobre, /solucoes, /recursos e /planos redirecionam para /login; só /empresa tem texto institucional.",
+    "Nome no site é \"Vorix\" (marca \"Vorix Works\" no perfil e no domínio); pautas antigas em scripts/editorial usam \"Vorix Sites & Commerce\", nome que não existe no site (o módulo se chama \"Vorix Site\").",
+    "Tabela products do workspace contém 2 itens de teste (\"Tijolo\", \"Lampada\") — não são produtos da Vorix.",
+    "Sem logo oficial em versão clara/negativa para fundo escuro na biblioteca (só a versão preta + símbolo)."
+  ]
+}

@@ -1,0 +1,535 @@
+{
+  "version": 1,
+  "workspaceId": "workspace-mwmu8kgf-uhe66l",
+  "brand": "Preço Baixo Club",
+  "checkedAt": "2026-12-06",
+  "items": [
+    {
+      "id": "pbc-plataforma",
+      "category": "produto",
+      "text": "Site de ofertas garimpadas todo dia em lojas online, para comparar ofertas de diferentes lojas e acompanhar o histórico dos preços.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://precobaixoclub.com.br/",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "pbc-definicao",
+      "category": "produto",
+      "text": "Plataforma digital de pesquisa e comparação de preços que ajuda consumidores a encontrar ofertas em lojas online como Shopee, Mercado Livre, KaBuM! e AliExpress.",
+      "commercial": true,
+      "source": {
+        "kind": "perfil_marca",
+        "ref": "Perfil da Marca (Clara) /app/uploads/vorix-tenant-data/knowledge.json no container zuno-zuno-api-1: knowledge-0440 (BusinessContext.description)",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "pbc-busca",
+      "category": "funcionalidade",
+      "text": "Busca de ofertas no site (campo \"Buscar ofertas\").",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://precobaixoclub.com.br/",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "pbc-categorias",
+      "category": "funcionalidade",
+      "text": "Ofertas por categoria: Games, Informática, Celulares, Casa, Eletrodomésticos, Eletrônicos, Moda, Beleza, Bebês e Brinquedos, Ferramentas, Esporte, Pet, Festas e Hobbies.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://precobaixoclub.com.br/",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "pbc-historico",
+      "category": "funcionalidade",
+      "text": "O site registra os preços encontrados nas lojas e compara o valor atual com o histórico; nos produtos com dados suficientes mostra a evolução do preço e uma avaliação.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://precobaixoclub.com.br/",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "pbc-oferta",
+      "category": "funcionalidade",
+      "text": "A página da oferta mostra preço anterior, preço atual, percentual de desconto, economia em reais e a loja, com botão para ver a oferta na loja.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://precobaixoclub.com.br/oferta/86081/somnambulist-ssd-sata-iii-2-5-pol-400-gb-300-gb-256-gb-240-gb-120-gb-unidade-solida-intern",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "pbc-relampago",
+      "category": "funcionalidade",
+      "text": "Ofertas relâmpago: promoções por tempo limitado ativas, da que vence primeiro para a última.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://precobaixoclub.com.br/relampago",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "pbc-secoes",
+      "category": "funcionalidade",
+      "text": "Seções da página inicial: \"Ofertas que mais valem a pena agora\" (uma por categoria), \"Os mais procurados\", \"Achadinhos até R$ 100\" e \"Baseado no que você viu\".",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://precobaixoclub.com.br/",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "pbc-favoritos",
+      "category": "funcionalidade",
+      "text": "Área de favoritos no site.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://precobaixoclub.com.br/",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "pbc-canais",
+      "category": "funcionalidade",
+      "text": "Canais oficiais por assunto (ofertas gerais, consoles e games, beleza e moda) em grupo do WhatsApp, canal do WhatsApp e Telegram.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://precobaixoclub.com.br/canais",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "pbc-dif-historico",
+      "category": "diferencial",
+      "text": "Desconto conferido no histórico de preço.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://precobaixoclub.com.br/",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "pbc-dif-link-oficial",
+      "category": "diferencial",
+      "text": "Link oficial da loja em cada oferta.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://precobaixoclub.com.br/",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "pbc-dif-atualizacao",
+      "category": "diferencial",
+      "text": "Preços atualizados ao longo do dia.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://precobaixoclub.com.br/",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "pbc-dif-antecipadas",
+      "category": "diferencial",
+      "text": "Ofertas antecipadas para quem entra nos canais (receber as melhores ofertas antes).",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://precobaixoclub.com.br/",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "pbc-dif-um-lugar",
+      "category": "diferencial",
+      "text": "Pesquisa de produtos e comparação de preços entre diferentes lojas online em um único lugar.",
+      "commercial": true,
+      "source": {
+        "kind": "perfil_marca",
+        "ref": "Perfil da Marca (Clara) /app/uploads/vorix-tenant-data/knowledge.json no container zuno-zuno-api-1: knowledge-0452 (ProductContext.differentiators)",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "pbc-dif-gratis",
+      "category": "diferencial",
+      "text": "Pesquisa gratuita para o consumidor.",
+      "commercial": true,
+      "source": {
+        "kind": "perfil_marca",
+        "ref": "Perfil da Marca (Clara) /app/uploads/vorix-tenant-data/knowledge.json no container zuno-zuno-api-1: knowledge-0452 (ProductContext.differentiators)",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "pbc-dif-facil",
+      "category": "diferencial",
+      "text": "Plataforma prática e fácil de usar, com ofertas organizadas para facilitar a escolha.",
+      "commercial": true,
+      "source": {
+        "kind": "perfil_marca",
+        "ref": "Perfil da Marca (Clara) /app/uploads/vorix-tenant-data/knowledge.json no container zuno-zuno-api-1: knowledge-0452 (ProductContext.differentiators)",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "pbc-pub-compradores",
+      "category": "publico",
+      "text": "Consumidores brasileiros que compram pela internet e querem economizar tempo e dinheiro.",
+      "commercial": true,
+      "source": {
+        "kind": "perfil_marca",
+        "ref": "Perfil da Marca (Clara) /app/uploads/vorix-tenant-data/knowledge.json no container zuno-zuno-api-1: knowledge-0446 (AudienceContext.targetAudience)",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "pbc-pub-interesses",
+      "category": "publico",
+      "text": "Interessados em tecnologia, eletrônicos, ferramentas, acessórios, produtos para casa, moda e ofertas em geral; jovens e adultos que usam marketplaces e redes sociais para descobrir produtos.",
+      "commercial": true,
+      "source": {
+        "kind": "perfil_marca",
+        "ref": "Perfil da Marca (Clara) /app/uploads/vorix-tenant-data/knowledge.json no container zuno-zuno-api-1: knowledge-0446 (AudienceContext.targetAudience)",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "pbc-pub-canais",
+      "category": "publico",
+      "text": "Quem quer receber ofertas no celular por WhatsApp ou Telegram, por assunto (gerais, games, beleza e moda).",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://precobaixoclub.com.br/canais",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "pbc-prob-varias-lojas",
+      "category": "problema_resolvido",
+      "text": "Ter de visitar várias lojas individualmente para pesquisar produtos e comparar preços.",
+      "commercial": true,
+      "source": {
+        "kind": "perfil_marca",
+        "ref": "Perfil da Marca (Clara) /app/uploads/vorix-tenant-data/knowledge.json no container zuno-zuno-api-1: knowledge-0434 (BrandContext.positioning)",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "pbc-prob-desconto-real",
+      "category": "problema_resolvido",
+      "text": "Saber se um desconto vale a pena: o valor atual é comparado com o histórico de preços registrado.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://precobaixoclub.com.br/",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "pbc-ben-tempo",
+      "category": "beneficio",
+      "text": "Menos tempo pesquisando em vários sites.",
+      "commercial": true,
+      "source": {
+        "kind": "perfil_marca",
+        "ref": "Perfil da Marca (Clara) /app/uploads/vorix-tenant-data/knowledge.json no container zuno-zuno-api-1: knowledge-0452 (ProductContext.differentiators)",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "pbc-ben-decisao",
+      "category": "beneficio",
+      "text": "Mais informação para decidir onde comprar.",
+      "commercial": true,
+      "source": {
+        "kind": "perfil_marca",
+        "ref": "Perfil da Marca (Clara) /app/uploads/vorix-tenant-data/knowledge.json no container zuno-zuno-api-1: knowledge-0452 (ProductContext.differentiators)",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "pbc-ben-comparar",
+      "category": "beneficio",
+      "text": "O consumidor compara preço, desconto e loja antes de abrir a oferta.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://precobaixoclub.com.br/",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "pbc-ben-celular",
+      "category": "beneficio",
+      "text": "As ofertas chegam direto no celular pelos canais oficiais.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://precobaixoclub.com.br/canais",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "pbc-res-afiliado",
+      "category": "restricao",
+      "text": "Links de afiliado: o Preço Baixo Club pode receber comissão; a compra e o pagamento acontecem diretamente na loja parceira.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://precobaixoclub.com.br/",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "pbc-res-preco-muda",
+      "category": "restricao",
+      "text": "Preço e disponibilidade podem mudar sem aviso na loja de destino.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://precobaixoclub.com.br/oferta/86081/somnambulist-ssd-sata-iii-2-5-pol-400-gb-300-gb-256-gb-240-gb-120-gb-unidade-solida-intern",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "pbc-res-historico-parcial",
+      "category": "restricao",
+      "text": "Evolução do preço e avaliação só aparecem nos produtos com dados suficientes.",
+      "commercial": true,
+      "source": {
+        "kind": "site_publico",
+        "ref": "https://precobaixoclub.com.br/",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "pbc-res-inventar",
+      "category": "restricao",
+      "text": "Nunca inventar preços, descontos, cupons, urgência ou promoções.",
+      "commercial": true,
+      "source": {
+        "kind": "perfil_marca",
+        "ref": "brand_visual_profiles.profile.identity.notes — workspace-mwmu8kgf-uhe66l",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "pbc-res-lojas",
+      "category": "restricao",
+      "text": "Citar somente Mercado Livre, Shopee, AliExpress e KaBuM!, salvo instrução explícita.",
+      "commercial": true,
+      "source": {
+        "kind": "perfil_marca",
+        "ref": "brand_visual_profiles.profile.identity.notes — workspace-mwmu8kgf-uhe66l",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "pbc-res-menor-preco",
+      "category": "restricao",
+      "text": "Evitar promessa de menor preço garantido e afirmações não verificadas.",
+      "commercial": true,
+      "source": {
+        "kind": "perfil_marca",
+        "ref": "Perfil da Marca (Clara) /app/uploads/vorix-tenant-data/knowledge.json no container zuno-zuno-api-1: knowledge-0434 (BrandContext.toneOfVoice)",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "pbc-res-url",
+      "category": "restricao",
+      "text": "Nunca usar links/URLs na legenda; direcionar com \"link na bio\" (a URL pode aparecer só na arte).",
+      "commercial": true,
+      "source": {
+        "kind": "perfil_marca",
+        "ref": "brand_visual_profiles.profile.identity.notes — workspace-mwmu8kgf-uhe66l",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "pbc-res-capturas-datadas",
+      "category": "restricao",
+      "text": "Preços, percentuais e a faixa de campanha (Cyber Monday) das capturas da biblioteca valem só na data da captura (28/11/2026); não destacá-los nem aproximá-los.",
+      "commercial": false,
+      "source": {
+        "kind": "biblioteca",
+        "ref": "assets (biblioteca do workspace-mwmu8kgf-uhe66l): asset-mx0urxsz-afabc2, asset-mx0urxtc-7e4448, asset-mx0klwv8-aaebcf, asset-mx0urvsv-4cf151",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "pbc-ativo-logo",
+      "category": "ativo_oficial",
+      "text": "Logo oficial \"PreçoBaixoClub Neon em Escudo\" (asset asset-mwn1wuar-du55vt), para fundos claros e escuros; não alterar coroa, escudo, carrinho, etiqueta nem textos.",
+      "commercial": true,
+      "source": {
+        "kind": "perfil_marca",
+        "ref": "brand_visual_profiles.profile.identity.logos[0] + assets (biblioteca do workspace-mwmu8kgf-uhe66l): asset-mwn1wuar-du55vt",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "pbc-ativo-paleta",
+      "category": "ativo_oficial",
+      "text": "Paleta oficial: Preto azulado #080E23 (fundo/primária), Carvão esverdeado #0C100C, Verde neon #00E86F, Verde-limão #A8E82B (destaque), Amarelo-dourado #FFC928, Branco #FFFFFF, Verde escuro #063B2C.",
+      "commercial": true,
+      "source": {
+        "kind": "perfil_marca",
+        "ref": "brand_visual_profiles.profile.identity.colors — workspace-mwmu8kgf-uhe66l",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "pbc-cap-busca-desktop",
+      "category": "ativo_oficial",
+      "text": "Captura real da página inicial com busca e ofertas (desktop) — asset asset-mx6qa1ea-smbtlp, funcionalidade busca_ofertas.",
+      "commercial": false,
+      "source": {
+        "kind": "biblioteca",
+        "ref": "assets (biblioteca do workspace-mwmu8kgf-uhe66l): asset-mx6qa1ea-smbtlp",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "pbc-cap-busca-cel",
+      "category": "ativo_oficial",
+      "text": "Captura real de busca e ofertas no celular — asset asset-mx6qa1eh-ivg9nz, funcionalidade busca_ofertas.",
+      "commercial": false,
+      "source": {
+        "kind": "biblioteca",
+        "ref": "assets (biblioteca do workspace-mwmu8kgf-uhe66l): asset-mx6qa1eh-ivg9nz",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "pbc-cap-oferta",
+      "category": "ativo_oficial",
+      "text": "Captura real da página do produto com preço, desconto e loja (desktop) — asset asset-mx6qa1em-vx5b2t, funcionalidade oferta_produto.",
+      "commercial": false,
+      "source": {
+        "kind": "biblioteca",
+        "ref": "assets (biblioteca do workspace-mwmu8kgf-uhe66l): asset-mx6qa1em-vx5b2t",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "pbc-cap-oferta-cel",
+      "category": "ativo_oficial",
+      "text": "Captura real da página do produto no celular — asset asset-mx6qa1er-n8s9pc, funcionalidade oferta_produto.",
+      "commercial": false,
+      "source": {
+        "kind": "biblioteca",
+        "ref": "assets (biblioteca do workspace-mwmu8kgf-uhe66l): asset-mx6qa1er-n8s9pc",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "pbc-cap-historico",
+      "category": "ativo_oficial",
+      "text": "Captura real do histórico de preço do produto — asset asset-mx6qa1ew-k0o3zb, funcionalidade historico.",
+      "commercial": false,
+      "source": {
+        "kind": "biblioteca",
+        "ref": "assets (biblioteca do workspace-mwmu8kgf-uhe66l): asset-mx6qa1ew-k0o3zb",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "pbc-cap-categorias",
+      "category": "ativo_oficial",
+      "text": "Captura real de ofertas por categoria (/filtro) — asset asset-mx6qa1f7-w769k5, funcionalidade categorias.",
+      "commercial": false,
+      "source": {
+        "kind": "biblioteca",
+        "ref": "assets (biblioteca do workspace-mwmu8kgf-uhe66l): asset-mx6qa1f7-w769k5",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "pbc-cap-canais",
+      "category": "ativo_oficial",
+      "text": "Captura real da página de canais de ofertas — asset asset-mx6qa1fd-x469ja, funcionalidade canais.",
+      "commercial": false,
+      "source": {
+        "kind": "biblioteca",
+        "ref": "assets (biblioteca do workspace-mwmu8kgf-uhe66l): asset-mx6qa1fd-x469ja",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "pbc-mock-resultados-1",
+      "category": "ativo_oficial",
+      "text": "Captura real (celular) dos resultados da busca por \"teclado mecânico\" com ofertas KaBuM! e Shopee lado a lado, quadro 1/2 (28/11/2026) — asset asset-mx0urxsz-afabc2.",
+      "commercial": false,
+      "source": {
+        "kind": "biblioteca",
+        "ref": "assets (biblioteca do workspace-mwmu8kgf-uhe66l): asset-mx0urxsz-afabc2",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "pbc-mock-resultados-2",
+      "category": "ativo_oficial",
+      "text": "Captura real (celular) dos resultados da busca por \"teclado mecânico\" após rolagem, quadro 2/2 (28/11/2026) — asset asset-mx0urxtc-7e4448.",
+      "commercial": false,
+      "source": {
+        "kind": "biblioteca",
+        "ref": "assets (biblioteca do workspace-mwmu8kgf-uhe66l): asset-mx0urxtc-7e4448",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "pbc-mock-topo",
+      "category": "ativo_oficial",
+      "text": "Captura real (celular) do topo do site: proposta, busca, filtros e categorias (28/11/2026), só como contexto — asset asset-mx0klwv8-aaebcf.",
+      "commercial": false,
+      "source": {
+        "kind": "biblioteca",
+        "ref": "assets (biblioteca do workspace-mwmu8kgf-uhe66l): asset-mx0klwv8-aaebcf",
+        "checkedAt": "2026-12-06"
+      }
+    },
+    {
+      "id": "pbc-gravacao-busca",
+      "category": "ativo_oficial",
+      "text": "Gravação de tela real (celular, 9,4 s): digita \"teclado mecânico\", toca em Buscar e mostra resultados KaBuM! e Shopee — asset asset-mx0urvsv-4cf151.",
+      "commercial": false,
+      "source": {
+        "kind": "biblioteca",
+        "ref": "assets (biblioteca do workspace-mwmu8kgf-uhe66l): asset-mx0urvsv-4cf151",
+        "checkedAt": "2026-12-06"
+      }
+    }
+  ],
+  "gaps": [
+    "Nenhum fato verificado armazenado pelo piloto (/var/lib/vorix-codex/brand-facts/ inexistente).",
+    "Perfil da Marca: toneOfVoice (knowledge-0434) cortado em 500 caracteres no meio de uma frase (\"...utilizar chamadas como \\\"Conf\\\"\").",
+    "Site é renderizado no navegador; ofertas do dia, filtros e busca não aparecem no HTML estático — só foram vistas via capturas da biblioteca (28/11/2026). A API (/api/) é bloqueada no robots.txt e não foi consultada.",
+    "Lojas: o perfil cita Shopee, Mercado Livre, KaBuM! e AliExpress; no site (06/12/2026) só uma oferta da Shopee foi aberta; KaBuM! e Shopee aparecem nas capturas de 28/11; Mercado Livre só nas etiquetas de uma captura; AliExpress não foi visto no site.",
+    "Perfil chama o produto de \"comparador de preços\"; o site se apresenta como \"ofertas garimpadas\" com links de afiliado — a comparação é de ofertas/histórico, não necessariamente do mesmo produto em várias lojas.",
+    "Capturas da biblioteca apontam rotas /produto/... e /filtro; o sitemap atual usa /oferta/... — rotas das capturas não reconfirmadas.",
+    "Página /sobre não existe (404); sem texto institucional público.",
+    "Biblioteca tem 5 vídeos de referência de terceiros (\"Video 1\" a \"Video 5\") — não são ativos oficiais da marca; ficaram fora do inventário."
+  ]
+}

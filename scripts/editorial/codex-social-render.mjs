@@ -418,7 +418,7 @@ export async function placeLogo({ raw, box, align, logos, logoConfig, darkest, l
       const chromaContrast = candidate?.chromaTone == null ? Infinity : inkContrast(candidate.chromaTone);
       // Logo toda neutra: o negativo seria igual à versão monocromática — fica "mono".
       if (candidate?.chromaTone != null && chromaContrast >= 3) {
-        negative = { ...candidate, ink, contrast: Math.min(neutralContrast, chromaContrast) };
+        negative = { ...candidate, ink, contrast: Math.min(neutralContrast, chromaContrast), wordmark: neutralContrast, symbol: chromaContrast };
         chosen = entry;
         treatment = "negative";
         break;
@@ -459,11 +459,19 @@ export async function placeLogo({ raw, box, align, logos, logoConfig, darkest, l
     const glowLum = relativeLuminance(...glowRgb);
     logoContrast = logoLegibility(chosen.logo, background.mean * (1 - glow.strength) + glowLum * glow.strength);
   }
+  // Legibilidade medida por PARTE da logo (06/12/2026, prova 028d): no negativo, a ASSINATURA (nome, texto neutro) precisa do
+  // contraste de texto da marca (4,5 na Vorix) e o SÍMBOLO colorido, de 3:1 (objeto gráfico, WCAG 1.4.11) — a cor institucional
+  // fica intacta. Antes o gate cobrava 4,5 do símbolo roxo (≈3,3 no fundo escuro) e reprovava em falso toda arte escura da Vorix.
+  const logoCheck = negative
+    ? { ok: negative.wordmark >= minimumLogoContrast && negative.symbol >= 3, treatment, wordmark: negative.wordmark, symbol: negative.symbol, required: { wordmark: minimumLogoContrast, symbol: 3 }, brandColorPreserved: true }
+    : { ok: logoContrast >= (fullMark ? minimumLogoContrast : 1.6), treatment, contrast: logoContrast, required: { contrast: fullMark ? minimumLogoContrast : 1.6 } };
   // Logo pouco legível não derruba a peça (a marca perderia o horário): vira aviso no relatório de qualidade.
-  const legibilityWarnings = logoContrast < (fullMark ? minimumLogoContrast : 1.6) ? [`logo pouco legível (contraste ${logoContrast.toFixed(2)}:1)`] : [];
+  const legibilityWarnings = logoCheck.ok ? [] : [negative
+    ? `logo pouco legível (assinatura ${negative.wordmark.toFixed(2)}:1, símbolo ${negative.symbol.toFixed(2)}:1)`
+    : `logo pouco legível (contraste ${logoContrast.toFixed(2)}:1)`];
   layers.push({ input: await sharp(logoPng).resize(rect.w, rect.h, { fit: "contain", background: "#00000000" }).png().toBuffer(), left: rect.x, top: rect.y });
 
-  return { layers, rect, chosen, treatment, monoColor, logoContrast, assetWarnings, legibilityWarnings, minimumLogoContrast, fullMark };
+  return { layers, rect, chosen, treatment, monoColor, logoContrast, logoCheck, assetWarnings, legibilityWarnings, minimumLogoContrast, fullMark };
 }
 
 /** Fonte do título quando o Diretor não escolheu (nunca a Geist Regular fina). */
@@ -571,7 +579,7 @@ export async function renderArt(request) {
   if ((catalog || composition) && textContrast < MIN_TEXT_CONTRAST) throw new Error("QUALITY_CONTRAST: texto da pauta abaixo de 4,5:1");
 
   // Logo: versão compatível com o fundo real daquele canto; tratamento só se o contraste pedir (ver placeLogo).
-  const { layers, rect, chosen, treatment, monoColor, logoContrast, assetWarnings, legibilityWarnings, minimumLogoContrast } = await placeLogo({
+  const { layers, rect, chosen, treatment, monoColor, logoContrast, logoCheck, assetWarnings, legibilityWarnings, minimumLogoContrast } = await placeLogo({
     raw: withVeil, box: plan.logo, align: plan.placement.endsWith("left") ? "left" : plan.placement.endsWith("right") ? "right" : "center", logos, logoConfig, darkest, lightest });
 
   // Texto (satori), na área planejada.
@@ -635,7 +643,7 @@ export async function renderArt(request) {
   };
   // Quality Gate de fidelidade (quando o agendador manda o plano): produto, tela, texto e repetição.
   const strictBackground = darkBackground ? "dark" : lightBackground ? "light" : undefined;
-  const review = request.fidelity ? await fidelityReview({ request, jpeg, canvas, composition, protectedRects, plan, quality, logoContrast, strictBackground, colors }) : undefined;
+  const review = request.fidelity ? await fidelityReview({ request, jpeg, canvas, composition, protectedRects, plan, quality, logoContrast, logoCheck, strictBackground, colors }) : undefined;
   // PRÉVIAS PARA OS REVISORES (07/12/2026, auditoria de tokens): a arte 1080×1350 custava ~4,4 mil tokens por revisão;
   // 720 px bastam para julgar (a peça é vista no celular com ~400 px). E o TRECHO ORIGINAL da captura que entrou na arte:
   // o revisor de fidelidade compara a tela mostrada com o arquivo real (antes julgava "parece real?" sem ver o real).
@@ -930,7 +938,7 @@ export async function renderFreeArt(request) {
   const quality = {
     layout: "free", structure, metrics: compositionMetrics(spec), requestedLayout: null, textRect: textUnion, textContrast: round(Number.isFinite(minContrast) ? minContrast : 21),
     scrim: { requested: spec.scrim, applied: scrims.map((item) => item.kind) },
-    logo: { variant: logo.chosen.logo.variant, placement: `livre:${logoElement.align}`, fixedByBrand: false, treatment: logo.treatment, ...(logo.monoColor ? { color: logo.monoColor } : {}), contrast: round(logo.logoContrast), rawContrast: round(logo.chosen.contrast), knockedOut: logo.chosen.logo.knockedOut, rect: logo.rect },
+    logo: { variant: logo.chosen.logo.variant, placement: `livre:${logoElement.align}`, fixedByBrand: false, treatment: logo.treatment, ...(logo.monoColor ? { color: logo.monoColor } : {}), contrast: round(logo.logoContrast), ...(logo.logoCheck.wordmark != null ? { wordmarkContrast: round(logo.logoCheck.wordmark), symbolContrast: round(logo.logoCheck.symbol) } : {}), rawContrast: round(logo.chosen.contrast), knockedOut: logo.chosen.logo.knockedOut, rect: logo.rect },
     texts: texts.map((item) => ({ id: item.element.id, role: item.element.role, size: item.size, color: item.color, contrast: round(item.contrast), ink: item.ink })),
     protectedAreas: composed.protectedRects.map((area) => ({ kind: area.kind, x: Math.round(area.x), y: Math.round(area.y), w: Math.round(area.w), h: Math.round(area.h) })),
     objectsUnderText, issues: issues.filter((item) => item.code === "TEXT_ILLEGIBLE").map((item) => item.message),
@@ -941,7 +949,7 @@ export async function renderFreeArt(request) {
   const canvas = await sharp(layered).removeAlpha().raw().toBuffer({ resolveWithObject: true });
   const textEvidence = { contrast: quality.textContrast, issues: quality.issues, overflow: issues.some((item) => item.code === "TEXT_OVERFLOW"), marginOk, coversProduct };
   const strictBackground = /fundo\s+sempre\s+(?:preto|escuro|azul[- ]marinho)/i.test(identity?.notes ?? "") ? "dark" : /fundo\s+sempre\s+claro|nunca\s+escuro/i.test(identity?.notes ?? "") ? "light" : undefined;
-  const review = request.fidelity ? await fidelityReview({ request, jpeg, canvas, composition, protectedRects: composed.protectedRects.map((area) => ({ ...area })), plan: { text: { rect: textUnion }, layout: structure.textLayout }, quality, logoContrast: logo.logoContrast, strictBackground, colors, textEvidence, structure }) : undefined;
+  const review = request.fidelity ? await fidelityReview({ request, jpeg, canvas, composition, protectedRects: composed.protectedRects.map((area) => ({ ...area })), plan: { text: { rect: textUnion }, layout: structure.textLayout }, quality, logoContrast: logo.logoContrast, logoCheck: logo.logoCheck, strictBackground, colors, textEvidence, structure }) : undefined;
   const preview = (await sharp(jpeg).resize({ width: 720 }).jpeg({ quality: 82 }).toBuffer()).toString("base64");
   let capturePreview;
   if (focalScreen && captures[focalScreen.captureId]) {
@@ -971,7 +979,7 @@ async function composeBase(spec, tones) {
 }
 
 /** Evidências medidas na arte final + veredito do Quality Gate de fidelidade + impressão visual. */
-async function fidelityReview({ request, jpeg, canvas, composition, protectedRects, plan, quality, logoContrast, strictBackground, colors, textEvidence, structure }) {
+async function fidelityReview({ request, jpeg, canvas, composition, protectedRects, plan, quality, logoContrast, logoCheck, strictBackground, colors, textEvidence, structure }) {
   const { evaluateFidelityGate } = await dist("application/creative-engine/creative-fidelity-gate.js");
   const { assessVariety } = await dist("application/creative-engine/visual-variety.js");
   const { evaluateSceneBackground, fingerprintArt, measureProductFidelity, measureScreen } = await dist("infrastructure/media/creative/measure-fidelity.js");
@@ -1005,7 +1013,9 @@ async function fidelityReview({ request, jpeg, canvas, composition, protectedRec
   };
   // Contrato de composição: o que era obrigatório × o que o renderizador desenhou (o gate reprova o que faltar).
   if (quality.contract?.required?.length) evidence.contract = { required: quality.contract.required, rendered: quality.contract.rendered };
-  evidence.logo = { ok: logoContrast >= (request.logoConfig?.preserveWordmarkContrast === true ? 4.5 : 1.6), warnings: quality.warnings };
+  evidence.logo = logoCheck
+    ? { ...logoCheck, warnings: quality.warnings }
+    : { ok: logoContrast >= (request.logoConfig?.preserveWordmarkContrast === true ? 4.5 : 1.6), warnings: quality.warnings };
   const fingerprint = await fingerprintArt(jpeg, {
     archetype: structure?.archetype ?? composition?.appliedArchetype ?? request.composition?.archetype ?? fidelity.archetype ?? "ai_scene", textLayout: structure?.textLayout ?? plan.layout,
     productCount: request.composition?.products?.length ?? (evidence.product ? 1 : 0), ...(fidelity.seriesKey ? { seriesKey: fidelity.seriesKey } : {}),

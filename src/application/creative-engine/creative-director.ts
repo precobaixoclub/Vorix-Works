@@ -1,7 +1,8 @@
 import { isPositiveLesson } from "./creative-memory.js";
 import { sanitizeTypography, typographyLines, typographySchema, type TypographyChoice } from "./typography.js";
 import { DIRECTOR_MUST_SHOW, type DirectorMustShow } from "./composition-contract.js";
-import { advertisingCopySchema, copyBriefLines, sanitizeAdvertisingCopy, type AdvertisingCopy } from "./advertising-copy.js";
+import { advertisingCopySchema, copyBriefLines, sanitizeAdvertisingCopy, unsupportedClaim, type AdvertisingCopy } from "./advertising-copy.js";
+import { layoutBriefLines, layoutSignature, layoutSpecSchema, layoutSummary, sanitizeLayoutSpec, type LayoutProduct, type LayoutScreen, type SanitizeLayoutContext, type SanitizedLayout } from "./layout-spec.js";
 /**
  * DIRETOR CRIATIVO AUTÔNOMO — camada compartilhada ANTES da produção de imagem, carrossel e vídeo.
  *
@@ -224,6 +225,11 @@ export type CreativeBriefInput = {
   slides?: readonly string[];
   /** Tipografia do título: restrição da marca (serifada) e fontes recentes (variedade). */
   typography?: { serifOnly?: boolean; recent?: readonly string[] };
+  /**
+   * COMPOSIÇÃO LIVRE (08/12/2026, peça única): o Diretor desenha a composição (layout-spec.ts) e o compositor a executa.
+   * Ausente = os arquétipos decidem a montagem (carrossel, vídeo, produto físico enquanto não for provado).
+   */
+  layout?: { screens: readonly LayoutScreen[]; products?: readonly LayoutProduct[]; hasCta: boolean };
 };
 
 const QUESTIONS: Record<CreativeMedium, string[]> = {
@@ -286,6 +292,10 @@ export function creativeBriefLines(input: CreativeBriefInput): string[] {
     `LINGUAGENS (repertório aberto — combine ou crie outra; nenhuma é obrigatória): ${ADVERTISING_LANGUAGES.map((item) => `${item.label} (${item.what})`).join("; ")}.`,
     `A ideia decide as ferramentas, não o contrário: não escolha um recurso (relógio, contagem, tela dividida, máscara…) só porque ele existe — ele entra quando é a melhor forma de contar ESTE conceito. Os 3 conceitos não podem depender do mesmo recurso central.`,
     ...stagingLines(input),
+    ...(input.layout && input.medium === "image" ? [
+      ...layoutBriefLines(input.layout),
+      `Encenação × composição: staging.screenUse "window" = a tela real entra como elemento interface do layout (mesma tela e trecho em staging.screenId/region); "none" = sem tela; "device" = aparelho FÍSICO em perspectiva dentro de uma foto gerada — montado pelo compositor de aparelho (aí o layout não posiciona a tela; use só quando o aparelho na cena for o argumento).`,
+    ] : []),
     // SEMÂNTICA DA CENA (07/12/2026, prova VWX-028: telefone fixo com fio e catálogo impresso numa peça de loja virtual —
     // bonito, mas anunciava outra coisa). Princípio geral, sem lista de objetos proibidos.
     `CADA ELEMENTO DA CENA PRECISA TRABALHAR PELA MENSAGEM: tudo o que aparece contribui para entender o benefício anunciado e conversa com o produto real (se o produto é digital, a cena não pode parecer anúncio de um produto físico ou de uma tecnologia antiga). Nada genérico só porque combina com a cor da marca; nada visualmente datado sem que o conceito peça.`,
@@ -365,6 +375,13 @@ export const imageDirectionSchema = {
   properties: { ...creativeDirectionSchema.properties, copy: advertisingCopySchema },
 } as const;
 
+/** Peça única com COMPOSIÇÃO LIVRE: + a especificação da composição (ver layout-spec.ts). */
+export const imageLayoutDirectionSchema = {
+  ...imageDirectionSchema,
+  required: [...imageDirectionSchema.required, "layout"],
+  properties: { ...imageDirectionSchema.properties, layout: layoutSpecSchema },
+} as const;
+
 export type ScreenUse = "device" | "window" | "none";
 export type DeviceChoice = "phone" | "laptop" | "tablet" | "monitor";
 export type ScreenStaging = { screenUse: ScreenUse; device?: DeviceChoice; screenId?: string; region?: { x: number; y: number; w: number; h: number }; framing?: string };
@@ -420,6 +437,8 @@ export type CreativeDirection = {
   mustShow?: DirectorMustShow[];
   /** Texto da peça redigido pelo Diretor e conferido (ver advertising-copy.ts). */
   copy?: AdvertisingCopy;
+  /** Composição desenhada pelo Diretor e conferida (ver layout-spec.ts); `issues` bloqueantes voltam para ele. */
+  layout?: SanitizedLayout;
 };
 
 const clamp15 = (value: unknown) => Math.max(1, Math.min(5, Math.round(Number(value) || 1)));
@@ -451,7 +470,9 @@ export const conceptScore = (c: Pick<CreativeConcept, "impact" | "originality" |
  */
 export function selectCreativeDirection(raw: unknown, ctx: { inventory: Pick<MaterialInventory, "footage">; recentConcepts?: readonly RecentConcept[]; requestedLanguages?: readonly string[]; screens?: ReadonlyArray<{ key: string; id: string }>; slides?: number; serifOnly?: boolean; recentFaces?: readonly string[];
   /** Texto que PODE ser dito (pauta + fatos) e a legenda original — conferência do texto da peça. */
-  copySource?: string; originalCaption?: string }): CreativeDirection | undefined {
+  copySource?: string; originalCaption?: string;
+  /** Composição livre: telas com tamanho, produtos, obrigatoriedade da tela real e a chamada da pauta. */
+  layout?: Omit<SanitizeLayoutContext, "checkLabel"> }): CreativeDirection | undefined {
   const value = raw as Record<string, unknown> | undefined;
   const list = Array.isArray(value?.concepts) ? (value!.concepts as Array<Record<string, unknown>>) : [];
   const concepts: CreativeConcept[] = list.slice(0, 3).map((item, index) => ({
@@ -498,6 +519,11 @@ export function selectCreativeDirection(raw: unknown, ctx: { inventory: Pick<Mat
     ...((() => { const staging = sanitizeStaging(value?.staging, { screens: ctx.screens ?? [], slides: ctx.slides ?? 1 }); return staging ? { staging } : {}; })()),
     ...((() => { const typography = sanitizeTypography(value?.typography, { serifOnly: ctx.serifOnly, recent: ctx.recentFaces }); return typography ? { typography } : {}; })()),
     ...((() => { const copy = value?.copy && ctx.copySource !== undefined ? sanitizeAdvertisingCopy(value.copy, { source: ctx.copySource, originalCaption: ctx.originalCaption, slides: ctx.slides }) : undefined; return copy ? { copy } : {}; })()),
+    ...((() => {
+      if (!ctx.layout || value?.layout === undefined) return {};
+      const source = ctx.copySource ?? "";
+      return { layout: sanitizeLayoutSpec(value.layout, { ...ctx.layout, checkLabel: (text) => unsupportedClaim(text, source) }) };
+    })()),
     ...((() => { const must = Array.isArray(value?.mustShow) ? [...new Set((value.mustShow as unknown[]).map(String).filter((item): item is DirectorMustShow => (DIRECTOR_MUST_SHOW as readonly string[]).includes(item)))] : []; return must.length ? { mustShow: must } : {}; })()),
   };
 }
@@ -548,6 +574,8 @@ export function directionRecord(direction: CreativeDirection) {
     emotion: direction.emotion, decision: direction.decision, score: direction.score, alternatives: direction.alternatives.map((item) => `${item.name}${item.rejected ? ` (descartado: ${item.rejected})` : ""}`),
     ...(direction.typography ? { typography: { face: direction.typography.face, case: direction.typography.case } } : {}),
     ...(direction.mustShow?.length ? { mustShow: direction.mustShow } : {}),
+    // Composição livre: a estrutura (para a variedade) e o resumo (auditoria e memória).
+    ...(direction.layout?.spec ? { layout: { signature: layoutSignature(direction.layout.spec).archetype, summary: layoutSummary(direction.layout.spec).slice(0, 400), rationale: direction.layout.spec.rationale, blocking: direction.layout.issues.filter((item) => item.blocking).map((item) => item.code) } } : {}),
     ...(direction.copy ? { copy: { headline: direction.copy.headline, support: direction.copy.support, captionProposed: Boolean(direction.copy.caption), rejected: direction.copy.rejected } } : {}),
     // Como a tela apareceu (a memória conta aparelho × janela × sem tela para pedir variedade ao Diretor).
     ...(direction.staging ? { staging: { screenUse: direction.staging.screenUse, ...(direction.staging.device ? { device: direction.staging.device } : {}), slides: direction.staging.slides.map((item) => ({ role: item.role, screenUse: item.screenUse, ...(item.device ? { device: item.device } : {}) })) } } : {}),
@@ -584,5 +612,5 @@ export function recentConceptsFrom(records: ReadonlyArray<{ direction?: { name?:
 /** Monta o brief completo de uma pauta do Bolsão (usado pelo backend do piloto e pela API). */
 export function briefFromIdea(input: Omit<CreativeBriefInput, "briefing"> & { instructions: ReadonlyArray<string | undefined> }) {
   const briefing = classifyBriefing({ intent: [input.idea.title, input.idea.keyMessage, input.idea.concept].filter(Boolean).join(" — "), instructions: input.instructions });
-  return { briefing, prompt: creativeBriefLines({ ...input, briefing }).join("\n"), schema: input.medium === "video" ? creativeDirectionSchema : imageDirectionSchema };
+  return { briefing, prompt: creativeBriefLines({ ...input, briefing }).join("\n"), schema: input.medium === "video" ? creativeDirectionSchema : input.layout && input.medium === "image" ? imageLayoutDirectionSchema : imageDirectionSchema };
 }

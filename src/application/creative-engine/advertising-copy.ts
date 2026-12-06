@@ -44,6 +44,9 @@ const NUMBER_RE = /(?:r\$\s?)?\d+(?:[.,]\d+)*\s?(?:%|x\b|vezes\b|dias?\b|horas?\
 /** Promessas que só podem aparecer se a pauta disser. */
 const PROMISE_RE = /\b(garantid\w*|garante\w*|100\s?%|gratis|gratuit\w*|sem custo|o melhor do (?:brasil|mercado)|lider\w* de mercado|resultado certo|aumente suas vendas em)\b/gi;
 
+/** Afirmação sem respaldo na fonte (número, preço, prazo, promessa, URL…) — usada também nos rótulos da composição livre. */
+export const unsupportedClaim = (text: string, source: string): string | undefined => unsupported(text, source);
+
 function unsupported(text: string, source: string): string | undefined {
   const src = norm(source);
   for (const match of norm(text).matchAll(NUMBER_RE)) {

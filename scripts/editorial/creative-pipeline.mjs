@@ -337,7 +337,9 @@ export async function produceScreen({ planned, brand, assets, history, render, g
     // CORREÇÃO PELA ETAPA RESPONSÁVEL (revisão por critérios): nunca "gerar de novo" por padrão.
     const route = routeDiagnosis(generation?.sceneReview?.diagnosis);
     if (route) {
-      if (route.concept) return { ok: false, needsDirector: "concept", attempts, localFixes, generation, diagnosis: generation.sceneReview.diagnosis, reason: `Conceito: ${route.concept}`.slice(0, 500) };
+      // Conceito só depois do defeito local grave (corrigível sem o Diretor) — ver correctionOrder.
+      const localPending = (route.localGrave || !route.conceptGrave) && Boolean(route.capture || route.layout || route.logo) && localRounds < 2 && attempt < maxAttempts;
+      if (route.concept && !localPending) return { ok: false, needsDirector: "concept", attempts, localFixes, generation, diagnosis: generation.sceneReview.diagnosis, reason: `Conceito: ${route.concept}`.slice(0, 500) };
       if (route.copy && !route.photo.length) return { ok: false, needsDirector: "copy", attempts, localFixes, generation: { ...generation, archetype }, diagnosis: generation.sceneReview.diagnosis, reason: `Texto: ${route.copy}`.slice(0, 500) };
       const local = route.capture || route.layout || route.logo;
       if (local && localRounds < 2 && attempt < maxAttempts) {
@@ -459,6 +461,7 @@ export function routeDiagnosis(diagnosis) {
   const items = (Array.isArray(diagnosis) ? diagnosis : []).filter((item) => item && item.severity !== "leve");
   if (!items.length) return undefined;
   const at = (...stages) => items.filter((item) => stages.includes(item.stage)).map((item) => `${item.element}: ${item.problem}`).join("; ") || undefined;
+  const grave = (...stages) => items.some((item) => item.severity === "grave" && stages.includes(item.stage));
   return {
     concept: at("conceito"),
     copy: at("texto"),
@@ -466,7 +469,27 @@ export function routeDiagnosis(diagnosis) {
     layout: at("layout", "tipografia"),
     logo: at("logo"),
     photo: items.filter((item) => item.stage === "fotografia").map((item) => `${item.element}: ${item.problem}.`),
+    // Severidade por etapa (causa 3 da prova VWX-028b: um defeito GRAVE corrigível localmente foi ignorado e o motor
+    // gastou a única reformulação do Diretor num conceito MÉDIO).
+    conceptGrave: grave("conceito"),
+    localGrave: grave("ativo_real", "layout", "tipografia", "logo"),
   };
+}
+
+/**
+ * ORDEM DA CORREÇÃO (08/12/2026): local (recorte, posição, tamanho, contraste, sobreposição, logo) → fotografia (só quando
+ * o ativo gerado precisa mudar) → conceito (só quando o conceito é o defeito grave e não há defeito local a corrigir
+ * antes, ou depois que a correção local já foi tentada). Devolve "local" | "photo" | "concept" | "copy" | undefined.
+ */
+export function correctionOrder(route, { localTried = false, canGenerate = true } = {}) {
+  if (!route) return undefined;
+  const hasLocal = Boolean(route.capture || route.layout || route.logo);
+  if (hasLocal && !localTried) return "local";
+  if (route.concept && (route.conceptGrave || localTried || !hasLocal) && !(route.photo.length && !route.conceptGrave && canGenerate)) return "concept";
+  if (route.photo.length && canGenerate) return "photo";
+  if (route.copy) return "copy";
+  if (route.concept) return "concept";
+  return hasLocal ? "local" : undefined;
 }
 
 // ---------------------------------------------------------------- revisão manual
@@ -583,7 +606,8 @@ export function sceneReviewV2(review) {
   const diagnosis = [...elements, ...weak.filter((item) => !elements.some((element) => element.stage === CRITERION_STAGE[item.key]))
     .map((item) => ({ element: item.label, problem: `nota ${item.value}/10`, severity: item.value < 5 ? "grave" : "media", stage: CRITERION_STAGE[item.key] }))];
   // Erro objetivo que não é dado inventado também tem dono: obrigatório ausente → ativo real; texto cortado/coberto → layout.
-  const OBJECTIVE_STAGE = { obrigatorio_ausente: "ativo_real", texto_cortado: "layout", sobreposicao_leitura: "layout" };
+  // sobreposicao_objeto (08/12/2026, prova VWX-028b): título sobre a poltrona/bule — antes nem era defeito.
+  const OBJECTIVE_STAGE = { obrigatorio_ausente: "ativo_real", texto_cortado: "layout", sobreposicao_leitura: "layout", sobreposicao_objeto: "layout" };
   for (const item of objective) {
     if (OBJECTIVE_STAGE[item.code] && !diagnosis.some((entry) => entry.stage === OBJECTIVE_STAGE[item.code] && entry.severity === "grave")) {
       diagnosis.push({ element: item.code.replace(/_/g, " "), problem: item.detail || item.code, severity: "grave", stage: OBJECTIVE_STAGE[item.code] });
@@ -637,3 +661,213 @@ export function logoAdjustment(reason, current = {}) {
   if (/\b(caixa|fundo|quadrado|retangulo|tarja)\b/.test(text)) return { ...current, treatment: "none" };
   return { ...current, treatment: "halo" };
 }
+
+// ---------------------------------------------------------------- composição livre (08/12/2026)
+
+/** Códigos da prova sem custo da composição livre que voltam para o Diretor corrigir (nada é descartado em silêncio). */
+export const FREE_LAYOUT_BLOCKING = new Set(["MUST_SHOW_ABSENT", "INTERFACE_ILLEGIBLE", "INTERFACE_TRIMMED", "TEXT_OVERFLOW", "OVERLAP", "FOCAL_COMPETITION", "MISSING_HEADLINE", "MISSING_INTERFACE", "SOURCE_UNKNOWN", "OUT_OF_CANVAS", "TOO_SMALL", "PHOTO_MISSING_AREA", "LAYOUT_MISSING", "CAPTURE_NO_INTERFACE"]);
+
+/**
+ * Deslocamento da foto para tirar o assunto de baixo do texto (correção local, sem gerar): empurra a foto no sentido
+ * oposto ao texto, até a folga do recorte. `hits` = [{ text: ink do texto, area: retângulo do assunto }].
+ */
+export function sceneShiftAway(hits, current = { x: 0, y: 0 }) {
+  if (!hits.length) return current;
+  let dx = 0, dy = 0;
+  for (const { text, area } of hits) {
+    dx += Math.sign((area.x + area.w / 2) - (text.x + text.w / 2));
+    dy += Math.sign((area.y + area.h / 2) - (text.y + text.h / 2));
+  }
+  // O recorte anda no sentido CONTRÁRIO ao que se quer mover o assunto: assunto para a direita = recorte para a esquerda.
+  const clamp = (value) => Math.max(-1, Math.min(1, value));
+  return { x: clamp(current.x - Math.sign(dx) * 0.8), y: clamp(current.y - Math.sign(dy) * 0.8) };
+}
+
+/**
+ * UMA tela pela COMPOSIÇÃO LIVRE do Diretor (layout-spec.ts). Diferente de produceScreen, não há molde: a especificação
+ * conferida é executada exatamente. Ordem:
+ * 1) o que a tela precisa mostrar (mustShow): frases localizadas na captura (OCR); ausentes → recaptura local (quando a
+ *    captura tem origem) → senão volta ao Diretor;
+ * 2) prova sem custo (sem a foto): legibilidade, corte, texto que não cabe, interface no trecho — bloqueio volta ao Diretor
+ *    ANTES de gerar (`layoutBlocked`);
+ * 3) foto gerada só quando a composição tem foto (background.kind "photo"), no máximo `maxGenerations`; base reaproveitada
+ *    entre composições (`reuse`);
+ * 4) texto sobre objeto da foto: correção local (deslocar a foto; véu/painel) antes da revisão;
+ * 5) revisão por critérios com a composição planejada; reprovação → correção na ordem local → foto → conceito.
+ * Devolve o mesmo formato de produceScreen (+ `layoutBlocked`/`needsLayout` com os problemas para o Diretor).
+ */
+export async function produceFreeScreen({ planned, brand, layout, captures, history, render, generateAi, reviewScene, contract, locateMustShow, recapture, inspectCapture, reuse, maxGenerations = 2, maxRenders = 3, onRender, seriesKey }) {
+  const attempts = [];
+  const localFixes = [];
+  const screen = withoutRepeatedCta(planned.screen);
+  const { spec: planSpec } = planned;
+  let spec = layout?.spec;
+  const blockingOf = (issues) => (issues ?? []).filter((item) => item.blocking && FREE_LAYOUT_BLOCKING.has(item.code));
+  const initial = blockingOf(layout?.issues);
+  if (!spec || initial.length) {
+    attempts.push({ attempt: 0, archetype: "livre", outcome: "preflight_blocked", codes: initial.map((item) => item.code), reason: `Composição conferida antes de gerar: ${initial.map((item) => item.message).join(" | ") || "sem composição"}`.slice(0, 600) });
+    return { ok: false, layoutBlocked: true, issues: initial.length ? initial : [{ code: "LAYOUT_MISSING", message: "o Diretor não devolveu a composição", blocking: true }], attempts, localFixes, reason: `Composição: ${initial.map((item) => item.message).join(" | ") || "ausente"}`.slice(0, 500) };
+  }
+  const available = { ...captures };
+  const interfaces = () => spec.elements.filter((item) => item.role === "interface");
+  // 1) O QUE A TELA PRECISA MOSTRAR: frases localizadas na captura real.
+  const mustShowFound = {};
+  for (const element of interfaces()) {
+    if (!element.mustShow?.length || !locateMustShow) continue;
+    let found = await locateMustShow(element.source, element.mustShow).catch(() => undefined);
+    if (!found) continue;
+    const missing = found.filter((item) => !item.box).map((item) => item.text);
+    if (missing.length && recapture) {
+      // Recaptura LOCAL (gravador da marca, só o domínio dela) rolando até o texto pedido; vale só nesta peça.
+      const fresh = await recapture(element.source, missing).catch((error) => ({ error: String(error?.message ?? error).slice(0, 200) }));
+      if (fresh?.id && fresh.data) {
+        const again = await locateMustShow(fresh.id, element.mustShow, fresh).catch(() => undefined);
+        if (again && again.filter((item) => !item.box).length < missing.length) {
+          available[fresh.id] = fresh;
+          spec = { ...spec, elements: spec.elements.map((item) => (item.id === element.id ? { ...item, source: fresh.id, region: undefined } : item)) };
+          found = again;
+          localFixes.push({ code: "MUST_SHOW_RECAPTURED", fix: `nova captura local de ${element.sourceKey ?? element.source} rolada até ${missing.map((text) => `"${text}"`).join(", ")}`, keptScene: true });
+          attempts.push({ attempt: 0, archetype: "livre", outcome: "local_fix", reason: `Recaptura local (sem gerar): a captura não mostrava ${missing.join(", ")}; nova foto do site com o trecho pedido (${fresh.width}×${fresh.height}).` });
+        }
+      } else if (fresh?.error) attempts.push({ attempt: 0, archetype: "livre", outcome: "failed", reason: `Recaptura local indisponível: ${fresh.error}` });
+    }
+    mustShowFound[element.id] = found;
+  }
+  const requestBase = (extra = {}) => {
+    const used = Object.fromEntries(interfaces().map((item) => [item.source, available[item.source]]).filter(([, item]) => item?.data));
+    const ids = interfaces().map((item) => item.source);
+    const first = available[ids[0]];
+    const operation = spec.background.kind === "photo" ? "ai_scene_with_composite" : "deterministic_composite";
+    // Gate: a referência exigida é a tela que a composição usa (não a do plano original).
+    const fidelity = {
+      spec: { mode: planSpec.mode, subject: first?.feature ? { kind: "feature", key: first.feature, label: first.label ?? planSpec.subject?.label } : planSpec.subject,
+        requiredReferences: ids.length ? ids.map((id) => ({ id, role: "software_capture", ...(available[id]?.label ? { label: available[id].label } : {}) })) : (planSpec.mode === "software" ? [] : planSpec.requiredReferences), blockers: planSpec.blockers },
+      operation, archetype: "livre", transmittedReferenceIds: ids, ...(seriesKey ? { seriesKey } : {}), revisionContext: { attempt: attempts.length + 1, maxAttempts: maxRenders, spentUsd: 0, budgetUsd: 0, aiAttemptCostUsd: 0 },
+    };
+    return { ...brand, ...screen, presentation: planSpec.presentation, history, fidelity, layoutSpec: spec, layoutAdjustments: layout.adjustments ?? [], captures: used, ...extra };
+  };
+  // 2) PROVA SEM CUSTO: geometria, texto, mustShow e interface no trecho — sem a foto.
+  let probe;
+  try { probe = await render(requestBase({ layoutPreflight: true, mustShowFound, fidelity: undefined })); }
+  catch (error) { attempts.push({ attempt: 0, archetype: "livre", outcome: "preflight_inconclusive", reason: `Prova da composição falhou (segue): ${String(error?.message ?? error).slice(0, 200)}` }); }
+  if (probe?.feasibility) {
+    // Contraste do texto sobre a FOTO não se mede sem ela (o marcador é neutro): só os outros bloqueios contam aqui.
+    const overPhoto = new Set((probe.quality?.texts ?? []).filter((item) => probe.feasibility.photo && intersects(item.ink, probe.feasibility.photo.rect)).map((item) => item.id));
+    const blocking = blockingOf(probe.feasibility.issues).filter((item) => !(item.code === "TEXT_ILLEGIBLE" && overPhoto.has(item.element)));
+    if (probe.feasibility.layoutSpec) spec = probe.feasibility.layoutSpec;
+    for (const fix of probe.feasibility.adjustments ?? []) if (/trecho ampliado/.test(fix)) localFixes.push({ code: "MUST_SHOW_REGION", fix, keptScene: true });
+    // Interface de verdade no trecho mostrado (OCR): trecho só com foto/fundo da página não prova nada.
+    for (const shown of probe.feasibility.screens ?? []) {
+      const ui = inspectCapture ? await inspectCapture(shown.captureId, shown.sourceRegion, available[shown.captureId]).catch(() => undefined) : undefined;
+      if (ui) shown.interfaceWords = ui.count;
+      if (ui && ui.count < MIN_INTERFACE_WORDS) blocking.push({ code: "CAPTURE_NO_INTERFACE", element: shown.element, blocking: true, message: `${shown.element}: o trecho mostrado da tela real não tem interface legível (${ui.count} palavra(s) lida(s))` });
+    }
+    attempts.push({ attempt: 0, archetype: "livre", outcome: blocking.length ? "preflight_blocked" : "preflight_pass", codes: blocking.map((item) => item.code),
+      measures: { screens: (probe.feasibility.screens ?? []).map((item) => `${item.element} ${item.renderedTextPx}px${item.interfaceWords !== undefined ? ` ${item.interfaceWords} palavras` : ""}`).join("; ") },
+      reason: blocking.length ? `Composição barrada antes de gerar: ${blocking.map((item) => item.message).join(" | ")}`.slice(0, 600) : `Composição conferida antes de gerar (${(probe.feasibility.adjustments ?? []).length} ajuste(s) registrado(s))` });
+    if (blocking.length) return { ok: false, layoutBlocked: true, issues: blocking, attempts, localFixes, layoutSpec: spec, reason: `Composição: ${blocking.map((item) => item.message).join(" | ")}`.slice(0, 500) };
+  }
+  // 3) BASE: foto gerada só quando a composição tem foto.
+  let generation = reuse?.base ? { ...reuse, reused: true } : undefined;
+  let generations = 0;
+  let correction;
+  let generationCause = "primeira geração";
+  let lastPhotoProblem;
+  let escalate = false;
+  let sceneShift;
+  let scrimFloor;
+  let localRounds = 0;
+  for (let attempt = 1; attempt <= maxRenders; attempt += 1) {
+    if (spec.background.kind === "photo" && (!generation || correction)) {
+      if (generations >= maxGenerations || !generateAi) {
+        attempts.push({ attempt, archetype: "livre", outcome: "failed", reason: `Orçamento de geração esgotado (${generations}/${maxGenerations}) para a foto da composição.` });
+        break;
+      }
+      generations += 1;
+      const generated = await generateAi({ spec: planSpec, archetype: "livre", instruction: planned.instruction, layoutSpec: spec, transmitted: [], correction, cause: generationCause, escalate });
+      if (!generated) { attempts.push({ attempt, archetype: "livre", outcome: "failed", reason: "IA indisponível para a foto da composição." }); break; }
+      generation = { archetype: "livre", operation: "ai_scene_with_composite", base: generated.base, layout: generated.layout, logoPlacement: generated.logoPlacement, protectedAreas: generated.protectedAreas ?? [], reused: false };
+      correction = undefined;
+      sceneShift = undefined;
+    }
+    const scrim = scrimFloor && ["none", "soft", "panel"].indexOf(scrimFloor) > ["none", "soft", "panel"].indexOf(spec.scrim) ? scrimFloor : spec.scrim;
+    const request = requestBase({ layoutSpec: { ...spec, scrim }, ...(generation ? { base: generation.base, protectedAreas: generation.protectedAreas ?? [] } : {}), ...(sceneShift ? { sceneShift } : {}) });
+    let result;
+    try {
+      result = await render(request);
+    } catch (error) {
+      const message = String(error?.message ?? error);
+      attempts.push({ attempt, archetype: "livre", outcome: "failed", reason: message.slice(0, 300) });
+      if (!/QUALITY_/.test(message)) throw error;
+      break;
+    }
+    onRender?.({ attempt, archetype: "livre", stage: "render", image: result.image, preview: result.preview, gate: result.gate, generation });
+    const blocking = blockingOf(result.feasibility?.blocking);
+    // 4) TEXTO SOBRE OBJETO DA FOTO (assunto, rosto, produto) sem declaração: desloca a foto; depois, painel atrás do texto.
+    const underText = (result.quality?.objectsUnderText ?? []).filter((item) => ["face", "person", "product", "key_object"].includes(item.kind) && !item.element);
+    if (underText.length && localRounds < 2 && attempt < maxRenders && generation) {
+      localRounds += 1;
+      const texts = result.quality.texts ?? [];
+      const areas = result.quality.protectedAreas ?? [];
+      const hits = underText.map((item) => ({ text: texts.find((entry) => entry.id === item.text)?.ink, area: areas.find((entry) => entry.kind === item.kind) })).filter((item) => item.text && item.area);
+      const fix = !sceneShift && hits.length ? "foto deslocada para tirar o assunto de baixo do texto" : "painel atrás do texto sobre a foto";
+      if (!sceneShift && hits.length) sceneShift = sceneShiftAway(hits); else scrimFloor = "panel";
+      localFixes.push({ code: "TEXT_OVER_OBJECT", fix, keptScene: true });
+      attempts.push({ attempt, archetype: "livre", outcome: "local_fix", reason: `Correção local (sem gerar): texto sobre ${underText.map((item) => `${item.kind} (${item.text})`).join(", ")} → ${fix}.` });
+      continue;
+    }
+    if (blocking.length) {
+      attempts.push({ attempt, archetype: "livre", outcome: "rejected", codes: blocking.map((item) => item.code), reason: blocking.map((item) => item.message).join(" | ").slice(0, 400) });
+      return { ok: false, needsLayout: true, issues: blocking, attempts, localFixes, generation, layoutSpec: spec, reason: `Composição: ${blocking.map((item) => item.message).join(" | ")}`.slice(0, 500) };
+    }
+    // CONTRATO por código (obrigatórios) antes de pagar a revisão.
+    if (contract && result.gate) {
+      const screenEvidence = result.evidence?.screen;
+      const ui = screenEvidence?.composited && inspectCapture ? await inspectCapture(screenEvidence.captureId ?? interfaces()[0]?.source, screenEvidence.sourceRegion, available[screenEvidence.captureId ?? interfaces()[0]?.source]).catch(() => undefined) : undefined;
+      const violations = contractViolations(contract, { evidence: result.evidence, interface: ui, mode: planSpec.mode });
+      if (violations.length) {
+        attempts.push({ attempt, archetype: "livre", outcome: "contract_violation", codes: violations.map((item) => item.code), reason: violations.map((item) => item.message).join(" | ").slice(0, 400) });
+        return { ok: false, needsLayout: true, issues: violations.map((item) => ({ code: item.code, message: item.message, blocking: true })), attempts, localFixes, generation, layoutSpec: spec, contractViolations: violations, reason: `Contrato: ${violations.map((item) => item.message).join(" | ")}`.slice(0, 500) };
+      }
+    }
+    if (!result.gate) {
+      attempts.push({ attempt, archetype: "livre", outcome: "failed", reason: "Quality Gate sem veredito (inconclusivo)." });
+      return { ok: false, attempts, localFixes, generation, reason: "Quality Gate sem veredito (inconclusivo) — encaminhada para revisão." };
+    }
+    // 5) REVISÃO POR CRITÉRIOS com a composição planejada (a composição é decisão criativa: sempre revisada).
+    if (result.gate.approved === true && reviewScene) {
+      const sceneReview = await reviewScene({ spec: planSpec, instruction: planned.instruction, image: result.image, preview: result.preview, capturePreview: result.capturePreview, layout: spec, quality: result.quality });
+      if (generation) generation.sceneReview = sceneReview;
+      const verified = await render({ ...request, fidelity: { ...request.fidelity, sceneReviewRequired: true, sceneReview } });
+      if (!result.gate.imageSha256 || verified.gate?.imageSha256 !== result.gate.imageSha256) return { ok: false, attempts, localFixes, generation, reason: "A arte mudou durante a revisão visual." };
+      result = { ...verified, sceneReview };
+    }
+    attempts.push({ attempt, archetype: "livre", outcome: result.gate.approved === true ? "approved" : "rejected", gate: result.gate, revision: result.revision, ...(generation?.reused ? { reused: true } : {}), ...(result.sceneReview?.diagnosis?.length ? { diagnosis: result.sceneReview.diagnosis } : {}) });
+    if (result.gate.approved === true) return { ok: true, image: result.image, preview: result.preview, quality: result.quality, gate: result.gate, fingerprint: result.fingerprint, evidence: result.evidence, archetype: result.quality?.structure?.archetype ?? "livre", attempts, spentUsd: 0, localFixes, layoutSpec: spec, sceneReview: result.sceneReview, ...(generation ? { generation } : {}) };
+    const diagnosis = result.sceneReview?.diagnosis;
+    const route = routeDiagnosis(diagnosis);
+    const order = correctionOrder(route, { localTried: localRounds > 0 || localFixes.some((fix) => fix.code === "REVIEW_LAYOUT"), canGenerate: spec.background.kind === "photo" && generations < maxGenerations });
+    if (order === "local") {
+      // Defeito de montagem (recorte, posição, tamanho, sobreposição, logo): o Diretor corrige a COMPOSIÇÃO com o mesmo
+      // conceito e a mesma foto (base reaproveitada) — sem gerar e sem gastar a reformulação de conceito.
+      localFixes.push({ code: "REVIEW_LAYOUT", fix: "composição devolvida ao Diretor (mesma foto, mesmo conceito)", keptScene: Boolean(generation) });
+      return { ok: false, needsLayout: true, attempts, localFixes, generation, layoutSpec: spec, diagnosis, issues: (diagnosis ?? []).filter((item) => item.severity !== "leve" && ["ativo_real", "layout", "tipografia", "logo"].includes(item.stage)).map((item) => ({ code: `REVIEW_${item.stage.toUpperCase()}`, message: `${item.element}: ${item.problem}`, blocking: true })),
+        reason: `Montagem: ${[route.capture, route.layout, route.logo].filter(Boolean).join(" | ")}`.slice(0, 500) };
+    }
+    if (order === "photo") {
+      const problem = route.photo.join(" ");
+      escalate = Boolean(lastPhotoProblem) && similarProblem(lastPhotoProblem, problem);
+      lastPhotoProblem = problem;
+      correction = `Corrija SÓ isto na fotografia, mantendo o conceito, o enquadramento geral e o que já estava bom: ${problem}`.slice(0, 600);
+      generationCause = `fotografia: ${problem}`.slice(0, 160);
+      continue;
+    }
+    if (order === "concept") return { ok: false, needsDirector: "concept", attempts, localFixes, generation, diagnosis, reason: `Conceito: ${route.concept}`.slice(0, 500) };
+    if (order === "copy") return { ok: false, needsDirector: "copy", attempts, localFixes, generation, diagnosis, reason: `Texto: ${route.copy}`.slice(0, 500) };
+    break;
+  }
+  const last = attempts.at(-1);
+  return { ok: false, attempts, localFixes, generation, layoutSpec: spec, reason: last?.revision?.reason ?? last?.reason ?? "Não aprovada pelo Quality Gate." };
+}
+
+const intersects = (a, b) => Boolean(a && b) && Math.min(a.x + a.w, b.x + b.w) > Math.max(a.x, b.x) && Math.min(a.y + a.h, b.y + b.h) > Math.max(a.y, b.y);

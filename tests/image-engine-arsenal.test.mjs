@@ -434,7 +434,10 @@ test("imagem conceitual nunca desenha site/app: botões, formulários e cartões
 test("Codex sem imagem: nova tentativa e depois composição controlada — nunca derruba a marca (04/12/2026, Vorix)", async () => {
   const src = (await import("node:fs")).readFileSync("scripts/editorial/codex-social-schedule.mjs", "utf8");
   assert.match(src, /if \(tries >= 2 \|\| \/excedeu o horário\/\.test\(detail\) \|\| codexQuota\) return undefined;/, "2ª falha = IA indisponível (o pipeline usa a composição controlada)");
-  assert.match(src, /o Codex respondeu sem imagem: /, "o erro registra o que o Codex devolveu");
+  // 08/12/2026: sem imagem no caminho informado, a sessão do Codex é consultada antes (generated-image.mjs); o erro final
+  // continua registrando o que o Codex devolveu.
+  assert.match(src, /\(resposta: \$\{String\(last\)/, "o erro registra o que o Codex devolveu");
+  assert.match(src, /resolveGeneratedImage\(\{ claimed: plan\?\.image, threadId: parsed\.threadId, generatedDir, startedMs \}\)/);
   // O pipeline trata `undefined` como IA indisponível e segue com a composição controlada.
   const renders = [];
   const planned = { spec: { mode: "conceptual", composition: { archetype: "concept_scene", fallback: "typographic", alternatives: [] }, subject: {}, requiredReferences: [], blockers: [] }, screen: { headline: "h" }, transmitted: [], instruction: "i" };

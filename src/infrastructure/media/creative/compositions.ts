@@ -94,7 +94,7 @@ async function fitBase(scene: Buffer | undefined, tones: BrandTones, glow?: Para
 }
 
 /** Sombra suave a partir da silhueta (alpha) da camada. */
-async function silhouetteShadow(layer: Buffer, opacity: number, blur: number): Promise<Buffer> {
+export async function silhouetteShadow(layer: Buffer, opacity: number, blur: number): Promise<Buffer> {
   const { data, info } = await sharp(layer).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
   const shadow = Buffer.alloc(data.length);
   for (let index = 0; index < data.length; index += 4) shadow[index + 3] = Math.round(data[index + 3] * opacity);
@@ -105,7 +105,7 @@ async function roundedMask(buffer: Buffer, width: number, height: number, radius
   return sharp(buffer).resize(width, height, { fit: "cover", position: "centre" }).composite([{ input: svg(`<rect width="${width}" height="${height}" rx="${radius}" fill="#fff"/>`, width, height), blend: "dest-in" }]).png().toBuffer();
 }
 
-type Placed = { input: Buffer; left: number; top: number };
+export type Placed = { input: Buffer; left: number; top: number };
 /** Distância mínima entre a peça e a lateral da arte. */
 const EDGE_MARGIN = 24;
 
@@ -132,7 +132,7 @@ async function placeCutout(cutout: ProductCutout, targetHeight: number, anchor: 
   return { layer: { input: cropped, left, top }, rect: { x: left, y: top, w: width, h: height }, shadow: { input: shadow, left: left + 14, top: top + 18 } };
 }
 
-async function compose(base: Buffer, layers: Placed[]): Promise<Buffer> {
+export async function compose(base: Buffer, layers: Placed[]): Promise<Buffer> {
   // `sharp` recusa camadas maiores que a base ou fora dela: recorta cada camada ao canvas antes.
   const safe: Placed[] = [];
   for (const layer of layers) {
@@ -524,7 +524,7 @@ async function captureRaw(capture: CaptureInput, region?: Rect) {
   return pipeline.ensureAlpha().raw().toBuffer({ resolveWithObject: true });
 }
 
-async function screenLayer(capture: CaptureInput, quad: Quad, region?: Rect) {
+export async function screenLayer(capture: CaptureInput, quad: Quad, region?: Rect) {
   const { data, info } = await captureRaw(capture, region);
   const layer = warpIntoQuad({ data, width: info.width, height: info.height }, quad, W, H);
   const scale = quadScale(quad, info.width, info.height);
@@ -546,7 +546,7 @@ async function screenLayer(capture: CaptureInput, quad: Quad, region?: Rect) {
 }
 
 /** Janela de navegador reta com a captura real — moldura, barra com os três pontos e endereço. */
-async function browserWindow(capture: CaptureInput, box: Rect, tones: BrandTones, region?: Rect) {
+export async function browserWindow(capture: CaptureInput, box: Rect, tones: BrandTones, region?: Rect) {
   const bar = 40;
   const screen: Quad = [{ x: box.x, y: box.y + bar }, { x: box.x + box.w, y: box.y + bar }, { x: box.x + box.w, y: box.y + box.h }, { x: box.x, y: box.y + box.h }];
   const frame = svg(`<defs><clipPath id="c"><rect x="${box.x}" y="${box.y}" width="${box.w}" height="${box.h}" rx="16"/></clipPath></defs>

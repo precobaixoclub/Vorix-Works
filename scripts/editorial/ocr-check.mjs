@@ -88,6 +88,34 @@ export function wordsInRegion(boxes, region) {
   return { count: inside.length, words: inside.slice(0, 12).map((box) => box.word) };
 }
 
+/**
+ * FRASE DA INTERFACE (08/12/2026, composição livre): caixa (px da captura) da sequência de palavras lidas na mesma linha
+ * que cobre a frase (tolerante a uma letra trocada). undefined = a captura não mostra a frase — o Diretor pediu um texto
+ * que a tela real não tem (não se inventa interface). `boxes` = ocrWordBoxes.
+ */
+export function locatePhrase(boxes, phrase) {
+  const wanted = normalizeWords(phrase).filter((word) => word.length >= 3);
+  if (!wanted.length || !Array.isArray(boxes) || !boxes.length) return undefined;
+  const near = (a, b) => a === b || close(a, b) || (b.length >= 5 && a.startsWith(b.slice(0, -1)) && a.length <= b.length + 1);
+  let best;
+  for (const [index, first] of boxes.entries()) {
+    if (!near(first.word, wanted[0])) continue;
+    let box = { x: first.x, y: first.y, w: first.w, h: first.h };
+    let hits = 1;
+    let cursor = index;
+    for (const word of wanted.slice(1)) {
+      const nextIndex = boxes.findIndex((candidate, at) => at > cursor && at <= cursor + 3 && near(candidate.word, word) && Math.abs(candidate.y + candidate.h / 2 - (box.y + box.h / 2)) < Math.max(box.h, candidate.h) * 2.2);
+      if (nextIndex < 0) continue;
+      const next = boxes[nextIndex];
+      box = { x: Math.min(box.x, next.x), y: Math.min(box.y, next.y), w: Math.max(box.x + box.w, next.x + next.w) - Math.min(box.x, next.x), h: Math.max(box.y + box.h, next.y + next.h) - Math.min(box.y, next.y) };
+      hits += 1;
+      cursor = nextIndex;
+    }
+    if (hits / wanted.length >= 0.6 && (!best || hits > best.hits)) best = { box, hits };
+  }
+  return best?.box;
+}
+
 /** Mínimo de palavras legíveis para um trecho de captura contar como INTERFACE (não só foto ou fundo). */
 export const MIN_INTERFACE_WORDS = 4;
 

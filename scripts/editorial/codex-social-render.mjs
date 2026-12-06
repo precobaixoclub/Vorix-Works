@@ -344,10 +344,76 @@ async function catalogBase(photos, surface) {
   return { input, areas, labels: layers.map(({ column, color }) => ({ left: column, width: panelWidth, top: labelTop, color })) };
 }
 
+/**
+ * LOGO OFICIAL numa caixa (layout do molde ou da composição livre): a versão cadastrada compatível com o fundo REAL da
+ * caixa, sem placa; versão monocromática da oficial quando o contraste não basta; halo/sombra/placa só se a marca pedir.
+ */
+export async function placeLogo({ raw, box, align, logos, logoConfig, darkest, lightest }) {
+  // Logo: versão compatível com o fundo real daquele canto; tratamento só se o contraste pedir.
+  const background = regionStats(raw.data, raw.info.channels, box);
+  const tone = background.mean < 0.2 ? "DARK" : "LIGHT";
+  const fullMark = logoConfig?.preserveWordmarkContrast === true;
+  const minimumLogoContrast = fullMark ? 4.5 : MIN_LOGO_CONTRAST;
+  const backgroundTones = [background.p10, background.mean, background.p90];
+  const inkContrast = (ink) => Math.min(...backgroundTones.map((value) => contrastRatio(ink, value)));
+  const readableContrast = (logo) => fullMark
+    ? Math.min(...logo.fullMarkTones.map(inkContrast))
+    : logoLegibility(logo, background.mean);
+  // O rótulo do cadastro é conferido com a cor real do arquivo: versão "para fundo escuro" que é escura
+  // (ou vice-versa) não conta como compatível e vira aviso no relatório.
+  const assetWarnings = logos.filter((logo) => mislabeled(logo)).map((logo) => `versão ${logo.variant} da logo está cadastrada para fundo ${logo.backgrounds.includes("DARK") ? "escuro, mas é escura" : "claro, mas é clara"}`);
+  const rank = (entry) => Number(fullMark && entry.contrast >= minimumLogoContrast) * 10
+    + Number(entry.compatible) * 2 + Math.min(entry.contrast, minimumLogoContrast + 1.5);
+  const ranked = logos.map((logo) => ({ logo, contrast: readableContrast(logo), compatible: !mislabeled(logo) && (logo.backgrounds.length === 0 || logo.backgrounds.includes(tone)) }))
+    .sort((a, b) => rank(b) - rank(a));
+  const chosen = ranked[0];
+  const size = { w: Math.round(Math.min(box.w, box.h * chosen.logo.aspect)), h: Math.round(Math.min(box.h, box.w / chosen.logo.aspect)) };
+  const rect = { x: box.x + Math.round((box.w - size.w) / 2), y: box.y + Math.round((box.h - size.h) / 2), ...size };
+  if (align === "left") rect.x = box.x;
+  if (align === "right") rect.x = box.x + box.w - size.w;
+  const requestedTreatment = ["none", "shadow", "halo", "plate"].includes(logoConfig?.treatment) ? logoConfig.treatment : "auto";
+  // Sem contraste suficiente: versão monocromática da logo oficial (branca no escuro, preta no claro), nítida —
+  // o halo/sombra desfocado parecia um borrão (retorno do usuário, 25/11/2026). Halo/sombra só se a marca pedir.
+  const treatment = fullMark && chosen.contrast < minimumLogoContrast ? "mono" :
+    requestedTreatment !== "auto" ? requestedTreatment : chosen.contrast >= minimumLogoContrast ? "none" : "mono";
+  const glowRgb = hexRgb(chosen.logo.luminance > 0.4 ? darkest : lightest);
+  const layers = [];
+  let logoContrast = chosen.contrast;
+  let logoPng = chosen.logo.png;
+  let monoColor;
+  if (treatment === "mono") {
+    const inks = tone === "DARK" ? ["#DEDBE5", "#FAFAFA", "#111111", "#000000"] : ["#111111", "#000000", "#DEDBE5", "#FAFAFA"];
+    const score = (color) => inkContrast(hexLuminance(color));
+    monoColor = fullMark ? inks.find((color) => score(color) >= minimumLogoContrast) ?? inks.sort((a, b) => score(b) - score(a))[0]
+      : background.mean < 0.35 ? "#FAFAFA" : "#111111";
+    const ink = hexRgb(monoColor);
+    const { data: px, info } = await sharp(chosen.logo.png).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    for (let index = 0; index < px.length; index += 4) { px[index] = ink[0]; px[index + 1] = ink[1]; px[index + 2] = ink[2]; }
+    logoPng = await sharp(px, { raw: { width: info.width, height: info.height, channels: 4 } }).png().toBuffer();
+    logoContrast = fullMark ? score(monoColor) : contrastRatio(relativeLuminance(...ink), background.mean);
+  } else if (treatment === "plate") {
+    const plate = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${rect.w + 36}" height="${rect.h + 28}"><rect width="100%" height="100%" rx="14" fill="${chosen.logo.luminance > 0.4 ? darkest : lightest}"/></svg>`);
+    layers.push({ input: plate, left: rect.x - 18, top: rect.y - 14 });
+    logoContrast = logoLegibility(chosen.logo, hexLuminance(chosen.logo.luminance > 0.4 ? darkest : lightest));
+  } else if (treatment === "shadow" || treatment === "halo") {
+    const glow = await logoGlow(chosen.logo.png, rect, glowRgb, treatment);
+    layers.push({ input: glow.input, left: glow.left, top: glow.top });
+    const glowLum = relativeLuminance(...glowRgb);
+    logoContrast = logoLegibility(chosen.logo, background.mean * (1 - glow.strength) + glowLum * glow.strength);
+  }
+  // Logo pouco legível não derruba a peça (a marca perderia o horário): vira aviso no relatório de qualidade.
+  const legibilityWarnings = logoContrast < (fullMark ? minimumLogoContrast : 1.6) ? [`logo pouco legível (contraste ${logoContrast.toFixed(2)}:1)`] : [];
+  layers.push({ input: await sharp(logoPng).resize(rect.w, rect.h, { fit: "contain", background: "#00000000" }).png().toBuffer(), left: rect.x, top: rect.y });
+
+  return { layers, rect, chosen, treatment, monoColor, logoContrast, assetWarnings, legibilityWarnings, minimumLogoContrast, fullMark };
+}
+
 /** Fonte do título quando o Diretor não escolheu (nunca a Geist Regular fina). */
 export const DEFAULT_TITLE_FACE = "space-grotesk";
 
 export async function renderArt(request) {
+  // COMPOSIÇÃO LIVRE (08/12/2026): a especificação do Diretor manda; os moldes ficam para quem não tem uma (ver renderFreeArt).
+  if (request.layoutSpec) return renderFreeArt(request);
   const { base, catalogPhotos, profile, body, layout, logoPlacement, protectedAreas, logoConfig } = request;
   const identity = profile?.identity;
   const fashionCampaign = request.presentation === "fashion_campaign";
@@ -446,61 +512,9 @@ export async function renderArt(request) {
   const textContrast = contrastRatio(fgLum, fgLum > surfaceLuminance ? finalTextStats.p90 : finalTextStats.p10);
   if ((catalog || composition) && textContrast < MIN_TEXT_CONTRAST) throw new Error("QUALITY_CONTRAST: texto da pauta abaixo de 4,5:1");
 
-  // Logo: versão compatível com o fundo real daquele canto; tratamento só se o contraste pedir.
-  const background = regionStats(withVeil.data, withVeil.info.channels, plan.logo);
-  const tone = background.mean < 0.2 ? "DARK" : "LIGHT";
-  const fullMark = logoConfig?.preserveWordmarkContrast === true;
-  const minimumLogoContrast = fullMark ? 4.5 : MIN_LOGO_CONTRAST;
-  const backgroundTones = [background.p10, background.mean, background.p90];
-  const inkContrast = (ink) => Math.min(...backgroundTones.map((value) => contrastRatio(ink, value)));
-  const readableContrast = (logo) => fullMark
-    ? Math.min(...logo.fullMarkTones.map(inkContrast))
-    : logoLegibility(logo, background.mean);
-  // O rótulo do cadastro é conferido com a cor real do arquivo: versão "para fundo escuro" que é escura
-  // (ou vice-versa) não conta como compatível e vira aviso no relatório.
-  const assetWarnings = logos.filter((logo) => mislabeled(logo)).map((logo) => `versão ${logo.variant} da logo está cadastrada para fundo ${logo.backgrounds.includes("DARK") ? "escuro, mas é escura" : "claro, mas é clara"}`);
-  const rank = (entry) => Number(fullMark && entry.contrast >= minimumLogoContrast) * 10
-    + Number(entry.compatible) * 2 + Math.min(entry.contrast, minimumLogoContrast + 1.5);
-  const ranked = logos.map((logo) => ({ logo, contrast: readableContrast(logo), compatible: !mislabeled(logo) && (logo.backgrounds.length === 0 || logo.backgrounds.includes(tone)) }))
-    .sort((a, b) => rank(b) - rank(a));
-  const chosen = ranked[0];
-  const box = { w: Math.round(Math.min(plan.logo.w, plan.logo.h * chosen.logo.aspect)), h: Math.round(Math.min(plan.logo.h, plan.logo.w / chosen.logo.aspect)) };
-  const rect = { x: plan.logo.x + Math.round((plan.logo.w - box.w) / 2), y: plan.logo.y + Math.round((plan.logo.h - box.h) / 2), ...box };
-  if (plan.placement.endsWith("left")) rect.x = plan.logo.x;
-  if (plan.placement.endsWith("right")) rect.x = plan.logo.x + plan.logo.w - box.w;
-  const requestedTreatment = ["none", "shadow", "halo", "plate"].includes(logoConfig?.treatment) ? logoConfig.treatment : "auto";
-  // Sem contraste suficiente: versão monocromática da logo oficial (branca no escuro, preta no claro), nítida —
-  // o halo/sombra desfocado parecia um borrão (retorno do usuário, 25/11/2026). Halo/sombra só se a marca pedir.
-  const treatment = fullMark && chosen.contrast < minimumLogoContrast ? "mono" :
-    requestedTreatment !== "auto" ? requestedTreatment : chosen.contrast >= minimumLogoContrast ? "none" : "mono";
-  const glowRgb = hexRgb(chosen.logo.luminance > 0.4 ? darkest : lightest);
-  const layers = [];
-  let logoContrast = chosen.contrast;
-  let logoPng = chosen.logo.png;
-  let monoColor;
-  if (treatment === "mono") {
-    const inks = tone === "DARK" ? ["#DEDBE5", "#FAFAFA", "#111111", "#000000"] : ["#111111", "#000000", "#DEDBE5", "#FAFAFA"];
-    const score = (color) => inkContrast(hexLuminance(color));
-    monoColor = fullMark ? inks.find((color) => score(color) >= minimumLogoContrast) ?? inks.sort((a, b) => score(b) - score(a))[0]
-      : background.mean < 0.35 ? "#FAFAFA" : "#111111";
-    const ink = hexRgb(monoColor);
-    const { data: px, info } = await sharp(chosen.logo.png).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
-    for (let index = 0; index < px.length; index += 4) { px[index] = ink[0]; px[index + 1] = ink[1]; px[index + 2] = ink[2]; }
-    logoPng = await sharp(px, { raw: { width: info.width, height: info.height, channels: 4 } }).png().toBuffer();
-    logoContrast = fullMark ? score(monoColor) : contrastRatio(relativeLuminance(...ink), background.mean);
-  } else if (treatment === "plate") {
-    const plate = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${rect.w + 36}" height="${rect.h + 28}"><rect width="100%" height="100%" rx="14" fill="${chosen.logo.luminance > 0.4 ? darkest : lightest}"/></svg>`);
-    layers.push({ input: plate, left: rect.x - 18, top: rect.y - 14 });
-    logoContrast = logoLegibility(chosen.logo, hexLuminance(chosen.logo.luminance > 0.4 ? darkest : lightest));
-  } else if (treatment === "shadow" || treatment === "halo") {
-    const glow = await logoGlow(chosen.logo.png, rect, glowRgb, treatment);
-    layers.push({ input: glow.input, left: glow.left, top: glow.top });
-    const glowLum = relativeLuminance(...glowRgb);
-    logoContrast = logoLegibility(chosen.logo, background.mean * (1 - glow.strength) + glowLum * glow.strength);
-  }
-  // Logo pouco legível não derruba a peça (a marca perderia o horário): vira aviso no relatório de qualidade.
-  const legibilityWarnings = logoContrast < (fullMark ? minimumLogoContrast : 1.6) ? [`logo pouco legível (contraste ${logoContrast.toFixed(2)}:1)`] : [];
-  layers.push({ input: await sharp(logoPng).resize(rect.w, rect.h, { fit: "contain", background: "#00000000" }).png().toBuffer(), left: rect.x, top: rect.y });
+  // Logo: versão compatível com o fundo real daquele canto; tratamento só se o contraste pedir (ver placeLogo).
+  const { layers, rect, chosen, treatment, monoColor, logoContrast, assetWarnings, legibilityWarnings, minimumLogoContrast } = await placeLogo({
+    raw: withVeil, box: plan.logo, align: plan.placement.endsWith("left") ? "left" : plan.placement.endsWith("right") ? "right" : "center", logos, logoConfig, darkest, lightest });
 
   // Texto (satori), na área planejada.
   const fontDir = "dist/infrastructure/rendering/assets";
@@ -584,6 +598,267 @@ export async function renderArt(request) {
   return { image: jpeg.toString("base64"), preview, ...(capturePreview ? { capturePreview } : {}), quality, ...(review ?? {}) };
 }
 
+// ---------------------------------------------------------------- composição livre (08/12/2026)
+
+/** Corpo mínimo/máximo e entrelinha por papel (o corpo pedido pelo Diretor é o ponto de partida; só encolhe se não couber). */
+const FREE_TEXT = {
+  headline: { min: 34, max: 128, line: 1.04 },
+  support: { min: 22, max: 46, line: 1.24 },
+  cta: { min: 20, max: 38, line: 1.2 },
+  label: { min: 15, max: 30, line: 1.2 },
+};
+const LIGHT_TEXT = "#FAFAFF";
+const DARK_TEXT = "#19151A";
+const node = (style, children) => ({ type: "div", props: { style: { display: "flex", ...style }, children } });
+const wordKey = (word) => String(word ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9-]/g, "");
+
+async function freeFonts(face) {
+  const fontDir = "dist/infrastructure/rendering/assets";
+  const fonts = [
+    { name: "Vx Inter Body", data: await readFile(`${fontDir}/body-inter-medium.ttf`), weight: 500 },
+    { name: "Vx Inter Body", data: await readFile(`${fontDir}/body-inter-semibold.ttf`), weight: 600 },
+  ];
+  if (face) fonts.push({ name: face.family, data: await readFile(`${fontDir}/${face.file}`), weight: face.weight });
+  return fonts;
+}
+
+/** Bloco de texto que quebra sozinho na largura da caixa (palavra a palavra: a palavra de destaque muda de cor). */
+function wordBlock({ text, rect, size, family, weight, color, align, line, highlight, accentColor, opacity }) {
+  const words = String(text ?? "").trim().split(/\s+/).filter(Boolean);
+  return node({ position: "absolute", left: rect.x, top: rect.y, width: rect.w, flexWrap: "wrap", alignContent: "flex-start", columnGap: Math.round(size * 0.26),
+    justifyContent: align === "center" ? "center" : align === "right" ? "flex-end" : "flex-start", ...(opacity ? { opacity } : {}) },
+  words.map((word) => node({ fontFamily: family, fontWeight: weight, fontSize: size, lineHeight: line, whiteSpace: "nowrap", color: highlight && wordKey(word) === highlight ? accentColor : color }, word)));
+}
+
+/** Medida REAL do bloco renderizado (tinta), relativa ao canto da caixa: { left, top, w, h }. */
+async function measureBlock(block, fonts) {
+  const probe = { ...block, props: { ...block.props, style: { ...block.props.style, left: 0, top: 0 } } };
+  const svgText = await satori(node({ width: WIDTH, height: HEIGHT, position: "relative" }, [probe]), { width: WIDTH, height: HEIGHT, fonts });
+  try {
+    const { info } = await sharp(Buffer.from(svgText)).png().trim({ threshold: 4 }).toBuffer({ resolveWithObject: true });
+    return { left: -(info.trimOffsetLeft ?? 0), top: -(info.trimOffsetTop ?? 0), w: info.width, h: info.height };
+  } catch { return { left: 0, top: 0, w: 0, h: 0 }; }
+}
+
+/** Maior corpo (até o pedido) em que o texto cabe inteiro na caixa — busca binária sobre a medida real. */
+async function fitText({ element, text, family, weight, fonts, line, cap }) {
+  const limits = FREE_TEXT[element.role] ?? FREE_TEXT.label;
+  const requested = element.size > 0 ? element.size : undefined;
+  // Corpo automático do apoio/chamada subordinado ao título (hierarquia); o corpo pedido pelo Diretor manda.
+  const start = Math.max(limits.min, Math.min(limits.max, requested ?? Math.min(limits.max, cap ?? limits.max)));
+  const fits = async (size) => {
+    const m = await measureBlock(wordBlock({ text, rect: element.rect, size, family, weight, color: "#000", align: element.align, line }), fonts);
+    return { ok: m.top + m.h <= element.rect.h + 1 && m.left >= -2 && m.left + m.w <= element.rect.w + 2, m };
+  };
+  let best;
+  const first = await fits(start);
+  if (first.ok) best = { size: start, m: first.m };
+  else {
+    let lo = limits.min, hi = start - 1;
+    while (lo <= hi) {
+      const mid = Math.floor((lo + hi) / 2);
+      const r = await fits(mid);
+      if (r.ok) { best = { size: mid, m: r.m }; lo = mid + 1; } else hi = mid - 1;
+    }
+  }
+  if (!best) { const m = (await fits(limits.min)).m; return { size: limits.min, fits: false, requested, measured: m }; }
+  return { size: best.size, fits: true, requested, measured: best.m };
+}
+
+/** Grupos de textos próximos (um véu/painel por grupo, não um por linha). */
+function textClusters(items) {
+  const clusters = [];
+  for (const item of items) {
+    const near = clusters.find((cluster) => cluster.some((other) => intersection(grow(other.ink, 36), grow(item.ink, 36)) > 0));
+    if (near) near.push(item); else clusters.push([item]);
+  }
+  return clusters.map((cluster) => ({ items: cluster, rect: cluster.reduce((acc, item) => ({ x: Math.min(acc.x, item.ink.x), y: Math.min(acc.y, item.ink.y), w: Math.max(acc.x + acc.w, item.ink.x + item.ink.w) - Math.min(acc.x, item.ink.x), h: Math.max(acc.y + acc.h, item.ink.y + item.ink.h) - Math.min(acc.y, item.ink.y) }), cluster[0].ink) }));
+}
+
+async function scrimLayer(kind, rect, surfaceHex, alpha) {
+  if (kind === "panel") {
+    const pad = 26;
+    const x = Math.max(0, rect.x - pad), y = Math.max(0, rect.y - pad);
+    const w = Math.min(WIDTH - x, rect.w + 2 * pad), h = Math.min(HEIGHT - y, rect.h + 2 * pad);
+    return sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${WIDTH}" height="${HEIGHT}"><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="20" fill="${surfaceHex}" fill-opacity="0.92"/></svg>`)).png().toBuffer();
+  }
+  const mask = Buffer.alloc(WIDTH * HEIGHT);
+  const x0 = Math.max(0, Math.round(rect.x - 60)), y0 = Math.max(0, Math.round(rect.y - 60));
+  const x1 = Math.min(WIDTH, Math.round(rect.x + rect.w + 60)), y1 = Math.min(HEIGHT, Math.round(rect.y + rect.h + 60));
+  for (let y = y0; y < y1; y += 1) mask.fill(Math.round(alpha * 255), y * WIDTH + x0, y * WIDTH + x1);
+  const soft = await sharp(mask, { raw: { width: WIDTH, height: HEIGHT, channels: 1 } }).blur(40).extractChannel(0).raw().toBuffer();
+  const [r, g, b] = hexRgb(surfaceHex);
+  const rgba = Buffer.alloc(WIDTH * HEIGHT * 4);
+  for (let index = 0; index < WIDTH * HEIGHT; index += 1) { rgba[index * 4] = r; rgba[index * 4 + 1] = g; rgba[index * 4 + 2] = b; rgba[index * 4 + 3] = soft[index]; }
+  return sharp(rgba, { raw: { width: WIDTH, height: HEIGHT, channels: 4 } }).png().toBuffer();
+}
+
+const worstContrast = (textLum, stats) => Math.min(contrastRatio(textLum, stats.p10), contrastRatio(textLum, stats.p90));
+
+/**
+ * Executa a especificação de composição do Diretor (layout-spec.ts): base pelo compositor livre, texto nas caixas
+ * pedidas (o maior corpo que couber, medido na fonte real), cor pelo contraste real do que está atrás, véu/painel só
+ * onde o texto sobre a foto precisa (escalado e registrado), logo oficial na caixa dela, e o MESMO Quality Gate.
+ * `layoutPreflight` (prova sem custo): sem a foto gerada — mede o que não depende dela antes de gastar a geração.
+ */
+export async function renderFreeArt(request) {
+  const { profile } = request;
+  const identity = profile?.identity;
+  const { typeFaceById } = await dist("application/creative-engine/typography.js");
+  const { layoutSignature, SAFE_MARGIN, applyMustShow } = await dist("application/creative-engine/layout-spec.js");
+  // O que a tela precisa mostrar (frases localizadas na captura pelo OCR do piloto): região ampliada e geometria conferida.
+  const screensMeta = Object.entries(request.captures ?? {}).map(([id, item]) => ({ key: item.key ?? id, id, width: item.width, height: item.height, devicePixelRatio: item.devicePixelRatio ?? 1 }));
+  const must = request.mustShowFound && Object.keys(request.mustShowFound).length ? applyMustShow(request.layoutSpec, request.mustShowFound, screensMeta) : undefined;
+  const spec = must?.spec ?? request.layoutSpec;
+  const { composeFree } = await dist("infrastructure/media/creative/free-composition.js");
+  const colors = (identity?.colors ?? []).filter((color) => /^#[\da-f]{6}$/i.test(color.hex));
+  const lightest = [...colors].sort((a, b) => hexLuminance(b.hex) - hexLuminance(a.hex))[0]?.hex ?? "#FFFFFF";
+  const darkest = [...colors].sort((a, b) => hexLuminance(a.hex) - hexLuminance(b.hex))[0]?.hex ?? "#0B0B10";
+  const dark = colors.find((color) => hexLuminance(color.hex) < 0.035)?.hex ?? "#12121A";
+  const light = colors.find((color) => /creme|off.white|branco|claro/i.test(color.name ?? "") && hexLuminance(color.hex) > 0.72)?.hex ?? (hexLuminance(lightest) > 0.72 ? lightest : "#F5F1EA");
+  const accent = colors.find((color) => color.role === "ACCENT")?.hex ?? colors[0]?.hex ?? "#8B5CF6";
+  const primary = colors.find((color) => color.role === "PRIMARY")?.hex ?? accent;
+  const tone = spec.background.tone;
+  const surface = tone === "dark" ? dark : light;
+  const freeTones = { surface, accent, foreground: tone === "dark" ? LIGHT_TEXT : DARK_TEXT, light: tone === "light", darkSurface: dark, lightSurface: light, primary };
+  const logosInput = request.logos?.length ? request.logos : request.logo ? [{ data: request.logo, variant: "PRIMARY", backgrounds: request.logoBackgrounds ?? [] }] : [];
+  if (!logosInput.length) throw new Error("QUALITY_LOGO_MISSING: workspace sem logo oficial configurada");
+  const b64buf = (value) => Buffer.from(value, "base64");
+
+  // 1) Base: fundo, foto (ou o marcador da prova), telas, produtos e formas — exatamente nas caixas do plano.
+  const captures = Object.fromEntries(Object.entries(request.captures ?? {}).map(([id, item]) => [id, { ...item, id, data: b64buf(item.data) }]));
+  const products = Object.fromEntries(Object.entries(request.productPhotos ?? {}).map(([id, item]) => [id, { ...item, id, data: b64buf(item.data) }]));
+  const composed = await composeFree({ spec, captures, products, ...(request.layoutPreflight || !request.base ? {} : { scene: b64buf(request.base), sceneAreas: request.protectedAreas ?? [] }), ...(request.sceneShift ? { sceneShift: request.sceneShift } : {}), tones: freeTones });
+  let raw = await sharp(composed.base).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+
+  // 2) Texto: tipografia do Diretor, corpo que cabe (medido), caixa alta quando pedida.
+  const chosenFace = request.typography ? typeFaceById(request.typography.face) : undefined;
+  const face = chosenFace ?? (identity?.typography?.family === "SERIF" ? typeFaceById("dm-serif") : typeFaceById(DEFAULT_TITLE_FACE));
+  const upper = request.typography?.case === "upper" || identity?.typography?.headlineCase === "UPPERCASE";
+  const fonts = await freeFonts(face);
+  const contentOf = (element) => element.role === "headline" ? (upper ? request.headline?.toLocaleUpperCase("pt-BR") : request.headline)
+    : element.role === "support" ? request.body : element.role === "cta" ? request.cta : element.text;
+  const styleOf = (element) => element.role === "headline" ? { family: face.family, weight: face.weight, line: FREE_TEXT.headline.line }
+    : { family: "Vx Inter Body", weight: element.role === "cta" ? 600 : 500, line: (FREE_TEXT[element.role] ?? FREE_TEXT.label).line };
+  const issues = [...(must?.issues ?? []).filter((item) => item.code !== "INTERFACE_ILLEGIBLE")];
+  const adjustments = [...(request.layoutAdjustments ?? []), ...(must?.adjustments ?? [])];
+  const texts = [];
+  const ROLE_ORDER = { headline: 0, support: 1, cta: 2, label: 3 };
+  const HIERARCHY = { support: 0.56, cta: 0.46, label: 0.4 };
+  let headlineSize;
+  for (const element of spec.elements.filter((item) => item.role in ROLE_ORDER).sort((a, b) => ROLE_ORDER[a.role] - ROLE_ORDER[b.role])) {
+    const content = contentOf(element);
+    if (!content) { if (element.role !== "label") adjustments.push(`${element.id}: sem texto para este papel nesta peça — caixa vazia`); continue; }
+    const style = styleOf(element);
+    const fit = await fitText({ element, text: content, ...style, fonts, ...(headlineSize && HIERARCHY[element.role] ? { cap: Math.round(headlineSize * HIERARCHY[element.role]) } : {}) });
+    if (element.role === "headline") headlineSize = fit.size;
+    if (!fit.fits) issues.push({ code: "TEXT_OVERFLOW", element: element.id, blocking: true, message: `${element.id}: "${String(content).slice(0, 60)}" não cabe na caixa ${element.rect.w}×${element.rect.h} nem no corpo mínimo ${fit.size} px` });
+    else if (fit.requested && fit.size < fit.requested) adjustments.push(`${element.id}: corpo ${fit.requested} → ${fit.size} px para caber na caixa`);
+    const ink = { x: element.rect.x + Math.max(0, fit.measured.left), y: element.rect.y + Math.max(0, fit.measured.top), w: Math.max(1, fit.measured.w), h: Math.max(1, fit.measured.h) };
+    texts.push({ element, content, style, size: fit.size, ink, overPhoto: Boolean(composed.photo && intersection(ink, composed.photo.rect) > 0.2 * ink.w * ink.h) });
+  }
+
+  // 3) Véu/painel atrás do texto sobre a FOTO: o que o Diretor pediu; se o contraste não bastar, escala (registrado).
+  const accentKey = wordKey(request.typography?.accentWord ?? "");
+  const scrims = [];
+  const statsOf = (rect) => regionStats(raw.data, raw.info.channels, rect);
+  const pick = (element, stats) => {
+    const lightC = worstContrast(hexLuminance(LIGHT_TEXT), stats), darkC = worstContrast(hexLuminance(DARK_TEXT), stats);
+    const auto = lightC >= darkC ? LIGHT_TEXT : DARK_TEXT;
+    const want = { auto, foreground: tone === "dark" ? LIGHT_TEXT : DARK_TEXT, accent, primary, inverse: auto === LIGHT_TEXT ? DARK_TEXT : LIGHT_TEXT, muted: auto }[element.color] ?? auto;
+    const ok = worstContrast(hexLuminance(want), stats) >= MIN_TEXT_CONTRAST;
+    return ok ? want : auto;
+  };
+  const levels = ["none", "soft", "panel"];
+  for (const cluster of textClusters(texts.filter((item) => item.overPhoto))) {
+    let level = levels.indexOf(spec.scrim);
+    for (;;) {
+      const layer = level > 0 ? await scrimLayer(levels[level], cluster.rect, surface, 0.78) : undefined;
+      const probe = layer ? await sharp(raw.data, { raw: { width: WIDTH, height: HEIGHT, channels: raw.info.channels } }).composite([{ input: layer }]).raw().toBuffer({ resolveWithObject: true }) : raw;
+      const worst = Math.min(...cluster.items.map((item) => { const st = regionStats(probe.data, probe.info.channels, item.ink); return worstContrast(hexLuminance(pick(item.element, st)), st); }));
+      if (worst >= MIN_TEXT_CONTRAST || level === 2) {
+        if (layer) { scrims.push({ kind: levels[level], rect: cluster.rect }); raw = probe; }
+        if (level > levels.indexOf(spec.scrim)) adjustments.push(`texto sobre a foto (${cluster.items.map((item) => item.element.id).join(", ")}): ${spec.scrim} → ${levels[level]} (contraste ${worst.toFixed(2)}:1)`);
+        break;
+      }
+      level += 1;
+    }
+  }
+  const layered = scrims.length ? await sharp(composed.base).composite(await Promise.all(scrims.map(async (item) => ({ input: await scrimLayer(item.kind, item.rect, surface, 0.78) })))).png().toBuffer() : composed.base;
+  raw = await sharp(layered).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+
+  // 4) Cor de cada texto pelo contraste REAL atrás dele; o que não for legível nem no melhor tom vira problema.
+  let minContrast = Infinity;
+  for (const item of texts) {
+    const stats = statsOf(item.ink);
+    item.color = pick(item.element, stats);
+    if (item.element.color !== "auto" && item.color !== ({ foreground: tone === "dark" ? LIGHT_TEXT : DARK_TEXT, accent, primary }[item.element.color] ?? item.color)) adjustments.push(`${item.element.id}: cor ${item.element.color} sem contraste aqui → tom legível`);
+    item.contrast = worstContrast(hexLuminance(item.color), stats);
+    minContrast = Math.min(minContrast, item.contrast);
+    if (item.contrast < MIN_TEXT_CONTRAST) issues.push({ code: "TEXT_ILLEGIBLE", element: item.element.id, blocking: true, message: `${item.element.id}: contraste ${item.contrast.toFixed(2)}:1 mesmo no melhor tom (mínimo 4,5:1)` });
+  }
+  const accentText = (base) => worstContrast(hexLuminance(accent), statsOf(base.ink)) >= MIN_TEXT_CONTRAST ? accent : base.color;
+
+  // 5) Logo oficial na caixa planejada.
+  const logoElement = spec.elements.find((item) => item.role === "logo");
+  const logos = await Promise.all(logosInput.map(prepareLogo));
+  const logo = await placeLogo({ raw, box: logoElement.rect, align: logoElement.align, logos, logoConfig: request.logoConfig, darkest, lightest });
+
+  // 6) Letras e montagem final.
+  const lettering = Buffer.from(await satori(node({ width: WIDTH, height: HEIGHT, position: "relative" }, texts.map((item) => wordBlock({
+    text: item.content, rect: item.element.rect, size: item.size, family: item.style.family, weight: item.style.weight, color: item.color, align: item.element.align, line: item.style.line,
+    ...(item.element.role === "headline" && accentKey ? { highlight: accentKey, accentColor: accentText(item) } : {}), ...(item.element.color === "muted" ? { opacity: 0.82 } : {}),
+  }))), { width: WIDTH, height: HEIGHT, fonts }));
+  const jpeg = await sharp(layered).removeAlpha().composite([{ input: lettering }, ...logo.layers]).jpeg({ quality: 93, mozjpeg: true }).toBuffer();
+
+  // 7) Medidas: telas ilegíveis, texto sobre o que importa (assunto da foto, produto, tela) sem declaração.
+  const declared = (a, b) => (spec.overlaps ?? []).some((item) => (item.a === a && item.b === b) || (item.a === b && item.b === a));
+  for (const screen of composed.screens) if (screen.renderedTextPx < 12.5) issues.push({ code: "INTERFACE_ILLEGIBLE", element: screen.element, blocking: true, message: `${screen.element}: texto da tela com ${screen.renderedTextPx.toFixed(1)} px na arte (mínimo 12,5)` });
+  const objectsUnderText = [];
+  for (const item of texts) {
+    for (const area of composed.protectedRects) {
+      if (area.element && declared(item.element.id, area.element)) continue;
+      const shared = intersection(grow(item.ink, 10), area);
+      const share = shared / Math.max(1, area.w * area.h);
+      const textShare = shared / Math.max(1, item.ink.w * item.ink.h);
+      if (share > 0.04 || textShare > 0.15) objectsUnderText.push({ text: item.element.id, kind: area.kind, ...(area.element ? { element: area.element } : {}), share: Math.round(share * 100) / 100, textShare: Math.round(textShare * 100) / 100 });
+    }
+  }
+  const structure = layoutSignature(spec);
+  const round = (value) => Math.round(value * 100) / 100;
+  const focalScreen = composed.screens.find((item) => item.element === spec.focal) ?? composed.screens[0];
+  const focalProduct = composed.products.find((item) => item.element === spec.focal) ?? composed.products[0];
+  const textUnion = texts.length ? texts.map((item) => item.ink).reduce((acc, r) => ({ x: Math.min(acc.x, r.x), y: Math.min(acc.y, r.y), w: Math.max(acc.x + acc.w, r.x + r.w) - Math.min(acc.x, r.x), h: Math.max(acc.y + acc.h, r.y + r.h) - Math.min(acc.y, r.y) })) : { x: SAFE_MARGIN, y: SAFE_MARGIN, w: 1, h: 1 };
+  const marginOk = [...texts.map((item) => item.ink), logo.rect].every((r) => r.x >= SAFE_MARGIN - 2 && r.y >= SAFE_MARGIN - 2 && r.x + r.w <= WIDTH - SAFE_MARGIN + 2 && r.y + r.h <= HEIGHT - SAFE_MARGIN + 2);
+  const coversProduct = objectsUnderText.some((item) => item.kind === "product" && item.share > 0.35);
+  const quality = {
+    layout: "free", structure, requestedLayout: null, textRect: textUnion, textContrast: round(Number.isFinite(minContrast) ? minContrast : 21),
+    scrim: { requested: spec.scrim, applied: scrims.map((item) => item.kind) },
+    logo: { variant: logo.chosen.logo.variant, placement: `livre:${logoElement.align}`, fixedByBrand: false, treatment: logo.treatment, ...(logo.monoColor ? { color: logo.monoColor } : {}), contrast: round(logo.logoContrast), rawContrast: round(logo.chosen.contrast), knockedOut: logo.chosen.logo.knockedOut, rect: logo.rect },
+    texts: texts.map((item) => ({ id: item.element.id, role: item.element.role, size: item.size, color: item.color, contrast: round(item.contrast), ink: item.ink })),
+    protectedAreas: composed.protectedRects.map((area) => ({ kind: area.kind, x: Math.round(area.x), y: Math.round(area.y), w: Math.round(area.w), h: Math.round(area.h) })),
+    objectsUnderText, issues: issues.filter((item) => item.code === "TEXT_ILLEGIBLE").map((item) => item.message),
+    executed: composed.executed, adjustments,
+    warnings: [...logo.assetWarnings, ...logo.legibilityWarnings, ...(logo.chosen.contrast < logo.minimumLogoContrast ? [`logo com contraste ${round(logo.chosen.contrast)}:1 sem tratamento — falta uma versão oficial adequada a este fundo`] : [])],
+  };
+  const composition = { appliedArchetype: structure.archetype, evidence: { ...(focalScreen ? { screen: focalScreen } : {}), ...(focalProduct ? { product: { ...focalProduct, productCode: focalProduct.productCode, variantLabel: focalProduct.variantLabel } } : {}) } };
+  const canvas = await sharp(layered).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  const textEvidence = { contrast: quality.textContrast, issues: quality.issues, overflow: issues.some((item) => item.code === "TEXT_OVERFLOW"), marginOk, coversProduct };
+  const strictBackground = /fundo\s+sempre\s+(?:preto|escuro|azul[- ]marinho)/i.test(identity?.notes ?? "") ? "dark" : /fundo\s+sempre\s+claro|nunca\s+escuro/i.test(identity?.notes ?? "") ? "light" : undefined;
+  const review = request.fidelity ? await fidelityReview({ request, jpeg, canvas, composition, protectedRects: composed.protectedRects.map((area) => ({ ...area })), plan: { text: { rect: textUnion }, layout: structure.textLayout }, quality, logoContrast: logo.logoContrast, strictBackground, colors, textEvidence, structure }) : undefined;
+  const preview = (await sharp(jpeg).resize({ width: 720 }).jpeg({ quality: 82 }).toBuffer()).toString("base64");
+  let capturePreview;
+  if (focalScreen && captures[focalScreen.captureId]) {
+    const r = focalScreen.sourceRegion;
+    capturePreview = (await sharp(captures[focalScreen.captureId].data).rotate().extract({ left: r.x, top: r.y, width: r.w, height: r.h }).resize({ width: 720, height: 720, fit: "inside", withoutEnlargement: true }).jpeg({ quality: 82 }).toBuffer().catch(() => undefined))?.toString("base64");
+  }
+  return {
+    image: jpeg.toString("base64"), preview, ...(capturePreview ? { capturePreview } : {}), quality,
+    feasibility: { blocking: issues.filter((item) => item.blocking), issues, adjustments, layoutSpec: spec, screens: composed.screens.map((item) => ({ element: item.element, captureId: item.captureId, sourceRegion: item.sourceRegion, renderedTextPx: round(item.renderedTextPx), fit: item.fit, emptyAreaRatio: item.emptyAreaRatio })), photo: composed.photo ? { rect: composed.photo.rect, placeholder: composed.photo.placeholder, crop: composed.photo.crop } : null },
+    ...(review ?? {}),
+  };
+}
+
 const b64 = (value) => Buffer.from(value, "base64");
 
 /** Base da peça pelo arquétipo planejado, com os arquivos originais (ver compositions.ts). */
@@ -600,7 +875,7 @@ async function composeBase(spec, tones) {
 }
 
 /** Evidências medidas na arte final + veredito do Quality Gate de fidelidade + impressão visual. */
-async function fidelityReview({ request, jpeg, canvas, composition, protectedRects, plan, quality, logoContrast, strictBackground, colors }) {
+async function fidelityReview({ request, jpeg, canvas, composition, protectedRects, plan, quality, logoContrast, strictBackground, colors, textEvidence, structure }) {
   const { evaluateFidelityGate } = await dist("application/creative-engine/creative-fidelity-gate.js");
   const { assessVariety } = await dist("application/creative-engine/visual-variety.js");
   const { evaluateSceneBackground, fingerprintArt, measureProductFidelity, measureScreen } = await dist("infrastructure/media/creative/measure-fidelity.js");
@@ -626,7 +901,8 @@ async function fidelityReview({ request, jpeg, canvas, composition, protectedRec
       ...(Number.isFinite(screen.emptyAreaRatio) ? { emptyAreaRatio: screen.emptyAreaRatio, emptyAreaCount: screen.emptyAreaCount, emptyAreas: screen.emptyAreas ?? [] } : {}), ...(screen.sourceRegion ? { sourceRegion: screen.sourceRegion } : {}), ...(screen.device ? { device: screen.device } : {}) };
   }
   const textZone = grow(plan.text.rect, 24);
-  evidence.text = {
+  // Composição livre: o texto é medido pelo próprio renderizador livre (várias caixas, margem própria, sobreposições declaradas).
+  evidence.text = textEvidence ?? {
     contrast: quality.textContrast, issues: quality.issues,
     coversProduct: protectedRects.some((area) => area.kind === "product" && intersection(textZone, area) / (area.w * area.h) > 0.35),
     marginOk: plan.text.rect.x >= MARGIN - 1 && plan.text.rect.x + plan.text.rect.w <= WIDTH - MARGIN + 1,
@@ -635,7 +911,7 @@ async function fidelityReview({ request, jpeg, canvas, composition, protectedRec
   if (quality.contract?.required?.length) evidence.contract = { required: quality.contract.required, rendered: quality.contract.rendered };
   evidence.logo = { ok: logoContrast >= (request.logoConfig?.preserveWordmarkContrast === true ? 4.5 : 1.6), warnings: quality.warnings };
   const fingerprint = await fingerprintArt(jpeg, {
-    archetype: composition?.appliedArchetype ?? request.composition?.archetype ?? fidelity.archetype ?? "ai_scene", textLayout: plan.layout,
+    archetype: structure?.archetype ?? composition?.appliedArchetype ?? request.composition?.archetype ?? fidelity.archetype ?? "ai_scene", textLayout: structure?.textLayout ?? plan.layout,
     productCount: request.composition?.products?.length ?? (evidence.product ? 1 : 0), ...(fidelity.seriesKey ? { seriesKey: fidelity.seriesKey } : {}),
   });
   evidence.variety = assessVariety(fingerprint, request.history ?? []);

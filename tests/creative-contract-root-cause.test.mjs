@@ -270,7 +270,9 @@ test("Codex enxuto: julgamentos sem ferramentas e com instrução curta; imagem 
 test("agendador: sem resgate silencioso, contrato persistido, tela real fora do gerador, motor por diagnóstico, homologação não diz 'enviada'", async () => {
   const src = await readFile("scripts/editorial/codex-social-schedule.mjs", "utf8");
   assert.match(src, /if \(!result\.ok && planned\.rescue && \(!redoJob \|\| imageMayChange\) && !direction && rescueKeepsContract\)/, "resgate só sem conceito a abandonar e preservando obrigatórios");
-  assert.match(src, /const keepsMandatory = Boolean\(again\) && \(!requiresRealScreen\(contract\) \|\| \(newSlide && \["window", "device"\]\.includes\(newSlide\.screenUse\) && newSlide\.screenId\)\)/);
+  // 08/12/2026: a composição livre também preserva a tela real quando o layout novo tem o elemento interface.
+  assert.match(src, /const layoutShowsScreen = Boolean\(again\?\.direction\?\.layout\?\.spec\?\.elements\?\.some\(\(item\) => item\.role === "interface"\)\);/);
+  assert.match(src, /const keepsMandatory = Boolean\(again\) && \(!requiresRealScreen\(contract\) \|\| layoutShowsScreen \|\| \(newSlide && \["window", "device"\]\.includes\(newSlide\.screenUse\) && newSlide\.screenId\)\)/);
   assert.match(src, /contract\.reformulations\.push\(entry\)/);
   assert.match(src, /!conceptReformulations/, "uma reformulação por peça (sem laço)");
   assert.match(src, /await ledger\.checkpoint\("contrato", \{ contract \}\)/);

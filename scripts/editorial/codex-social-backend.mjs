@@ -15,6 +15,7 @@ import { matchesRejectedPiece, redoScopeViolations, resolveRedoScope, scopedText
 import { applyProductMemory, buildCreativeMemory, feedbackEventsFromRows, memoryGuidance } from "./dist/application/creative-engine/creative-memory.js";
 import { expertiseFor } from "./dist/application/creative-engine/creative-expertise.js";
 import { verifyApprovedArt } from "./dist/application/creative-engine/publication-guard.js";
+import { layoutSummary, sceneInstructionLines } from "./dist/application/creative-engine/layout-spec.js";
 import { screenUsageFrom, briefFromIdea, directionImageLines, directionRecord, directionVideoLines, materialInventory, preferredArchetypes, recentConceptsFrom, selectCreativeDirection } from "./dist/application/creative-engine/creative-director.js";
 import { catalogPhotoSignals } from "./dist/infrastructure/media/creative/catalog-photo-signals.js";
 import { versionPublishBlock, humanReviewRequired } from "./dist/application/video-editing/programmatic/publication-guard.js";
@@ -372,7 +373,9 @@ async function libraryCaptures() {
       // Sem etiqueta form:, o nome decide ("Site PBC (celular) — …"): print de celular numa janela larga ficava ilegível (03/12/2026).
       candidate: { id: row.id, source: "brand_library", materialType: row.material_type, name: row.name, tags: row.tags, notes: row.ai_instructions ?? undefined, form: formOf(row) },
       url: c.objectStorage.resolvePublicUrl(row.key),
-      meta: { devicePixelRatio: Number(tag("dpr:")) || 1, ...(focus?.length === 4 && focus.every(Number.isFinite) ? { focus: { x: focus[0], y: focus[1], w: focus[2], h: focus[3] } } : {}), feature: tag("feature:"), form: formOf(row) },
+      meta: { devicePixelRatio: Number(tag("dpr:")) || 1, ...(focus?.length === 4 && focus.every(Number.isFinite) ? { focus: { x: focus[0], y: focus[1], w: focus[2], h: focus[3] } } : {}), feature: tag("feature:"), form: formOf(row),
+        // Origem da captura (url:/anchor:): permite RECAPTURAR o trecho pedido pelo Diretor com o gravador local (composição livre).
+        ...(tag("url:") ? { sourceUrl: tag("url:") } : {}), ...(tag("anchor:") ? { anchor: tag("anchor:") } : {}) },
     };
   });
 }
@@ -407,6 +410,8 @@ async function imageBrief(idea, planned, context, library, catalog = []) {
   const refs = planned.plan.screens.flatMap((screen) => screen.spec.requiredReferences ?? []);
   const identity = context.profile?.identity ?? {};
   const medium = idea.format === "carousel" ? "carousel" : "image";
+  // Composição livre: pedida pelo piloto (VORIX_FREE_LAYOUT), só peça única e fora do produto físico (ainda não provada lá).
+  const freeLayout = request.freeLayout === true && medium === "image" && planned.plan.screens.length === 1 && ["software", "conceptual"].includes(planned.plan.mode) && !request.textOverride;
   const brief = briefFromIdea({
     // 05/12/2026: o Diretor não recebia o que a marca vende nem os diferenciais (iam só para o gerador de imagem).
     medium, brand: { name: context.brandName, positioning: identity.positioning, tone: identity.toneOfVoice ?? identity.tone, audience: identity.targetAudience, palette: palettePlanLines(palettePlan(identity)),
@@ -427,10 +432,13 @@ async function imageBrief(idea, planned, context, library, catalog = []) {
     ...(idea.format === "carousel" ? { slides: planned.plan.screens.map((screen) => [screen.screen.headline, screen.screen.body].filter(Boolean).join(" — ")) } : {}),
     // Tipografia do título: a fonte serifada do Perfil da Marca restringe; as fontes recentes pedem variedade.
     typography: { serifOnly: identity.typography?.family === "SERIF", recent: context.used.map((row) => row.creative?.direction?.typography?.face).filter(Boolean).slice(0, 4) },
+    // COMPOSIÇÃO LIVRE (08/12/2026): peça única de software/conceitual — o Diretor desenha a composição (layout-spec.ts).
+    ...(freeLayout ? { layout: { screens: catalog.map((item) => ({ key: item.key, id: item.id, width: item.width, height: item.height, devicePixelRatio: item.devicePixelRatio, form: item.form, label: item.label })), hasCta: Boolean(idea.cta) } } : {}),
   });
   return { prompt: brief.prompt, schema: brief.schema, requestedLanguages: brief.briefing.requestedLanguages, footage: false, recentConcepts: recentConceptsFrom(context.used.map((row) => row.creative)),
     allowed: planned.plan.screens.map((screen) => [screen.spec.composition.archetype, ...screen.spec.composition.alternatives]),
-    screens: catalog.map((item) => ({ key: item.key, id: item.id })), slides: planned.plan.screens.length, serifOnly: identity.typography?.family === "SERIF",
+    screens: catalog.map((item) => ({ key: item.key, id: item.id, width: item.width, height: item.height, devicePixelRatio: item.devicePixelRatio, form: item.form, label: item.label, ...(item.sourceUrl ? { sourceUrl: item.sourceUrl } : {}) })), slides: planned.plan.screens.length, serifOnly: identity.typography?.family === "SERIF",
+    ...(freeLayout ? { freeLayout: true } : {}),
     recentFaces: context.used.map((row) => row.creative?.direction?.typography?.face).filter(Boolean).slice(0, 4) };
 }
 
@@ -456,7 +464,7 @@ async function screenCatalogFor(captures, planned, idea) {
       const bytes = await ownedBytes(capture.url);
       const meta = await sharp(bytes).metadata();
       const thumb = await sharp(bytes).rotate().resize({ width: capture.meta.form === "mobile" ? 320 : 640, withoutEnlargement: true }).jpeg({ quality: 70 }).toBuffer();
-      out.push({ key: `S${out.length + 1}`, id: capture.candidate.id, label: String(capture.candidate.name ?? "tela").slice(0, 90), form: capture.meta.form, feature: capture.meta.feature,
+      out.push({ key: `S${out.length + 1}`, id: capture.candidate.id, label: String(capture.candidate.name ?? "tela").slice(0, 90), form: capture.meta.form, feature: capture.meta.feature, ...(capture.meta.sourceUrl ? { sourceUrl: capture.meta.sourceUrl } : {}),
         width: meta.width, height: meta.height, devicePixelRatio: capture.meta.devicePixelRatio, ...(capture.meta.focus ? { focus: capture.meta.focus } : {}), thumb: thumb.toString("base64") });
     } catch { /* captura indisponível: fica fora do catálogo */ }
   }
@@ -1291,10 +1299,14 @@ async function run() {
       screens: Array.isArray(request.screens) ? request.screens.filter((item) => item && typeof item.key === "string" && typeof item.id === "string") : [], slides: Number(request.slides) || 1, serifOnly: request.serifOnly === true,
       recentFaces: Array.isArray(request.recentFaces) ? request.recentFaces.map(String).slice(0, 4) : [],
       // Texto da peça redigido pelo Diretor: conferido contra o que a pauta (e os fatos) permitem dizer.
-      ...(typeof request.copySource === "string" ? { copySource: request.copySource.slice(0, 12000), originalCaption: typeof request.originalCaption === "string" ? request.originalCaption : undefined } : {}) });
+      ...(typeof request.copySource === "string" ? { copySource: request.copySource.slice(0, 12000), originalCaption: typeof request.originalCaption === "string" ? request.originalCaption : undefined } : {}),
+      // Composição livre: conferida com o tamanho real das telas, a chamada da pauta e a obrigatoriedade da tela real.
+      ...(request.layout && typeof request.layout === "object" ? { layout: { screens: Array.isArray(request.screens) ? request.screens.filter((item) => item && typeof item.key === "string" && typeof item.id === "string") : [], requireInterface: request.layout.requireInterface === true, ...(typeof request.layout.cta === "string" && request.layout.cta ? { cta: request.layout.cta } : {}) } } : {}) });
     if (!direction) return { direction: null };
     const allowed = Array.isArray(request.allowed) ? request.allowed.map((list) => (Array.isArray(list) ? list.map(String) : [])) : [];
-    return { direction, record: directionRecord(direction), imageLines: directionImageLines(direction), videoLines: directionVideoLines(direction), preferred: allowed.map((list, index) => preferredArchetypes(direction, list, index > 0 ? direction.staging?.slides?.[index]?.scene : undefined)) };
+    return { direction, record: directionRecord(direction), imageLines: directionImageLines(direction), videoLines: directionVideoLines(direction), preferred: allowed.map((list, index) => preferredArchetypes(direction, list, index > 0 ? direction.staging?.slides?.[index]?.scene : undefined)),
+      // Composição livre: o pedido da FOTO (só a camada dela, com as áreas que ficam calmas) e o resumo para a revisão.
+      ...(direction.layout?.spec ? { layoutScene: sceneInstructionLines(direction.layout.spec), layoutSummary: layoutSummary(direction.layout.spec) } : {}) };
   }
   if (mode === "capture_asset") {
     // Tela escolhida pelo Diretor fora do plano: a captura em resolução cheia (só desta empresa, da Biblioteca).

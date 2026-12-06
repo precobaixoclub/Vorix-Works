@@ -178,7 +178,7 @@ async function nearbyPieces(allIdeas) {
   const { rows } = await db.query(`select source_artifacts->0->'payload'->>'editorialIdeaId' as idea_id,
       case when jsonb_typeof(source_artifacts->0->'payload'->'imageUrls')='array' then jsonb_array_length(source_artifacts->0->'payload'->'imageUrls') else 0 end as images,
       coalesce(published_at, scheduled_at, created_at) as at
-    from publication_plans where tenant_id=$1 and workspace_id=$2 and state not in ('cancelled','failed','superseded')
+    from publication_plans where tenant_id=$1 and workspace_id=$2 and state not in ('cancelled','failed','superseded') and ${NOT_EXPERIMENTAL_PLAN}
       and coalesce(published_at, scheduled_at, created_at) > now() - interval '14 days'
     order by at desc limit 30`, [tenantId, workspaceId]);
   return rows.map(row => {
@@ -264,6 +264,10 @@ async function selectCmkvIdea({ slot, ideas, candidates, used, allowCreate }) {
 // operacional com outro motor, enviada só para aprovação) NÃO ensinam a memória criativa nem entram nas métricas de produção.
 // O motivo fica guardado no pedido de aprovação (para testar a refação depois); só não contamina a marca.
 const NOT_EXPERIMENTAL = "coalesce(p.source_artifacts->0->'payload'->>'experimental', '') <> 'true'";
+// A mesma marcação nas consultas sem apelido e por publication_id (variedade do calendário, cores recentes, travas de
+// peça reprovada e de legenda repetida): o post de teste nunca bloqueia nem orienta uma pauta normal.
+const NOT_EXPERIMENTAL_PLAN = "coalesce(source_artifacts->0->'payload'->>'experimental', '') <> 'true'";
+const NOT_EXPERIMENTAL_DESTINATION = "not exists (select 1 from publication_plans x where x.id=d.publication_id and x.tenant_id=d.tenant_id and coalesce(x.source_artifacts->0->'payload'->>'experimental', '') = 'true')";
 /**
  * Aprovações e reprovações (com motivo) desta marca pelo WhatsApp, com as linguagens e produtos de cada peça.
  * Só leitura e só deste workspace: a memória de uma marca nunca vê as decisões de outra.
@@ -354,7 +358,7 @@ async function productFactsFor(codes) {
 async function recentHeroColors() {
   const { rows } = await db.query(`select r->>'variantLabel' as color from publication_plans p,
       jsonb_array_elements(p.source_artifacts->0->'payload'->'creative'->'trace'->'references') r
-    where p.tenant_id=$1 and p.workspace_id=$2 and p.created_at > now() - interval '21 days' and r->>'role'='product_photo'
+    where p.tenant_id=$1 and p.workspace_id=$2 and p.created_at > now() - interval '21 days' and r->>'role'='product_photo' and ${NOT_EXPERIMENTAL}
     order by p.created_at desc`, [tenantId, workspaceId]);
   return rows.map(row => String(row.color ?? "")).filter(Boolean);
 }
@@ -435,7 +439,9 @@ async function imageBrief(idea, planned, context, library, catalog = []) {
     // Restrições comerciais da pauta: SEMPRE (não são preferência). Pauta em camadas: o Diretor recebe as camadas.
     restrictions: (layersOf(idea)?.restrictions ?? []).map((item) => item.text),
     ...(briefLayers && layersOf(idea) ? { layers: layersOf(idea) } : {}),
-    inventory: materialInventory({ medium, productPhotos: refs.filter((ref) => ref.role === "product_photo" || ref.role === "product_variant").length, screens: refs.filter((ref) => ref.role === "software_capture").length, logo: true, references: library.references.length }),
+    inventory: materialInventory({ medium, productPhotos: refs.filter((ref) => ref.role === "product_photo" || ref.role === "product_variant").length, screens: refs.filter((ref) => ref.role === "software_capture").length, logo: true, references: library.references.length,
+      // Provedor sem geração de imagem (declarado pelo piloto): o Diretor não recebe "O QUE O MOTOR DE IMAGEM GERA".
+      ...(request.capabilities?.imageGeneration === false ? { conceptImages: false } : {}) }),
     recentConcepts: recentConceptsFrom(context.used.map((row) => row.creative)),
     lessons: planned.plan.screens[0]?.spec.learned ?? [],
     references: library.references,
@@ -829,7 +835,7 @@ async function videoMotionStatus() {
 async function videoRecentPieces(allIdeas) {
   const byId = new Map(allIdeas.map((idea) => [idea.id, idea]));
   const { rows } = await db.query(`select source_artifacts->0->'payload'->>'editorialIdeaId' as idea_id, coalesce(published_at, scheduled_at, created_at) as at
-    from publication_plans where tenant_id=$1 and workspace_id=$2 and state not in ('cancelled','failed','superseded')
+    from publication_plans where tenant_id=$1 and workspace_id=$2 and state not in ('cancelled','failed','superseded') and ${NOT_EXPERIMENTAL_PLAN}
       and coalesce(published_at, scheduled_at, created_at) > now() - interval '14 days' order by at desc limit 30`, [tenantId, workspaceId]);
   return rows.map((row) => { const idea = row.idea_id ? byId.get(row.idea_id) : undefined;
     return { ...(idea ? { ideaId: idea.id, title: idea.title, category: idea.category, approach: idea.approach, text: idea.keyMessage } : {}), format: idea?.format ?? "single_image", at: new Date(row.at).toISOString() }; });
@@ -1285,7 +1291,7 @@ async function videoAction(workspace, brandConfig) {
   const { rows: rejectedRows } = await db.query(`select p.id, p.source_artifacts->0->'payload'->>'videoSha256' as sha,
       (select d.caption from social_post_destinations d where d.publication_id=p.id order by d.created_at limit 1) as caption
     from publication_approval_requests q join publication_plans p on p.id=q.publication_id and p.tenant_id=q.tenant_id and p.workspace_id=q.workspace_id
-    where q.tenant_id=$1 and q.workspace_id=$2 and q.decision='reject' and p.source_artifacts->0->'payload'->>'editorialIdeaId'=$3`, [tenantId, workspaceId, idea.id]);
+    where q.tenant_id=$1 and q.workspace_id=$2 and q.decision='reject' and p.source_artifacts->0->'payload'->>'editorialIdeaId'=$3 and ${NOT_EXPERIMENTAL}`, [tenantId, workspaceId, idea.id]);
   requireCondition(!rejectedRows.some((row) => row.sha === sha256), "Este é o mesmo vídeo que o cliente reprovou — publicação bloqueada.");
   // SOMENTE APROVAÇÃO (campanha de prova): o post é só o veículo do pedido no WhatsApp — nunca agenda nem publica.
   // Exige a regra de aprovação ligada (sem ela o post nasceria agendado) e confere o estado depois de criar.
@@ -1600,7 +1606,7 @@ async function run() {
       artifacts: [{ artifactId: idea.id, artifactType: "image", schemaId: "social.post", schemaVersion: 1,
         checksum: createHash("sha256").update(media.map(item => item.url).join("\n")).digest("hex"),
         payload: { editorialIdeaId: idea.id, externalId: idea.externalId, imageUrls: media.map(item => item.url), ...(creativeRecord ? { creative: creativeRecord } : {}),
-          approvalOnly: true, experimental: true, ideaTitle: `[teste] ${idea.title}`.slice(0, 120), concept: `Legenda: ${caption}`.slice(0, 400) } }],
+          approvalOnly: true, experimental: true, ideaTitle: `[teste] ${idea.title}`.slice(0, 120) } }],
     } });
     if (post.state !== "AWAITING_APPROVAL") {
       await c.social.posts.cancel({ ...scope, postId: post.id, actor }).catch(() => undefined);
@@ -1615,7 +1621,7 @@ async function run() {
   const { rows: rejectedRows } = await db.query(`select p.id, p.source_artifacts->0->'payload'->'creative'->'approvals' as approvals,
       (select d.caption from social_post_destinations d where d.publication_id=p.id order by d.created_at limit 1) as caption
     from publication_approval_requests q join publication_plans p on p.id=q.publication_id and p.tenant_id=q.tenant_id and p.workspace_id=q.workspace_id
-    where q.tenant_id=$1 and q.workspace_id=$2 and q.decision='reject' and p.source_artifacts->0->'payload'->>'editorialIdeaId'=$3`, [tenantId, workspaceId, idea.id]);
+    where q.tenant_id=$1 and q.workspace_id=$2 and q.decision='reject' and p.source_artifacts->0->'payload'->>'editorialIdeaId'=$3 and ${NOT_EXPERIMENTAL}`, [tenantId, workspaceId, idea.id]);
   const rejectedPieces = rejectedRows.map(row => ({ id: row.id, caption: row.caption ?? "", imageSha256: Array.isArray(row.approvals) ? row.approvals.map(item => String(item?.imageSha256 ?? "")) : [] }));
   requireCondition(!matchesRejectedPiece({ imageSha256, caption }, rejectedPieces), "Esta é a mesma peça que o cliente reprovou (mesmas imagens e mesma legenda) — publicação bloqueada.");
   if (pieceRedoScope) {
@@ -1645,7 +1651,7 @@ async function run() {
     creativeRecord.screens = screens;
   }
   const seen = await db.query(`select count(*)::int as total from social_post_destinations d join publication_targets t on t.id=d.target_id
-    where d.tenant_id=$1 and d.workspace_id=$2 and t.status not in ('cancelled','failed') and d.caption=$3 and d.created_at >= $4`, [tenantId, workspaceId, caption, idea.createdAt]);
+    where d.tenant_id=$1 and d.workspace_id=$2 and t.status not in ('cancelled','failed') and d.caption=$3 and d.created_at >= $4 and ${NOT_EXPERIMENTAL_DESTINATION}`, [tenantId, workspaceId, caption, idea.createdAt]);
   requireCondition(seen.rows[0].total === 0, "Já existe uma publicação com a mesma legenda desta pauta");
   const when = publishNow ? { mode: "now" } : { mode: "schedule", localDateTime: slot, timezone };
   const post = await c.social.posts.create({ ...input, actor, idempotencyKey, when, source: {

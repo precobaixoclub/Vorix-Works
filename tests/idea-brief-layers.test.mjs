@@ -211,7 +211,8 @@ test("piloto e refação consultam o estado da cota ANTES de chamar o Codex (sem
   const schedule = readFileSync(new URL("../scripts/editorial/codex-social-schedule.mjs", import.meta.url), "utf8");
   const redo = readFileSync(new URL("../scripts/editorial/codex-social-redo.mjs", import.meta.url), "utf8");
   const gate = schedule.indexOf("peça pausada antes de começar (nenhuma chamada ao Codex)");
-  assert.ok(gate > 0 && gate < schedule.indexOf("const research = selection.site"), "a trava vem antes da pesquisa e do Diretor");
+  assert.ok(gate > 0 && gate < schedule.indexOf("const wantsResearch = Boolean(selection.site"), "a trava vem antes da pesquisa e do Diretor");
+  assert.ok(gate < schedule.indexOf("await researchFacts("), "a trava vem antes da chamada real da pesquisa");
   assert.match(schedule, /const storedQuota = probeImage \? undefined : quotaBlocked\(await readQuotaState\(QUOTA_FILE\)\);/);
   assert.match(redo, /const quota = job\.video \? undefined : quotaBlocked\(/);
   // Chave da pauta em camadas DESLIGADA por padrão (só "on" liga).

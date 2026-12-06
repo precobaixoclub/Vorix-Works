@@ -84,7 +84,8 @@ export type LayoutSpec = {
   rationale: string;
 };
 
-export type LayoutIssue = { code: LayoutIssueCode; element?: string; message: string; blocking: boolean };
+/** `shift` (px do quadro): deslocamento medido que resolve o problema sozinho (ajuste determinístico no piloto, sem modelo). */
+export type LayoutIssue = { code: LayoutIssueCode; element?: string; message: string; blocking: boolean; shift?: { dx: number; dy: number } };
 export type LayoutIssueCode =
   | "LAYOUT_MISSING" | "SOURCE_UNKNOWN" | "MISSING_HEADLINE" | "MISSING_INTERFACE" | "OUT_OF_CANVAS" | "TOO_SMALL"
   | "OVERLAP" | "FOCAL_COMPETITION" | "INTERFACE_ILLEGIBLE" | "INTERFACE_TRIMMED" | "TEXT_OVERFLOW" | "LABEL_REJECTED"
@@ -584,7 +585,14 @@ export function applyMustShow(spec: LayoutSpec, located: Record<string, Readonly
         const b = entry.box!;
         const x0 = viewport.x + (b.x - fit.crop.x) * fit.zoom, y0 = viewport.y + (b.y - fit.crop.y) * fit.zoom;
         const x1 = x0 + b.w * fit.zoom, y1 = y0 + b.h * fit.zoom;
-        if (x0 < 0 || y0 < 0 || x1 > W || y1 > H) issues.push({ code: "MUST_SHOW_OFF_CANVAS", element: item.id, blocking: true, message: `${item.id}: "${entry.text}" fica fora do quadro por causa da sangria — mova a caixa ou o trecho para que ele apareça` });
+        if (x0 < 0 || y0 < 0 || x1 > W || y1 > H) {
+          // 06/12/2026 (prova com o Claude): a revisão de arte perdeu a versão nova por uma palavra cortada pela sangria — a
+          // medida já diz quanto a caixa precisa andar para a frase entrar no quadro (com 24 px de respiro).
+          const margin = 24;
+          const dx = x0 < 0 ? Math.ceil(-x0 + margin) : x1 > W ? -Math.ceil(x1 - W + margin) : 0;
+          const dy = y0 < 0 ? Math.ceil(-y0 + margin) : y1 > H ? -Math.ceil(y1 - H + margin) : 0;
+          issues.push({ code: "MUST_SHOW_OFF_CANVAS", element: item.id, blocking: true, shift: { dx, dy }, message: `${item.id}: "${entry.text}" fica fora do quadro por causa da sangria — mova a caixa ou o trecho para que ele apareça` });
+        }
       }
     }
     return moved;

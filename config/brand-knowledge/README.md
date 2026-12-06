@@ -19,7 +19,7 @@ Base verificável do que o motor criativo pode afirmar sobre cada empresa, para 
  "gaps":["..."]}
 ```
 
-- `category`: `produto`, `servico`, `funcionalidade`, `diferencial`, `publico`, `problema_resolvido`, `beneficio`, `restricao` (ressalvas comerciais: preços, limites de plano, disponibilidade, o que NÃO prometer) e `ativo_oficial` (logos, paleta, capturas e fotos, referenciados por id do asset, sem o conteúdo dos arquivos).
+- `category`: `produto`, `servico`, `funcionalidade`, `diferencial`, `publico`, `problema_resolvido`, `beneficio`, `restricao` (ressalvas comerciais: limites de plano, disponibilidade, o que NÃO prometer), `preco` (preço vigente com a fonte: fato de referência, vai ao Diretor só em pauta de preço — desde 06/12/2026 separado das restrições, que antes perdiam espaço para as tabelas de preço) e `ativo_oficial` (logos, paleta, capturas e fotos, referenciados por id do asset, sem o conteúdo dos arquivos).
 - `commercial: true` só quando o item foi confirmado no site público, no Perfil da Marca ou no catálogo oficial. Itens que vêm só da biblioteca ou de código ficam com `false`. Em `ativo_oficial` o campo não indica oferta, só se o asset está referenciado no Perfil da Marca (`true`) ou apenas na biblioteca (`false`).
 - `beneficio` é sempre derivado de uma funcionalidade ou fato listado e cita a mesma fonte.
 - `nao_confirmado_comercialmente` (só na Vorix): itens que existem no código, mas não aparecem no site nem no perfil. **Não anunciar.**

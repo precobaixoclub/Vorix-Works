@@ -77,7 +77,7 @@ export type ApprovalPostView = {
    * `posts.approve`, reprovar não dispara refação automática (que publicaria) e sem resposta não há prazo.
    */
   /** `redo`: reprovada com motivo vira refação que volta SÓ para aprovação (vídeo programático em operação assistida). */
-  approvalOnly?: { ideaTitle?: string; production?: string; durationSeconds?: number; concept?: string; sha256?: string; redo?: boolean };
+  approvalOnly?: { ideaTitle?: string; production?: string; durationSeconds?: number; concept?: string; sha256?: string; redo?: boolean; media?: "image" | "video"; experimental?: boolean };
 };
 
 export type WhatsappApprovalServiceDeps = {
@@ -377,9 +377,9 @@ export class WhatsappApprovalService {
           }
           // O post era só o veículo do pedido: encerrado sem publicar (o arquivo aprovado fica na execução de origem).
           await this.deps.posts.cancel({ ...key, actor });
-          const ack = decision === "approve" ? approvalAckText.approvedOnly(brand)
+          const ack = decision === "approve" ? approvalAckText.approvedOnly(brand, post.approvalOnly.media === "image" ? "imagem" : "vídeo")
             : redo?.queued ? approvalAckText.redoQueuedOnly(brand, request.reason ?? "", redo.attempt ?? 1, MAX_REDO_ATTEMPTS)
-            : redo ? approvalAckText.redoLimit(brand, request.reason, MAX_REDO_ATTEMPTS) : approvalAckText.rejectedOnly(brand, request.reason);
+            : redo ? approvalAckText.redoLimit(brand, request.reason, MAX_REDO_ATTEMPTS) : approvalAckText.rejectedOnly(brand, request.reason, post.approvalOnly.experimental === true);
           await this.sendText(request.connectionId, request.approverPhone, ack).catch(() => undefined);
           await this.deps.repository.updateRequest(request.id, { status: "applied", appliedAt: this.now().toISOString(), detail: `somente aprovação: ${decision === "approve" ? "aprovado" : "reprovado"} pela pessoa; nada foi agendado nem publicado${post.approvalOnly.sha256 ? ` · sha256 ${post.approvalOnly.sha256.slice(0, 16)}` : ""}` });
           applied += 1;

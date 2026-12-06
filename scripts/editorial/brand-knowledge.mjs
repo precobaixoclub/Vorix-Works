@@ -30,8 +30,11 @@ export async function loadBrandKnowledge(dir, workspaceId) {
  * O que vai ao Diretor: fatos de venda (commercial=true) ordenados pela relação com a pauta, e as restrições da empresa.
  * `subject` = título + mensagem da pauta. Devolve { facts: [{ text, category, source }], restrictions: [text] }.
  */
-export function knowledgeForIdea(knowledge, subject, { maxFacts = 10, maxRestrictions = 6 } = {}) {
-  if (!knowledge?.items?.length) return { facts: [], restrictions: [] };
+// Pauta que trata de preço/plano/oferta: só ela recebe a tabela de preços vigente.
+const PRICE_SUBJECT = /pre[çc]o|plano|valor|assinatura|mensalidade|custa|r\$|desconto|promo|oferta|parcel/i;
+
+export function knowledgeForIdea(knowledge, subject, { maxFacts = 10, maxRestrictions = 12, maxPrices = 4 } = {}) {
+  if (!knowledge?.items?.length) return { facts: [], restrictions: [], prices: [] };
   const wanted = stems(subject);
   const score = (item) => [...stems(item.text)].filter((stem) => wanted.has(stem)).length;
   const facts = knowledge.items.filter((item) => item?.commercial === true && SELLING.includes(item.category) && typeof item.text === "string")
@@ -39,15 +42,24 @@ export function knowledgeForIdea(knowledge, subject, { maxFacts = 10, maxRestric
     .sort((a, b) => b.score - a.score || SELLING.indexOf(a.item.category) - SELLING.indexOf(b.item.category) || a.index - b.index)
     .slice(0, maxFacts)
     .map(({ item }) => ({ text: item.text.slice(0, 220), category: item.category, source: item.source?.kind ?? "inventário" }));
-  const restrictions = knowledge.items.filter((item) => item?.category === "restricao" && typeof item.text === "string").slice(0, maxRestrictions).map((item) => item.text.slice(0, 220));
-  return { facts, restrictions };
+  // 06/12/2026 (prova com o Claude): as 6 primeiras "restrições" da Vorix eram quase todas tabelas de preço e as regras
+  // reais (tom, visual, telas demonstrativas) ficavam de fora. Preço vigente agora é a categoria "preco" (fato de
+  // referência, só para pauta de preço); as restrições vão todas (até o limite), as mais ligadas à pauta primeiro.
+  const restrictions = knowledge.items.filter((item) => item?.category === "restricao" && typeof item.text === "string")
+    .map((item, index) => ({ item, index, score: score(item) }))
+    .sort((a, b) => b.score - a.score || a.index - b.index)
+    .slice(0, maxRestrictions).map(({ item }) => item.text.slice(0, 220));
+  const prices = PRICE_SUBJECT.test(String(subject ?? "")) ? knowledge.items.filter((item) => item?.category === "preco" && item.commercial === true && typeof item.text === "string")
+    .map((item, index) => ({ item, index, score: score(item) })).sort((a, b) => b.score - a.score || a.index - b.index).slice(0, maxPrices).map(({ item }) => item.text.slice(0, 260)) : [];
+  return { facts, restrictions, prices };
 }
 
 /** Linhas para o prompt do Diretor (vazio quando não há inventário). */
-export function knowledgeLines({ facts, restrictions }) {
-  if (!facts.length && !restrictions.length) return [];
+export function knowledgeLines({ facts, restrictions, prices = [] }) {
+  if (!facts.length && !restrictions.length && !prices.length) return [];
   return [
     ...(facts.length ? [`INTELIGÊNCIA DA EMPRESA (verificada, com origem — use só o que servir a ESTA pauta; liberdade artística não é liberdade de inventar informação): ${facts.map((fact) => `${fact.text} [${fact.category}, ${fact.source}]`).join(" | ")}`] : []),
     ...(restrictions.length ? [`RESTRIÇÕES DA EMPRESA (valem sempre): ${restrictions.join(" | ")}`] : []),
+    ...(prices.length ? [`PREÇOS VIGENTES (fato de referência para esta pauta de preço — cite só o que servir, exatamente como está, sem arredondar nem inventar desconto): ${prices.join(" | ")}`] : []),
   ];
 }

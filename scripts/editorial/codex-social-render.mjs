@@ -393,7 +393,10 @@ export async function placeLogo({ raw, box, align, logos, logoConfig, darkest, l
   // O rótulo do cadastro é conferido com a cor real do arquivo: versão "para fundo escuro" que é escura
   // (ou vice-versa) não conta como compatível e vira aviso no relatório.
   const assetWarnings = logos.filter((logo) => mislabeled(logo)).map((logo) => `versão ${logo.variant} da logo está cadastrada para fundo ${logo.backgrounds.includes("DARK") ? "escuro, mas é escura" : "claro, mas é clara"}`);
+  // Assinatura completa antes do símbolo sozinho (06/12/2026): com a versão SYMBOL cadastrada corretamente (Vorix: o
+  // "Fivecon"), ela continua disponível, mas só ganha quando não há assinatura completa — o nome da marca não some.
   const rank = (entry) => Number(fullMark && entry.contrast >= minimumLogoContrast) * 10
+    + Number(entry.logo.variant !== "SYMBOL") * 4
     + Number(entry.compatible) * 2 + Math.min(entry.contrast, minimumLogoContrast + 1.5);
   const ranked = logos.map((logo) => ({ logo, contrast: readableContrast(logo), compatible: !mislabeled(logo) && (logo.backgrounds.length === 0 || logo.backgrounds.includes(tone)) }))
     .sort((a, b) => rank(b) - rank(a));

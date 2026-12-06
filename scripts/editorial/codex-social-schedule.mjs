@@ -13,11 +13,12 @@ import { addToReviewQueue, aiReviewFromVerdict, applyLayoutPatch, ART_CRITERIA, 
 import { buildCreativeContract, contractBrief, requiresRealScreen } from "./creative-contract.mjs";
 import { imageLeanArgs, leanArgs } from "./codex-lean.mjs";
 import { imageSize, resolveGeneratedImage } from "./generated-image.mjs";
-import { loadCalibration as loadCalibrationFrom, saveBrandFacts as saveBrandFactsTo, storedBrandFacts as storedBrandFactsFrom } from "./brand-memory-files.mjs";
+import { loadCalibration as loadCalibrationFrom, recordResearchAttempt, researchSkipReason, saveBrandFacts as saveBrandFactsTo, storedBrandFacts as storedBrandFactsFrom } from "./brand-memory-files.mjs";
 import { quotaBlocked, readQuotaState, readRateLimits, recordQuotaExhausted } from "./codex-quota.mjs";
 import { knowledgeForIdea, knowledgeLines, loadBrandKnowledge } from "./brand-knowledge.mjs";
 import { loadCreativeReferences, referenceLines } from "./creative-references.mjs";
 import { createRelay, NO_PHOTO_LINE, relayModelFor, relayUsageRow } from "./ai-relay.mjs";
+import { capabilitiesForBrief, describeProvider, directorSchemaFor } from "./ai-providers.mjs";
 
 const basedir = new URL("./", import.meta.url);
 const agentHome = "/var/lib/vorix-codex";
@@ -79,6 +80,10 @@ const engineArgs = ({ model, effort }) => ["-c", `model_reasoning_effort="${effo
  */
 const relay = process.env.VORIX_AI_PROVIDER === "relay" ? createRelay({ dir: process.env.VORIX_RELAY_DIR }) : undefined;
 const AI_ENGINE = relay ? "claude-code (relay)" : "codex";
+// Capacidades DECLARADAS pelo provedor antes da execução (ai-providers.mjs): o que falta é adaptado no brief e no schema
+// do Diretor, não descoberto no meio da produção. Codex: tudo disponível — pedido e schema idênticos aos de antes.
+const provider = describeProvider();
+const providerCaps = provider.capabilities;
 const providerLabel = (engine) => relay ? `claude-code:${relayModelFor(engine === CODEX_ENGINE.creative ? "creative" : "routine")}` : `${engine.model} (${engine.effort})`;
 /**
  * Motor da geração da imagem (07/12/2026): o forte só com DIAGNÓSTICO — o mesmo defeito fotográfico voltou depois de uma
@@ -161,6 +166,15 @@ function runSnapshot({ operations = [], usage = {}, results = [], redo = false, 
 let codexQuota;
 export const quotaMessage = (text) => /usage limit|hit your usage/i.test(String(text ?? "")) ? `Cota do Codex (GPT) esgotada${/try again at ([^.]+)/i.exec(String(text))?.[1] ? ` — libera às ${/try again at ([^.]+)/i.exec(String(text))[1]} (horário do servidor)` : ""}` : undefined;
 function quotaGuard() { if (codexQuota) throw new Error(codexQuota); }
+/**
+ * Cota descoberta AGORA (06/12/2026, auditoria): grava o estado na hora (recuo curto; o horário exato da conta é gravado no
+ * fim da rodada) — a refação e as outras marcas que rodam em paralelo não precisam esbarrar no limite de novo.
+ */
+function noteQuota(text) {
+  if (codexQuota) return;
+  codexQuota = quotaMessage(text);
+  if (codexQuota && !relay && !probeImage) recordQuotaExhausted(QUOTA_FILE, codexQuota, {}).catch(() => undefined);
+}
 /** Consumo REAL do Codex por marca (as marcas rodam em paralelo): antes os tokens das chamadas de imagem eram descartados. */
 const usageStore = new AsyncLocalStorage();
 function recordCodexUsage(step, engine, stdout) {
@@ -357,7 +371,7 @@ async function reviewWithCodex(jobDir, { images, prompt, schema: outputSchema, s
     if (audit && auditName) await audit.record(`${auditName}.json`, { step, model: engine.model, effort: engine.effort, lean: LEAN_JUDGE, images: images.length, promptChars: fullPrompt.length, durationMs: Date.now() - started, usage: parsed.usage, prompt: fullPrompt, response: value ?? null });
     return value;
   } catch (error) {
-    codexQuota ??= quotaMessage(error?.message);
+    noteQuota(error?.message);
     if (audit && auditName) await audit.record(`${auditName}.json`, { step, model: engine.model, failed: String(error?.message ?? error).slice(0, 400), prompt: fullPrompt });
     return undefined;
   }
@@ -371,7 +385,7 @@ async function generate(jobDir, schema, prompt, references, engine = CODEX_ENGIN
   let events;
   const startedMs = Date.now();
   try { events = await processOutput("runuser", args, prompt, 270000); }
-  catch (error) { codexQuota ??= quotaMessage(error?.message); throw error; }
+  catch (error) { noteQuota(error?.message); throw error; }
   const parsed = recordCodexUsage(engine === CODEX_ENGINE.image ? "imagem-forte" : "imagem", engine, events);
   const last = parsed.text;
   let plan;
@@ -572,7 +586,7 @@ async function proveCorrection({ workspaceId, jobDir, idea, final, creative, ope
     prompt: redoVerifyPrompt({ reason: redoJob.reason, criteria: redo.criteria, pairs, reasons }) }) : undefined;
   const verdict = redoVerdict(raw, { criteria: redo.criteria });
   const decision = redoDecision({ mode: verifyMode, verdict, finalAttempt: Boolean(redoJob.verifyFeedback) });
-  operations.push({ step: "prova de correção", operation: "redo_verification", engine: "codex", model: CODEX_ENGINE.routine.model, inputs: pairs.map((pair) => `tela ${pair.screen}${pair.before ? " (antes×depois)" : ""}`),
+  operations.push({ step: "prova de correção", operation: "redo_verification", engine: AI_ENGINE, model: relay ? providerLabel(CODEX_ENGINE.routine) : CODEX_ENGINE.routine.model, inputs: pairs.map((pair) => `tela ${pair.screen}${pair.before ? " (antes×depois)" : ""}`),
     durationMs: Date.now() - started, outcome: verdict.status === "fixed" ? "ok" : verdict.status === "inconclusive" ? "failed" : "rejected",
     detail: `${verifyMode} · ${verdict.status} · ${decision}${verdict.problem ? ` · ${verdict.problem}` : ""}`.slice(0, 300) });
   creative.redoVerification = { mode: verifyMode, status: verdict.status, decision, attempt: redoJob.verifyFeedback ? 2 : 1, criteria: redo.criteria, reasons, checked: verdict.checked, ...(verdict.problem ? { problem: verdict.problem } : {}) };
@@ -634,7 +648,7 @@ async function finalArtReview({ workspaceId, jobDir, idea, final, creative, oper
     ...(review.set ? { set: review.set } : {}), blocking: decision.blocking, observed: decision.observed,
     ocr: perScreen.map((item, index) => (item ? { screen: index + 1, ...item.ocr } : undefined)).filter(Boolean) };
   if (only) (creative.finalReview ??= {}).revalidation = record; else creative.finalReview = record;
-  operations.push({ step, operation: "final_review", engine: "codex + OCR local", model: CODEX_ENGINE.routine.model, inputs: images.map((_, index) => `tela ${indexes[index] + 1} renderizada`),
+  operations.push({ step, operation: "final_review", engine: `${AI_ENGINE} + OCR local`, model: relay ? providerLabel(CODEX_ENGINE.routine) : CODEX_ENGINE.routine.model, inputs: images.map((_, index) => `tela ${indexes[index] + 1} renderizada`),
     durationMs: Date.now() - started, outcome: review.verdict === "approve" ? "ok" : review.verdict === "reject" ? "rejected" : "failed",
     detail: `${reviewMode} · ${decision.blocking.length ? `bloqueia: ${decision.blocking.map((item) => `tela ${item.screen} ${item.code} (${item.evidence})`).join("; ")} · ` : ""}${review.summary}`.slice(0, 300) });
   console.error(JSON.stringify({ workspace: workspaceId, finalReview: record }));
@@ -659,6 +673,8 @@ function recordRunSummary({ workspaceId, creative, operations, memory, results, 
   const generated = operations.filter((op) => op.step === "base visual");
   creative.runSummary = {
     version: 1,
+    // Quem respondeu às etapas de IA (o "decision" do Diretor é outra coisa: se a escolha dele foi mantida).
+    provider: provider.id,
     director: creative.direction ? { concept: creative.direction.name, language: creative.direction.language, decision: creative.direction.decision, typography: creative.direction.typography?.face, staging: creative.direction.staging?.screenUse } : null,
     memory: memory ? { version: memory.version, retrieved: (memory.learnings ?? []).map((item) => `${item.id}:${item.status}`).slice(0, 12), planRules: memory.planRules, positives: memory.positives?.length ?? 0,
       applied: [...new Set((plan?.screens ?? []).flatMap((screen) => screen.spec?.learned ?? []))].map((line) => String(line).slice(0, 90)).slice(0, 8) } : null,
@@ -699,7 +715,7 @@ async function runWorkspace(workspaceId) {
   if (redo) console.error(JSON.stringify({ workspace: workspaceId, redoPlan: { headline: redo.text.headline, body: redo.text.body, changeProduct: redo.changeProduct, imageCorrection: redo.imageCorrection, captionChanged: Boolean(redo.caption), criteria: redo.criteria, reconsiderConcept: redo.reconsiderConcept } }));
   // Refação direcionada: o backend cruza o motivo com a leitura do Codex e devolve o escopo (o que muda, o que fica).
   const redoRequest = redo ? { textOverride: redo.text, redoReason: redoJob.reason, redoCodex: redo.codex, previousProducts: redoJob.previousProducts ?? [], previousVersionProducts: redoJob.previousVersionProducts ?? [] } : {};
-  const selection = await callContainer(backend, { ...key, action: "select", allowCreate: submitting && !onlyIdea, skipIdeaIds: onlyIdea ? [] : reviewSkipIds(await readReviewQueue(), workspaceId), ...(FREE_LAYOUT ? { freeLayout: true } : {}), ...(BRIEF_LAYERS ? { briefLayers: true } : {}), ...redoRequest });
+  const selection = await callContainer(backend, { ...key, action: "select", allowCreate: submitting && !onlyIdea, skipIdeaIds: onlyIdea ? [] : reviewSkipIds(await readReviewQueue(), workspaceId), ...(FREE_LAYOUT ? { freeLayout: true } : {}), ...(BRIEF_LAYERS ? { briefLayers: true } : {}), ...(capabilitiesForBrief(provider) ? { capabilities: capabilitiesForBrief(provider) } : {}), ...redoRequest });
   // Pautas bloqueadas (sem material obrigatório ou referência que não carrega): revisão manual, sem gerar.
   for (const item of selection.blocked ?? []) {
     if (item.ideaId) await sendToReview(workspaceId, { ideaId: item.ideaId, idea: item.idea, reason: `${item.reason}: ${(item.guidance ?? []).join(" ")}` });
@@ -745,6 +761,9 @@ async function runWorkspace(workspaceId) {
       files.set(id, name);
     }
     const operations = [];
+    // PROVEDOR (06/12/2026): capacidades e limitações registradas ANTES de produzir.
+    operations.push({ step: "provedor de IA", operation: "provider_capabilities", engine: provider.label, outcome: "ok",
+      detail: `${provider.label}${provider.automated ? "" : " (experimental, operado)"} · gera imagem: ${providerCaps.imageGeneration ? "sim" : "não"}${provider.limitations.length ? ` · limites: ${provider.limitations.map((item) => `${item.capability} — ${item.effect}`).join("; ")}` : ""}`.slice(0, 500) });
     // REGISTRO PROGRESSIVO: plano e memória já no 1º checkpoint (se a execução parar adiante, isso fica).
     await pruneLedger(LEDGER_DIR);
     const ledger = createLedger({ dir: LEDGER_DIR, workspaceId, slot, idea, redoJobId: redoJob?.id, resumeOf: await findInterrupted(LEDGER_DIR, workspaceId, idea.id) });
@@ -775,11 +794,14 @@ async function runWorkspace(workspaceId) {
     // prazo ou promessa que não esteja aqui). Os fatos da pesquisa entram quando houver.
     // Pauta em camadas: conceito e direção visual são SUGESTÃO artística, não fonte de fato — liberdade artística não é
     // liberdade para inventar informação (o que o texto pode afirmar vem da pauta, do cadastro e dos fatos verificados).
+    // Fatos verificados que o texto pode afirmar (Perfil da Marca, pesquisa com fonte, inventário): vão também à revisão da
+    // legenda — antes ela recusava um recurso real como "promessa fora da pauta" (prova de 06/12/2026).
+    const verifiedFacts = [];
     let copySource = [idea.title, idea.keyMessage, ...(selection.ideaBrief?.layered ? [] : [idea.concept]), idea.commercialObjective, idea.targetAudience, idea.cta, idea.caption, ...(selection.ideaBrief?.layered ? [] : [idea.visualDirection])].filter(Boolean).join("\n");
     let directorCalls = 0;
     const consultDirector = async (note, step = note ? "diretor-replanejamento" : "diretor") => {
       directorCalls += 1;
-      const raw = await reviewWithCodex(jobDir, { images: screenImages, prompt: note ? `${directionPrompt}\n\n${note}` : directionPrompt, schema: selection.creativeBrief.schema, step, engine: CODEX_ENGINE.creative, audit, auditName: `${String(directorCalls).padStart(2, "0")}-${step}` });
+      const raw = await reviewWithCodex(jobDir, { images: screenImages, prompt: note ? `${directionPrompt}\n\n${note}` : directionPrompt, schema: directorSchemaFor(selection.creativeBrief.schema, providerCaps), step, engine: CODEX_ENGINE.creative, audit, auditName: `${String(directorCalls).padStart(2, "0")}-${step}` });
       const chosen = raw ? await callContainer(backend, { ...key, action: "creative_direction", raw, footage: selection.creativeBrief.footage, recentConcepts: selection.creativeBrief.recentConcepts,
         requestedLanguages: selection.creativeBrief.requestedLanguages, allowed: selection.creativeBrief.allowed, screens: selection.creativeBrief.screens ?? [], slides: selection.creativeBrief.slides ?? plan.screens.length, serifOnly: selection.creativeBrief.serifOnly === true, recentFaces: selection.creativeBrief.recentFaces ?? [],
         copySource, originalCaption: idea.caption ?? "", ...(selection.creativeBrief.freeLayout ? { layout: { cta: plan.screens[0]?.screen?.cta ?? idea.cta ?? "" } } : {}) }).catch(() => undefined) : undefined;
@@ -798,9 +820,15 @@ async function runWorkspace(workspaceId) {
       const layeredKnowledge = selection.ideaBrief?.layered ? knowledgeForIdea(await loadBrandKnowledge(new URL("brand-knowledge/", import.meta.url).pathname, workspaceId), `${idea.title} ${idea.keyMessage ?? ""}`) : undefined;
       const knowledgeEnough = (layeredKnowledge?.facts.length ?? 0) >= 3;
       if (knowledgeEnough && selection.site && !redo && recentFacts.length < 3) operations.push({ step: "pesquisa na internet (imagem)", operation: "research", outcome: "skipped", detail: `${layeredKnowledge.facts.length} fato(s) do inventário verificado da empresa (com origem) — pesquisa não repetida` });
-      const research = selection.site && !redo && recentFacts.length < 3 && !knowledgeEnough ? await researchFacts({ brand: brand.name, site: selection.site }, idea, operations, { medium: "imagem", model: process.env.VORIX_RESEARCH_MODEL || "claude-sonnet-5-5" }).catch((error) => { operations.push({ step: "pesquisa na internet (imagem)", outcome: "failed", detail: String(error?.message ?? error).slice(0, 200) }); return []; }) : [];
+      // PESQUISA NÃO SE REPETE (06/12/2026, auditoria): mesma pauta pesquisada há menos de 24 h (com qualquer resultado,
+      // inclusive vazio ou falha) ou limite da conta em vigor → não pesquisa de novo; os fatos armazenados entram no lugar.
+      const wantsResearch = Boolean(selection.site && !redo && recentFacts.length < 3 && !knowledgeEnough);
+      const researchSkip = wantsResearch ? await researchSkipReason(workspaceId, idea.id, { root: join(agentHome, "brand-facts") }).catch(() => undefined) : undefined;
+      if (researchSkip) operations.push({ step: "pesquisa na internet (imagem)", operation: "research", outcome: "skipped", detail: researchSkip });
+      const research = wantsResearch && !researchSkip ? await researchFacts({ brand: brand.name, site: selection.site }, idea, operations, { medium: "imagem", model: process.env.VORIX_RESEARCH_MODEL || "claude-sonnet-5-5" }).catch((error) => { operations.push({ step: "pesquisa na internet (imagem)", outcome: "failed", detail: String(error?.message ?? error).slice(0, 200) }); return []; }) : [];
       const researchFailure = operations.slice(opsBefore).find((op) => /^pesquisa/.test(op.step ?? "") && op.outcome === "failed");
       if (research.length && !homolog) await saveBrandFacts(workspaceId, research).catch(() => undefined);
+      if (wantsResearch && !researchSkip && !homolog) await recordResearchAttempt(workspaceId, idea.id, { outcome: research.length ? "ok" : researchFailure ? "falha" : "vazio", facts: research.length, detail: researchFailure?.detail ?? "" }, { root: join(agentHome, "brand-facts") }).catch(() => undefined);
       // Pesquisa indisponível ou sem resultado: fatos já confirmados desta empresa (com fonte e data) no lugar.
       const stored = !research.length && selection.site && !redo ? await storedBrandFacts(workspaceId) : [];
       if (stored.length) operations.push({ step: "fatos verificados armazenados", operation: "stored_facts", outcome: "ok", detail: `${stored.length} fato(s) confirmados em pesquisas anteriores: ${stored.map((f) => `${f.fact} [${f.source}, ${String(f.seenAt).slice(0, 10)}]`).join(" | ")}`.slice(0, 600) });
@@ -811,12 +839,14 @@ async function runWorkspace(workspaceId) {
       const registered = Array.isArray(selection.registeredFacts) ? selection.registeredFacts.filter((item) => item?.fact) : [];
       if (registered.length) {
         copySource = `${copySource}\n${registered.map((item) => item.fact).join("\n")}`;
+        verifiedFacts.push(...registered.map((item) => item.fact));
         operations.push({ step: "fatos do cadastro da empresa", operation: "registered_facts", outcome: "ok", detail: `${registered.length} fato(s) do Perfil da Marca liberados para o texto: ${registered.map((item) => `${item.field}: ${item.fact}`).join(" | ")}`.slice(0, 600) });
       }
       if (facts.length) {
         directionPrompt = `${selection.creativeBrief.prompt}
 ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com fonte — use no conceito, na cena e no texto quando fortalecerem a ideia)" : "FATOS VERIFICADOS ARMAZENADOS (confirmados em pesquisas anteriores na página da fonte, com a data em que foram vistos — use quando fortalecerem a ideia; não trate como novidade)"}: ${facts.map((f) => `${f.fact} [${f.source}${!research.length && f.seenAt ? `, visto em ${String(f.seenAt).slice(0, 10)}` : ""}]`).join(" | ")}`;
         copySource = `${copySource}\n${facts.map((f) => f.fact).join("\n")}`;
+        verifiedFacts.push(...facts.map((f) => f.fact));
       }
       // PAUTA EM CAMADAS: inteligência verificada da empresa (inventário com origem, sem pesquisa nova) — benefícios e
       // diferenciais que o Diretor PODE usar e que o texto pode afirmar; restrições da empresa valem sempre.
@@ -826,6 +856,7 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
         if (lines.length) {
           directionPrompt = `${directionPrompt}\n${lines.join("\n")}`;
           copySource = `${copySource}\n${knowledge.facts.map((fact) => fact.text).join("\n")}`;
+          verifiedFacts.push(...knowledge.facts.map((fact) => fact.text));
           operations.push({ step: "inteligência da empresa", operation: "brand_knowledge", outcome: "ok", detail: `${knowledge.facts.length} fato(s) verificados e ${knowledge.restrictions.length} restrição(ões) do inventário da empresa` });
         }
         // Referências de princípio e capacidades do compositor (texto, sem imagem): inspiração, nunca molde nem aprovação.
@@ -970,7 +1001,7 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
         const reviewStarted = Date.now();
         const review = await reviewWithCodex(jobDir, { images: [files.get(product.id), plan.asset], prompt: productReviewPrompt(product), schema: productReviewSchema, step: "revisao-produto" });
         aiReview = aiReviewFromVerdict(review);
-        operations.push({ step: "revisão visual", operation: "ai_review", engine: "codex", model: "gpt-6.2-sol", inputs: [product.id, "base gerada"], durationMs: Date.now() - reviewStarted, outcome: aiReview.verdict === "approve" ? "ok" : aiReview.verdict === "reject" ? "rejected" : "failed" });
+        operations.push({ step: "revisão visual", operation: "ai_review", engine: AI_ENGINE, model: relay ? providerLabel(CODEX_ENGINE.routine) : "gpt-6.2-sol", inputs: [product.id, "base gerada"], durationMs: Date.now() - reviewStarted, outcome: aiReview.verdict === "approve" ? "ok" : aiReview.verdict === "reject" ? "rejected" : "failed" });
       }
       return { base: (await readFile(plan.asset)).toString("base64"), layout: plan.layout, logoPlacement: plan.logoPlacement, protectedAreas: plan.protectedAreas, costUsd: 0, ...(aiReview ? { aiReview } : {}) };
     };
@@ -984,7 +1015,8 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
     let reviewCount = 0;
     // Legenda: o revisor escolhe a que publica (autonomia do Diretor, modo "auto"); sem proposta, a do Bolsão.
     const captionReviewLines = () => proposedCaption && CAPTION_REFINE !== "off"
-      ? [`LEGENDA: escolha em captionChoice qual publicar — "original" (do Bolsão): "${String(idea.caption ?? "").slice(0, 600)}" ou "proposta" (do Diretor): "${proposedCaption.slice(0, 600)}". Escolha a proposta só se ela for mais alinhada ao conceito e à pauta SEM mudar o objetivo comercial, sem inventar função, preço, oferta ou promessa e sem quebrar as regras da marca e da rede. captionReason: o motivo em 1 frase. A legenda não entra nas notas da arte.`]
+      ? [`LEGENDA: escolha em captionChoice qual publicar — "original" (do Bolsão): "${String(idea.caption ?? "").slice(0, 600)}" ou "proposta" (do Diretor): "${proposedCaption.slice(0, 600)}". Escolha a proposta só se ela for mais alinhada ao conceito e à pauta SEM mudar o objetivo comercial, sem inventar função, preço, oferta ou promessa e sem quebrar as regras da marca e da rede. captionReason: o motivo em 1 frase. A legenda não entra nas notas da arte.`,
+        ...(verifiedFacts.length ? [`FATOS VERIFICADOS DA EMPRESA (com origem; a legenda PODE afirmá-los — isso não é promessa inventada): ${[...new Set(verifiedFacts.map((fact) => String(fact).slice(0, 200)))].slice(0, 12).join(" | ")}`] : [])]
       : [`captionChoice: "original" e captionReason: "" (não há proposta de legenda).`];
     // RÉGUA REAL DO CLIENTE (09/12/2026): peças desta marca que o cliente avaliou com nota (calibration/<workspace>/index.json
     // + as imagens). Entram na revisão como referência visual da escala — o revisor compara, não copia.
@@ -1189,6 +1221,12 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
      * Diretor redesenha a composição UMA vez com a crítica do revisor e as medidas da estrutura (mesmo conceito e texto;
      * pode pedir foto se ela trouxer evolução real). Fica a versão com a nota de arte maior; as duas ficam registradas.
      */
+    // Texto e tipografia em vigor (contrato): a revisão de arte recebe os atuais para mantê-los.
+    const artCopyLine = () => {
+      const copy = contract.copy?.[0] ?? {};
+      const face = contract.identity?.typography?.face ?? direction?.record?.typography?.face;
+      return [copy.headline ? `título "${copy.headline}"` : "sem título", copy.body ? `apoio "${copy.body}"` : "sem apoio", copy.cta ? `chamada "${copy.cta}"` : "sem chamada", face ? `fonte ${face}` : undefined].filter(Boolean).join(" · ");
+    };
     const artRevision = async (i, planned, screenHistory, logAttempts, result, { tag = "", label = "" } = {}) => {
       const art = result.sceneReview?.art;
       if (!art || art.mean >= ART_TARGET || artRevisions >= 1 || codexQuota || !selection.creativeBrief || process.env.VORIX_ART_REVISION === "off") return result;
@@ -1196,14 +1234,54 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
       const started = Date.now();
       const before = directionState();
       const note = [`REVISÃO DE DIREÇÃO DE ARTE da tela ${i + 1} — a peça está correta (aprovada na revisão técnica), mas a direção de arte ficou em ${art.mean}/10 (alvo ${ART_TARGET}). Mantenha o MESMO conceito ("${direction.record?.name ?? ""}"), o mesmo texto (copy) e a mesma tipografia; REDESENHE o layout para virar uma peça de agência.`,
+        // 06/12/2026 (prova com o Claude): o pedido mandava manter texto e tipografia sem dizer quais eram — o modelo
+        // reconstruía outros (que o motor descarta). Agora vão os atuais, e o motor só adota o LAYOUT da resposta.
+        `TEXTO E TIPOGRAFIA ATUAIS (ficam iguais — o motor mantém estes; devolva-os iguais em copy e typography): ${artCopyLine()}`,
         `Mais fracos: ${art.weakest.join(", ")}.`,
         ...(art.critique ? [`Crítica do revisor: ${art.critique}`] : []),
         ...(result.quality?.metrics?.summary ? [`Estrutura medida da versão atual: ${result.quality.metrics.summary}.`] : []),
-        `Use os RECURSOS DE DIREÇÃO DE ARTE se servirem (escala do protagonista, sangria, perspectiva, lupa no detalhe que prova o benefício, anotação, título como imagem, pílula na chamada, foto quando ela trouxer emoção ou contexto que a tela sozinha não traz). Não devolva a mesma estrutura com ajustes pequenos.`,
+        `Use os RECURSOS DE DIREÇÃO DE ARTE se servirem (escala do protagonista, sangria, perspectiva, lupa no detalhe que prova o benefício, anotação, título como imagem, pílula na chamada${providerCaps.imageGeneration ? ", foto quando ela trouxer emoção ou contexto que a tela sozinha não traz" : ""}). Não devolva a mesma estrutura com ajustes pequenos.`,
+        // Frase exigida (mustShow) precisa ficar DENTRO do quadro: a sangria corta o que sai (a prova perdeu a versão nova assim).
+        `Tudo que você listar em mustShow precisa cair DENTRO do quadro depois da sangria e do recorte — sangre só o que pode ser cortado.`,
         `COMPOSIÇÃO ATUAL: ${JSON.stringify(compactLayout(result.layoutSpec ?? direction.direction.layout?.spec))}`].join("\n");
       const again = await consultDirector(note, "diretor-arte");
-      const next = again?.direction?.layout;
-      const nextBlocking = (next?.issues ?? []).filter((item) => item.blocking);
+      let next = again?.direction?.layout;
+      let nextBlocking = (next?.issues ?? []).filter((item) => item.blocking);
+      // 06/12/2026 (prova com o Claude): defeito de MONTAGEM na composição nova (frase cortada pela sangria, texto que não
+      // cabe…) descartava a revisão inteira. Agora passa pelo MESMO conserto do caminho principal — ajuste determinístico,
+      // senão o editor de layout — UMA vez; o Diretor não é chamado de novo.
+      let artRepairs = 0;
+      const repairArt = async (spec, failed, issues) => {
+        if (artRepairs >= 1 || !spec || !issues.length) return undefined;
+        artRepairs += 1;
+        const repairStarted = Date.now();
+        const fixed = deterministicLayoutFix(spec, issues);
+        let raw, how, strategy, applied = [];
+        if (fixed && !fixed.remaining.length) { raw = fixed.raw; how = "determinístico"; strategy = fixed.fixes.join("; "); applied = fixed.fixes; }
+        else {
+          if (codexQuota) return undefined;
+          const edit = await editLayout({ i, spec, result: failed ?? {}, issues: issues.slice(0, 8), repeated: [], readings: issues.filter((item) => READING_CODES.has(item.code)), tried: [] });
+          if (!edit || edit.conceptProblem === true) {
+            operations.push({ step: `tela ${i + 1}`, operation: "layout_edit", kind: "direção de arte", engine: AI_ENGINE, model: providerLabel(LAYOUT_EDITOR_ENGINE), durationMs: Date.now() - repairStarted, outcome: "rejected", detail: `montagem da revisão de arte não corrigida (${edit ? "problema de conceito" : "sem resposta"}) — ${issues.map((item) => item.code).join(", ")}`.slice(0, 300) });
+            return undefined;
+          }
+          const sources = (selection.creativeBrief.screens ?? []).map((item) => String(item.key).toUpperCase());
+          ({ raw, applied } = applyLayoutPatch(spec, edit.changes, { sources }));
+          how = "editor"; strategy = String(edit.strategy ?? "").slice(0, 300);
+          if (!applied.length) return undefined;
+        }
+        const checked = await layoutCheck(raw);
+        const fixedLayout = checked?.layout;
+        const stillBlocking = (fixedLayout?.issues ?? []).filter((item) => item.blocking);
+        operations.push({ step: `tela ${i + 1}`, operation: "layout_edit", kind: `direção de arte · ${how}`, engine: how === "editor" ? AI_ENGINE : "piloto", ...(how === "editor" ? { model: providerLabel(LAYOUT_EDITOR_ENGINE) } : {}), durationMs: Date.now() - repairStarted,
+          outcome: fixedLayout?.spec && !stillBlocking.length ? "ok" : "rejected",
+          detail: `${issues.map((item) => item.code).join(", ")} → ${how}: ${strategy} · alterado: ${applied.join("; ") || "nada"}${stillBlocking.length ? ` · ainda com ${stillBlocking.map((item) => item.code).join(", ")}` : ""}`.slice(0, 400) });
+        return fixedLayout?.spec && !stillBlocking.length ? { layout: fixedLayout, layoutScene: checked.layoutScene ?? again.layoutScene, layoutSummary: checked.layoutSummary ?? again.layoutSummary } : undefined;
+      };
+      if (next?.spec && nextBlocking.length) {
+        const repaired = await repairArt(next.spec, undefined, nextBlocking);
+        if (repaired) { next = repaired.layout; nextBlocking = []; Object.assign(again, { layoutScene: repaired.layoutScene, layoutSummary: repaired.layoutSummary }); }
+      }
       if (!next?.spec || nextBlocking.length) {
         operations.push({ step: `tela ${i + 1}`, operation: "art_direction_revision", engine: AI_ENGINE, model: providerLabel(CODEX_ENGINE.creative), durationMs: Date.now() - started, outcome: "failed",
           detail: `arte ${art.mean} → ${next?.spec ? `composição nova barrada (${nextBlocking.map((item) => item.code).join(", ")})` : "sem composição nova"} · mantida a versão aprovada`.slice(0, 300) });
@@ -1211,8 +1289,18 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
       }
       adoptDirection({ layout: next, layoutScene: again.layoutScene, layoutSummary: again.layoutSummary, recordLayout: again.record?.layout });
       const keepPhoto = result.generation && orientationOf(next.spec) && orientationOf(next.spec) === orientationOf(result.layoutSpec);
-      const second = await runFree(i, planned, screenHistory, next, keepPhoto ? { ...result.generation } : undefined, { tag: `${tag}-arte` });
+      let second = await runFree(i, planned, screenHistory, next, keepPhoto ? { ...result.generation } : undefined, { tag: `${tag}-arte` });
       logAttempts(second, `${label} (direção de arte)`);
+      if (!second.ok && (second.layoutBlocked || second.needsLayout)) {
+        const repaired = await repairArt(second.layoutSpec ?? next.spec, second, (second.issues ?? []).filter((item) => item.blocking !== false));
+        if (repaired) {
+          next = repaired.layout;
+          adoptDirection({ layout: next, layoutScene: repaired.layoutScene, layoutSummary: repaired.layoutSummary, recordLayout: again.record?.layout });
+          Object.assign(again, { layoutScene: repaired.layoutScene, layoutSummary: repaired.layoutSummary });
+          second = await runFree(i, planned, screenHistory, next, keepPhoto ? { ...result.generation } : undefined, { tag: `${tag}-arte-ajuste` });
+          logAttempts(second, `${label} (direção de arte, montagem corrigida)`);
+        }
+      }
       for (const fix of second.localFixes ?? []) operations.push({ step: `tela ${i + 1}`, operation: "local_fix", engine: "compositor livre", outcome: "ok", detail: `${fix.code}: ${fix.fix}`.slice(0, 300) });
       const after = second.ok ? second.sceneReview?.art?.mean : undefined;
       const better = second.ok && after !== undefined && after > art.mean;
@@ -1548,7 +1636,7 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
         const layoutShowsScreen = Boolean(again?.direction?.layout?.spec?.elements?.some((item) => item.role === "interface"));
         const keepsMandatory = Boolean(again) && (!requiresRealScreen(contract) || layoutShowsScreen || (newSlide && ["window", "device"].includes(newSlide.screenUse) && newSlide.screenId));
         const entry = { kind: "conceito", screen: i + 1, at: new Date().toISOString(), reason: String(result.reason ?? "").slice(0, 400), from: direction.record?.name ?? null, to: again?.record?.name ?? null,
-          justification: String(again?.direction?.decision ?? "").slice(0, 400), preserved: contract.mandatory.map((item) => item.id), accepted: keepsMandatory };
+          justification: String(again?.direction?.rationale ?? "").slice(0, 400), preserved: contract.mandatory.map((item) => item.id), accepted: keepsMandatory };
         contract.reformulations.push(entry);
         operations.push({ step: `tela ${i + 1}`, operation: "director_reformulation", engine: AI_ENGINE, model: providerLabel(CODEX_ENGINE.creative), durationMs: Date.now() - started, outcome: keepsMandatory ? "ok" : "rejected",
           detail: `${entry.from} → ${entry.to ?? "sem resposta"}${keepsMandatory ? "" : " · descartada: não preserva os obrigatórios"}${entry.justification ? ` · ${entry.justification}` : ""}`.slice(0, 400) });

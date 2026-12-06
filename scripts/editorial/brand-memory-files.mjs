@@ -52,3 +52,38 @@ export async function loadCalibration(workspaceId, jobDir, root) {
   }
   return out;
 }
+
+/**
+ * TENTATIVAS DE PESQUISA (06/12/2026, auditoria financeira: a mesma pauta foi pesquisada 3 vezes no mesmo dia porque
+ * pesquisa vazia, com poucos fatos ou que falhou não deixava registro). Grava cada tentativa por empresa + pauta; o
+ * limite semanal do Claude vira um bloqueio da empresa inteira. A pesquisa é opcional: pular nunca derruba a peça.
+ * Arquivo: <root>/<workspace>.pesquisas.json = { "<ideaId>": { at, outcome, facts }, "__limite__": { at, until } }.
+ */
+export const RESEARCH_RETRY_HOURS = 24;
+export const RESEARCH_LIMIT_HOURS = 12;
+const attemptsFile = (root, workspaceId) => join(root, `${workspaceId}.pesquisas.json`);
+
+export async function recordResearchAttempt(workspaceId, ideaId, { outcome, facts = 0, detail = "" }, { root, now = Date.now() } = {}) {
+  if (!/^[\w-]{4,80}$/.test(String(workspaceId ?? "")) || !ideaId) return;
+  let stored = {};
+  try { stored = JSON.parse(await readFile(attemptsFile(root, workspaceId), "utf8")); } catch { stored = {}; }
+  if (!stored || typeof stored !== "object" || Array.isArray(stored)) stored = {};
+  const at = new Date(now).toISOString();
+  stored[String(ideaId).slice(0, 120)] = { at, outcome, facts };
+  if (/weekly limit|limite semanal|hit your .*limit|usage limit|rate limit/i.test(String(detail))) stored.__limite__ = { at, until: new Date(now + RESEARCH_LIMIT_HOURS * 3600000).toISOString() };
+  // Só as tentativas dos últimos 7 dias ficam (o arquivo não cresce).
+  for (const [key, value] of Object.entries(stored)) if (key !== "__limite__" && now - Date.parse(value?.at) > 7 * 86400000) delete stored[key];
+  await mkdir(root, { recursive: true, mode: 0o700 });
+  await writeFile(attemptsFile(root, workspaceId), JSON.stringify(stored, null, 1), { mode: 0o600 });
+}
+
+/** Motivo para NÃO pesquisar de novo (ou undefined): mesma pauta há menos de N horas, ou limite da conta em vigor. */
+export async function researchSkipReason(workspaceId, ideaId, { root, now = Date.now(), hours = RESEARCH_RETRY_HOURS } = {}) {
+  if (!/^[\w-]{4,80}$/.test(String(workspaceId ?? ""))) return undefined;
+  let stored;
+  try { stored = JSON.parse(await readFile(attemptsFile(root, workspaceId), "utf8")); } catch { return undefined; }
+  if (stored?.__limite__?.until && Date.parse(stored.__limite__.until) > now) return `limite da conta de pesquisa em vigor até ${stored.__limite__.until.slice(0, 16)}Z`;
+  const last = ideaId ? stored?.[String(ideaId).slice(0, 120)] : undefined;
+  if (last?.at && now - Date.parse(last.at) < hours * 3600000) return `esta pauta já foi pesquisada às ${last.at.slice(11, 16)}Z (${last.outcome}, ${last.facts ?? 0} fato(s)) — nova tentativa só depois de ${hours} h`;
+  return undefined;
+}

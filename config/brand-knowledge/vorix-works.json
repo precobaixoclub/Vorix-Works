@@ -457,7 +457,7 @@
     },
     {
       "id": "vx-res-conversas-planos",
-      "category": "restricao",
+      "category": "preco",
       "text": "Planos do Conversas (valores do site): Start R$ 149/mês (2 usuários, 1 número, 500 créditos/mês); Pro R$ 299/mês (5 usuários, 2 números, 2,5 mil créditos/mês); Business R$ 599/mês (10 usuários, 5 números, 10 mil créditos/mês). Anual: R$ 1.490, R$ 2.990 e R$ 5.990 por ciclo.",
       "commercial": true,
       "source": {
@@ -468,7 +468,7 @@
     },
     {
       "id": "vx-res-adicionais",
-      "category": "restricao",
+      "category": "preco",
       "text": "Adicionais do Conversas: +1 usuário R$ 39/mês; +1 conexão de WhatsApp R$ 79/mês.",
       "commercial": true,
       "source": {
@@ -501,7 +501,7 @@
     },
     {
       "id": "vx-res-meetings-preco",
-      "category": "restricao",
+      "category": "preco",
       "text": "Meetings: gravações a partir de R$ 147/mês, 1 gravação simultânea no preço-base, simultânea adicional R$ 67/mês; é capacidade adicional ao plano da conta.",
       "commercial": true,
       "source": {

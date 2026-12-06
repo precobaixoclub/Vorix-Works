@@ -1682,6 +1682,9 @@ export function buildApiContainer(config?: ApiConfig): ApiContainer {
               ...(typeof only.durationSeconds === "number" ? { durationSeconds: only.durationSeconds } : {}), ...(typeof only.concept === "string" ? { concept: only.concept } : {}),
               ...(typeof only.videoSha256 === "string" ? { sha256: only.videoSha256 } : {}),
               ...(only.programmatic === true ? { redo: true } : {}),
+              // Tipo da peça e marcação de teste (06/12/2026): imagem não é anunciada como vídeo; teste é identificado.
+              media: typeof only.videoVersionId === "string" ? "video" as const : "image" as const,
+              ...(only.experimental === true ? { experimental: true } : {}),
             } } : {}) };
         },
         approve: (input) => socialPosts.approve(input),

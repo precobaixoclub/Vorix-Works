@@ -380,7 +380,7 @@
     },
     {
       "id": "raa-res-precos",
-      "category": "restricao",
+      "category": "preco",
       "text": "Preços promocionais até 31/12/2026 às 23h59 (Brasília): Essencial R$ 29,90 (de R$ 49,90), Premium R$ 49,90 (de R$ 99,90), Master R$ 99,90 (de R$ 149,90), pagamento único.",
       "commercial": true,
       "source": {

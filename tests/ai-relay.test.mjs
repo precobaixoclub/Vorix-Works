@@ -79,7 +79,10 @@ test("piloto: relay só com a chave; produção continua no Codex e sem mudança
   // O Diretor recebe o limite técnico (sem foto gerada) só no relay.
   assert.match(schedule, /if \(relay\) \{\n\s+directionPrompt = `\$\{directionPrompt\}\\n\$\{NO_PHOTO_LINE\}`;/);
   // Pauta em camadas: inventário verificado com 3+ fatos dispensa a pesquisa.
-  assert.match(schedule, /recentFacts\.length < 3 && !knowledgeEnough \? await researchFacts\(/);
+  assert.match(schedule, /const wantsResearch = Boolean\(selection\.site && !redo && recentFacts\.length < 3 && !knowledgeEnough\);/);
+  // …e a chamada da pesquisa continua presa a essa condição (comportamento original preservado).
+  assert.match(schedule, /const research = wantsResearch && !researchSkip \? await researchFacts\(/);
+  assert.equal((schedule.match(/await researchFacts\(/g) ?? []).length, 1);
   // Registro das tentativas: rótulo (direção de arte, composição, texto) não implica tela de resgate — a prova de 06/12
   // caiu em "reading 'transmitted'" depois da revisão de arte de uma pauta sem resgate.
   assert.match(schedule, /const logAttempts = \(r, tag = "", refs = planned\) => \{/);

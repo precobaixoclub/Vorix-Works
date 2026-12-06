@@ -1,0 +1,78 @@
+// CONTRATO COMUM DE PROVEDOR DE IA (06/12/2026, depois da prova operacional com o Claude como motor).
+// O motor é um só. O provedor (GPT/Codex em produção; Claude por relay, só em homologação) DECLARA o que consegue fazer
+// antes da execução, e o motor adapta o que oferece ao Diretor (sem foto gerada → o Diretor nem recebe "photo"/aparelho
+// em foto) em vez de descobrir a falta no meio da produção. Nada aqui chama IA; as chamadas continuam em reviewWithCodex
+// (julgamentos: instrução + imagens + schema → JSON) e em generate (geração visual, só onde existe).
+// JavaScript puro (host).
+
+/** Etapas que o motor pede a um provedor. Composição e seleção de ativos são locais (renderizador e Diretor). */
+export const PROVIDER_ROLES = ["creativeDirection", "copywriting", "reviewScene", "reviewFinal", "reviewCaption", "layoutEdit", "imageGeneration", "imageEdit"];
+
+const CATALOG = {
+  codex: {
+    id: "codex",
+    label: "codex",
+    automated: true,
+    capabilities: {
+      creativeDirection: true, copywriting: true, reviewScene: true, reviewFinal: true, reviewCaption: true, layoutEdit: true,
+      vision: true, strictSchema: true, imageGeneration: true, imageEdit: true,
+      composition: "local", assetSelection: "diretor + biblioteca local", webResearch: "claude (pesquisa, fora deste contrato)",
+    },
+    limitations: [],
+    budget: "cota semanal do Codex (codex-quota.json)",
+  },
+  relay: {
+    id: "relay",
+    label: "claude-code (relay)",
+    // Experimental: um operador leva cada pedido a um agente isolado. Não roda sozinho em produção.
+    automated: false,
+    capabilities: {
+      creativeDirection: true, copywriting: true, reviewScene: true, reviewFinal: true, reviewCaption: true, layoutEdit: true,
+      vision: true, strictSchema: false, imageGeneration: false, imageEdit: false,
+      composition: "local", assetSelection: "diretor + biblioteca local", webResearch: "claude (pesquisa, fora deste contrato)",
+    },
+    limitations: [
+      { capability: "imageGeneration", reason: "o Claude não gera imagem (sem equivalente ao GPT Image)", effect: "sem fundo de foto gerada e sem aparelho dentro de foto; estratégias com tela real, produto real, formas e tipografia" },
+      { capability: "imageEdit", reason: "sem edição de imagem pelo modelo", effect: "correção visual só por recomposição local" },
+      { capability: "strictSchema", reason: "o schema vai no pedido, sem imposição pelo provedor", effect: "o operador valida a resposta contra o schema antes de devolvê-la" },
+    ],
+    budget: "VORIX_AI_MAX_CALLS chamadas por execução",
+  },
+};
+
+/** Provedor desta execução (padrão: codex — a produção não define VORIX_AI_PROVIDER). */
+export function describeProvider(env = process.env) {
+  const base = CATALOG[env.VORIX_AI_PROVIDER === "relay" ? "relay" : "codex"];
+  return { ...base, capabilities: { ...base.capabilities }, limitations: base.limitations.map((item) => ({ ...item })) };
+}
+
+/**
+ * Capacidades que a execução vai precisar e que o provedor não tem — conferido ANTES de produzir. `needs`: papéis exigidos
+ * (ex.: refação de foto exige imageGeneration). Devolve [] quando tudo existe.
+ */
+export function missingCapabilities(provider, needs = []) {
+  return needs.filter((role) => provider.capabilities[role] !== true).map((role) => ({ capability: role, reason: provider.limitations.find((item) => item.capability === role)?.reason ?? "não declarado pelo provedor" }));
+}
+
+/** O que vai ao backend no pedido do brief: só quando falta algo (o pedido da produção fica idêntico). */
+export function capabilitiesForBrief(provider) {
+  return provider.capabilities.imageGeneration ? undefined : { imageGeneration: false };
+}
+
+/**
+ * Schema do Diretor sem o que o provedor não executa: tira "photo" do fundo e "device" (aparelho dentro de foto gerada)
+ * da encenação. Cópia; o original não muda.
+ */
+export function directorSchemaFor(schema, capabilities) {
+  if (!schema || capabilities?.imageGeneration !== false) return schema;
+  const copy = structuredClone(schema);
+  const strip = (node, value) => { if (Array.isArray(node?.enum) && node.enum.includes(value) && node.enum.length > 1) node.enum = node.enum.filter((item) => item !== value); };
+  const walk = (node) => {
+    if (!node || typeof node !== "object") return;
+    if (node.properties?.kind && node.properties?.photo) strip(node.properties.kind, "photo");
+    if (node.properties?.screenUse) strip(node.properties.screenUse, "device");
+    for (const value of Object.values(node)) if (value && typeof value === "object") walk(value);
+  };
+  walk(copy);
+  return copy;
+}

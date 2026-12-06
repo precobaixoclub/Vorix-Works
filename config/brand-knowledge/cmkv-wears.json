@@ -336,7 +336,7 @@
     },
     {
       "id": "cmkv-res-preco",
-      "category": "restricao",
+      "category": "preco",
       "text": "Preço de tabela no site em 06/12/2026: R$ 60,00 por camiseta do catálogo (R$ 55,00 a partir de 3; R$ 50,00 a partir de 5).",
       "commercial": true,
       "source": {

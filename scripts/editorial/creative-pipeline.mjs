@@ -5,6 +5,8 @@
 // renderizador dentro do container) e pelo comparativo local (que chama o renderizador direto).
 // Tudo que decide (plano, gate, revisão) vem pronto do núcleo do motor criativo.
 
+/** Ações de revisão que repetem a mesma abordagem (corrigir a cena, recompor o texto, ampliar a captura, trocar a logo). */
+const REPEATING_ACTIONS = new Set(["regenerate_scene_with_correction", "recompose_text", "enlarge_capture", "replace_logo_variant"]);
 const AI_OPERATIONS = new Set(["ai_edit_with_reference", "ai_generation", "ai_scene_with_composite", "ai_device_composite"]);
 
 /**
@@ -129,6 +131,8 @@ export async function produceScreen({ planned, brand, assets, history, render, g
   let spentUsd = 0;
   let logoConfig = brand.logoConfig;
   let layoutRetried = false;
+  // Mesma reprovação (mesmos códigos do Quality Gate) depois da MESMA correção: a tentativa seguinte seria igual — para.
+  let lastFailureSignature;
   let deviceRetried = false;
   // Tela de site na variante ESPELHADA (tela no alto, texto embaixo) depois de reprovar só por repetir "texto no topo".
   let textSide;
@@ -372,6 +376,13 @@ export async function produceScreen({ planned, brand, assets, history, render, g
     const action = result.revision?.action ?? "manual_review";
     if (action === "manual_review") break;
     const failureCodes = new Set((result.gate.failures ?? []).map((failure) => failure.code));
+    // 06/12/2026 (auditoria: 21 execuções falharam indo até o limite de tentativas): a correção repetida que já não resolveu
+    // não gera de novo. Só para ações que repetem a mesma abordagem; troca de arquétipo/foto segue como antes.
+    const failureSignature = `${action}|${archetype}|${[...failureCodes].sort().join(",")}`;
+    if (failureCodes.size && REPEATING_ACTIONS.has(action) && failureSignature === lastFailureSignature) {
+      return { ok: false, attempts, localFixes, generation, repeatedFailure: true, reason: `Reprovação repetida depois da mesma correção (${[...failureCodes].join(", ")}) — tentativas encerradas sem gerar de novo.` };
+    }
+    lastFailureSignature = failureSignature;
     const shownEmpty = result.evidence?.screen?.emptyAreas ?? [];
     if (action === "enlarge_capture" && failureCodes.has("CAPTURE_INCOMPLETE") && shownEmpty.length && !captureAvoid.length) {
       // Trecho da captura com área vazia: a MESMA cena/arquétipo, com o renderizador escolhendo outro trecho real.
@@ -1002,7 +1013,25 @@ export function deterministicLayoutFix(spec, issues = []) {
   const raw = rawLayoutFrom(spec);
   const fixes = [];
   const remaining = [];
+  // Frase exigida cortada pela sangria (MUST_SHOW_OFF_CANVAS): a medida traz o deslocamento — a caixa anda o mínimo para
+  // a frase entrar no quadro, mantendo o resto da sangria. Direções opostas no mesmo elemento ficam para o editor.
+  const shifts = new Map();
   for (const issue of issues) {
+    if (issue?.code !== "MUST_SHOW_OFF_CANVAS" || !issue.shift || !issue.element) continue;
+    const entry = shifts.get(issue.element) ?? { dx: [], dy: [], issues: [] };
+    entry.dx.push(Number(issue.shift.dx) || 0); entry.dy.push(Number(issue.shift.dy) || 0); entry.issues.push(issue);
+    shifts.set(issue.element, entry);
+  }
+  const pick = (values) => (values.some((v) => v > 0) && values.some((v) => v < 0) ? undefined : values.reduce((a, b) => (Math.abs(b) > Math.abs(a) ? b : a), 0));
+  for (const [id, entry] of shifts) {
+    const element = raw.elements.find((item) => item.id === id);
+    const dx = pick(entry.dx), dy = pick(entry.dy);
+    if (!element?.rect || dx === undefined || dy === undefined || (!dx && !dy) || Math.abs(dx) > 400 || Math.abs(dy) > 400) { remaining.push(...entry.issues); continue; }
+    element.rect = { ...element.rect, x: Math.round(element.rect.x + dx), y: Math.round(element.rect.y + dy) };
+    fixes.push(`${id}: caixa deslocada ${dx ? `${dx > 0 ? "+" : ""}${dx} px na horizontal` : ""}${dx && dy ? " e " : ""}${dy ? `${dy > 0 ? "+" : ""}${dy} px na vertical` : ""} (frase exigida dentro do quadro)`);
+  }
+  for (const issue of issues) {
+    if (issue?.code === "MUST_SHOW_OFF_CANVAS" && issue.shift && issue.element) continue;
     const match = issue?.code === "INTERFACE_ILLEGIBLE" ? /até (\d+) px de largura \(([\d.]+) da captura\)/.exec(String(issue.message ?? "")) : null;
     const element = match && raw.elements.find((item) => item.id === issue.element && item.role === "interface");
     if (!element) { remaining.push(issue); continue; }

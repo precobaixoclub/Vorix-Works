@@ -30,6 +30,25 @@ test("composição livre de produto: a foto oficial vai ao compositor e conta co
   assert.deepEqual(final.fidelity.spec.requiredReferences.map((item) => item.id), ["produto:045:Preta"]);
 });
 
+test("composição livre de produto: o Gate confere a variante oficial que o Diretor pôs em destaque (mesmo produto do plano)", async () => {
+  const requests = [];
+  const render = async (request) => { requests.push(request); if (request.layoutPreflight) return { feasibility: { issues: [], screens: [], adjustments: [], layoutSpec: request.layoutSpec } }; throw new Error("fim"); };
+  const spec = { background: { kind: "brand", tone: "dark" }, focal: "central", elements: [
+    { id: "titulo", role: "headline", rect: { x: 60, y: 60, w: 960, h: 200 } },
+    { id: "esquerda", role: "product", source: "produto:038:Bege", sourceKey: "P1", rect: { x: 40, y: 420, w: 300, h: 520 } },
+    { id: "central", role: "product", source: "produto:038:Preto", sourceKey: "P2", rect: { x: 320, y: 400, w: 440, h: 600 } }] };
+  const planned = { screen: { headline: "Título" }, spec: { mode: "physical_product", subject: { kind: "product", productCode: "038", variant: "Bege", label: "camiseta" },
+    requiredReferences: [{ id: "produto:038:Bege", role: "product_photo" }], blockers: [] } };
+  const products = { "produto:038:Bege": { data: "AAAA", productCode: "038", variantLabel: "Bege" }, "produto:038:Preto": { data: "BBBB", productCode: "038", variantLabel: "Preto" } };
+  await produceFreeScreen({ planned, brand: {}, layout: { spec, issues: [] }, captures: {}, products, history: [], render, generateAi: async () => undefined, reviewScene: async () => undefined, contract: {} }).catch(() => undefined);
+  const final = requests.find((item) => !item.layoutPreflight);
+  assert.ok(final);
+  assert.equal(final.fidelity.spec.subject.variant, "Preto", "a variante conferida é a que está em destaque na arte");
+  assert.equal(final.fidelity.spec.subject.productCode, "038", "o código do produto continua o do plano (PRODUCT_MISMATCH segue valendo)");
+  assert.deepEqual(final.fidelity.spec.requiredReferences.map((item) => item.id), ["produto:038:Preto", "produto:038:Bege"]);
+  assert.deepEqual(planned.spec.subject.variant, "Bege", "o plano original não é alterado");
+});
+
 test("composição livre sem produto: pedido igual ao de antes (sem productPhotos)", async () => {
   const requests = [];
   const render = async (request) => { requests.push(request); if (request.layoutPreflight) return { feasibility: { issues: [], screens: [], adjustments: [], layoutSpec: request.layoutSpec } }; throw new Error("fim"); };

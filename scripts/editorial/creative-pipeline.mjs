@@ -800,10 +800,18 @@ export async function produceFreeScreen({ planned, brand, layout, captures, prod
     const productPhotos = Object.fromEntries(productIds.map((id) => [id, products[id]]));
     const first = available[ids[0]];
     const operation = spec.background.kind === "photo" ? "ai_scene_with_composite" : "deterministic_composite";
-    // Gate: a referência exigida é a tela que a composição usa (não a do plano original).
+    // Produto em destaque escolhido pelo Diretor entre as fotos oficiais oferecidas (P1…, todas do mesmo produto da pauta):
+    // o Gate confere a VARIANTE que está na arte contra a foto dela — o código do produto continua o do plano (06/12/2026,
+    // prova CMKV-030: o Diretor pôs a preta no centro e o Gate exigia a bege só porque era a primeira do plano).
+    const focalProductId = planSpec.mode === "physical_product" && productIds.length
+      ? (productIds.find((id) => spec.elements.some((item) => item.id === spec.focal && item.source === id)) ?? productIds[0]) : undefined;
+    const focalPhoto = focalProductId ? products[focalProductId] : undefined;
+    const productSubject = focalPhoto && planSpec.subject?.kind === "product" ? { ...planSpec.subject, ...(focalPhoto.variantLabel ? { variant: focalPhoto.variantLabel } : {}) } : planSpec.subject;
+    const productRefs = focalProductId ? [focalProductId, ...productIds.filter((id) => id !== focalProductId)].map((id) => ({ id, role: "product_photo" })) : undefined;
+    // Gate: a referência exigida é a tela (ou a foto oficial) que a composição usa (não a do plano original).
     const fidelity = {
-      spec: { mode: planSpec.mode, subject: first?.feature ? { kind: "feature", key: first.feature, label: first.label ?? planSpec.subject?.label } : planSpec.subject,
-        requiredReferences: ids.length ? ids.map((id) => ({ id, role: "software_capture", ...(available[id]?.label ? { label: available[id].label } : {}) })) : (planSpec.mode === "software" ? [] : planSpec.requiredReferences), blockers: planSpec.blockers },
+      spec: { mode: planSpec.mode, subject: first?.feature ? { kind: "feature", key: first.feature, label: first.label ?? planSpec.subject?.label } : productSubject,
+        requiredReferences: ids.length ? ids.map((id) => ({ id, role: "software_capture", ...(available[id]?.label ? { label: available[id].label } : {}) })) : productRefs ?? (planSpec.mode === "software" ? [] : planSpec.requiredReferences), blockers: planSpec.blockers },
       operation, archetype: "livre", transmittedReferenceIds: [...ids, ...productIds], ...(seriesKey ? { seriesKey } : {}), revisionContext: { attempt: attempts.length + 1, maxAttempts: maxRenders, spentUsd: 0, budgetUsd: 0, aiAttemptCostUsd: 0 },
     };
     return { ...brand, ...screen, presentation: planSpec.presentation, history, fidelity, layoutSpec: spec, layoutAdjustments: layout.adjustments ?? [], captures: used, ...(productIds.length ? { productPhotos } : {}), ...extra };

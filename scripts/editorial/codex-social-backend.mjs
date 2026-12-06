@@ -268,6 +268,11 @@ const NOT_EXPERIMENTAL = "coalesce(p.source_artifacts->0->'payload'->>'experimen
 // peça reprovada e de legenda repetida): o post de teste nunca bloqueia nem orienta uma pauta normal.
 const NOT_EXPERIMENTAL_PLAN = "coalesce(source_artifacts->0->'payload'->>'experimental', '') <> 'true'";
 const NOT_EXPERIMENTAL_DESTINATION = "not exists (select 1 from publication_plans x where x.id=d.publication_id and x.tenant_id=d.tenant_id and coalesce(x.source_artifacts->0->'payload'->>'experimental', '') = 'true')";
+// Fotos de produto (P1…) que a composição livre pode usar — só as que o próprio brief ofereceu (key + id do plano).
+const layoutProductsOf = (req) => {
+  const list = Array.isArray(req.products) ? req.products.filter((item) => item && typeof item.key === "string" && typeof item.id === "string").slice(0, 3).map((item) => ({ key: item.key, id: item.id, ...(typeof item.label === "string" ? { label: item.label.slice(0, 120) } : {}) })) : [];
+  return list.length ? list : undefined;
+};
 /**
  * Aprovações e reprovações (com motivo) desta marca pelo WhatsApp, com as linguagens e produtos de cada peça.
  * Só leitura e só deste workspace: a memória de uma marca nunca vê as decisões de outra.
@@ -420,12 +425,14 @@ async function brandLibrary() {
 }
 
 /** Brief do Diretor Criativo para uma pauta de imagem/carrossel (o host chama o Codex com ele). */
-async function imageBrief(idea, planned, context, library, catalog = []) {
+async function imageBrief(idea, planned, context, library, catalog = [], products = []) {
   const refs = planned.plan.screens.flatMap((screen) => screen.spec.requiredReferences ?? []);
   const identity = context.profile?.identity ?? {};
   const medium = idea.format === "carousel" ? "carousel" : "image";
-  // Composição livre: pedida pelo piloto (VORIX_FREE_LAYOUT), só peça única e fora do produto físico (ainda não provada lá).
-  const freeLayout = request.freeLayout === true && medium === "image" && planned.plan.screens.length === 1 && ["software", "conceptual"].includes(planned.plan.mode) && !request.textOverride;
+  // Composição livre: pedida pelo piloto (VORIX_FREE_LAYOUT), só peça única. Produto físico só com o catálogo de fotos
+  // oficiais (P1…) — o piloto o pede com VORIX_FREE_LAYOUT_PRODUCTS (desligado por padrão; ver productCatalogFor).
+  const freeLayout = request.freeLayout === true && medium === "image" && planned.plan.screens.length === 1 && (["software", "conceptual"].includes(planned.plan.mode) || (planned.plan.mode === "physical_product" && products.length > 0)) && !request.textOverride;
+  const layoutProducts = products.map((item) => ({ key: item.key, id: item.id, label: item.label }));
   const brief = briefFromIdea({
     // 05/12/2026: o Diretor não recebia o que a marca vende nem os diferenciais (iam só para o gerador de imagem).
     medium, brand: { name: context.brandName, positioning: identity.positioning, tone: identity.toneOfVoice ?? identity.tone, audience: identity.targetAudience, palette: palettePlanLines(palettePlan(identity)),
@@ -452,13 +459,32 @@ async function imageBrief(idea, planned, context, library, catalog = []) {
     // Tipografia do título: a fonte serifada do Perfil da Marca restringe; as fontes recentes pedem variedade.
     typography: { serifOnly: identity.typography?.family === "SERIF", recent: context.used.map((row) => row.creative?.direction?.typography?.face).filter(Boolean).slice(0, 4) },
     // COMPOSIÇÃO LIVRE (08/12/2026): peça única de software/conceitual — o Diretor desenha a composição (layout-spec.ts).
-    ...(freeLayout ? { layout: { screens: catalog.map((item) => ({ key: item.key, id: item.id, width: item.width, height: item.height, devicePixelRatio: item.devicePixelRatio, form: item.form, label: item.label })), hasCta: Boolean(idea.cta) } } : {}),
+    ...(freeLayout ? { layout: { screens: catalog.map((item) => ({ key: item.key, id: item.id, width: item.width, height: item.height, devicePixelRatio: item.devicePixelRatio, form: item.form, label: item.label })), ...(layoutProducts.length ? { products: layoutProducts } : {}), hasCta: Boolean(idea.cta) } } : {}),
   });
   return { prompt: brief.prompt, schema: brief.schema, requestedLanguages: brief.briefing.requestedLanguages, footage: false, recentConcepts: recentConceptsFrom(context.used.map((row) => row.creative)),
     allowed: planned.plan.screens.map((screen) => [screen.spec.composition.archetype, ...screen.spec.composition.alternatives]),
     screens: catalog.map((item) => ({ key: item.key, id: item.id, width: item.width, height: item.height, devicePixelRatio: item.devicePixelRatio, form: item.form, label: item.label, ...(item.sourceUrl ? { sourceUrl: item.sourceUrl } : {}) })), slides: planned.plan.screens.length, serifOnly: identity.typography?.family === "SERIF",
-    ...(freeLayout ? { freeLayout: true } : {}),
+    ...(freeLayout ? { freeLayout: true } : {}), ...(freeLayout && layoutProducts.length ? { products: layoutProducts } : {}),
     recentFaces: context.used.map((row) => row.creative?.direction?.typography?.face).filter(Boolean).slice(0, 4) };
+}
+
+/**
+ * FOTOS OFICIAIS NA COMPOSIÇÃO LIVRE (06/12/2026): as fotos de produto que o plano escolheu para a pauta (só as do
+ * catálogo da própria marca, já conferidas pelo plano) viram P1, P2… com miniatura — o Diretor ENXERGA a peça real e pode
+ * usá-la como elemento "product" da composição. Nada é gerado: a foto entra pelo arquivo real (recorte ou moldura).
+ */
+async function productCatalogFor(planned) {
+  const refs = [...new Map((planned.plan.screens[0]?.transmitted ?? []).filter((ref) => ref.role === "product_photo" || ref.role === "product_variant").map((ref) => [ref.id, ref])).values()].slice(0, 3);
+  const out = [];
+  for (const [index, ref] of refs.entries()) {
+    const data = planned.assets?.[ref.id]?.data;
+    if (!data) continue;
+    const bytes = Buffer.from(data, "base64");
+    const meta = await sharp(bytes).metadata();
+    out.push({ key: `P${index + 1}`, id: ref.id, label: `camiseta ${String(ref.variantLabel ?? "").toLocaleLowerCase("pt-BR")} — estampa ${ref.productCode ?? "?"}`.replace(/camiseta\s+—/, "camiseta —"),
+      width: meta.width, height: meta.height, thumb: await thumbnail(bytes), ...(ref.productCode ? { productCode: ref.productCode } : {}), ...(ref.variantLabel ? { variantLabel: ref.variantLabel } : {}) });
+  }
+  return out;
 }
 
 /**
@@ -1363,7 +1389,7 @@ async function run() {
       // Texto da peça redigido pelo Diretor: conferido contra o que a pauta (e os fatos) permitem dizer.
       ...(typeof request.copySource === "string" ? { copySource: request.copySource.slice(0, 12000), originalCaption: typeof request.originalCaption === "string" ? request.originalCaption : undefined } : {}),
       // Composição livre: conferida com o tamanho real das telas, a chamada da pauta e a obrigatoriedade da tela real.
-      ...(request.layout && typeof request.layout === "object" ? { layout: { screens: Array.isArray(request.screens) ? request.screens.filter((item) => item && typeof item.key === "string" && typeof item.id === "string") : [], requireInterface: request.layout.requireInterface === true, ...(typeof request.layout.cta === "string" && request.layout.cta ? { cta: request.layout.cta } : {}) } } : {}) });
+      ...(request.layout && typeof request.layout === "object" ? { layout: { screens: Array.isArray(request.screens) ? request.screens.filter((item) => item && typeof item.key === "string" && typeof item.id === "string") : [], ...(layoutProductsOf(request) ? { products: layoutProductsOf(request) } : {}), requireInterface: request.layout.requireInterface === true, ...(typeof request.layout.cta === "string" && request.layout.cta ? { cta: request.layout.cta } : {}) } } : {}) });
     if (!direction) return { direction: null };
     const allowed = Array.isArray(request.allowed) ? request.allowed.map((list) => (Array.isArray(list) ? list.map(String) : [])) : [];
     return { direction, record: directionRecord(direction), imageLines: directionImageLines(direction), videoLines: directionVideoLines(direction), preferred: allowed.map((list, index) => preferredArchetypes(direction, list, index > 0 ? direction.staging?.slides?.[index]?.scene : undefined)),
@@ -1374,7 +1400,7 @@ async function run() {
     // EDIÇÃO DE COMPOSIÇÃO (06/12/2026, prova 028d): a composição corrigida (pelo ajuste determinístico ou pelo editor de
     // layout) passa pela MESMA conferência da composição do Diretor. Texto e rótulos não mudam aqui (já conferidos).
     const screens = Array.isArray(request.screens) ? request.screens.filter((item) => item && typeof item.key === "string" && typeof item.id === "string") : [];
-    const layout = sanitizeLayoutSpec(request.raw, { screens, requireInterface: request.requireInterface === true, ...(typeof request.cta === "string" && request.cta ? { cta: request.cta } : {}), checkLabel: () => undefined });
+    const layout = sanitizeLayoutSpec(request.raw, { screens, ...(layoutProductsOf(request) ? { products: layoutProductsOf(request) } : {}), requireInterface: request.requireInterface === true, ...(typeof request.cta === "string" && request.cta ? { cta: request.cta } : {}), checkLabel: () => undefined });
     return { layout, ...(layout.spec ? { layoutScene: sceneInstructionLines(layout.spec), layoutSummary: layoutSummary(layout.spec) } : {}) };
   }
   if (mode === "capture_asset") {
@@ -1517,7 +1543,10 @@ async function run() {
       // (composição livre) — usar ou não é decisão da estratégia dele, nunca obrigação da palavra "sistema" na pauta.
       const offerScreens = planned.plan.mode === "software" || (briefLayers && request.freeLayout === true && creative.businessKind === "software" && planned.plan.mode === "conceptual" && idea.format !== "carousel");
       const screenCatalog = context.captures.length && offerScreens ? await screenCatalogFor(context.captures, planned, idea).catch(() => []) : [];
-      const creativeBrief = await imageBrief(idea, planned, context, await brandLibrary().catch(() => ({ references: [], videos: [] })), screenCatalog).catch(() => undefined);
+      // Produto físico na composição livre: só quando o piloto pede (VORIX_FREE_LAYOUT_PRODUCTS) e a pauta é peça única.
+      const productCatalog = request.freeLayout === true && request.freeLayoutProducts === true && planned.plan.mode === "physical_product" && idea.format !== "carousel" && planned.plan.screens.length === 1 && !request.textOverride
+        ? await productCatalogFor(planned).catch(() => []) : [];
+      const creativeBrief = await imageBrief(idea, planned, context, await brandLibrary().catch(() => ({ references: [], videos: [] })), screenCatalog, productCatalog).catch(() => undefined);
       const productFacts = planned.plan.mode === "physical_product" ? await productFactsFor(planned.productCodes ?? planned.plan.screens.flatMap((screen) => screen.transmitted.map((ref) => ref.productCode))).catch(() => ({})) : {};
       const registeredFacts = registeredFactsFrom(context.profile?.identity);
       const layers = layersOf(idea);
@@ -1526,7 +1555,7 @@ async function run() {
         requirements: layers.requirements.map(({ kind, text }) => ({ kind, text })), ctaLiteral: layers.ctaLiteral, ctaDestination: layers.ctaDestination, noUrl: forbidsUrl(idea), layered: briefLayers, summary: briefSummary(layers) } : undefined;
       return { idea, brand: await brandFor(workspace, brandConfig, context.profile), plan: planned.plan, ...(registeredFacts.length ? { registeredFacts } : {}), ...(ideaBrief ? { ideaBrief } : {}), assets: planned.assets, trace: { references: planned.traced }, productCodes: planned.productCodes, history: context.history, archetypes: ARCHETYPES, blocked,
         ...(Object.keys(productFacts).length ? { productFacts } : {}),
-        ...(creativeBrief ? { creativeBrief } : {}), ...(screenCatalog.length ? { screenCatalog } : {}), calendar, ...(brandConfig?.site ? { site: brandConfig.site } : {}),
+        ...(creativeBrief ? { creativeBrief } : {}), ...(screenCatalog.length ? { screenCatalog } : {}), ...(creativeBrief?.products?.length ? { productCatalog } : {}), calendar, ...(brandConfig?.site ? { site: brandConfig.site } : {}),
         ...(redoScope ? { redoScope: { text: redoScope.text, image: redoScope.image, caption: redoScope.caption, product: redoScope.product, logo: redoScope.logo, changed: redoScope.changed, kept: redoScope.kept } } : {}),
         ...(context.memory ? { memory: memorySummary(context.memory) } : {}) };
     };

@@ -749,7 +749,7 @@ export function sceneShiftAway(hits, current = { x: 0, y: 0 }) {
  * 5) revisão por critérios com a composição planejada; reprovação → correção na ordem local → foto → conceito.
  * Devolve o mesmo formato de produceScreen (+ `layoutBlocked`/`needsLayout` com os problemas para o Diretor).
  */
-export async function produceFreeScreen({ planned, brand, layout, captures, history, render, generateAi, reviewScene, contract, locateMustShow, recapture, inspectCapture, reuse, maxGenerations = 2, maxRenders = 3, onRender, seriesKey, contested = [] }) {
+export async function produceFreeScreen({ planned, brand, layout, captures, products = {}, history, render, generateAi, reviewScene, contract, locateMustShow, recapture, inspectCapture, reuse, maxGenerations = 2, maxRenders = 3, onRender, seriesKey, contested = [] }) {
   const attempts = [];
   // LEITURA INCERTA (09/12/2026, prova 028c): o que o OCR não confirmou NÃO é dado como ausente — vira item que a revisão
   // visual confere na captura original (imagem 2). `contested`: códigos de leitura que o Diretor contestou na revisão.
@@ -794,15 +794,19 @@ export async function produceFreeScreen({ planned, brand, layout, captures, hist
   const requestBase = (extra = {}) => {
     const used = Object.fromEntries(interfaces().map((item) => [item.source, available[item.source]]).filter(([, item]) => item?.data));
     const ids = interfaces().map((item) => item.source);
+    // PRODUTO NA COMPOSIÇÃO LIVRE (06/12/2026, VORIX_FREE_LAYOUT_PRODUCTS): a foto oficial vai ao compositor e conta como
+    // referência usada (o Quality Gate confere a peça contra a foto exigida pela pauta, não contra a tela).
+    const productIds = spec.elements.filter((item) => item.role === "product" && products[item.source]?.data).map((item) => item.source);
+    const productPhotos = Object.fromEntries(productIds.map((id) => [id, products[id]]));
     const first = available[ids[0]];
     const operation = spec.background.kind === "photo" ? "ai_scene_with_composite" : "deterministic_composite";
     // Gate: a referência exigida é a tela que a composição usa (não a do plano original).
     const fidelity = {
       spec: { mode: planSpec.mode, subject: first?.feature ? { kind: "feature", key: first.feature, label: first.label ?? planSpec.subject?.label } : planSpec.subject,
         requiredReferences: ids.length ? ids.map((id) => ({ id, role: "software_capture", ...(available[id]?.label ? { label: available[id].label } : {}) })) : (planSpec.mode === "software" ? [] : planSpec.requiredReferences), blockers: planSpec.blockers },
-      operation, archetype: "livre", transmittedReferenceIds: ids, ...(seriesKey ? { seriesKey } : {}), revisionContext: { attempt: attempts.length + 1, maxAttempts: maxRenders, spentUsd: 0, budgetUsd: 0, aiAttemptCostUsd: 0 },
+      operation, archetype: "livre", transmittedReferenceIds: [...ids, ...productIds], ...(seriesKey ? { seriesKey } : {}), revisionContext: { attempt: attempts.length + 1, maxAttempts: maxRenders, spentUsd: 0, budgetUsd: 0, aiAttemptCostUsd: 0 },
     };
-    return { ...brand, ...screen, presentation: planSpec.presentation, history, fidelity, layoutSpec: spec, layoutAdjustments: layout.adjustments ?? [], captures: used, ...extra };
+    return { ...brand, ...screen, presentation: planSpec.presentation, history, fidelity, layoutSpec: spec, layoutAdjustments: layout.adjustments ?? [], captures: used, ...(productIds.length ? { productPhotos } : {}), ...extra };
   };
   // 2) PROVA SEM CUSTO: geometria, texto, mustShow e interface no trecho — sem a foto.
   let probe;

@@ -111,6 +111,8 @@ const DIRECTOR_REQUIRED = process.env.VORIX_DIRECTOR_REQUIRED !== "off";
 const CAPTION_REFINE = ["off", "propose", "apply", "auto"].includes(process.env.VORIX_CAPTION_REFINE) ? process.env.VORIX_CAPTION_REFINE : "auto";
 // COMPOSIÇÃO LIVRE (08/12/2026): o Diretor desenha a composição da peça única e o compositor executa (layout-spec.ts).
 const FREE_LAYOUT = process.env.VORIX_FREE_LAYOUT !== "off";
+// Produto físico (fotos oficiais P1…) na composição livre — DESLIGADO por padrão (06/12/2026: só homologação até provar).
+const FREE_LAYOUT_PRODUCTS = FREE_LAYOUT && process.env.VORIX_FREE_LAYOUT_PRODUCTS === "on";
 // PAUTA EM CAMADAS (06/12/2026): DESLIGADA por padrão até a validação artística real ("on" liga). Ligada, a sugestão visual
 // do Bolsão vira inspiração do Diretor (não ordem ao planejador/gerador), a memória não força tela real, o Diretor escreve a
 // chamada (salvo texto literal exigido) e só o requisito classificado exige captura. Ver src/domain/editorial/idea-brief.ts.
@@ -337,6 +339,30 @@ const sceneReviewSchemaFor = ({ photo }) => {
 const saveBrandFacts = (workspaceId, facts) => saveBrandFactsTo(workspaceId, facts, join(agentHome, "brand-facts"));
 const storedBrandFacts = (workspaceId) => storedBrandFactsFrom(workspaceId, { root: join(agentHome, "brand-facts") });
 const loadCalibration = (workspaceId, jobDir) => loadCalibrationFrom(workspaceId, jobDir, join(agentHome, "calibration"));
+/**
+ * REFERÊNCIAS DE EXCELÊNCIA PUBLICITÁRIA (06/12/2026, experimental): peças que o cliente avaliou como alto nível (ex.: a
+ * comparação de 06/12 — D 8,5 e A 8,2). Só com VORIX_ART_REFERENCES=<pasta com index.json [{ file, grade, note, brand }]>;
+ * nunca gravadas na régua da marca nem na memória criativa. Papel separado de IDENTIDADE (cores, logo e clima DESTA
+ * marca — vêm do Perfil) e de FIDELIDADE (telas e fotos reais — vêm do arquivo): aqui só o NÍVEL de acabamento.
+ */
+async function loadExcellenceReferences(jobDir) {
+  const dir = process.env.VORIX_ART_REFERENCES;
+  if (!dir) return [];
+  let index;
+  try { index = JSON.parse(await readFile(join(dir, "index.json"), "utf8")); } catch { return []; }
+  const out = [];
+  for (const [position, item] of (Array.isArray(index) ? index : []).slice(0, 2).entries()) {
+    const file = String(item?.file ?? "");
+    if (!/^[\w.-]+\.(jpe?g|png)$/i.test(file)) continue;
+    try {
+      const target = join(jobDir, `excelencia-${position + 1}${file.slice(file.lastIndexOf("."))}`);
+      await writeFile(target, await readFile(join(dir, file)), { mode: 0o644 });
+      out.push({ path: target, grade: Number(item.grade) || undefined, note: String(item.note ?? "").slice(0, 200), brand: String(item.brand ?? "").slice(0, 60) });
+    } catch { /* imagem ausente: fica fora */ }
+  }
+  return out;
+}
+const excellenceLine = (list, first, use) => `REFERÊNCIA DE EXCELÊNCIA PUBLICITÁRIA (experimental) — imagens ${list.map((_, index) => first + index).join(" e ")}: ${list.map((item, index) => `imagem ${first + index} = nota ${item.grade ?? "?"} do cliente${item.brand ? ` (peça de ${item.brand}, outra pauta)` : ""}: "${item.note}"`).join("; ")}. Elas mostram o NÍVEL que o cliente aprova: sofisticação, composição, integração entre imagem e texto, gancho comercial. ${use === "direcao" ? "NÃO copie layout, tema, objeto, cores nem frase delas: a identidade é a DESTA marca e a ideia tem de nascer DESTA pauta e dos ativos reais dela." : "Compare o NÍVEL de acabamento da imagem 1 com elas (não a semelhança): uma peça que imita o layout delas não ganha nota por isso."}`;
 
 /** Revisão visual pelo Codex (mesmo plano, sem custo por imagem): foto original × imagem gerada. Falha = inconclusivo. */
 async function reviewWithCodex(jobDir, { images, prompt, schema: outputSchema, step = "revisao", engine = CODEX_ENGINE.routine, audit, auditName }) {
@@ -715,7 +741,7 @@ async function runWorkspace(workspaceId) {
   if (redo) console.error(JSON.stringify({ workspace: workspaceId, redoPlan: { headline: redo.text.headline, body: redo.text.body, changeProduct: redo.changeProduct, imageCorrection: redo.imageCorrection, captionChanged: Boolean(redo.caption), criteria: redo.criteria, reconsiderConcept: redo.reconsiderConcept } }));
   // Refação direcionada: o backend cruza o motivo com a leitura do Codex e devolve o escopo (o que muda, o que fica).
   const redoRequest = redo ? { textOverride: redo.text, redoReason: redoJob.reason, redoCodex: redo.codex, previousProducts: redoJob.previousProducts ?? [], previousVersionProducts: redoJob.previousVersionProducts ?? [] } : {};
-  const selection = await callContainer(backend, { ...key, action: "select", allowCreate: submitting && !onlyIdea, skipIdeaIds: onlyIdea ? [] : reviewSkipIds(await readReviewQueue(), workspaceId), ...(FREE_LAYOUT ? { freeLayout: true } : {}), ...(BRIEF_LAYERS ? { briefLayers: true } : {}), ...(capabilitiesForBrief(provider) ? { capabilities: capabilitiesForBrief(provider) } : {}), ...redoRequest });
+  const selection = await callContainer(backend, { ...key, action: "select", allowCreate: submitting && !onlyIdea, skipIdeaIds: onlyIdea ? [] : reviewSkipIds(await readReviewQueue(), workspaceId), ...(FREE_LAYOUT ? { freeLayout: true } : {}), ...(FREE_LAYOUT_PRODUCTS ? { freeLayoutProducts: true } : {}), ...(BRIEF_LAYERS ? { briefLayers: true } : {}), ...(capabilitiesForBrief(provider) ? { capabilities: capabilitiesForBrief(provider) } : {}), ...redoRequest });
   // Pautas bloqueadas (sem material obrigatório ou referência que não carrega): revisão manual, sem gerar.
   for (const item of selection.blocked ?? []) {
     if (item.ideaId) await sendToReview(workspaceId, { ideaId: item.ideaId, idea: item.idea, reason: `${item.reason}: ${(item.guidance ?? []).join(" ")}` });
@@ -789,6 +815,8 @@ async function runWorkspace(workspaceId) {
     let direction;
     let directionPrompt = selection.creativeBrief?.prompt ?? "";
     const screenImages = [];
+    const excellence = await loadExcellenceReferences(jobDir);
+    if (excellence.length) operations.push({ step: "referências de excelência", operation: "art_references", outcome: "ok", detail: `${excellence.length} referência(s) experimentais de nível artístico (VORIX_ART_REFERENCES) — só nesta execução, fora da régua e da memória` });
     // Uma consulta ao Diretor (a 1ª, e o replanejamento quando o preflight barra uma tela — ver o laço das telas).
     // Fonte do que o texto da peça PODE dizer (o backend confere o texto do Diretor contra ela: nada de número, preço,
     // prazo ou promessa que não esteja aqui). Os fatos da pesquisa entram quando houver.
@@ -804,7 +832,7 @@ async function runWorkspace(workspaceId) {
       const raw = await reviewWithCodex(jobDir, { images: screenImages, prompt: note ? `${directionPrompt}\n\n${note}` : directionPrompt, schema: directorSchemaFor(selection.creativeBrief.schema, providerCaps), step, engine: CODEX_ENGINE.creative, audit, auditName: `${String(directorCalls).padStart(2, "0")}-${step}` });
       const chosen = raw ? await callContainer(backend, { ...key, action: "creative_direction", raw, footage: selection.creativeBrief.footage, recentConcepts: selection.creativeBrief.recentConcepts,
         requestedLanguages: selection.creativeBrief.requestedLanguages, allowed: selection.creativeBrief.allowed, screens: selection.creativeBrief.screens ?? [], slides: selection.creativeBrief.slides ?? plan.screens.length, serifOnly: selection.creativeBrief.serifOnly === true, recentFaces: selection.creativeBrief.recentFaces ?? [],
-        copySource, originalCaption: idea.caption ?? "", ...(selection.creativeBrief.freeLayout ? { layout: { cta: plan.screens[0]?.screen?.cta ?? idea.cta ?? "" } } : {}) }).catch(() => undefined) : undefined;
+        copySource, originalCaption: idea.caption ?? "", ...(selection.creativeBrief.freeLayout ? { layout: { cta: plan.screens[0]?.screen?.cta ?? idea.cta ?? "" } } : {}), ...(selection.creativeBrief.products?.length ? { products: selection.creativeBrief.products } : {}) }).catch(() => undefined) : undefined;
       return chosen?.direction ? chosen : undefined;
     };
     if ((!redo || redo.reconsiderConcept) && selection.creativeBrief && !loginError && !probeImage) {
@@ -871,6 +899,23 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
       }
       // GRADE (06/12/2026, prova 028d): as miniaturas trazem linhas a cada 10% — o trecho pedido é lido nelas, não adivinhado.
       if (screenImages.length && selection.creativeBrief.screens?.length) directionPrompt = `${directionPrompt}\nAs miniaturas das telas reais (S1, S2…) têm uma GRADE rosa a cada 10% com os valores nas bordas: leia nela o trecho (region) que você pede e confira o que fica DENTRO dele (barra escura, cabeçalho, menu cortado na borda) — o trecho entra na arte exatamente assim.`;
+      // FOTOS OFICIAIS DO PRODUTO (composição livre de produto físico): o Diretor vê P1, P2… — a peça real que a arte mostra.
+      const productShots = (selection.productCatalog ?? []).filter((item) => item.thumb);
+      if (productShots.length) {
+        const first = screenImages.length + 1;
+        for (const item of productShots) {
+          const name = join(jobDir, `produto-${item.key}.jpg`);
+          await writeFile(name, Buffer.from(item.thumb, "base64"), { mode: 0o644 });
+          screenImages.push(name);
+        }
+        directionPrompt = `${directionPrompt}\nFOTOS OFICIAIS DO PRODUTO anexadas (imagens ${productShots.map((_, index) => first + index).join(", ")}): ${productShots.map((item) => `${item.key} = ${item.label} (${item.width}×${item.height})`).join("; ")}. São as fotos reais do catálogo: entram na arte pelo arquivo (elemento "product", recorte ou moldura), sem redesenho — a camiseta, a cor e a estampa são exatamente estas.`;
+      }
+      // REFERÊNCIAS DE EXCELÊNCIA (experimental, só com VORIX_ART_REFERENCES): nível de acabamento, nunca molde.
+      if (excellence.length) {
+        const first = screenImages.length + 1;
+        screenImages.push(...excellence.map((item) => item.path));
+        directionPrompt = `${directionPrompt}\n${excellenceLine(excellence, first, "direcao")}`;
+      }
       if (relay) {
         directionPrompt = `${directionPrompt}\n${NO_PHOTO_LINE}`;
         degradations.push({ step: "fotografia gerada (GPT Image)", required: false, reason: "provedor Claude (relay) não gera imagem", effect: "o Diretor recebe o limite e escolhe uma estratégia sem foto gerada" });
@@ -1031,9 +1076,19 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
         await writeFile(shown, Buffer.from(capturePreview, "base64"), { mode: 0o644 });
         images.push(shown);
       }
+      // FIDELIDADE DO PRODUTO: a foto oficial (miniatura do catálogo) de cada produto que a composição usa.
+      const usedProducts = (selection.productCatalog ?? []).filter((item) => item.thumb && (layout?.elements ?? direction?.direction?.layout?.spec?.elements ?? []).some((element) => element.role === "product" && element.source === item.id));
+      const productStart = images.length + 1;
+      for (const item of usedProducts) {
+        const name = join(jobDir, `revisao-produto-${item.key}.jpg`);
+        await writeFile(name, Buffer.from(item.thumb, "base64"), { mode: 0o644 });
+        images.push(name);
+      }
       const anchors = calibration.filter((item) => item.path).slice(0, 2);
       const anchorStart = images.length + 1;
       images.push(...anchors.map((item) => item.path));
+      const excellenceStart = images.length + 1;
+      images.push(...excellence.map((item) => item.path));
       const photoApplies = hasPhoto ?? !layout;
       const started = Date.now();
       const index = (screen?.index ?? 1) - 1;
@@ -1074,7 +1129,10 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
         `ERROS OBJETIVOS em objective: informacao_falsa (número, preço, gráfico, depoimento ou função que não vem da pauta nem da tela real), obrigatorio_ausente, texto_cortado, sobreposicao_leitura (algo cobre o texto), sobreposicao_objeto (título, apoio, chamada ou logo passando por cima de pessoa, rosto, produto ou objeto importante da cena — uma cadeira, um bule — sem que isso seja um efeito intencional e bem resolvido), restricao_violada (o texto ou a imagem afirma ou mostra o que uma RESTRIÇÃO do contrato proíbe — em detail, a restrição e o trecho). Lista vazia se não houver.`,
         `NOTAS DE ARTE em art (inteiros 1–10) — régua de AGÊNCIA, independente das técnicas: uma peça pode ser 9 em correção e 6 em arte. Âncoras: 9–10 = peça de campanha premiável, ideia visual própria e memorável; 8 = anúncio de agência forte (protagonista dominante, tipografia trabalhada, tensão ou profundidade, nada sobrando); 6–7 = correta e limpa, mas previsível — estrutura de apresentação de sistema (título + imagem + rodapé empilhados), protagonista tímido, espaço sobrando sem função, pouco impacto; 4–5 = amadora; 1–3 = quebrada. Não dê 8+ sem apontar o que a torna de agência.`,
         `- direcao_arte: parece peça de agência ou slide/apresentação do produto; - originalidade: solução visual própria ou o óbvio do segmento; - impacto: para o scroll no feed; - tipografia: contraste de escala e peso, título trabalhado, hierarquia profissional; - equilibrio: equilíbrio e aproveitamento do espaço (vazio com função × sobra); - integracao: os elementos (tela/produto real, foto, formas, texto) formam uma imagem só ou estão apenas colocados lado a lado.`,
-        ...(anchors.length ? [`RÉGUA REAL DESTA MARCA — imagens ${anchors.map((_, index) => anchorStart + index).join(" e ")}: peças avaliadas pelo cliente: ${anchors.map((item, index) => `imagem ${anchorStart + index} = nota ${item.grade} do cliente ("${item.note}")`).join("; ")}. Compare a direção de arte da imagem 1 com elas antes de dar as notas de arte.`] : []),
+        ...(usedProducts.length ? [`FIDELIDADE DO PRODUTO — imagens ${usedProducts.map((_, index) => productStart + index).join(" e ")}: foto(s) OFICIAL(is) do catálogo (${usedProducts.map((item) => `${item.key} = ${item.label}`).join("; ")}). A camiseta da arte tem de ser esta: mesma cor, mesma estampa, sem redesenho.`] : []),
+        // 06/12/2026: a régua do cliente ancora a ESCALA, com papel explícito — nota abaixo do alvo é o piso (o que não basta), não o modelo.
+        ...(anchors.length ? [`RÉGUA DO CLIENTE DESTA MARCA — imagens ${anchors.map((_, index) => anchorStart + index).join(" e ")}: ${anchors.map((item, index) => `imagem ${anchorStart + index} = nota ${item.grade} do cliente ("${item.note}") — ${item.grade < ART_TARGET ? "PISO: o que o cliente considera mediano; não é o modelo" : "nível que o cliente aprova"}`).join("; ")}. Use para calibrar a escala das notas de arte.`] : []),
+        ...(excellence.length ? [excellenceLine(excellence, excellenceStart, "revisao")] : []),
         `artCritique: 1–2 frases concretas — o que separa a imagem 1 de uma peça de agência excelente (o que mudar na composição, escala, tipografia ou cena).`,
         ...captionReviewLines(),
         `verdict "reject" se houver defeito grave, erro objetivo ou nota técnica abaixo de 6 (as notas de arte não reprovam: elas guiam a revisão de direção de arte). summary: 1–2 frases com o principal.`,
@@ -1179,7 +1237,7 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
       if (!FREE_LAYOUT || !layout) return { use: false, why: "sem composição do Diretor" };
       if (!singleImage) return { use: false, why: "carrossel usa os arquétipos" };
       if (redo) return { use: false, why: "refação usa a composição da versão anterior" };
-      if (!["software", "conceptual"].includes(planned.spec.mode)) return { use: false, why: `modo ${planned.spec.mode} ainda usa os arquétipos` };
+      if (!["software", "conceptual"].includes(planned.spec.mode) && !(planned.spec.mode === "physical_product" && selection.creativeBrief?.products?.length)) return { use: false, why: `modo ${planned.spec.mode} ainda usa os arquétipos` };
       if (direction.direction.staging?.screenUse === "device") return { use: false, why: "aparelho físico em perspectiva: compositor de aparelho" };
       return { use: true };
     };
@@ -1200,8 +1258,10 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
      * bloqueio antes de gerar (legibilidade, corte, mustShow, texto que não cabe) ou defeito de montagem na revisão voltam
      * para ele com os problemas medidos; a foto já gerada é reaproveitada quando a orientação dela não muda.
      */
+    // Fotos oficiais do produto (P1…) para o compositor: o arquivo real do plano + código e cor (evidência do Quality Gate).
+    const freeProducts = () => Object.fromEntries((selection.productCatalog ?? []).filter((item) => assets[item.id]?.data).map((item) => [item.id, { data: assets[item.id].data, ...(item.productCode ? { productCode: item.productCode } : {}), ...(item.variantLabel ? { variantLabel: item.variantLabel } : {}) }]));
     const runFree = (i, planned, screenHistory, layout, generation, { tag = "", contested = [] } = {}) => (async () => produceFreeScreen({
-      planned, brand, layout, captures: layout?.spec ? await freeCaptures(layout.spec) : {}, history: screenHistory, render: (request) => callContainer(renderer, request),
+      planned, brand, layout, captures: layout?.spec ? await freeCaptures(layout.spec) : {}, products: freeProducts(), history: screenHistory, render: (request) => callContainer(renderer, request),
       generateAi: async (args) => { freeGenerations += 1; return generateAi(args); }, reviewScene: (args) => reviewScene({ ...args, screen: { index: i + 1, total: plan.screens.length } }),
       contract, locateMustShow, recapture: recaptureScreen, inspectCapture, ...(generation ? { reuse: generation } : {}), seriesKey: planned.spec.seriesKey,
       maxGenerations: Math.max(0, 2 - freeGenerations), onRender: auditRender(i + 1, tag), contested,
@@ -1453,7 +1513,7 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
       ].join("\n");
       return reviewWithCodex(jobDir, { images, prompt, schema: layoutEditSchema, step: "editor-layout", engine: LAYOUT_EDITOR_ENGINE, audit, auditName: `editor-layout-${String(editorCalls).padStart(2, "0")}-tela${i + 1}` });
     };
-    const layoutCheck = (raw) => callContainer(backend, { ...key, action: "layout_check", raw, screens: selection.creativeBrief?.screens ?? [], cta: plan.screens[0]?.screen?.cta ?? idea.cta ?? "" }).catch(() => undefined);
+    const layoutCheck = (raw) => callContainer(backend, { ...key, action: "layout_check", raw, screens: selection.creativeBrief?.screens ?? [], ...(selection.creativeBrief?.products?.length ? { products: selection.creativeBrief.products } : {}), cta: plan.screens[0]?.screen?.cta ?? idea.cta ?? "" }).catch(() => undefined);
     let artRevisions = 0;
     let freeGenerations = 0;
     const compactLayout = (spec) => spec ? { background: spec.background, focal: spec.focal, scrim: spec.scrim, overlaps: spec.overlaps,

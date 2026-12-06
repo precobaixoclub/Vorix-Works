@@ -397,8 +397,15 @@ async function submitArt(key, idea, brand, images, quality, extra = {}) {
       audit: creative.audit, operations: creative.trace?.operations ?? [] }, null, 1));
     // PROVA OPERACIONAL: a arte também vai ao WhatsApp SÓ PARA APROVAÇÃO (VORIX_APPROVAL_ONLY=1, modo validate) — o post é só
     // o veículo do pedido, marcado como experimental: nunca agenda nem publica, não consome a pauta e não ensina a memória.
-    if (process.env.VORIX_APPROVAL_ONLY === "1" && mode === "validate") {
-      const approval = await callContainer(backend, { ...key, action: "validate", approvalOnly: true, experimental: true, ideaId: idea.id, updatedAt: idea.updatedAt, images, ...extra });
+    // "hold": o pedido ao backend fica GUARDADO (envio-pendente.json, exatamente o que seria enviado) até a proteção da
+    // memória estar autorizada — prova-enviar-aprovacao.mjs envia depois, pela mesma ação do backend.
+    if (["1", "hold"].includes(process.env.VORIX_APPROVAL_ONLY) && mode === "validate") {
+      const request = { ...key, action: "validate", approvalOnly: true, experimental: true, ideaId: idea.id, updatedAt: idea.updatedAt, images, ...extra };
+      if (process.env.VORIX_APPROVAL_ONLY === "hold") {
+        await writeFile(join(dir, "envio-pendente.json"), JSON.stringify(request));
+        return { brand: brand.name, homolog: dir, screens: images.length, quality, approval: { held: join(dir, "envio-pendente.json") } };
+      }
+      const approval = await callContainer(backend, request);
       await writeFile(join(dir, "aprovacao.json"), JSON.stringify(approval, null, 1));
       return { brand: brand.name, homolog: dir, screens: images.length, quality, approval };
     }

@@ -73,7 +73,9 @@ test("piloto: relay só com a chave; produção continua no Codex e sem mudança
   assert.match(schedule, /if \(codexQuota && !storedQuota && !probeImage && !relay\) \{/);
   // Registro da prova em pasta própria; envio só para aprovação apenas em validate + homologação.
   assert.match(schedule, /const LEDGER_DIR = process\.env\.VORIX_LEDGER_DIR \|\| join\(agentHome, "run-ledger"\);/);
-  assert.match(schedule, /if \(process\.env\.VORIX_APPROVAL_ONLY === "1" && mode === "validate"\) \{/);
+  assert.match(schedule, /if \(\["1", "hold"\]\.includes\(process\.env\.VORIX_APPROVAL_ONLY\) && mode === "validate"\) \{/);
+  // "hold": o pedido exato ao backend fica guardado até a proteção da memória ser autorizada.
+  assert.match(schedule, /writeFile\(join\(dir, "envio-pendente\.json"\), JSON\.stringify\(request\)\)/);
   // O Diretor recebe o limite técnico (sem foto gerada) só no relay.
   assert.match(schedule, /if \(relay\) \{\n\s+directionPrompt = `\$\{directionPrompt\}\\n\$\{NO_PHOTO_LINE\}`;/);
   // Pauta em camadas: inventário verificado com 3+ fatos dispensa a pesquisa.

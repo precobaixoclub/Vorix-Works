@@ -616,14 +616,25 @@ export function artScores(review) {
   return { scores: Object.fromEntries(values.map((item) => [item.key, item.value])), mean, weakest, critique: String(review.artCritique ?? "").slice(0, 500) };
 }
 
+/**
+ * EVIDÊNCIA DO DEFEITO (06/12/2026, prova 028d): "Fale com a gente" foi dado como ausente porque o revisor não recebeu o
+ * trecho onde ele estava — e a peça foi recomposta duas vezes por isso. Cada defeito agora diz a evidência: visto na arte
+ * (presente e inadequado), ausente comprovado (conferido na arte e no original) ou não verificável. Falta de evidência
+ * não é erro: o não verificável fica registrado e NÃO reprova (dado inventado nunca entra nessa exceção).
+ */
+export const REVIEW_EVIDENCE = ["visto_na_arte", "ausente_comprovado", "nao_verificavel"];
+
 export function sceneReviewV2(review, { skip = [] } = {}) {
   const scores = review.criteria && typeof review.criteria === "object" ? review.criteria : {};
   // Critério que não se aplica a esta peça (ex.: fotografia numa peça sem foto) fica fora da média — antes valia "10".
   const values = Object.keys(REVIEW_CRITERIA).filter((key) => !skip.includes(key)).map((key) => ({ key, label: REVIEW_CRITERIA[key], value: Number(scores[key]) })).filter((item) => Number.isFinite(item.value));
   if (!values.length || !["approve", "reject"].includes(review.verdict)) return { verdict: "unavailable" };
-  const elements = (Array.isArray(review.elements) ? review.elements : []).filter((item) => item && REVIEW_STAGES.includes(item.stage))
+  const unverifiable = (item) => item?.evidence === "nao_verificavel" && item.code !== "informacao_falsa";
+  const unverified = [...(Array.isArray(review.elements) ? review.elements : []), ...(Array.isArray(review.objective) ? review.objective : [])].filter(unverifiable)
+    .map((item) => `${String(item.element ?? item.code ?? "").slice(0, 80)}: ${String(item.problem ?? item.detail ?? "").slice(0, 200)}`).slice(0, 6);
+  const elements = (Array.isArray(review.elements) ? review.elements : []).filter((item) => item && REVIEW_STAGES.includes(item.stage) && !unverifiable(item))
     .map((item) => ({ element: String(item.element ?? "").slice(0, 80), problem: String(item.problem ?? "").slice(0, 220), severity: ["grave", "media", "leve"].includes(item.severity) ? item.severity : "media", stage: item.stage })).slice(0, 8);
-  const objective = (Array.isArray(review.objective) ? review.objective : []).filter((item) => item && typeof item.code === "string").map((item) => ({ code: item.code, detail: String(item.detail ?? "").slice(0, 200) })).slice(0, 6);
+  const objective = (Array.isArray(review.objective) ? review.objective : []).filter((item) => item && typeof item.code === "string" && !unverifiable(item)).map((item) => ({ code: item.code, detail: String(item.detail ?? "").slice(0, 200) })).slice(0, 6);
   const mean = values.reduce((sum, item) => sum + item.value, 0) / values.length;
   const low = values.filter((item) => item.value < 6);
   const belowMean = mean < 7 ? values.filter((item) => item.value < 7) : [];
@@ -643,11 +654,14 @@ export function sceneReviewV2(review, { skip = [] } = {}) {
   const invented = objective.filter((item) => item.code === "informacao_falsa");
   const summary = String(review.summary ?? "").slice(0, 300);
   const art = artScores(review);
-  if (review.verdict === "approve" && !weak.length && !graves.length && !invented.length) return { verdict: "approve", scores, diagnosis, objective, summary, mean: Math.round(mean * 10) / 10, ...(art ? { art } : {}), ...(skip.length ? { skipped: skip } : {}) };
+  // Reprovação SÓ pelo que não pôde ser verificado (sem grave, sem erro objetivo, sem nota abaixo do padrão comprovados):
+  // vale a régua escrita do próprio revisor ("reject se houver defeito grave, erro objetivo ou nota técnica abaixo de 6").
+  const onlyUnverified = review.verdict === "reject" && unverified.length > 0 && !weak.length && !graves.length && !invented.length;
+  if ((review.verdict === "approve" || onlyUnverified) && !weak.length && !graves.length && !invented.length) return { verdict: "approve", scores, diagnosis, objective, summary, mean: Math.round(mean * 10) / 10, ...(art ? { art } : {}), ...(skip.length ? { skipped: skip } : {}), ...(unverified.length ? { unverified } : {}), ...(onlyUnverified ? { approvedDespiteUnverified: true } : {}) };
   const localOnly = diagnosis.length && diagnosis.every((item) => ["ativo_real", "layout", "tipografia", "logo"].includes(item.stage));
   const message = `${weak.length ? `Abaixo do padrão em: ${weak.map((item) => `${item.label} (${item.value}/10)`).join(", ")}. ` : ""}${diagnosis.filter((item) => item.severity !== "leve").map((item) => `[${item.stage}] ${item.element}: ${item.problem}`).join(" | ")}${summary ? ` — ${summary}` : ""}`.slice(0, 600);
   return {
-    verdict: "reject", scores, diagnosis, objective, summary, mean: Math.round(mean * 10) / 10, ...(art ? { art } : {}),
+    verdict: "reject", scores, diagnosis, objective, summary, mean: Math.round(mean * 10) / 10, ...(art ? { art } : {}), ...(unverified.length ? { unverified } : {}),
     findings: invented.length
       ? [{ code: "INVENTED_DATA", message: `A cena desenhou dado que parece verificado e não vem da pauta/captura: ${invented.map((item) => item.detail).join(" ")}` }]
       : [{ code: localOnly ? "COMPOSITION_SCORE_LOW" : "QUALITY_SCORE_LOW", message: message || "Reprovada na revisão por critérios." }],
@@ -739,6 +753,8 @@ export async function produceFreeScreen({ planned, brand, layout, captures, hist
     return { ok: false, layoutBlocked: true, issues: initial.length ? initial : [{ code: "LAYOUT_MISSING", message: "o Diretor não devolveu a composição", blocking: true }], attempts, localFixes, reason: `Composição: ${initial.map((item) => item.message).join(" | ") || "ausente"}`.slice(0, 500) };
   }
   const available = { ...captures };
+  // O que a correção precisa ver (editor de layout): a prévia montada e a folha com os trechos de tela real.
+  const shown = (rendered) => ({ ...(rendered?.preview ? { preview: rendered.preview } : {}), ...(rendered?.capturePreview ? { capturePreview: rendered.capturePreview } : {}) });
   const interfaces = () => spec.elements.filter((item) => item.role === "interface");
   // 1) O QUE A TELA PRECISA MOSTRAR: frases localizadas na captura real.
   const mustShowFound = {};
@@ -799,7 +815,7 @@ export async function produceFreeScreen({ planned, brand, layout, captures, hist
     attempts.push({ attempt: 0, archetype: "livre", outcome: blocking.length ? "preflight_blocked" : "preflight_pass", codes: blocking.map((item) => item.code),
       measures: { screens: (probe.feasibility.screens ?? []).map((item) => `${item.element} ${item.renderedTextPx}px${item.interfaceWords !== undefined ? ` ${item.interfaceWords} palavras` : ""}`).join("; ") },
       reason: blocking.length ? `Composição barrada antes de gerar: ${blocking.map((item) => item.message).join(" | ")}`.slice(0, 600) : `Composição conferida antes de gerar (${(probe.feasibility.adjustments ?? []).length} ajuste(s) registrado(s))` });
-    if (blocking.length) return { ok: false, layoutBlocked: true, issues: blocking, attempts, localFixes, layoutSpec: spec, reason: `Composição: ${blocking.map((item) => item.message).join(" | ")}`.slice(0, 500) };
+    if (blocking.length) return { ok: false, layoutBlocked: true, issues: blocking, attempts, localFixes, layoutSpec: spec, ...shown(probe), reason: `Composição: ${blocking.map((item) => item.message).join(" | ")}`.slice(0, 500) };
   }
   // 3) BASE: foto gerada só quando a composição tem foto.
   let generation = reuse?.base ? { ...reuse, reused: true } : undefined;
@@ -852,7 +868,7 @@ export async function produceFreeScreen({ planned, brand, layout, captures, hist
     }
     if (blocking.length) {
       attempts.push({ attempt, archetype: "livre", outcome: "rejected", codes: blocking.map((item) => item.code), reason: blocking.map((item) => item.message).join(" | ").slice(0, 400) });
-      return { ok: false, needsLayout: true, issues: blocking, attempts, localFixes, generation, layoutSpec: spec, reason: `Composição: ${blocking.map((item) => item.message).join(" | ")}`.slice(0, 500) };
+      return { ok: false, needsLayout: true, issues: blocking, attempts, localFixes, generation, layoutSpec: spec, ...shown(result), reason: `Composição: ${blocking.map((item) => item.message).join(" | ")}`.slice(0, 500) };
     }
     // CONTRATO por código (obrigatórios) antes de pagar a revisão.
     if (contract && result.gate) {
@@ -863,7 +879,7 @@ export async function produceFreeScreen({ planned, brand, layout, captures, hist
       const violations = contractViolations(contract, { evidence: result.evidence, interface: ui, mode: planSpec.mode });
       if (violations.length) {
         attempts.push({ attempt, archetype: "livre", outcome: "contract_violation", codes: violations.map((item) => item.code), reason: violations.map((item) => item.message).join(" | ").slice(0, 400) });
-        return { ok: false, needsLayout: true, issues: violations.map((item) => ({ code: item.code, message: item.message, blocking: true })), attempts, localFixes, generation, layoutSpec: spec, contractViolations: violations, reason: `Contrato: ${violations.map((item) => item.message).join(" | ")}`.slice(0, 500) };
+        return { ok: false, needsLayout: true, issues: violations.map((item) => ({ code: item.code, message: item.message, blocking: true })), attempts, localFixes, generation, layoutSpec: spec, ...shown(result), contractViolations: violations, reason: `Contrato: ${violations.map((item) => item.message).join(" | ")}`.slice(0, 500) };
       }
     }
     if (!result.gate) {
@@ -887,7 +903,7 @@ export async function produceFreeScreen({ planned, brand, layout, captures, hist
       // Defeito de montagem (recorte, posição, tamanho, sobreposição, logo): o Diretor corrige a COMPOSIÇÃO com o mesmo
       // conceito e a mesma foto (base reaproveitada) — sem gerar e sem gastar a reformulação de conceito.
       localFixes.push({ code: "REVIEW_LAYOUT", fix: "composição devolvida ao Diretor (mesma foto, mesmo conceito)", keptScene: Boolean(generation) });
-      return { ok: false, needsLayout: true, attempts, localFixes, generation, layoutSpec: spec, diagnosis, issues: (diagnosis ?? []).filter((item) => item.severity !== "leve" && ["ativo_real", "layout", "tipografia", "logo"].includes(item.stage)).map((item) => ({ code: `REVIEW_${item.stage.toUpperCase()}`, message: `${item.element}: ${item.problem}`, blocking: true })),
+      return { ok: false, needsLayout: true, attempts, localFixes, generation, layoutSpec: spec, diagnosis, ...shown(result), sceneReview: result.sceneReview, issues: (diagnosis ?? []).filter((item) => item.severity !== "leve" && ["ativo_real", "layout", "tipografia", "logo"].includes(item.stage)).map((item) => ({ code: `REVIEW_${item.stage.toUpperCase()}`, message: `${item.element}: ${item.problem}`, blocking: true })),
         reason: `Montagem: ${[route.capture, route.layout, route.logo].filter(Boolean).join(" | ")}`.slice(0, 500) };
     }
     if (order === "photo") {
@@ -898,12 +914,133 @@ export async function produceFreeScreen({ planned, brand, layout, captures, hist
       generationCause = `fotografia: ${problem}`.slice(0, 160);
       continue;
     }
-    if (order === "concept") return { ok: false, needsDirector: "concept", attempts, localFixes, generation, diagnosis, reason: `Conceito: ${route.concept}`.slice(0, 500) };
-    if (order === "copy") return { ok: false, needsDirector: "copy", attempts, localFixes, generation, diagnosis, reason: `Texto: ${route.copy}`.slice(0, 500) };
+    if (order === "concept") return { ok: false, needsDirector: "concept", attempts, localFixes, generation, diagnosis, layoutSpec: spec, ...shown(result), sceneReview: result.sceneReview, reason: `Conceito: ${route.concept}`.slice(0, 500) };
+    if (order === "copy") return { ok: false, needsDirector: "copy", attempts, localFixes, generation, diagnosis, layoutSpec: spec, ...shown(result), sceneReview: result.sceneReview, reason: `Texto: ${route.copy}`.slice(0, 500) };
     break;
   }
   const last = attempts.at(-1);
   return { ok: false, attempts, localFixes, generation, layoutSpec: spec, reason: last?.revision?.reason ?? last?.reason ?? "Não aprovada pelo Quality Gate." };
+}
+
+// ---------------------------------------------------------------- edição de composição (06/12/2026, prova 028d)
+
+/**
+ * EDIÇÃO DE COMPOSIÇÃO SEM O DIRETOR (prova 028d): cada correção de recorte/posição/tamanho chamava o Diretor inteiro —
+ * 3 conceitos, texto e legenda refeitos e descartados (~18,5 mil tokens e 80 s por correção, ~51% da saída jogada fora)
+ * — e a 3ª tentativa repetiu a mesma estratégia. Agora a correção de MONTAGEM é uma edição: só os parâmetros dos
+ * elementos apontados mudam (caixa, trecho, tela, moldura, alinhamento, corpo, camada, opacidade, perspectiva, estilo,
+ * cor, preenchimento); conceito, texto, legenda, ativos e identidade ficam. Primeiro o ajuste determinístico (sem
+ * modelo); depois o editor no modelo econômico; o Diretor só quando o CONCEITO precisa ser reconsiderado.
+ */
+export const LAYOUT_EDITABLE = ["rect", "source", "region", "frame", "align", "size", "layer", "opacity", "tilt", "rotate", "style", "color", "fill"];
+const ZERO_BOX = { x: 0, y: 0, w: 0, h: 0 };
+
+/** Composição conferida → forma do Diretor (tela por chave S1…, campos ausentes no valor neutro) para reconferir. */
+export function rawLayoutFrom(spec) {
+  if (!spec) return undefined;
+  const bg = spec.background ?? {};
+  return {
+    background: { kind: bg.kind, tone: bg.tone, photo: bg.photo ?? ZERO_BOX, subject: bg.subject ?? "", subjectArea: bg.subjectArea ?? ZERO_BOX },
+    elements: spec.elements.map((item) => ({ ...item, source: item.sourceKey ?? item.source ?? "", region: item.region ?? ZERO_BOX, text: item.text ?? "", tilt: item.tilt ?? "none", rotate: item.rotate ?? 0, style: item.style ?? "plain", pointTo: item.pointTo ?? { x: 0, y: 0 }, fill: item.fill ?? "solid" })),
+    focal: spec.focal, overlaps: spec.overlaps ?? [], scrim: spec.scrim ?? "none", rationale: spec.rationale ?? "",
+  };
+}
+
+/**
+ * Aplica as alterações do editor (só os campos editáveis; `remove` só para forma ou rótulo decorativo; tela só entre as
+ * `sources` permitidas). Devolve a forma do Diretor para reconferir + o que foi aplicado e recusado (registrado).
+ */
+export function applyLayoutPatch(spec, changes = [], { sources } = {}) {
+  const raw = rawLayoutFrom(spec);
+  const applied = [];
+  const refused = [];
+  for (const change of Array.isArray(changes) ? changes : []) {
+    const index = raw.elements.findIndex((item) => item.id === change?.id);
+    if (index < 0) { refused.push(`${change?.id ?? "?"}: elemento inexistente`); continue; }
+    const element = raw.elements[index];
+    if (change.remove === true) {
+      if (["shape", "label"].includes(element.role)) { raw.elements.splice(index, 1); applied.push(`${element.id}: removido`); }
+      else refused.push(`${element.id}: só forma ou rótulo decorativo pode ser removido (${element.role} fica)`);
+      continue;
+    }
+    const fields = [];
+    for (const key of LAYOUT_EDITABLE) {
+      const value = change[key];
+      if (value === null || value === undefined || value === "") continue;
+      if ((key === "source" || key === "region") && element.role !== "interface") { refused.push(`${element.id}: ${key} só vale para tela real`); continue; }
+      if (key === "source" && sources && !sources.includes(String(value).toUpperCase())) { refused.push(`${element.id}: tela ${value} não está entre as anexadas`); continue; }
+      element[key] = key === "source" ? String(value).toUpperCase() : value;
+      fields.push(key);
+    }
+    if (fields.length) applied.push(`${element.id}: ${fields.join(", ")}`);
+  }
+  return { raw, applied, refused };
+}
+
+/** Estratégia de uma edição (para não repetir): elemento + campos alterados (+ tela de origem). */
+export function strategyKey(changes = []) {
+  return (Array.isArray(changes) ? changes : []).map((change) => `${change?.id}:${change?.remove === true ? "remove" : LAYOUT_EDITABLE.filter((key) => change?.[key] !== null && change?.[key] !== undefined && change?.[key] !== "").join("+")}${change?.source ? `@${String(change.source).toUpperCase()}` : ""}`).sort().join("|");
+}
+
+/** Impressão digital da composição (geometria e fontes, arredondadas): a mesma composição não é montada duas vezes. */
+export function layoutFingerprint(spec) {
+  if (!spec) return "";
+  const r8 = (value) => Math.round((Number(value) || 0) / 8);
+  const r2 = (value) => Math.round((Number(value) || 0) * 50);
+  return [`${spec.background?.kind}/${spec.background?.tone}/${spec.scrim}`, ...[...spec.elements].sort((a, b) => String(a.id).localeCompare(String(b.id))).map((item) =>
+    `${item.id}:${item.role}:${r8(item.rect?.x)},${r8(item.rect?.y)},${r8(item.rect?.w)},${r8(item.rect?.h)}:${item.sourceKey ?? item.source ?? ""}:${item.region ? `${r2(item.region.x)},${r2(item.region.y)},${r2(item.region.w)},${r2(item.region.h)}` : "-"}:${item.frame}:${item.size}:${item.align}:${item.tilt ?? ""}:${item.rotate ?? ""}:${item.style ?? ""}`)].join("|");
+}
+
+/**
+ * AJUSTE DETERMINÍSTICO (sem modelo): tela ilegível cuja medida já diz o trecho máximo ("use um trecho de até N px de
+ * largura (F da captura)") → o trecho encolhe para F (mantendo a proporção e o canto de origem) e a perspectiva sai quando
+ * a medida pede a tela reta. Devolve `{ raw, fixes, remaining }` (os problemas que o ajuste não resolve vão ao editor).
+ */
+export function deterministicLayoutFix(spec, issues = []) {
+  if (!spec) return undefined;
+  const raw = rawLayoutFrom(spec);
+  const fixes = [];
+  const remaining = [];
+  for (const issue of issues) {
+    const match = issue?.code === "INTERFACE_ILLEGIBLE" ? /até (\d+) px de largura \(([\d.]+) da captura\)/.exec(String(issue.message ?? "")) : null;
+    const element = match && raw.elements.find((item) => item.id === issue.element && item.role === "interface");
+    if (!element) { remaining.push(issue); continue; }
+    const fraction = Number(match[2]) * 0.96;
+    const region = element.region && element.region.w > 0.02 ? element.region : { x: 0, y: 0, w: 1, h: 1 };
+    if (!(fraction > 0.05) || fraction >= region.w) { remaining.push(issue); continue; }
+    const scale = fraction / region.w;
+    element.region = { x: region.x, y: region.y, w: Math.round(fraction * 1000) / 1000, h: Math.round(region.h * scale * 1000) / 1000 };
+    const straight = /a tela reta/.test(String(issue.message)) && element.tilt && element.tilt !== "none";
+    if (straight) element.tilt = "none";
+    fixes.push(`${element.id}: trecho ${Math.round(region.w * 100)}% → ${Math.round(fraction * 100)}% da largura da captura (texto da tela legível)${straight ? ", tela reta" : ""}`);
+  }
+  return fixes.length ? { raw, fixes, remaining } : undefined;
+}
+
+/**
+ * MELHOR VERSÃO (prova 028d: a 3ª tentativa piorou a peça e ela foi a que ficou). Ordem: aprovada > menos defeitos graves
+ * (inclui erro objetivo) > maior nota técnica > maior nota de arte. Defeito crítico NUNCA é trocado por estética: uma
+ * versão com grave perde para outra sem grave, qualquer que seja a nota de arte.
+ */
+export function versionRank(version) {
+  return [version.ok ? 1 : 0, -(version.graves ?? 99), version.mean ?? 0, version.art ?? 0];
+}
+/** 1 = `a` melhor, −1 = `b` melhor, 0 = empate. */
+export function compareVersions(a, b) {
+  const ra = versionRank(a), rb = versionRank(b);
+  for (let i = 0; i < ra.length; i += 1) if (ra[i] !== rb[i]) return ra[i] > rb[i] ? 1 : -1;
+  return 0;
+}
+export function betterVersion(a, b) {
+  if (!b) return a;
+  if (!a) return b;
+  return compareVersions(a, b) >= 0 ? a : b;
+}
+/** Resumo de uma versão montada para comparar (graves = defeitos graves de montagem/conceito + erros objetivos). */
+export function versionOf(result, extra = {}) {
+  const review = result?.sceneReview;
+  const graves = review ? (review.diagnosis ?? []).filter((item) => item.severity === "grave").length + (review.objective ?? []).length : result?.layoutBlocked ? 99 : (result?.issues ?? []).length * 10;
+  return { ok: result?.ok === true, graves, mean: review?.mean, art: review?.art?.mean, ...extra };
 }
 
 const intersects = (a, b) => Boolean(a && b) && Math.min(a.x + a.w, b.x + b.w) > Math.max(a.x, b.x) && Math.min(a.y + a.h, b.y + b.h) > Math.max(a.y, b.y);

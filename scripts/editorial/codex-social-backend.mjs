@@ -15,7 +15,7 @@ import { matchesRejectedPiece, redoScopeViolations, resolveRedoScope, scopedText
 import { applyProductMemory, buildCreativeMemory, feedbackEventsFromRows, memoryGuidance } from "./dist/application/creative-engine/creative-memory.js";
 import { expertiseFor } from "./dist/application/creative-engine/creative-expertise.js";
 import { verifyApprovedArt } from "./dist/application/creative-engine/publication-guard.js";
-import { layoutSummary, sceneInstructionLines } from "./dist/application/creative-engine/layout-spec.js";
+import { layoutSummary, sanitizeLayoutSpec, sceneInstructionLines } from "./dist/application/creative-engine/layout-spec.js";
 import { screenUsageFrom, briefFromIdea, directionImageLines, directionRecord, directionVideoLines, materialInventory, preferredArchetypes, recentConceptsFrom, selectCreativeDirection } from "./dist/application/creative-engine/creative-director.js";
 import { catalogPhotoSignals } from "./dist/infrastructure/media/creative/catalog-photo-signals.js";
 import { versionPublishBlock, humanReviewRequired } from "./dist/application/video-editing/programmatic/publication-guard.js";
@@ -450,6 +450,47 @@ async function imageBrief(idea, planned, context, library, catalog = []) {
 // qualquer ordem. Agora: as do plano, depois as da MESMA funcionalidade, depois as que mais compartilham palavras com a
 // pauta — no máximo 6. Cada miniatura a menos é imagem a menos no contexto do Diretor.
 const SCREEN_CATALOG_MAX = 6;
+/**
+ * GRADE DE COORDENADAS (06/12/2026, prova 028d): o Diretor pedia o trecho da tela (region em frações) sem referência
+ * nenhuma na miniatura — o recorte do topo de S4 trouxe uma barra preta para o cartão de contato. A miniatura agora tem
+ * linhas a cada 10% com os valores nas bordas (0.1 … 0.9) e o nome da tela: ele lê onde está o conteúdo que pede.
+ */
+async function gridThumb(bytes, width, key) {
+  const base = await sharp(bytes).rotate().resize({ width, withoutEnlargement: true }).toBuffer();
+  const { width: w, height: h } = await sharp(base).metadata();
+  const font = Math.max(10, Math.round(w / 52));
+  // Valores numa MARGEM fora da tela (em cima e à esquerda): nada do conteúdo fica coberto — o cabeçalho também se lê.
+  const top = font + 8, left = font * 2 + 8;
+  const parts = [];
+  for (let step = 1; step < 10; step += 1) {
+    const x = left + Math.round((w * step) / 10), y = top + Math.round((h * step) / 10), label = `0.${step}`;
+    parts.push(`<line x1="${x}" y1="${top}" x2="${x}" y2="${top + h}" stroke="#FF2D7A" stroke-opacity="0.6" stroke-width="1" stroke-dasharray="4 4"/>`,
+      `<line x1="${left}" y1="${y}" x2="${left + w}" y2="${y}" stroke="#FF2D7A" stroke-opacity="0.6" stroke-width="1" stroke-dasharray="4 4"/>`,
+      `<text x="${x}" y="${font + 2}" font-family="Arial, sans-serif" font-size="${font}" fill="#C2185B" text-anchor="middle">${label}</text>`,
+      `<text x="${left - 4}" y="${y + font / 2 - 1}" font-family="Arial, sans-serif" font-size="${font}" fill="#C2185B" text-anchor="end">${label}</text>`);
+  }
+  parts.push(`<text x="4" y="${font + 2}" font-family="Arial, sans-serif" font-size="${font}" font-weight="700" fill="#111">${key}</text>`);
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w + left}" height="${h + top}">${parts.join("")}</svg>`;
+  return sharp(base).extend({ top, left, bottom: 0, right: 0, background: "#FFFFFF" }).composite([{ input: Buffer.from(svg) }]).jpeg({ quality: 72 }).toBuffer();
+}
+/**
+ * FATOS DO CADASTRO (06/12/2026, prova 028d: "base de fatos vazia"). Os fatos verificados só eram gravados quando a
+ * pesquisa na internet dava certo — e ela falhou em todas as rodadas (limite do Claude). O que a PRÓPRIA empresa cadastrou
+ * no Perfil da Marca (o que faz, produtos/serviços, diferenciais) é verificado por ela e já ia ao Diretor, mas não à fonte
+ * que libera o que o texto da peça pode dizer. Sem consulta externa e sem custo; nada é inventado.
+ */
+function registeredFactsFrom(identity) {
+  if (!identity) return [];
+  const list = (value) => (Array.isArray(value) ? value : value ? [value] : []).map((item) => String(item).replace(/\s+/g, " ").trim()).filter((item) => item.length > 3);
+  const facts = [
+    ...list(identity.businessDescription).map((fact) => ({ fact, field: "o que a empresa faz" })),
+    ...list(identity.productsOrServices).map((fact) => ({ fact, field: "produto/serviço" })),
+    ...list(identity.differentiators).map((fact) => ({ fact, field: "diferencial" })),
+  ];
+  const seen = new Set();
+  return facts.filter((item) => { const key = item.fact.toLowerCase(); if (seen.has(key)) return false; seen.add(key); return true; })
+    .map((item) => ({ fact: item.fact.slice(0, 300), source: "cadastro da empresa (Perfil da Marca)", field: item.field })).slice(0, 16);
+}
 async function screenCatalogFor(captures, planned, idea) {
   const planIds = new Set(planned.plan.screens.flatMap((screen) => screen.transmitted.map((ref) => ref.id)));
   const planFeatures = new Set(captures.filter((item) => planIds.has(item.candidate.id)).map((item) => item.meta.feature).filter(Boolean));
@@ -463,7 +504,7 @@ async function screenCatalogFor(captures, planned, idea) {
     try {
       const bytes = await ownedBytes(capture.url);
       const meta = await sharp(bytes).metadata();
-      const thumb = await sharp(bytes).rotate().resize({ width: capture.meta.form === "mobile" ? 320 : 640, withoutEnlargement: true }).jpeg({ quality: 70 }).toBuffer();
+      const thumb = await gridThumb(bytes, capture.meta.form === "mobile" ? 320 : 640, `S${out.length + 1}`);
       out.push({ key: `S${out.length + 1}`, id: capture.candidate.id, label: String(capture.candidate.name ?? "tela").slice(0, 90), form: capture.meta.form, feature: capture.meta.feature, ...(capture.meta.sourceUrl ? { sourceUrl: capture.meta.sourceUrl } : {}),
         width: meta.width, height: meta.height, devicePixelRatio: capture.meta.devicePixelRatio, ...(capture.meta.focus ? { focus: capture.meta.focus } : {}), thumb: thumb.toString("base64") });
     } catch { /* captura indisponível: fica fora do catálogo */ }
@@ -1308,6 +1349,13 @@ async function run() {
       // Composição livre: o pedido da FOTO (só a camada dela, com as áreas que ficam calmas) e o resumo para a revisão.
       ...(direction.layout?.spec ? { layoutScene: sceneInstructionLines(direction.layout.spec), layoutSummary: layoutSummary(direction.layout.spec) } : {}) };
   }
+  if (mode === "layout_check") {
+    // EDIÇÃO DE COMPOSIÇÃO (06/12/2026, prova 028d): a composição corrigida (pelo ajuste determinístico ou pelo editor de
+    // layout) passa pela MESMA conferência da composição do Diretor. Texto e rótulos não mudam aqui (já conferidos).
+    const screens = Array.isArray(request.screens) ? request.screens.filter((item) => item && typeof item.key === "string" && typeof item.id === "string") : [];
+    const layout = sanitizeLayoutSpec(request.raw, { screens, requireInterface: request.requireInterface === true, ...(typeof request.cta === "string" && request.cta ? { cta: request.cta } : {}), checkLabel: () => undefined });
+    return { layout, ...(layout.spec ? { layoutScene: sceneInstructionLines(layout.spec), layoutSummary: layoutSummary(layout.spec) } : {}) };
+  }
   if (mode === "capture_asset") {
     // Tela escolhida pelo Diretor fora do plano: a captura em resolução cheia (só desta empresa, da Biblioteca).
     const capture = (await libraryCaptures()).find((item) => item.candidate.id === request.id);
@@ -1447,7 +1495,8 @@ async function run() {
       const screenCatalog = context.captures.length && planned.plan.mode === "software" ? await screenCatalogFor(context.captures, planned, idea).catch(() => []) : [];
       const creativeBrief = await imageBrief(idea, planned, context, await brandLibrary().catch(() => ({ references: [], videos: [] })), screenCatalog).catch(() => undefined);
       const productFacts = planned.plan.mode === "physical_product" ? await productFactsFor(planned.productCodes ?? planned.plan.screens.flatMap((screen) => screen.transmitted.map((ref) => ref.productCode))).catch(() => ({})) : {};
-      return { idea, brand: await brandFor(workspace, brandConfig, context.profile), plan: planned.plan, assets: planned.assets, trace: { references: planned.traced }, productCodes: planned.productCodes, history: context.history, archetypes: ARCHETYPES, blocked,
+      const registeredFacts = registeredFactsFrom(context.profile?.identity);
+      return { idea, brand: await brandFor(workspace, brandConfig, context.profile), plan: planned.plan, ...(registeredFacts.length ? { registeredFacts } : {}), assets: planned.assets, trace: { references: planned.traced }, productCodes: planned.productCodes, history: context.history, archetypes: ARCHETYPES, blocked,
         ...(Object.keys(productFacts).length ? { productFacts } : {}),
         ...(creativeBrief ? { creativeBrief } : {}), ...(screenCatalog.length ? { screenCatalog } : {}), calendar, ...(brandConfig?.site ? { site: brandConfig.site } : {}),
         ...(redoScope ? { redoScope: { text: redoScope.text, image: redoScope.image, caption: redoScope.caption, product: redoScope.product, logo: redoScope.logo, changed: redoScope.changed, kept: redoScope.kept } } : {}),

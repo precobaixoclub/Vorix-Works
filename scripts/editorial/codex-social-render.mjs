@@ -764,6 +764,37 @@ async function scrimLayer(kind, rect, surfaceHex, alpha) {
 const worstContrast = (textLum, stats) => Math.min(contrastRatio(textLum, stats.p10), contrastRatio(textLum, stats.p90));
 
 /**
+ * FOLHA DE RECORTES (06/12/2026, prova 028d): o revisor recebia só o trecho da tela FOCAL — a 2ª interface (o contato do
+ * cabeçalho de S2) foi acusada de "não verificável" duas vezes e gerou duas recomposições inúteis. Agora TODOS os trechos
+ * de tela real usados na arte entram numa imagem só, cada um rotulado com o elemento e a tela de origem (uma imagem a
+ * mais no contexto, não uma por recorte). `items` = [{ data: Buffer, region: {x,y,w,h} px, label }].
+ */
+export async function cropSheet(items, { width = 720, maxCell = 420 } = {}) {
+  const cells = [];
+  for (const item of items) {
+    const r = item.region;
+    const img = await sharp(item.data).rotate().extract({ left: Math.round(r.x), top: Math.round(r.y), width: Math.max(1, Math.round(r.w)), height: Math.max(1, Math.round(r.h)) })
+      .resize({ width: Math.min(width - 16, Math.round(r.w * 2)), height: Math.min(maxCell, Math.round(r.h * 2)), fit: "inside" }).png().toBuffer().catch(() => undefined);
+    if (!img) continue;
+    const meta = await sharp(img).metadata();
+    cells.push({ img, w: meta.width, h: meta.height, label: String(item.label ?? "").slice(0, 70) });
+  }
+  if (!cells.length) return undefined;
+  const BAR = 30, GAP = 10;
+  const escape = (text) => text.replace(/[<>&"']/g, (ch) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;", "'": "&apos;" })[ch]);
+  const layers = [];
+  let y = 8;
+  for (const [index, cell] of cells.entries()) {
+    const bar = `<svg xmlns="http://www.w3.org/2000/svg" width="${width - 16}" height="${BAR}"><rect width="100%" height="100%" fill="#1F2430"/><text x="10" y="21" font-family="Arial, sans-serif" font-size="16" font-weight="700" fill="#FFFFFF">${escape(`${index + 1}. ${cell.label}`)}</text></svg>`;
+    layers.push({ input: Buffer.from(bar), left: 8, top: y });
+    layers.push({ input: cell.img, left: 8, top: y + BAR });
+    y += BAR + cell.h + GAP;
+  }
+  const sheet = await sharp({ create: { width, height: y, channels: 3, background: "#D9DCE3" } }).composite(layers).jpeg({ quality: 84 }).toBuffer();
+  return sheet.toString("base64");
+}
+
+/**
  * Executa a especificação de composição do Diretor (layout-spec.ts): base pelo compositor livre, texto nas caixas
  * pedidas (o maior corpo que couber, medido na fonte real), cor pelo contraste real do que está atrás, véu/painel só
  * onde o texto sobre a foto precisa (escalado e registrado), logo oficial na caixa dela, e o MESMO Quality Gate.
@@ -951,13 +982,12 @@ export async function renderFreeArt(request) {
   const strictBackground = /fundo\s+sempre\s+(?:preto|escuro|azul[- ]marinho)/i.test(identity?.notes ?? "") ? "dark" : /fundo\s+sempre\s+claro|nunca\s+escuro/i.test(identity?.notes ?? "") ? "light" : undefined;
   const review = request.fidelity ? await fidelityReview({ request, jpeg, canvas, composition, protectedRects: composed.protectedRects.map((area) => ({ ...area })), plan: { text: { rect: textUnion }, layout: structure.textLayout }, quality, logoContrast: logo.logoContrast, logoCheck: logo.logoCheck, strictBackground, colors, textEvidence, structure }) : undefined;
   const preview = (await sharp(jpeg).resize({ width: 720 }).jpeg({ quality: 82 }).toBuffer()).toString("base64");
-  let capturePreview;
-  if (focalScreen && captures[focalScreen.captureId]) {
-    const r = focalScreen.sourceRegion;
-    capturePreview = (await sharp(captures[focalScreen.captureId].data).rotate().extract({ left: r.x, top: r.y, width: r.w, height: r.h }).resize({ width: 720, height: 720, fit: "inside", withoutEnlargement: true }).jpeg({ quality: 82 }).toBuffer().catch(() => undefined))?.toString("base64");
-  }
+  // Todos os trechos de tela real da arte (a focal primeiro), rotulados — o revisor confere cada interface no original.
+  const shownScreens = [...composed.screens].sort((a, b) => (b.element === spec.focal) - (a.element === spec.focal)).filter((item) => captures[item.captureId] && item.sourceRegion);
+  const keyOf = (item) => spec.elements.find((element) => element.id === item.element)?.sourceKey ?? captures[item.captureId]?.key ?? "";
+  const capturePreview = await cropSheet(shownScreens.map((item) => ({ data: captures[item.captureId].data, region: item.sourceRegion, label: `${item.element} — tela ${keyOf(item)}, trecho ${item.sourceRegion.w}×${item.sourceRegion.h} px` })));
   return {
-    image: jpeg.toString("base64"), preview, ...(capturePreview ? { capturePreview } : {}), quality,
+    image: jpeg.toString("base64"), preview, ...(capturePreview ? { capturePreview, cropsShown: shownScreens.map((item) => ({ element: item.element, source: keyOf(item) })) } : {}), quality,
     feasibility: { blocking: issues.filter((item) => item.blocking), issues, adjustments, layoutSpec: spec, screens: composed.screens.map((item) => ({ element: item.element, captureId: item.captureId, sourceRegion: item.sourceRegion, renderedTextPx: round(item.renderedTextPx), fit: item.fit, emptyAreaRatio: item.emptyAreaRatio })), photo: composed.photo ? { rect: composed.photo.rect, placeholder: composed.photo.placeholder, crop: composed.photo.crop } : null },
     ...(review ?? {}),
   };

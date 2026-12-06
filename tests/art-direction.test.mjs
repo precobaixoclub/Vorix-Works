@@ -162,8 +162,11 @@ test("piloto: revisão de direção de arte (1 por peça, mantém a melhor), con
   assert.match(src, /VORIX_ART_REVISION === "off"/);
   assert.match(src, /kept: "anterior"/);
   assert.match(src, /\[REPETIDO: a correção anterior não resolveu\]/);
-  assert.match(src, /mude a ABORDAGEM/);
-  assert.match(src, /CONTESTO/);
+  // 06/12/2026 (prova 028d): a correção de montagem é do EDITOR DE LAYOUT — estratégias já tentadas são proibidas e a
+  // repetição é recusada sem montar; a leitura automática continua contestável (contest).
+  assert.match(src, /ESTRATÉGIAS JÁ TENTADAS \(proibido repetir/);
+  assert.match(src, /estratégia repetida recusada/);
+  assert.match(src, /contest = true só no caso de leitura automática errada/);
   assert.match(src, /RÉGUA REAL DESTA MARCA/);
   assert.match(src, /skip: photoApplies \? \[\] : \["fotografia"\]/);
   // O revisor não lê mais a justificativa do Diretor (ancorava a nota).

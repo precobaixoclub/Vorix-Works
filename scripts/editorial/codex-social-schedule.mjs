@@ -1462,9 +1462,9 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
         // A tela reprovada entra no histórico como peça "recente": o Quality Gate recusa uma nova quase igual a ela.
         if (previous.fingerprint) screenHistory = [{ ...previous.fingerprint, seriesKey: undefined }, ...runningHistory];
       }
-      const logAttempts = (r, tag = "") => {
+      const logAttempts = (r, tag = "", refs = planned) => {
         for (const attempt of r.attempts) {
-          operations.push({ step: `tela ${i + 1}${tag}`, operation: "quality_gate", engine: "local:renderizador + Quality Gate", inputs: (tag ? planned.rescue : planned).transmitted.map(item => item.id),
+          operations.push({ step: `tela ${i + 1}${tag}`, operation: "quality_gate", engine: "local:renderizador + Quality Gate", inputs: (refs ?? planned).transmitted.map(item => item.id),
             outcome: attempt.outcome === "approved" ? "ok" : attempt.outcome === "rejected" ? "rejected" : attempt.outcome === "preflight" ? "preflight_avoided" : attempt.outcome === "preflight_warning" ? "preflight_warning" : attempt.outcome === "preflight_blocked" ? "preflight_blocked" : attempt.outcome === "preflight_pass" ? "preflight_pass" : attempt.outcome === "preflight_inconclusive" ? "preflight_inconclusive" : attempt.outcome === "local_fix" ? "local_fix" : attempt.outcome === "contract_violation" ? "contract_violation" : "failed",
             detail: `${attempt.archetype}: ${attempt.gate ? (attempt.gate.failures.map(item => `${item.code}${item.message ? ` (${String(item.message).slice(0, 160)})` : ""}`).join(", ") || "aprovada") : attempt.reason ?? ""}`.slice(0, 600),
             ...(attempt.diagnosis?.length ? { diagnosis: attempt.diagnosis } : {}) });
@@ -1579,7 +1579,7 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
           reviewScene: (args) => reviewScene({ ...args, screen: { index: i + 1, total: plan.screens.length } }),
           render: request => callContainer(renderer, request), maxAttempts: 2, preflight: PREFLIGHT, ...guards, onRender: auditRender(i + 1, "-resgate"),
         });
-        logAttempts(rescued, " (resgate conceitual)");
+        logAttempts(rescued, " (resgate conceitual)", rescue);
         degradations.push({ step: `tela ${i + 1}: resgate conceitual`, required: false, reason: String(firstReason ?? "").slice(0, 200), effect: "sem conceito do Diretor: imagem conceitual que dá contexto ao texto, obrigatórios preservados" });
         operations.push({ step: `tela ${i + 1}`, operation: "screen_rescue", engine: AI_ENGINE, outcome: rescued.ok ? "ok" : "failed", detail: `barrada: ${String(firstReason ?? "").slice(0, 160)} → ${rescued.ok ? `refeita só ela como ${rescued.archetype}` : String(rescued.reason ?? "").slice(0, 120)}` });
         if (rescued.ok) rescuedResult = rescued;

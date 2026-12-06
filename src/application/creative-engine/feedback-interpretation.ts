@@ -160,6 +160,11 @@ const NO_REDO = /\b(nao (quero|vou|precisa|e para|e pra|da para|da pra) (mais )?
 // camiseta de borboletas por outra porque o motivo dizia "estampa"). Pedido explícito de troca continua valendo.
 const KEEP_PRODUCT = /\b(?:mant(?:em|enha|enham|er|ive)|nao (?:troque|troca|trocar|troquem|mude|muda|mudar|mudem|altere|altera|alterar))\b[^.;!?]{0,40}\b(?:camis\w*|peca|pecas|estampa\w*|produto\w*|modelo|roupa\w*)\b|\b(?:camis\w*|peca|pecas|estampa\w*|produto\w*|modelo|roupa\w*)\b[^.;!?]{0,30}\b(?:esta|ta|ficou|e) (?:muito )?(?:cert[ao]|bo[ma]|otim[ao]|perfeit[ao]|lind[ao]|corret[ao])\b/;
 const CHANGE_PRODUCT = /(?<!nao )\b(?:troqu\w*|troca|trocar|mude|mudem|mudar|substitu\w*|outr[ao]s?)\b[^.;!?]{0,30}\b(?:camis\w*|peca|pecas|estampa\w*|produto\w*|modelo|roupa\w*)\b/;
+// Produto CORTADO/mal enquadrado ("as camisas ficaram cortadas", "a estampa aparece pela metade", "o rótulo saiu do
+// quadro") é queixa de ENQUADRAMENTO, não da peça escolhida: a refação corrige a composição com o MESMO produto (06/12/2026,
+// prova CMKV-030). Troca pedida ou produto criticado em si ("estampa errada", "não gostei da camisa") continua trocando.
+const FRAMING_COMPLAINT = /\b(?:cortad\w*|cortou|cortaram|pela metade|fora do quadro|saindo do quadro|saiu do quadro|sangr\w*|enquadr\w*|escondid\w*|tampad\w*)\b/;
+const WRONG_PRODUCT = /\b(?:estampa\w*|produto\w*|camis\w*|peca|pecas|roupa\w*|modelo)\b[^.;!?]{0,20}\b(?:errad\w*|feia\w*|feio\w*|horrivel|nao combina\w*)\b|\bnao gostei d[aeo]s? (?:estampa|camis|peca|produto|roupa|modelo)/;
 // "nesse post a imagem ficou vazia" é queixa, não pedido pontual (05/12/2026): só a vez/hoje explícitos contam.
 const ONE_OFF = /\b(hoje|so (dessa|desta|nessa|nesta) vez|dessa vez|desta vez|nessa vez|nesta vez|so (hoje|agora)|excepcionalmente|por enquanto)\b/;
 
@@ -181,7 +186,7 @@ export function interpretRejection(reason: string | undefined, options: { screen
       text: has("texto", "informacao", "tipografia"),
       caption: has("legenda", "informacao"),
       image: has(...IMAGE_CATEGORIES) || has("produto"),
-      product: has("produto") && (!KEEP_PRODUCT.test(text) || CHANGE_PRODUCT.test(text)),
+      product: has("produto") && (CHANGE_PRODUCT.test(text) || WRONG_PRODUCT.test(text) || (!KEEP_PRODUCT.test(text) && !FRAMING_COMPLAINT.test(text))),
       logo: has("logo"),
       audio: has("audio", "voz", "trilha"),
     };

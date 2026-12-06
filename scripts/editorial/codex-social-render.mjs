@@ -979,7 +979,9 @@ export async function renderFreeArt(request) {
     executed: composed.executed, adjustments,
     warnings: [...logo.assetWarnings, ...logo.legibilityWarnings, ...(logo.chosen.contrast < logo.minimumLogoContrast ? [`logo com contraste ${round(logo.chosen.contrast)}:1 sem tratamento — falta uma versão oficial adequada a este fundo`] : [])],
   };
-  const composition = { appliedArchetype: structure.archetype, evidence: { ...(focalScreen ? { screen: focalScreen } : {}), ...(focalProduct ? { product: { ...focalProduct, productCode: focalProduct.productCode, variantLabel: focalProduct.variantLabel } } : {}) } };
+  const composition = { appliedArchetype: structure.archetype, evidence: { ...(focalScreen ? { screen: focalScreen } : {}), ...(focalProduct ? { product: { ...focalProduct, productCode: focalProduct.productCode, variantLabel: focalProduct.variantLabel,
+    // Demais produtos (laterais de um leque…): o Gate confere o enquadramento de todos, não só o do destaque (06/12/2026).
+    otherFramings: composed.products.filter((item) => item !== focalProduct && item.framing).map((item) => ({ element: item.element, label: `${item.element}${item.variantLabel ? ` (${item.variantLabel})` : ""}`, framing: item.framing })) } } : {}) } };
   const canvas = await sharp(layered).removeAlpha().raw().toBuffer({ resolveWithObject: true });
   const textEvidence = { contrast: quality.textContrast, issues: quality.issues, overflow: issues.some((item) => item.code === "TEXT_OVERFLOW"), marginOk, coversProduct };
   const strictBackground = /fundo\s+sempre\s+(?:preto|escuro|azul[- ]marinho)/i.test(identity?.notes ?? "") ? "dark" : /fundo\s+sempre\s+claro|nunca\s+escuro/i.test(identity?.notes ?? "") ? "light" : undefined;
@@ -1020,7 +1022,8 @@ async function fidelityReview({ request, jpeg, canvas, composition, protectedRec
   const evidence = { operation: fidelity.operation, transmittedReferenceIds: fidelity.transmittedReferenceIds ?? [] };
   const product = composition?.evidence.product;
   if (product) {
-    evidence.product = { composited: true, coverage: product.coverage, touchesEdge: product.touchesEdge, usedProductCode: product.productCode, usedVariant: product.variantLabel, cutout: product.cutout };
+    evidence.product = { composited: true, coverage: product.coverage, touchesEdge: product.touchesEdge, usedProductCode: product.productCode, usedVariant: product.variantLabel, cutout: product.cutout,
+      ...(product.framing ? { framing: product.framing } : {}), ...(product.otherFramings?.length ? { otherFramings: product.otherFramings } : {}) };
   } else if (fidelity.spec.mode === "physical_product" && fidelity.reference) {
     // Produto gerado pela IA a partir da foto original: mede contra a foto, na região que o gerador apontou.
     const area = protectedRects.filter((item) => item.kind === "product").sort((a, b) => b.w * b.h - a.w * a.h)[0];

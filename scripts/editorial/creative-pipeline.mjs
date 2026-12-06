@@ -283,7 +283,7 @@ export async function produceScreen({ planned, brand, assets, history, render, g
             continue;
           }
           // Obrigatório que esta composição não tem como mostrar: a estratégia volta ao Diretor (reformulação explícita).
-          return { ok: false, needsDirector: "concept", attempts, localFixes, generation, contractViolations: violations, reason: `Contrato: ${violations.map((item) => item.message).join(" | ")}`.slice(0, 500) };
+          return { ok: false, needsDirector: "concept", attempts, localFixes, generation, contractViolations: violations, ...(result.preview ? { preview: result.preview } : {}), reason: `Contrato: ${violations.map((item) => item.message).join(" | ")}`.slice(0, 500) };
         }
       }
       const generatedScene = AI_OPERATIONS.has(operation);
@@ -343,8 +343,8 @@ export async function produceScreen({ planned, brand, assets, history, render, g
     if (route) {
       // Conceito só depois do defeito local grave (corrigível sem o Diretor) — ver correctionOrder.
       const localPending = (route.localGrave || !route.conceptGrave) && Boolean(route.capture || route.layout || route.logo) && localRounds < 2 && attempt < maxAttempts;
-      if (route.concept && !localPending) return { ok: false, needsDirector: "concept", attempts, localFixes, generation, diagnosis: generation.sceneReview.diagnosis, reason: `Conceito: ${route.concept}`.slice(0, 500) };
-      if (route.copy && !route.photo.length) return { ok: false, needsDirector: "copy", attempts, localFixes, generation: { ...generation, archetype }, diagnosis: generation.sceneReview.diagnosis, reason: `Texto: ${route.copy}`.slice(0, 500) };
+      if (route.concept && !localPending) return { ok: false, needsDirector: "concept", attempts, localFixes, generation, diagnosis: generation.sceneReview.diagnosis, ...(result.preview ? { preview: result.preview } : {}), reason: `Conceito: ${route.concept}`.slice(0, 500) };
+      if (route.copy && !route.photo.length) return { ok: false, needsDirector: "copy", attempts, localFixes, generation: { ...generation, archetype }, diagnosis: generation.sceneReview.diagnosis, ...(result.preview ? { preview: result.preview } : {}), reason: `Texto: ${route.copy}`.slice(0, 500) };
       const local = route.capture || route.layout || route.logo;
       if (local && localRounds < 2 && attempt < maxAttempts) {
         localRounds += 1;
@@ -749,7 +749,7 @@ export function sceneShiftAway(hits, current = { x: 0, y: 0 }) {
  * 5) revisão por critérios com a composição planejada; reprovação → correção na ordem local → foto → conceito.
  * Devolve o mesmo formato de produceScreen (+ `layoutBlocked`/`needsLayout` com os problemas para o Diretor).
  */
-export async function produceFreeScreen({ planned, brand, layout, captures, products = {}, history, render, generateAi, reviewScene, contract, locateMustShow, recapture, inspectCapture, reuse, maxGenerations = 2, maxRenders = 3, onRender, seriesKey, contested = [] }) {
+export async function produceFreeScreen({ planned, brand, layout, captures, products = {}, history, render, generateAi, reviewScene, contract, locateMustShow, recapture, inspectCapture, reuse, maxGenerations = 2, maxRenders = 3, onRender, seriesKey, contested = [], previewOnly = false }) {
   const attempts = [];
   // LEITURA INCERTA (09/12/2026, prova 028c): o que o OCR não confirmou NÃO é dado como ausente — vira item que a revisão
   // visual confere na captura original (imagem 2). `contested`: códigos de leitura que o Diretor contestou na revisão.
@@ -841,6 +841,8 @@ export async function produceFreeScreen({ planned, brand, layout, captures, prod
       reason: blocking.length ? `Composição barrada antes de gerar: ${blocking.map((item) => item.message).join(" | ")}`.slice(0, 600) : `Composição conferida antes de gerar (${(probe.feasibility.adjustments ?? []).length} ajuste(s) registrado(s))` });
     if (blocking.length) return { ok: false, layoutBlocked: true, issues: blocking, attempts, localFixes, layoutSpec: spec, ...shown(probe), reason: `Composição: ${blocking.map((item) => item.message).join(" | ")}`.slice(0, 500) };
   }
+  // SÓ PRÉVIA (06/12/2026): quem vai corrigir a composição VÊ a montagem — sem foto, sem render final, sem revisão (sem IA).
+  if (previewOnly) return { ok: false, previewOnly: true, issues: [], attempts, localFixes, layoutSpec: spec, ...shown(probe) };
   // 3) BASE: foto gerada só quando a composição tem foto.
   let generation = reuse?.base ? { ...reuse, reused: true } : undefined;
   let generations = 0;
@@ -911,8 +913,12 @@ export async function produceFreeScreen({ planned, brand, layout, captures, prod
       return { ok: false, attempts, localFixes, generation, reason: "Quality Gate sem veredito (inconclusivo) — encaminhada para revisão." };
     }
     // 5) REVISÃO POR CRITÉRIOS com a composição planejada (a composição é decisão criativa: sempre revisada).
-    if (result.gate.approved === true && reviewScene) {
-      const sceneReview = await reviewScene({ spec: planSpec, instruction: planned.instruction, image: result.image, preview: result.preview, capturePreview: result.capturePreview, layout: spec, quality: result.quality, checks: [...new Set(checks)].slice(0, 4), hasPhoto: spec.background.kind === "photo" });
+    // SANGRIA A DECIDIR (06/12/2026): se a única pendência do Gate é o enquadramento de uma foto cujo produto não se separa
+    // da modelo/cena, a revisão visual recebe os fatos medidos e decide — o Gate da versão revisada só aprova com ela.
+    const framingPending = result.gate.approved !== true && (result.gate.failures ?? []).length > 0 && result.gate.failures.every((item) => item.code === "PRODUCT_FRAMING_UNVERIFIED");
+    if ((result.gate.approved === true || framingPending) && reviewScene) {
+      const framingChecks = framingPending ? result.gate.failures.map((item) => `ENQUADRAMENTO A DECIDIR (medido): ${item.message} Olhe a arte: o corte é intencional e preserva o produto e o que o vende — o que o identifica e diferencia (estampa, rótulo, logo, forma, detalhe, a parte que mostra o benefício)? Se cortar uma parte que o cliente precisa ver, aponte como defeito de layout (média ou grave) e reprove; se o que sai do quadro é só modelo, fundo ou sobra da foto, o corte é válido.`) : [];
+      const sceneReview = await reviewScene({ spec: planSpec, instruction: planned.instruction, image: result.image, preview: result.preview, capturePreview: result.capturePreview, layout: spec, quality: result.quality, checks: [...framingChecks, ...new Set(checks)].slice(0, 4 + framingChecks.length), hasPhoto: spec.background.kind === "photo" });
       if (generation) generation.sceneReview = sceneReview;
       const verified = await render({ ...request, fidelity: { ...request.fidelity, sceneReviewRequired: true, sceneReview } });
       if (!result.gate.imageSha256 || verified.gate?.imageSha256 !== result.gate.imageSha256) return { ok: false, attempts, localFixes, generation, reason: "A arte mudou durante a revisão visual." };

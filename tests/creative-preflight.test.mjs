@@ -97,6 +97,6 @@ test("piloto: bloqueio objetivo do preflight volta UMA vez ao Diretor (mesmo con
   const schedule = fs.readFileSync("scripts/editorial/codex-social-schedule.mjs", "utf8");
   // Composição livre tem as próprias revisões de composição (produceFree); o replanejamento vale para o caminho dos arquétipos.
   assert.match(schedule, /result\.preflightBlocked && !freeChoice\.use && direction && !redo && !replanned/);
-  assert.match(schedule, /const consultDirector = async \(note, step = note \? "diretor-replanejamento" : "diretor"\)/);
+  assert.match(schedule, /const consultDirector = async \(note, step = note \? "diretor-replanejamento" : "diretor", extraImages = \[\]\)/);
   assert.match(schedule, /plan\.screens\[i\] = pristine;\s*i -= 1;/);
 });

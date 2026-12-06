@@ -70,9 +70,13 @@ export function createRelay({ dir, timeoutMs = 45 * 60_000, pollMs = 3000, budge
 
 /** Consumo no formato do registro do piloto (por etapa), a partir do que o agente informou (tokens totais quando só houver isso). */
 export function relayUsageRow(meta) {
-  const input = Number(meta?.inputTokens ?? 0), cached = Number(meta?.cachedInputTokens ?? 0), output = Number(meta?.outputTokens ?? 0);
-  const total = Number(meta?.totalTokens ?? input + output);
-  return { inputTokens: input || (output ? 0 : total), cachedInputTokens: cached, outputTokens: output, totalTokens: total, measured: Boolean(meta?.inputTokens || meta?.outputTokens) ? "por tipo" : meta?.totalTokens ? "total do agente (sem divisão entrada/saída)" : "não informado" };
+  // 06/12/2026 (prova CMKV-030): campo que o operador não informou é null ("indisponível"), nunca 0 — o resumo da execução
+  // registrava consumo zero com chamadas reais ao Claude. Nada é estimado: o que não foi medido fica sem número.
+  const num = (value) => (value === undefined || value === null || value === "" || !Number.isFinite(Number(value)) ? null : Number(value));
+  const input = num(meta?.inputTokens), cached = num(meta?.cachedInputTokens), output = num(meta?.outputTokens);
+  const total = num(meta?.totalTokens) ?? (input !== null && output !== null ? input + output : null);
+  const measured = input !== null || output !== null ? "por tipo" : total !== null ? "total do agente (entrada, cache e saída indisponíveis)" : "indisponível";
+  return { inputTokens: input, cachedInputTokens: cached, outputTokens: output, totalTokens: total, toolUses: num(meta?.toolUses), agentMs: num(meta?.agentMs), measured };
 }
 
 /** Pedidos ainda sem resposta (para o operador do relay). */

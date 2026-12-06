@@ -18,6 +18,8 @@ export type GateCode =
   // produto físico
   | "PRODUCT_MISSING" | "PRODUCT_MISMATCH" | "PRINT_ALTERED" | "COLOR_MISMATCH" | "VARIANT_WRONG"
   | "REFERENCE_IGNORED" | "SITE_CAPTURE_AS_PRODUCT" | "PRODUCT_CROPPED" | "PRODUCT_TOO_SMALL" | "CUTOUT_ARTIFACT" | "FIDELITY_INCONCLUSIVE"
+  // sangria de foto cujo produto não se separa da modelo/cena: a revisão visual decide (06/12/2026)
+  | "PRODUCT_FRAMING_UNVERIFIED"
   // software
   | "UI_MISSING" | "SCREEN_EMPTY" | "UI_FICTIONAL" | "UI_ILLEGIBLE" | "FEATURE_MISMATCH"
   // tela real dentro de um aparelho da cena
@@ -49,8 +51,12 @@ export type ProductEvidence = {
   printDistance?: number;
   /** Fração da arte ocupada pelo produto. */
   coverage?: number;
-  /** O produto encosta na borda da arte (corte indevido). */
+  /** A caixa do produto encosta na borda da arte. Sem `framing` (arquétipos), vale como corte indevido. */
   touchesEdge?: boolean;
+  /** Enquadramento medido (composição livre): ver ProductFramingEvidence. Com ele, tocar a borda não é defeito por si. */
+  framing?: ProductFramingEvidence;
+  /** Os demais produtos da composição (laterais de um leque, por exemplo), com o mesmo critério. */
+  otherFramings?: Array<{ element: string; label?: string; framing: ProductFramingEvidence }>;
   /** Código/variante efetivamente usados vs. anunciados. */
   usedProductCode?: string;
   usedVariant?: string;
@@ -59,6 +65,30 @@ export type ProductEvidence = {
   /** Recorte usado na composição e sua qualidade (buracos, fragmentos, halo, bloco de fundo). */
   cutout?: { used: boolean; ok: boolean; reasons: string[] };
 };
+
+/**
+ * Enquadramento do produto (06/12/2026): o ASSUNTO da foto (separado do fundo de estúdio) medido na arte — quanto
+ * aparece, quanto a moldura cortou, quanto saiu por cada borda. `subjectCutInSource` = o assunto já encosta na borda da
+ * própria foto (peça vestida, cena): a região do produto não é separável e a decisão fica com a revisão visual.
+ */
+export type ProductFramingEvidence = {
+  bleeds: boolean; edges: Array<"top" | "right" | "bottom" | "left">; measured: boolean; subjectCutInSource: boolean;
+  visibleShare?: number; lostToFrame?: number; lostByEdge?: { top: number; right: number; bottom: number; left: number };
+};
+
+const EDGE_NAMES = { top: "de cima", right: "direita", bottom: "de baixo", left: "esquerda" } as const;
+/** Fato medido do enquadramento, em texto (vai ao registro e, quando falta decidir, à revisão visual). */
+export function framingFact(label: string, framing: ProductFramingEvidence): string {
+  const lost = framing.lostByEdge ? (Object.entries(framing.lostByEdge) as Array<[keyof typeof EDGE_NAMES, number]>).filter(([, share]) => share >= 0.005).map(([edge, share]) => `${Math.round(share * 100)}% pela borda ${EDGE_NAMES[edge]}`) : [];
+  const parts = [
+    framing.bleeds ? `sangra pela borda ${framing.edges.map((edge) => EDGE_NAMES[edge]).join(" e ")}` : "dentro do quadro",
+    framing.visibleShare !== undefined ? `${Math.round(framing.visibleShare * 100)}% do assunto da foto aparece` : "assunto da foto não separável do fundo (sem medida)",
+    ...(framing.lostToFrame ? [`${Math.round(framing.lostToFrame * 100)}% cortado pela moldura`] : []),
+    ...(lost.length ? [`perde ${lost.join(", ")}`] : []),
+    ...(framing.measured && framing.subjectCutInSource ? ["o assunto já chega cortado na foto (peça vestida/cena): a parte do produto não é separável da modelo"] : []),
+  ];
+  return `${label}: ${parts.join("; ")}`;
+}
 
 export type ScreenEvidence = {
   /** A captura real foi inserida por composição (prova de proveniência). */
@@ -112,6 +142,9 @@ export const FIDELITY_LIMITS = {
   maxPrintDistance: 16,
   maxColorDeltaE: 18,
   minProductCoverage: 0.12,
+  // Produto isolado na foto (recorte de estúdio, sem encostar na borda da foto): fração mínima dele na arte depois de
+  // moldura e sangria. Abaixo disso o corte come o produto (sangria editorial típica perde só uma ponta).
+  minVisibleProductShare: 0.9,
   minScreenLuminanceStd: 0.04,
   minScreenEdgeDensity: 0.035,
   // 06/12/2026 — calibrado na 1ª rodada real: captura sem foco numa janela de 920 px (texto ≈ 9,3 px, Rumo ao Altar M4H4)
@@ -182,7 +215,25 @@ export function evaluateFidelityGate(spec: Pick<CreativeSpec, "mode" | "subject"
         if (evidence.aiReview?.verdict === "approve") passes.push("Revisão visual elemento por elemento: mesma peça, mesma cor e mesma estampa da foto original.");
       }
       if (product.coverage !== undefined && product.coverage < FIDELITY_LIMITS.minProductCoverage) fail("PRODUCT_TOO_SMALL", `O produto ocupa só ${(product.coverage * 100).toFixed(0)}% da arte — não é o protagonista.`);
-      if (product.touchesEdge) fail("PRODUCT_CROPPED", "O produto foi cortado pela borda da arte.");
+      // ENQUADRAMENTO (06/12/2026): com a medida da composição livre, tocar a borda não é defeito por si — sangria e
+      // recorte editorial são recursos do Diretor. Produto isolado na foto: decide a fração dele que aparece. Produto que
+      // não se separa da modelo/cena: a revisão visual decide (sem ela, não aprova). Arquétipos: regra antiga.
+      if (product.framing) {
+        const all = [{ element: "produto em destaque", label: product.usedVariant ? `produto em destaque (${product.usedVariant})` : "produto em destaque", framing: product.framing }, ...(product.otherFramings ?? [])];
+        const reviewApproved = evidence.scene?.reviewRequired === true && evidence.scene.review?.verdict === "approve";
+        for (const item of all) {
+          const f = item.framing;
+          const label = item.label ?? item.element;
+          const isolated = f.measured && !f.subjectCutInSource && f.visibleShare !== undefined;
+          if (isolated) {
+            if (f.visibleShare! < FIDELITY_LIMITS.minVisibleProductShare) fail("PRODUCT_CROPPED", `O produto foi cortado: ${framingFact(label, f)}.`);
+            else if (f.bleeds || (f.lostToFrame ?? 0) > 0) passes.push(`Enquadramento intencional preserva o produto — ${framingFact(label, f)}.`);
+          } else if (f.bleeds) {
+            if (reviewApproved) passes.push(`Sangria confirmada pela revisão visual (região do produto não separável da modelo/cena) — ${framingFact(label, f)}.`);
+            else fail("PRODUCT_FRAMING_UNVERIFIED", `Sangria a confirmar na revisão visual — ${framingFact(label, f)}.`);
+          }
+        }
+      } else if (product.touchesEdge) fail("PRODUCT_CROPPED", "O produto foi cortado pela borda da arte.");
     }
   }
 

@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRelay, pendingRequests, relayBudget, relayModelFor, relayUsageRow } from "../scripts/editorial/ai-relay.mjs";
+import { tokenBreakdown } from "../scripts/editorial/run-ledger.mjs";
 
 test("relay: grava o pedido (instrução, schema, imagens), espera a resposta e devolve o objeto com o consumo", async () => {
   const dir = await mkdtemp(join(tmpdir(), "relay-"));
@@ -59,8 +60,31 @@ test("relay: modelo por papel e consumo no formato do registro", () => {
   assert.equal(relayModelFor("creative", {}), "opus");
   assert.equal(relayModelFor("routine", {}), "sonnet");
   assert.equal(relayModelFor("routine", { VORIX_RELAY_ROUTINE_MODEL: "haiku" }), "haiku");
-  assert.deepEqual(relayUsageRow({ totalTokens: 500 }), { inputTokens: 500, cachedInputTokens: 0, outputTokens: 0, totalTokens: 500, measured: "total do agente (sem divisão entrada/saída)" });
+  // 06/12/2026: o que não foi medido é null ("indisponível"), nunca 0 nem estimado.
+  assert.deepEqual(relayUsageRow({ totalTokens: 500, toolUses: 3, agentMs: 9000 }), { inputTokens: null, cachedInputTokens: null, outputTokens: null, totalTokens: 500, toolUses: 3, agentMs: 9000, measured: "total do agente (entrada, cache e saída indisponíveis)" });
   assert.equal(relayUsageRow({ inputTokens: 10, outputTokens: 5 }).measured, "por tipo");
+  assert.equal(relayUsageRow({ inputTokens: 10, outputTokens: 5 }).totalTokens, 15);
+  assert.deepEqual(relayUsageRow({}), { inputTokens: null, cachedInputTokens: null, outputTokens: null, totalTokens: null, toolUses: null, agentMs: null, measured: "indisponível" });
+});
+
+test("resumo da execução: chamadas reais do relay com só o total do agente NÃO viram consumo zero", () => {
+  const usage = {
+    diretor: { calls: 1, inputTokens: null, cachedInputTokens: null, outputTokens: null, totalTokens: 60000 },
+    "revisao-cena": { calls: 2, inputTokens: null, cachedInputTokens: null, outputTokens: null, totalTokens: 80000 },
+    "editor-layout": { calls: 1, inputTokens: 1200, cachedInputTokens: 800, outputTokens: 300, totalTokens: 1500 },
+  };
+  const tokens = tokenBreakdown(usage);
+  assert.equal(tokens.total.calls, 4);
+  assert.equal(tokens.total.agentTokens, 140000);
+  assert.equal(tokens.total.unsplitCalls, 3);
+  assert.deepEqual([tokens.total.input, tokens.total.cache, tokens.total.output], [400, 800, 300]);
+  assert.match(tokens.total.split, /indisponível/);
+  assert.equal(tokens.reviews.agentTokens, 80000);
+  assert.equal(tokens.directorAndText.agentTokens, 60000);
+  // Codex (sempre por tipo): sem total de agente, sem rótulo de indisponível.
+  const codex = tokenBreakdown({ diretor: { calls: 1, inputTokens: 1000, cachedInputTokens: 600, outputTokens: 100 } });
+  assert.deepEqual(codex.total, { input: 400, cache: 600, output: 100, calls: 1 });
+  assert.equal(codex.total.split, undefined);
 });
 
 test("piloto: relay só com a chave; produção continua no Codex e sem mudança de comportamento", () => {

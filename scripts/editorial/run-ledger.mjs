@@ -33,13 +33,24 @@ const REVIEW_STEPS = /^revisao|^redo-verify|^verifica/;
  * entram como rótulo da execução inteira.
  */
 export function tokenBreakdown(usage = {}, { redo = false, interrupted = false, generated = 0, used = 0 } = {}) {
-  const sum = (filter) => Object.entries(usage).filter(([step]) => filter(step)).reduce((acc, [, item]) => ({
-    input: acc.input + Math.max(0, (item.inputTokens ?? 0) - (item.cachedInputTokens ?? 0)), cache: acc.cache + (item.cachedInputTokens ?? 0), output: acc.output + (item.outputTokens ?? 0), calls: acc.calls + (item.calls ?? 0),
-  }), { input: 0, cache: 0, output: 0, calls: 0 });
+  // Relay (06/12/2026): etapa só com o TOTAL do agente (sem divisão) entra em agentTokens — não vira entrada/saída inventada
+  // nem some do resumo; unsplitCalls conta as chamadas cuja divisão é "indisponível".
+  const sum = (filter) => Object.entries(usage).filter(([step]) => filter(step)).reduce((acc, [, item]) => {
+    const split = item.inputTokens !== null && item.inputTokens !== undefined || item.outputTokens !== null && item.outputTokens !== undefined;
+    return {
+      input: acc.input + (split ? Math.max(0, (item.inputTokens ?? 0) - (item.cachedInputTokens ?? 0)) : 0), cache: acc.cache + (split ? item.cachedInputTokens ?? 0 : 0), output: acc.output + (split ? item.outputTokens ?? 0 : 0), calls: acc.calls + (item.calls ?? 0),
+      agentTokens: acc.agentTokens + (split ? 0 : item.totalTokens ?? 0), unsplitCalls: acc.unsplitCalls + (split ? 0 : item.calls ?? 0),
+    };
+  }, { input: 0, cache: 0, output: 0, calls: 0, agentTokens: 0, unsplitCalls: 0 });
   const total = sum(() => true);
   const visual = sum((step) => IMAGE_STEPS.test(step));
   const reviews = sum((step) => REVIEW_STEPS.test(step));
-  const other = { input: total.input - visual.input - reviews.input, cache: total.cache - visual.cache - reviews.cache, output: total.output - visual.output - reviews.output, calls: total.calls - visual.calls - reviews.calls };
+  const other = { input: total.input - visual.input - reviews.input, cache: total.cache - visual.cache - reviews.cache, output: total.output - visual.output - reviews.output, calls: total.calls - visual.calls - reviews.calls,
+    agentTokens: total.agentTokens - visual.agentTokens - reviews.agentTokens, unsplitCalls: total.unsplitCalls - visual.unsplitCalls - reviews.unsplitCalls };
+  // Divisão entrada/cache/saída: "indisponível" quando alguma chamada só informou o total (não é zero).
+  if (total.unsplitCalls) total.split = "indisponível em parte: entrada/cache/saída somam só as chamadas medidas por tipo; agentTokens = total informado pelo agente nas demais";
+  // Sem chamada só-total (Codex, sempre por tipo): o formato fica o de antes.
+  for (const item of [total, visual, reviews, other]) if (!item.unsplitCalls) { delete item.agentTokens; delete item.unsplitCalls; }
   const discardedShare = generated > 0 ? Math.max(0, generated - used) / generated : 0;
   const wasted = { input: Math.round(visual.input * discardedShare), cache: Math.round(visual.cache * discardedShare), output: Math.round(visual.output * discardedShare) };
   return { total, visualGeneration: visual, reviews, directorAndText: other, wastedOnDiscardedImages: wasted, ...(redo ? { redo: total } : {}), ...(interrupted ? { interrupted: total } : {}) };

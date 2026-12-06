@@ -1,7 +1,7 @@
 import sharp from "sharp";
 import { sha256Prefix, type Rect } from "./image-analysis.js";
 import { brandBackdrop, browserWindow, compose, screenLayer, silhouetteShadow, CANVAS, type BrandTones, type CaptureInput, type Placed, type ProductPhotoInput, type ProtectedArea } from "./compositions.js";
-import { cutoutProduct } from "./product-cutout.js";
+import { cutoutProduct, type ProductCutout } from "./product-cutout.js";
 import type { Quad } from "./perspective-warp.js";
 import { fitInterfaceRegion, interfaceViewport, TILT_SCALE, type Box, type LayoutElement, type LayoutSpec } from "../../../application/creative-engine/layout-spec.js";
 
@@ -51,9 +51,33 @@ export type FreeScreenEvidence = {
   /** Ajuste do trecho à caixa: zoom, trecho pedido aparado e quanto dele ficou fora. */
   fit: { zoom: number; trimmed: boolean; lostShare: number };
 };
+/**
+ * ENQUADRAMENTO DO PRODUTO (06/12/2026, prova CMKV-030): tocar a borda não é defeito por si — sangria e recorte
+ * editorial são recursos do Diretor. O que se mede é o ASSUNTO da foto (separado do fundo de estúdio pelo recorte):
+ * quanto dele aparece na arte, quanto a moldura cortou e quanto saiu por cada borda do quadro. Quando o assunto já
+ * chega cortado na própria foto (peça vestida por modelo, cena) ou o fundo não se separa com confiança, a região do
+ * produto NÃO é conhecida — nada é inventado: o enquadramento fica para a revisão visual decidir.
+ */
+export type ProductFraming = {
+  /** A caixa do produto passa da borda do quadro (sangria). */
+  bleeds: boolean;
+  /** Bordas do quadro que a caixa cruza. */
+  edges: Array<"top" | "right" | "bottom" | "left">;
+  /** O assunto foi separado do fundo com confiança (recorte de estúdio sem artefato). */
+  measured: boolean;
+  /** O assunto encosta na borda da PRÓPRIA foto (peça vestida, cena): a região do produto não é separável. */
+  subjectCutInSource: boolean;
+  /** Fração do assunto da foto que aparece na arte (0–1); só com `measured`. */
+  visibleShare?: number;
+  /** Fração do assunto cortada pela moldura (recorte da foto dentro da caixa). */
+  lostToFrame?: number;
+  /** Fração do assunto que saiu por cada borda do quadro. */
+  lostByEdge?: { top: number; right: number; bottom: number; left: number };
+};
 export type FreeProductEvidence = {
   element: string; composited: true; sourceId: string; sourceSha256: string; productCode?: string; variantLabel?: string; rect: Rect; coverage: number; touchesEdge: boolean;
   treatment: "cutout" | "framed" | "none"; cutout: { used: boolean; ok: boolean; reasons: string[] };
+  framing?: ProductFraming;
 };
 export type FreeCompositionResult = {
   base: Buffer;
@@ -166,6 +190,56 @@ async function turnLayer(input: Buffer, degrees: number | undefined) {
   return { input: turned, dx: -Math.round(((after.width ?? 0) - (before.width ?? 0)) / 2), dy: -Math.round(((after.height ?? 0) - (before.height ?? 0)) / 2) };
 }
 
+const EDGE_PAD = 2;
+/** Bordas do quadro que um quadrilátero cruza. */
+function edgesCrossed(quad: Quad): ProductFraming["edges"] {
+  const xs = quad.map((point) => point.x), ys = quad.map((point) => point.y);
+  return [
+    ...(Math.min(...ys) < 0 ? ["top" as const] : []), ...(Math.max(...xs) > W ? ["right" as const] : []),
+    ...(Math.max(...ys) > H ? ["bottom" as const] : []), ...(Math.min(...xs) < 0 ? ["left" as const] : []),
+  ];
+}
+
+/**
+ * Mede o enquadramento (ver ProductFraming). `toCanvas` leva um ponto da foto (frações 0–1 da foto orientada) para o
+ * quadro, ou devolve undefined quando a moldura o cortou. Amostragem em grade (~300 px no lado maior do recorte).
+ */
+export async function measureFraming(photo: Buffer, quad: Quad, toCanvas: (u: number, v: number) => { x: number; y: number } | undefined, known?: ProductCutout): Promise<ProductFraming> {
+  const edges = edgesCrossed(quad);
+  const framing: ProductFraming = { bleeds: edges.length > 0, edges, measured: false, subjectCutInSource: false };
+  const cutout = known ?? await cutoutProduct(photo).catch(() => undefined);
+  if (!cutout || !cutout.quality.ok || cutout.confidence < 0.5) return framing;
+  const { width, height, bbox } = cutout;
+  framing.measured = true;
+  framing.subjectCutInSource = bbox.x <= EDGE_PAD || bbox.y <= EDGE_PAD || bbox.x + bbox.w >= width - EDGE_PAD || bbox.y + bbox.h >= height - EDGE_PAD;
+  const { data } = await sharp(cutout.png).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const step = Math.max(1, Math.round(Math.max(width, height) / 300));
+  let total = 0, frame = 0;
+  const lost = { top: 0, right: 0, bottom: 0, left: 0 };
+  for (let y = bbox.y; y < bbox.y + bbox.h; y += step) {
+    for (let x = bbox.x; x < bbox.x + bbox.w; x += step) {
+      if (data[(y * width + x) * 4 + 3]! <= 128) continue;
+      total += 1;
+      const point = toCanvas((x + 0.5) / width, (y + 0.5) / height);
+      if (!point) { frame += 1; continue; }
+      // Borda mais ultrapassada decide o lado (canto: o maior excesso).
+      const over = { left: -point.x, right: point.x - W, top: -point.y, bottom: point.y - H };
+      const side = (Object.entries(over) as Array<[keyof typeof lost, number]>).filter(([, value]) => value >= 0).sort((a, b) => b[1] - a[1])[0];
+      if (side) lost[side[0]] += 1;
+    }
+  }
+  if (!total) return { ...framing, measured: false };
+  const share = (value: number) => Math.round((value / total) * 1000) / 1000;
+  const outside = lost.top + lost.right + lost.bottom + lost.left;
+  return { ...framing, visibleShare: share(total - frame - outside), lostToFrame: share(frame), lostByEdge: { top: share(lost.top), right: share(lost.right), bottom: share(lost.bottom), left: share(lost.left) } };
+}
+
+/** Giro no plano em torno de um centro (mesmo sentido do sharp.rotate e do artQuad: positivo = horário). */
+const turn = (cx: number, cy: number, degrees: number | undefined) => {
+  const a = ((degrees ?? 0) * Math.PI) / 180, cos = Math.cos(a), sin = Math.sin(a);
+  return (x: number, y: number) => ({ x: cx + (x - cx) * cos - (y - cy) * sin, y: cy + (x - cx) * sin + (y - cy) * cos });
+};
+
 async function productLayers(element: LayoutElement, photo: ProductPhotoInput, executed: string[]) {
   const r = element.rect;
   const layers: Placed[] = [];
@@ -173,6 +247,7 @@ async function productLayers(element: LayoutElement, photo: ProductPhotoInput, e
   let cutoutInfo = { used: false, ok: true, reasons: [] as string[] };
   let placed: Rect = r;
   let pixelShare = 1;
+  let framing: ProductFraming | undefined;
   if (treatment === "cutout") {
     const cutout = await cutoutProduct(photo.data).catch(() => undefined);
     if (cutout && cutout.quality.ok && cutout.confidence >= 0.5) {
@@ -188,6 +263,10 @@ async function productLayers(element: LayoutElement, photo: ProductPhotoInput, e
       placed = { x: left, y: top, w: pm.width ?? 0, h: pm.height ?? 0 };
       pixelShare = cutout.coverage / Math.max(0.01, (b.w * b.h) / (cutout.width * cutout.height));
       cutoutInfo = { used: true, ok: true, reasons: [] };
+      // Enquadramento medido no próprio recorte: o ponto da foto vai à peça (escala da caixa) e gira com ela.
+      const pw = pm.width ?? 0, ph = pm.height ?? 0, spin = turn(left + pw / 2, top + ph / 2, element.rotate);
+      framing = await measureFraming(photo.data, artQuad({ x: left, y: top, w: pw, h: ph }, undefined, element.rotate),
+        (u, v) => spin(left + (u * cutout.width - b.x) * scale, top + (v * cutout.height - b.y) * scale), cutout);
     } else {
       // Recorte sem qualidade: a foto ORIGINAL emoldurada na mesma caixa (registrado — nunca um recorte com artefato).
       executed.push(`${element.id}: recorte do produto sem qualidade (${cutout?.quality.reasons.join("; ") || "falhou"}) → foto original emoldurada na mesma caixa`);
@@ -203,15 +282,31 @@ async function productLayers(element: LayoutElement, photo: ProductPhotoInput, e
     } else {
       layers.push({ input: await sharp(svg(`<rect x="${r.x + 6}" y="${r.y + 20}" width="${r.w}" height="${r.h}" rx="20" fill="#000" fill-opacity="0.35"/>`)).blur(28).png().toBuffer(), left: 0, top: 0 }, { input: framed, left: r.x, top: r.y });
     }
+    // Moldura "cobrir" com foco por atenção: o deslocamento do recorte vem do próprio sharp (o que ficou fora da caixa
+    // é recorte intencional da foto — contado à parte do que sai pela borda do quadro).
+    const meta = await sharp(photo.data).metadata();
+    const swap = (meta.orientation ?? 1) >= 5;
+    const pw = (swap ? meta.height : meta.width) ?? r.w, ph = (swap ? meta.width : meta.height) ?? r.h;
+    const fit = Math.max(r.w / pw, r.h / ph), rw = Math.round(pw * fit), rh = Math.round(ph * fit);
+    const { info } = await sharp(photo.data).rotate().resize(r.w, r.h, { fit: "cover", position: "attention" }).raw().toBuffer({ resolveWithObject: true });
+    const offset = info as typeof info & { cropOffsetLeft?: number; cropOffsetTop?: number };
+    const ox = offset.cropOffsetLeft ?? -(rw - r.w) / 2, oy = offset.cropOffsetTop ?? -(rh - r.h) / 2;
+    const spin = turn(r.x + r.w / 2, r.y + r.h / 2, element.rotate);
+    framing = await measureFraming(photo.data, artQuad(r, undefined, element.rotate), (u, v) => {
+      const x = u * rw + ox, y = v * rh + oy;
+      return x < 0 || y < 0 || x >= r.w || y >= r.h ? undefined : spin(r.x + x, r.y + y);
+    });
   } else if (treatment === "none") {
     const whole = await sharp(photo.data).rotate().resize(r.w, r.h, { fit: "inside" }).png().toBuffer();
     const m = await sharp(whole).metadata();
     placed = { x: Math.round(r.x + (r.w - (m.width ?? 0)) / 2), y: Math.round(r.y + (r.h - (m.height ?? 0)) / 2), w: m.width ?? 0, h: m.height ?? 0 };
     layers.push({ input: whole, left: placed.x, top: placed.y });
+    const box = placed;
+    framing = await measureFraming(photo.data, quadOf(box), (u, v) => ({ x: box.x + u * box.w, y: box.y + v * box.h }));
   }
   const evidence: FreeProductEvidence = {
     element: element.id, composited: true, sourceId: photo.id, sourceSha256: sha256Prefix(photo.data), ...(photo.productCode ? { productCode: photo.productCode } : {}), ...(photo.variantLabel ? { variantLabel: photo.variantLabel } : {}),
-    rect: placed, coverage: (placed.w * placed.h * Math.min(1, pixelShare)) / (W * H), touchesEdge: placed.x < 0 || placed.y < 0 || placed.x + placed.w > W, treatment, cutout: cutoutInfo,
+    rect: placed, coverage: (placed.w * placed.h * Math.min(1, pixelShare)) / (W * H), touchesEdge: placed.x < 0 || placed.y < 0 || placed.x + placed.w > W, treatment, cutout: cutoutInfo, ...(framing ? { framing } : {}),
   };
   return { layers, evidence };
 }

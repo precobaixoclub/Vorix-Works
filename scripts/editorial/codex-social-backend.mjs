@@ -431,7 +431,7 @@ async function imageBrief(idea, planned, context, library, catalog = [], product
   const medium = idea.format === "carousel" ? "carousel" : "image";
   // Composição livre: pedida pelo piloto (VORIX_FREE_LAYOUT), só peça única. Produto físico só com o catálogo de fotos
   // oficiais (P1…) — o piloto o pede com VORIX_FREE_LAYOUT_PRODUCTS (desligado por padrão; ver productCatalogFor).
-  const freeLayout = request.freeLayout === true && medium === "image" && planned.plan.screens.length === 1 && (["software", "conceptual"].includes(planned.plan.mode) || (planned.plan.mode === "physical_product" && products.length > 0)) && !request.textOverride;
+  const freeLayout = request.freeLayout === true && medium === "image" && planned.plan.screens.length === 1 && (["software", "conceptual"].includes(planned.plan.mode) || (planned.plan.mode === "physical_product" && products.length > 0)) && (!request.textOverride || request.freeLayoutRedo === true);
   const layoutProducts = products.map((item) => ({ key: item.key, id: item.id, label: item.label }));
   const brief = briefFromIdea({
     // 05/12/2026: o Diretor não recebia o que a marca vende nem os diferenciais (iam só para o gerador de imagem).
@@ -811,6 +811,10 @@ async function claimRedo() {
     // Fonte da versão reprovada (do Diretor ou herdada): a refação mantém a tipografia escolhida.
     ...((creative.direction?.typography ?? creative.typography)?.face ? { previousTypography: creative.direction?.typography ?? creative.typography } : {}),
     previousScreens, previousVersionProducts: Array.isArray(plan?.payload?.catalogProductCodes) ? plan.payload.catalogProductCodes.map(String) : [],
+    // 06/12/2026: texto que estava NA ARTE quando veio do Diretor (a refação mantém o que o cliente não criticou) e as
+    // versões da composição livre (a enviada e as alternativas) — base da refação localizada (VORIX_FREE_LAYOUT_REDO).
+    ...(creative.copy?.source === "diretor" && creative.copy.headline ? { previousCopy: { headline: String(creative.copy.headline), body: String(creative.copy.support ?? "") } } : {}),
+    ...(Array.isArray(creative.layoutVersions) && creative.layoutVersions.length ? { previousLayouts: creative.layoutVersions.slice(0, 3) } : {}),
     scopeHint: { text: hint.text, image: hint.image, caption: hint.caption, product: hint.product, logo: hint.logo, unclear: hint.reading.unclear, changed: hint.changed, kept: hint.kept },
     previousArchetypes: Array.isArray(plan?.payload?.creative?.archetypes) ? plan.payload.creative.archetypes.map(String) : [],
     reasons: history.map(row => row.reason), previousProducts: [...new Set(history.flatMap(row => Array.isArray(row.codes) ? row.codes.map(String) : []))],
@@ -1544,7 +1548,7 @@ async function run() {
       const offerScreens = planned.plan.mode === "software" || (briefLayers && request.freeLayout === true && creative.businessKind === "software" && planned.plan.mode === "conceptual" && idea.format !== "carousel");
       const screenCatalog = context.captures.length && offerScreens ? await screenCatalogFor(context.captures, planned, idea).catch(() => []) : [];
       // Produto físico na composição livre: só quando o piloto pede (VORIX_FREE_LAYOUT_PRODUCTS) e a pauta é peça única.
-      const productCatalog = request.freeLayout === true && request.freeLayoutProducts === true && planned.plan.mode === "physical_product" && idea.format !== "carousel" && planned.plan.screens.length === 1 && !request.textOverride
+      const productCatalog = request.freeLayout === true && request.freeLayoutProducts === true && planned.plan.mode === "physical_product" && idea.format !== "carousel" && planned.plan.screens.length === 1 && (!request.textOverride || request.freeLayoutRedo === true)
         ? await productCatalogFor(planned).catch(() => []) : [];
       const creativeBrief = await imageBrief(idea, planned, context, await brandLibrary().catch(() => ({ references: [], videos: [] })), screenCatalog, productCatalog).catch(() => undefined);
       const productFacts = planned.plan.mode === "physical_product" ? await productFactsFor(planned.productCodes ?? planned.plan.screens.flatMap((screen) => screen.transmitted.map((ref) => ref.productCode))).catch(() => ({})) : {};
@@ -1626,7 +1630,10 @@ async function run() {
     requireCondition(guard.ok, guard.ok ? "" : guard.reason);
     const { rows: [rule] } = await db.query(`select enabled, approver_phone from whatsapp_approval_rules where tenant_id=$1 and workspace_id=$2`, [tenantId, workspaceId]);
     requireCondition(rule?.enabled === true && Boolean(rule.approver_phone), "Aprovação pelo WhatsApp desligada para esta marca — envio bloqueado (sem ela o post seria agendado)");
-    const experimentKey = `editorial:experimental:${idea.id}:${createHash("sha256").update(request.images.join("")).digest("hex").slice(0, 16)}`;
+    // Rodada explícita (06/12/2026): a MESMA arte experimental pode voltar ao WhatsApp como novo pedido (ex.: teste de
+    // refação depois de um pedido já decidido) — só quando o operador pede a rodada; sem ela, nada muda.
+    const round = Number.isInteger(request.experimentRound) && request.experimentRound > 1 ? `:r${request.experimentRound}` : "";
+    const experimentKey = `editorial:experimental:${idea.id}:${createHash("sha256").update(request.images.join("")).digest("hex").slice(0, 16)}${round}`;
     const sent = await c.publicationRepository.getPlanByIdempotency({ ...scope, idempotencyKey: `social:${experimentKey}` });
     requireCondition(!sent || sent.state === "cancelled", "Esta arte experimental já foi enviada para aprovação");
     // Horário só de referência, 7 dias à frente: o pedido "somente aprovação" nunca agenda (nem por prazo).

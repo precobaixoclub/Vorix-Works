@@ -345,6 +345,37 @@ async function catalogBase(photos, surface) {
 }
 
 /**
+ * NEGATIVO da logo oficial (06/12/2026): só a parte NEUTRA (preto/cinza do nome) troca para a tinta clara no fundo
+ * escuro (ou escura no fundo claro); a cor da marca (símbolo roxo etc.) fica intacta. É a versão "para fundo escuro"
+ * que muitas marcas usam e que faltava no cadastro — antes a logo inteira virava branca e perdia a cor da marca.
+ * Devolve null se a logo não tem parte neutra a trocar.
+ */
+export async function negativeLogo(png, tone, ink) {
+  const { data: px, info } = await sharp(png).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const target = hexRgb(ink);
+  const chroma = [];
+  let opaque = 0, swapped = 0;
+  for (let index = 0; index < px.length; index += 4) {
+    if (px[index + 3] < 40) continue;
+    opaque += 1;
+    const [r, g, b] = [px[index], px[index + 1], px[index + 2]];
+    const max = Math.max(r, g, b), min = Math.min(r, g, b);
+    const neutral = max - min < 40 || (max > 0 && (max - min) / max < 0.2);
+    const value = relativeLuminance(r, g, b);
+    if (neutral && (tone === "DARK" ? value < 0.35 : value > 0.55)) {
+      px[index] = target[0]; px[index + 1] = target[1]; px[index + 2] = target[2]; swapped += 1;
+    } else if (!neutral) chroma.push(value);
+  }
+  if (!opaque || swapped < opaque * 0.05) return null;
+  chroma.sort((a, b) => a - b);
+  return {
+    png: await sharp(px, { raw: { width: info.width, height: info.height, channels: 4 } }).png().toBuffer(),
+    chromaTone: chroma.length >= opaque * 0.03 ? chroma[Math.floor(chroma.length / 2)] : null,
+    swappedShare: swapped / opaque,
+  };
+}
+
+/**
  * LOGO OFICIAL numa caixa (layout do molde ou da composição livre): a versão cadastrada compatível com o fundo REAL da
  * caixa, sem placa; versão monocromática da oficial quando o contraste não basta; halo/sombra/placa só se a marca pedir.
  */
@@ -366,22 +397,49 @@ export async function placeLogo({ raw, box, align, logos, logoConfig, darkest, l
     + Number(entry.compatible) * 2 + Math.min(entry.contrast, minimumLogoContrast + 1.5);
   const ranked = logos.map((logo) => ({ logo, contrast: readableContrast(logo), compatible: !mislabeled(logo) && (logo.backgrounds.length === 0 || logo.backgrounds.includes(tone)) }))
     .sort((a, b) => rank(b) - rank(a));
-  const chosen = ranked[0];
+  let chosen = ranked[0];
+  const requestedTreatment = ["none", "shadow", "halo", "plate"].includes(logoConfig?.treatment) ? logoConfig.treatment : "auto";
+  // Sem contraste suficiente: versão monocromática da logo oficial (branca no escuro, preta no claro), nítida —
+  // o halo/sombra desfocado parecia um borrão (retorno do usuário, 25/11/2026). Halo/sombra só se a marca pedir.
+  let treatment = fullMark && chosen.contrast < minimumLogoContrast ? "mono" :
+    requestedTreatment !== "auto" ? requestedTreatment : chosen.contrast >= minimumLogoContrast ? "none" : "mono";
+  // Antes da versão monocromática: o NEGATIVO da logo (neutro invertido, cor da marca preservada), se ele for legível —
+  // a parte neutra com o contraste mínimo da marca e a parte colorida com 3:1 (objeto gráfico) sobre o fundo real.
+  // Nenhuma versão cadastrada serve sem tratamento: a ASSINATURA COMPLETA (PRIMARY) vem antes de variantes parciais
+  // (06/12/2026: a "LIGHT" da Vorix é só o símbolo, e escuro — com contraste bruto 0,01 maior, ela era escolhida e o nome
+  // da marca sumia da peça). Ordem: primária, depois as demais na ordem do ranking.
+  let negative = null;
+  if (treatment === "mono") {
+    const order = [...ranked].sort((a, b) => Number(b.logo.variant === "PRIMARY") - Number(a.logo.variant === "PRIMARY"));
+    const ink = tone === "DARK" ? "#FAFAFA" : "#111111";
+    const neutralContrast = inkContrast(hexLuminance(ink));
+    for (const entry of neutralContrast >= minimumLogoContrast ? order : []) {
+      const candidate = await negativeLogo(entry.logo.png, tone, ink);
+      const chromaContrast = candidate?.chromaTone == null ? Infinity : inkContrast(candidate.chromaTone);
+      // Logo toda neutra: o negativo seria igual à versão monocromática — fica "mono".
+      if (candidate?.chromaTone != null && chromaContrast >= 3) {
+        negative = { ...candidate, ink, contrast: Math.min(neutralContrast, chromaContrast) };
+        chosen = entry;
+        treatment = "negative";
+        break;
+      }
+    }
+    if (!negative) chosen = order[0];
+  }
   const size = { w: Math.round(Math.min(box.w, box.h * chosen.logo.aspect)), h: Math.round(Math.min(box.h, box.w / chosen.logo.aspect)) };
   const rect = { x: box.x + Math.round((box.w - size.w) / 2), y: box.y + Math.round((box.h - size.h) / 2), ...size };
   if (align === "left") rect.x = box.x;
   if (align === "right") rect.x = box.x + box.w - size.w;
-  const requestedTreatment = ["none", "shadow", "halo", "plate"].includes(logoConfig?.treatment) ? logoConfig.treatment : "auto";
-  // Sem contraste suficiente: versão monocromática da logo oficial (branca no escuro, preta no claro), nítida —
-  // o halo/sombra desfocado parecia um borrão (retorno do usuário, 25/11/2026). Halo/sombra só se a marca pedir.
-  const treatment = fullMark && chosen.contrast < minimumLogoContrast ? "mono" :
-    requestedTreatment !== "auto" ? requestedTreatment : chosen.contrast >= minimumLogoContrast ? "none" : "mono";
   const glowRgb = hexRgb(chosen.logo.luminance > 0.4 ? darkest : lightest);
   const layers = [];
   let logoContrast = chosen.contrast;
   let logoPng = chosen.logo.png;
   let monoColor;
-  if (treatment === "mono") {
+  if (negative) {
+    logoPng = negative.png;
+    monoColor = negative.ink;
+    logoContrast = negative.contrast;
+  } else if (treatment === "mono") {
     const inks = tone === "DARK" ? ["#DEDBE5", "#FAFAFA", "#111111", "#000000"] : ["#111111", "#000000", "#DEDBE5", "#FAFAFA"];
     const score = (color) => inkContrast(hexLuminance(color));
     monoColor = fullMark ? inks.find((color) => score(color) >= minimumLogoContrast) ?? inks.sort((a, b) => score(b) - score(a))[0]
@@ -608,6 +666,8 @@ const FREE_TEXT = {
   label: { min: 15, max: 30, line: 1.2 },
 };
 const LIGHT_TEXT = "#FAFAFF";
+/** Respiro da pílula em volta do texto (px). */
+const PILL_PAD = { x: 28, y: 18 };
 const DARK_TEXT = "#19151A";
 const node = (style, children) => ({ type: "div", props: { style: { display: "flex", ...style }, children } });
 const wordKey = (word) => String(word ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9-]/g, "");
@@ -623,11 +683,11 @@ async function freeFonts(face) {
 }
 
 /** Bloco de texto que quebra sozinho na largura da caixa (palavra a palavra: a palavra de destaque muda de cor). */
-function wordBlock({ text, rect, size, family, weight, color, align, line, highlight, accentColor, opacity }) {
+function wordBlock({ text, rect, size, family, weight, color, align, line, highlight, accentColor, opacity, tracking = 0 }) {
   const words = String(text ?? "").trim().split(/\s+/).filter(Boolean);
-  return node({ position: "absolute", left: rect.x, top: rect.y, width: rect.w, flexWrap: "wrap", alignContent: "flex-start", columnGap: Math.round(size * 0.26),
+  return node({ position: "absolute", left: rect.x, top: rect.y, width: rect.w, flexWrap: "wrap", alignContent: "flex-start", columnGap: Math.round(size * (tracking < 0 ? 0.22 : 0.26)),
     justifyContent: align === "center" ? "center" : align === "right" ? "flex-end" : "flex-start", ...(opacity ? { opacity } : {}) },
-  words.map((word) => node({ fontFamily: family, fontWeight: weight, fontSize: size, lineHeight: line, whiteSpace: "nowrap", color: highlight && wordKey(word) === highlight ? accentColor : color }, word)));
+  words.map((word) => node({ fontFamily: family, fontWeight: weight, fontSize: size, lineHeight: line, whiteSpace: "nowrap", ...(tracking ? { letterSpacing: Math.round(size * tracking * 10) / 10 } : {}), color: highlight && wordKey(word) === highlight ? accentColor : color }, word)));
 }
 
 /** Medida REAL do bloco renderizado (tinta), relativa ao canto da caixa: { left, top, w, h }. */
@@ -641,13 +701,13 @@ async function measureBlock(block, fonts) {
 }
 
 /** Maior corpo (até o pedido) em que o texto cabe inteiro na caixa — busca binária sobre a medida real. */
-async function fitText({ element, text, family, weight, fonts, line, cap }) {
+async function fitText({ element, text, family, weight, fonts, line, cap, tracking = 0 }) {
   const limits = FREE_TEXT[element.role] ?? FREE_TEXT.label;
   const requested = element.size > 0 ? element.size : undefined;
   // Corpo automático do apoio/chamada subordinado ao título (hierarquia); o corpo pedido pelo Diretor manda.
   const start = Math.max(limits.min, Math.min(limits.max, requested ?? Math.min(limits.max, cap ?? limits.max)));
   const fits = async (size) => {
-    const m = await measureBlock(wordBlock({ text, rect: element.rect, size, family, weight, color: "#000", align: element.align, line }), fonts);
+    const m = await measureBlock(wordBlock({ text, rect: element.rect, size, family, weight, color: "#000", align: element.align, line, tracking }), fonts);
     return { ok: m.top + m.h <= element.rect.h + 1 && m.left >= -2 && m.left + m.w <= element.rect.w + 2, m };
   };
   let best;
@@ -705,7 +765,7 @@ export async function renderFreeArt(request) {
   const { profile } = request;
   const identity = profile?.identity;
   const { typeFaceById } = await dist("application/creative-engine/typography.js");
-  const { layoutSignature, SAFE_MARGIN, applyMustShow } = await dist("application/creative-engine/layout-spec.js");
+  const { layoutSignature, SAFE_MARGIN, applyMustShow, compositionMetrics } = await dist("application/creative-engine/layout-spec.js");
   // O que a tela precisa mostrar (frases localizadas na captura pelo OCR do piloto): região ampliada e geometria conferida.
   const screensMeta = Object.entries(request.captures ?? {}).map(([id, item]) => ({ key: item.key ?? id, id, width: item.width, height: item.height, devicePixelRatio: item.devicePixelRatio ?? 1 }));
   const must = request.mustShowFound && Object.keys(request.mustShowFound).length ? applyMustShow(request.layoutSpec, request.mustShowFound, screensMeta) : undefined;
@@ -736,10 +796,17 @@ export async function renderFreeArt(request) {
   const face = chosenFace ?? (identity?.typography?.family === "SERIF" ? typeFaceById("dm-serif") : typeFaceById(DEFAULT_TITLE_FACE));
   const upper = request.typography?.case === "upper" || identity?.typography?.headlineCase === "UPPERCASE";
   const fonts = await freeFonts(face);
-  const contentOf = (element) => element.role === "headline" ? (upper ? request.headline?.toLocaleUpperCase("pt-BR") : request.headline)
+  const rawContentOf = (element) => element.role === "headline" ? (upper ? request.headline?.toLocaleUpperCase("pt-BR") : request.headline)
     : element.role === "support" ? request.body : element.role === "cta" ? request.cta : element.text;
-  const styleOf = (element) => element.role === "headline" ? { family: face.family, weight: face.weight, line: FREE_TEXT.headline.line }
-    : { family: "Vx Inter Body", weight: element.role === "cta" ? 600 : 500, line: (FREE_TEXT[element.role] ?? FREE_TEXT.label).line };
+  // Estilo do texto (09/12/2026, recursos de direção de arte): "tight" = título como imagem; "caps" = caixa alta espaçada.
+  const contentOf = (element) => { const text = rawContentOf(element); return element.style === "caps" && text ? text.toLocaleUpperCase("pt-BR") : text; };
+  const styleOf = (element) => {
+    const base = element.role === "headline" ? { family: face.family, weight: face.weight, line: FREE_TEXT.headline.line }
+      : { family: "Vx Inter Body", weight: element.role === "cta" || element.style === "pill" || element.style === "caps" ? 600 : 500, line: (FREE_TEXT[element.role] ?? FREE_TEXT.label).line };
+    if (element.style === "tight") return { ...base, line: Math.round(base.line * 0.88 * 100) / 100, tracking: -0.025 };
+    if (element.style === "caps") return { ...base, tracking: 0.07 };
+    return base;
+  };
   const issues = [...(must?.issues ?? []).filter((item) => item.code !== "INTERFACE_ILLEGIBLE")];
   const adjustments = [...(request.layoutAdjustments ?? []), ...(must?.adjustments ?? [])];
   const texts = [];
@@ -750,12 +817,32 @@ export async function renderFreeArt(request) {
     const content = contentOf(element);
     if (!content) { if (element.role !== "label") adjustments.push(`${element.id}: sem texto para este papel nesta peça — caixa vazia`); continue; }
     const style = styleOf(element);
-    const fit = await fitText({ element, text: content, ...style, fonts, ...(headlineSize && HIERARCHY[element.role] ? { cap: Math.round(headlineSize * HIERARCHY[element.role]) } : {}) });
+    // Pílula: o texto cabe numa caixa recuada, para a pílula (texto + respiro) ficar dentro da caixa pedida.
+    const box = element.style === "pill" && element.rect.w > 120 && element.rect.h > 56 ? { x: element.rect.x + PILL_PAD.x, y: element.rect.y + PILL_PAD.y, w: element.rect.w - 2 * PILL_PAD.x, h: element.rect.h - 2 * PILL_PAD.y } : element.rect;
+    const fit = await fitText({ element: box === element.rect ? element : { ...element, rect: box }, text: content, ...style, fonts, ...(headlineSize && HIERARCHY[element.role] ? { cap: Math.round(headlineSize * HIERARCHY[element.role]) } : {}) });
     if (element.role === "headline") headlineSize = fit.size;
     if (!fit.fits) issues.push({ code: "TEXT_OVERFLOW", element: element.id, blocking: true, message: `${element.id}: "${String(content).slice(0, 60)}" não cabe na caixa ${element.rect.w}×${element.rect.h} nem no corpo mínimo ${fit.size} px` });
     else if (fit.requested && fit.size < fit.requested) adjustments.push(`${element.id}: corpo ${fit.requested} → ${fit.size} px para caber na caixa`);
-    const ink = { x: element.rect.x + Math.max(0, fit.measured.left), y: element.rect.y + Math.max(0, fit.measured.top), w: Math.max(1, fit.measured.w), h: Math.max(1, fit.measured.h) };
-    texts.push({ element, content, style, size: fit.size, ink, overPhoto: Boolean(composed.photo && intersection(ink, composed.photo.rect) > 0.2 * ink.w * ink.h) });
+    const ink = { x: box.x + Math.max(0, fit.measured.left), y: box.y + Math.max(0, fit.measured.top), w: Math.max(1, fit.measured.w), h: Math.max(1, fit.measured.h) };
+    texts.push({ element, box, content, style, size: fit.size, ink, overPhoto: Boolean(composed.photo && intersection(ink, composed.photo.rect) > 0.2 * ink.w * ink.h) });
+  }
+
+  // 2b) Pílula e marca-texto atrás do texto (cor da marca) — entram no fundo ANTES da escolha da cor do texto.
+  const textBacks = texts.filter((item) => item.element.style === "pill" || item.element.style === "marker").map((item) => {
+    const fill = item.element.color === "accent" ? accent : primary;
+    if (item.element.style === "pill") {
+      const padX = Math.min(PILL_PAD.x, Math.round(item.size * 0.75)), padY = Math.min(PILL_PAD.y, Math.round(item.size * 0.5));
+      const r = { x: item.ink.x - padX, y: item.ink.y - padY, w: item.ink.w + 2 * padX, h: item.ink.h + 2 * padY };
+      return { rect: r, body: `<rect x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" rx="${Math.round(Math.min(r.h / 2, 60))}" fill="${fill}"/>` };
+    }
+    const r = { x: item.ink.x - 10, y: item.ink.y + Math.round(item.ink.h * 0.12), w: item.ink.w + 20, h: Math.round(item.ink.h * 0.9) };
+    return { rect: r, body: `<rect x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" fill="${fill}" fill-opacity="0.92"/>` };
+  });
+  if (textBacks.length) {
+    const overlay = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${WIDTH}" height="${HEIGHT}">${textBacks.map((item) => item.body).join("")}</svg>`);
+    composed.base = await sharp(composed.base).composite([{ input: overlay }]).png().toBuffer();
+    raw = await sharp(composed.base).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+    for (const back of textBacks) if (back.rect.x < 0 || back.rect.y < 0 || back.rect.x + back.rect.w > WIDTH || back.rect.y + back.rect.h > HEIGHT) adjustments.push(`pílula/marca-texto passa da borda do quadro — aumente a margem da caixa do texto`);
   }
 
   // 3) Véu/painel atrás do texto sobre a FOTO: o que o Diretor pediu; se o contraste não bastar, escala (registrado).
@@ -806,10 +893,19 @@ export async function renderFreeArt(request) {
 
   // 6) Letras e montagem final.
   const lettering = Buffer.from(await satori(node({ width: WIDTH, height: HEIGHT, position: "relative" }, texts.map((item) => wordBlock({
-    text: item.content, rect: item.element.rect, size: item.size, family: item.style.family, weight: item.style.weight, color: item.color, align: item.element.align, line: item.style.line,
+    text: item.content, rect: item.box ?? item.element.rect, size: item.size, family: item.style.family, weight: item.style.weight, color: item.color, align: item.element.align, line: item.style.line, tracking: item.style.tracking ?? 0,
     ...(item.element.role === "headline" && accentKey ? { highlight: accentKey, accentColor: accentText(item) } : {}), ...(item.element.color === "muted" ? { opacity: 0.82 } : {}),
   }))), { width: WIDTH, height: HEIGHT, fonts }));
-  const jpeg = await sharp(layered).removeAlpha().composite([{ input: lettering }, ...logo.layers]).jpeg({ quality: 93, mozjpeg: true }).toBuffer();
+  // Anotação (09/12/2026): fio do rótulo até o ponto que ele comenta, com um ponto na ponta (cor de destaque legível).
+  const callouts = texts.filter((item) => item.element.role === "label" && item.element.pointTo).map((item) => {
+    const p = item.element.pointTo;
+    const from = { x: Math.max(item.ink.x, Math.min(item.ink.x + item.ink.w, p.x)), y: p.y < item.ink.y ? item.ink.y - 10 : p.y > item.ink.y + item.ink.h ? item.ink.y + item.ink.h + 10 : item.ink.y + item.ink.h / 2 };
+    if (from.y === item.ink.y + item.ink.h / 2) from.x = p.x < item.ink.x ? item.ink.x - 12 : item.ink.x + item.ink.w + 12;
+    const stroke = worstContrast(hexLuminance(accent), statsOf({ x: Math.min(from.x, p.x), y: Math.min(from.y, p.y), w: Math.abs(p.x - from.x) + 1, h: Math.abs(p.y - from.y) + 1 })) >= 3 ? accent : item.color;
+    return `<line x1="${from.x}" y1="${from.y}" x2="${p.x}" y2="${p.y}" stroke="${stroke}" stroke-width="3" stroke-linecap="round"/><circle cx="${p.x}" cy="${p.y}" r="9" fill="${stroke}"/><circle cx="${p.x}" cy="${p.y}" r="16" fill="none" stroke="${stroke}" stroke-opacity="0.5" stroke-width="3"/>`;
+  });
+  const calloutLayer = callouts.length ? [{ input: Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${WIDTH}" height="${HEIGHT}">${callouts.join("")}</svg>`) }] : [];
+  const jpeg = await sharp(layered).removeAlpha().composite([...calloutLayer, { input: lettering }, ...logo.layers]).jpeg({ quality: 93, mozjpeg: true }).toBuffer();
 
   // 7) Medidas: telas ilegíveis, texto sobre o que importa (assunto da foto, produto, tela) sem declaração.
   const declared = (a, b) => (spec.overlaps ?? []).some((item) => (item.a === a && item.b === b) || (item.a === b && item.b === a));
@@ -832,7 +928,7 @@ export async function renderFreeArt(request) {
   const marginOk = [...texts.map((item) => item.ink), logo.rect].every((r) => r.x >= SAFE_MARGIN - 2 && r.y >= SAFE_MARGIN - 2 && r.x + r.w <= WIDTH - SAFE_MARGIN + 2 && r.y + r.h <= HEIGHT - SAFE_MARGIN + 2);
   const coversProduct = objectsUnderText.some((item) => item.kind === "product" && item.share > 0.35);
   const quality = {
-    layout: "free", structure, requestedLayout: null, textRect: textUnion, textContrast: round(Number.isFinite(minContrast) ? minContrast : 21),
+    layout: "free", structure, metrics: compositionMetrics(spec), requestedLayout: null, textRect: textUnion, textContrast: round(Number.isFinite(minContrast) ? minContrast : 21),
     scrim: { requested: spec.scrim, applied: scrims.map((item) => item.kind) },
     logo: { variant: logo.chosen.logo.variant, placement: `livre:${logoElement.align}`, fixedByBrand: false, treatment: logo.treatment, ...(logo.monoColor ? { color: logo.monoColor } : {}), contrast: round(logo.logoContrast), rawContrast: round(logo.chosen.contrast), knockedOut: logo.chosen.logo.knockedOut, rect: logo.rect },
     texts: texts.map((item) => ({ id: item.element.id, role: item.element.role, size: item.size, color: item.color, contrast: round(item.contrast), ink: item.ink })),

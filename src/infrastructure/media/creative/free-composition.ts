@@ -3,7 +3,7 @@ import { sha256Prefix, type Rect } from "./image-analysis.js";
 import { brandBackdrop, browserWindow, compose, screenLayer, silhouetteShadow, CANVAS, type BrandTones, type CaptureInput, type Placed, type ProductPhotoInput, type ProtectedArea } from "./compositions.js";
 import { cutoutProduct } from "./product-cutout.js";
 import type { Quad } from "./perspective-warp.js";
-import { fitInterfaceRegion, interfaceViewport, type Box, type LayoutElement, type LayoutSpec } from "../../../application/creative-engine/layout-spec.js";
+import { fitInterfaceRegion, interfaceViewport, TILT_SCALE, type Box, type LayoutElement, type LayoutSpec } from "../../../application/creative-engine/layout-spec.js";
 
 /**
  * COMPOSITOR LIVRE (08/12/2026) — executa a especificação de layout do Diretor (layout-spec.ts) camada por camada, com
@@ -20,7 +20,29 @@ const hexRgb = (hex: string) => [1, 3, 5].map((index) => parseInt(hex.slice(inde
 const mix = (a: string, b: string, t: number) => `#${hexRgb(a).map((value, index) => Math.round(value * (1 - t) + hexRgb(b)[index]! * t).toString(16).padStart(2, "0")).join("")}`;
 const quadOf = (b: Box): Quad => [{ x: b.x, y: b.y }, { x: b.x + b.w, y: b.y }, { x: b.x + b.w, y: b.y + b.h }, { x: b.x, y: b.y + b.h }];
 
+/**
+ * Quadrilátero da tela com os recursos de direção de arte (09/12/2026): perspectiva (o lado de trás encolhe para
+ * TILT_SCALE da altura e recua 6% na largura) ou rotação no plano em torno do centro. Sem recurso: a caixa reta.
+ */
+export function artQuad(b: Box, tilt?: LayoutElement["tilt"], rotate?: number): Quad {
+  if (tilt === "left" || tilt === "right") {
+    const inset = (b.h * (1 - TILT_SCALE)) / 2;
+    const depth = b.w * 0.06;
+    return tilt === "left"
+      ? [{ x: b.x, y: b.y }, { x: b.x + b.w - depth, y: b.y + inset }, { x: b.x + b.w - depth, y: b.y + b.h - inset }, { x: b.x, y: b.y + b.h }]
+      : [{ x: b.x + depth, y: b.y + inset }, { x: b.x + b.w, y: b.y }, { x: b.x + b.w, y: b.y + b.h }, { x: b.x + depth, y: b.y + b.h - inset }];
+  }
+  if (rotate && Math.abs(rotate) >= 0.5) {
+    const cx = b.x + b.w / 2, cy = b.y + b.h / 2, a = (rotate * Math.PI) / 180, cos = Math.cos(a), sin = Math.sin(a);
+    return quadOf(b).map((point) => ({ x: cx + (point.x - cx) * cos - (point.y - cy) * sin, y: cy + (point.x - cx) * sin + (point.y - cy) * cos })) as Quad;
+  }
+  return quadOf(b);
+}
+const polygon = (quad: Quad) => quad.map((point) => `${point.x.toFixed(1)},${point.y.toFixed(1)}`).join(" ");
+
 export type FreeTones = BrandTones & { darkSurface: string; lightSurface: string; primary: string };
+/** Parte da caixa dentro do quadro (elementos que sangram). */
+const clipToCanvas = (b: Rect): Rect => { const x0 = Math.max(0, b.x), y0 = Math.max(0, b.y), x1 = Math.min(W, b.x + b.w), y1 = Math.min(H, b.y + b.h); return { x: x0, y: y0, w: Math.max(0, x1 - x0), h: Math.max(0, y1 - y0) }; };
 export type FreeCaptureInput = CaptureInput & { width?: number; height?: number };
 
 export type FreeScreenEvidence = {
@@ -64,19 +86,27 @@ const colorOf = (name: string, tones: FreeTones, tone: "dark" | "light") => ({
 
 async function shapeLayer(element: LayoutElement, tones: FreeTones, tone: "dark" | "light"): Promise<Placed> {
   const { rect } = element;
-  const fill = colorOf(element.color, tones, tone);
+  const color = colorOf(element.color, tones, tone);
   const opacity = element.opacity.toFixed(2);
-  const body = element.shape === "circle" ? `<ellipse cx="${rect.x + rect.w / 2}" cy="${rect.y + rect.h / 2}" rx="${rect.w / 2}" ry="${rect.h / 2}" fill="${fill}" fill-opacity="${opacity}"/>`
-    : element.shape === "line" ? (() => { const t = Math.max(2, Math.min(8, Math.min(rect.w, rect.h))); return rect.w >= rect.h ? `<rect x="${rect.x}" y="${rect.y + rect.h / 2 - t / 2}" width="${rect.w}" height="${t}" rx="${t / 2}" fill="${fill}" fill-opacity="${opacity}"/>` : `<rect x="${rect.x + rect.w / 2 - t / 2}" y="${rect.y}" width="${t}" height="${rect.h}" rx="${t / 2}" fill="${fill}" fill-opacity="${opacity}"/>`; })()
-      : `<rect x="${rect.x}" y="${rect.y}" width="${rect.w}" height="${rect.h}" rx="${element.shape === "rounded" ? Math.min(28, rect.w / 4, rect.h / 4) : 0}" fill="${fill}" fill-opacity="${opacity}"/>`;
-  return { input: await sharp(svg(body)).png().toBuffer(), left: 0, top: 0 };
+  const kind = element.fill ?? "solid";
+  // Preenchimento (09/12/2026): degradê até transparente (no eixo maior), luz difusa ou só o contorno.
+  const defs = kind === "gradient" ? `<defs><linearGradient id="g" x1="0" y1="0" x2="${rect.w >= rect.h ? 1 : 0}" y2="${rect.w >= rect.h ? 0 : 1}"><stop offset="0" stop-color="${color}" stop-opacity="${opacity}"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></linearGradient></defs>`
+    : kind === "glow" ? `<defs><radialGradient id="g" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="${color}" stop-opacity="${opacity}"/><stop offset="0.55" stop-color="${color}" stop-opacity="${(element.opacity * 0.35).toFixed(2)}"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></radialGradient></defs>` : "";
+  const paint = kind === "gradient" || kind === "glow" ? `fill="url(#g)"` : kind === "outline" ? `fill="none" stroke="${color}" stroke-opacity="${opacity}" stroke-width="${Math.max(2, Math.min(8, Math.round(Math.min(rect.w, rect.h) / 40)))}"` : `fill="${color}" fill-opacity="${opacity}"`;
+  const shape = kind === "glow" ? "circle" : element.shape;
+  const inner = shape === "circle" ? `<ellipse cx="${rect.x + rect.w / 2}" cy="${rect.y + rect.h / 2}" rx="${rect.w / 2}" ry="${rect.h / 2}" ${paint}/>`
+    : shape === "line" ? (() => { const t = Math.max(2, Math.min(8, Math.min(rect.w, rect.h))); return rect.w >= rect.h ? `<rect x="${rect.x}" y="${rect.y + rect.h / 2 - t / 2}" width="${rect.w}" height="${t}" rx="${t / 2}" fill="${color}" fill-opacity="${opacity}"/>` : `<rect x="${rect.x + rect.w / 2 - t / 2}" y="${rect.y}" width="${t}" height="${rect.h}" rx="${t / 2}" fill="${color}" fill-opacity="${opacity}"/>`; })()
+      : `<rect x="${rect.x}" y="${rect.y}" width="${rect.w}" height="${rect.h}" rx="${shape === "rounded" ? Math.min(28, rect.w / 4, rect.h / 4) : 0}" ${paint}/>`;
+  const rotated = element.rotate ? `<g transform="rotate(${element.rotate} ${rect.x + rect.w / 2} ${rect.y + rect.h / 2})">${inner}</g>` : inner;
+  const layer = await sharp(svg(`${defs}${rotated}`)).png().toBuffer();
+  return { input: kind === "glow" ? await sharp(layer).blur(Math.max(8, Math.min(60, Math.round(Math.min(rect.w, rect.h) / 8)))).png().toBuffer() : layer, left: 0, top: 0 };
 }
 
 async function interfaceLayers(element: LayoutElement, capture: FreeCaptureInput, tones: FreeTones) {
   const meta = await sharp(capture.data).metadata();
   const size = { width: capture.width ?? meta.width ?? 1, height: capture.height ?? meta.height ?? 1, devicePixelRatio: capture.devicePixelRatio };
   const viewport = interfaceViewport(element.rect, element.frame);
-  const fit = fitInterfaceRegion(element.region, size, viewport);
+  const fit = fitInterfaceRegion(element.region, size, viewport, { center: element.frame === "circle" });
   const region = fit.crop;
   const layers: Placed[] = [];
   let evidence;
@@ -93,13 +123,28 @@ async function interfaceLayers(element: LayoutElement, capture: FreeCaptureInput
     const clipped = await sharp(part.input).composite([{ input: svg(`<rect x="${viewport.x}" y="${viewport.y}" width="${viewport.w}" height="${viewport.h}" rx="${Math.max(8, radius - 12)}" fill="#fff"/>`), blend: "dest-in" }]).png().toBuffer();
     layers.push({ input: shadow, left: 0, top: 0 }, { input: body, left: 0, top: 0 }, { input: clipped, left: 0, top: 0 });
     evidence = part.evidence;
+  } else if (element.frame === "circle") {
+    // LUPA (09/12/2026): o trecho num círculo com anel na cor da marca e sombra — o detalhe que prova o benefício.
+    const v = viewport;
+    const d = Math.min(v.w, v.h);
+    const c = { x: v.x + v.w / 2, y: v.y + v.h / 2 };
+    const part = await screenLayer(capture, quadOf(v), region);
+    const ring = Math.max(4, Math.round(d * 0.018));
+    layers.push({ input: await sharp(svg(`<circle cx="${c.x + 6}" cy="${c.y + 22}" r="${d / 2}" fill="#000" fill-opacity="${tones.light ? 0.28 : 0.6}"/>`)).blur(30).png().toBuffer(), left: 0, top: 0 });
+    layers.push({ input: await sharp(part.input).composite([{ input: svg(`<circle cx="${c.x}" cy="${c.y}" r="${d / 2}" fill="#fff"/>`), blend: "dest-in" }]).png().toBuffer(), left: 0, top: 0 });
+    layers.push({ input: await sharp(svg(`<circle cx="${c.x}" cy="${c.y}" r="${d / 2 - ring / 2}" fill="none" stroke="${tones.accent}" stroke-width="${ring}"/>`)).png().toBuffer(), left: 0, top: 0 });
+    evidence = part.evidence;
   } else {
-    // "card": recorte com cantos e sombra; "none": o trecho reto, sem moldura.
-    const part = await screenLayer(capture, quadOf(viewport), region);
+    // "card": recorte com cantos e sombra; "none": o trecho reto, sem moldura. Perspectiva/rotação: o mesmo no quadrilátero.
+    const quad = artQuad(viewport, element.tilt, element.rotate);
+    const flat = !element.tilt && !element.rotate;
+    const part = await screenLayer(capture, quad, region);
     if (element.frame === "card") {
       const v = viewport;
-      layers.push({ input: await sharp(svg(`<rect x="${v.x + 4}" y="${v.y + 22}" width="${v.w}" height="${v.h}" rx="22" fill="#000" fill-opacity="${tones.light ? 0.24 : 0.55}"/>`)).blur(32).png().toBuffer(), left: 0, top: 0 });
-      layers.push({ input: await sharp(part.input).composite([{ input: svg(`<rect x="${v.x}" y="${v.y}" width="${v.w}" height="${v.h}" rx="22" fill="#fff"/>`), blend: "dest-in" }]).png().toBuffer(), left: 0, top: 0 });
+      const shadowShape = flat ? `<rect x="${v.x + 4}" y="${v.y + 22}" width="${v.w}" height="${v.h}" rx="22" fill="#000" fill-opacity="${tones.light ? 0.24 : 0.55}"/>` : `<polygon points="${polygon(quad.map((point) => ({ x: point.x + 4, y: point.y + 22 })) as Quad)}" fill="#000" fill-opacity="${tones.light ? 0.24 : 0.55}"/>`;
+      const maskShape = flat ? `<rect x="${v.x}" y="${v.y}" width="${v.w}" height="${v.h}" rx="22" fill="#fff"/>` : `<polygon points="${polygon(quad)}" fill="#fff" stroke="#fff" stroke-width="2" stroke-linejoin="round"/>`;
+      layers.push({ input: await sharp(svg(shadowShape)).blur(32).png().toBuffer(), left: 0, top: 0 });
+      layers.push({ input: await sharp(part.input).composite([{ input: svg(maskShape), blend: "dest-in" }]).png().toBuffer(), left: 0, top: 0 });
     } else layers.push({ input: part.input, left: 0, top: 0 });
     evidence = part.evidence;
   }
@@ -110,6 +155,15 @@ async function interfaceLayers(element: LayoutElement, capture: FreeCaptureInput
     fit: { zoom: fit.zoom, trimmed: fit.trimmed, lostShare: fit.lostShare },
   };
   return { layers, screen };
+}
+
+/** Gira uma camada em torno do próprio centro (fundo transparente): devolve o deslocamento do canto, que cresce com o giro. */
+async function turnLayer(input: Buffer, degrees: number | undefined) {
+  if (!degrees) return { input, dx: 0, dy: 0 };
+  const before = await sharp(input).metadata();
+  const turned = await sharp(input).rotate(degrees, { background: { r: 0, g: 0, b: 0, alpha: 0 } }).png().toBuffer();
+  const after = await sharp(turned).metadata();
+  return { input: turned, dx: -Math.round(((after.width ?? 0) - (before.width ?? 0)) / 2), dy: -Math.round(((after.height ?? 0) - (before.height ?? 0)) / 2) };
 }
 
 async function productLayers(element: LayoutElement, photo: ProductPhotoInput, executed: string[]) {
@@ -128,7 +182,9 @@ async function productLayers(element: LayoutElement, photo: ProductPhotoInput, e
       const pm = await sharp(piece).metadata();
       const left = Math.round(r.x + (r.w - (pm.width ?? 0)) / 2);
       const top = Math.round(r.y + r.h - (pm.height ?? 0));
-      layers.push({ input: await silhouetteShadow(piece, 0.4, 20), left: left + 12, top: top + 16 }, { input: piece, left, top });
+      // Giro em torno do centro do recorte (antes o canto ficava fixo e a peça "escorregava" com o giro).
+      const turned = await turnLayer(piece, element.rotate);
+      layers.push({ input: await silhouetteShadow(turned.input, 0.4, 20), left: left + turned.dx + 12, top: top + turned.dy + 16 }, { input: turned.input, left: left + turned.dx, top: top + turned.dy });
       placed = { x: left, y: top, w: pm.width ?? 0, h: pm.height ?? 0 };
       pixelShare = cutout.coverage / Math.max(0.01, (b.w * b.h) / (cutout.width * cutout.height));
       cutoutInfo = { used: true, ok: true, reasons: [] };
@@ -140,7 +196,13 @@ async function productLayers(element: LayoutElement, photo: ProductPhotoInput, e
   }
   if (treatment === "framed") {
     const framed = await sharp(photo.data).rotate().resize(r.w, r.h, { fit: "cover", position: "attention" }).composite([{ input: svg(`<rect width="${r.w}" height="${r.h}" rx="20" fill="#fff"/>`, r.w, r.h), blend: "dest-in" }]).png().toBuffer();
-    layers.push({ input: await sharp(svg(`<rect x="${r.x + 6}" y="${r.y + 20}" width="${r.w}" height="${r.h}" rx="20" fill="#000" fill-opacity="0.35"/>`)).blur(28).png().toBuffer(), left: 0, top: 0 }, { input: framed, left: r.x, top: r.y });
+    if (element.rotate) {
+      // Foto emoldurada GIRADA (09/12/2026, demo de produto: o giro pedido só valia para o recorte). Sombra acompanha o giro.
+      const turned = await turnLayer(framed, element.rotate);
+      layers.push({ input: await silhouetteShadow(turned.input, 0.35, 24), left: r.x + turned.dx + 6, top: r.y + turned.dy + 20 }, { input: turned.input, left: r.x + turned.dx, top: r.y + turned.dy });
+    } else {
+      layers.push({ input: await sharp(svg(`<rect x="${r.x + 6}" y="${r.y + 20}" width="${r.w}" height="${r.h}" rx="20" fill="#000" fill-opacity="0.35"/>`)).blur(28).png().toBuffer(), left: 0, top: 0 }, { input: framed, left: r.x, top: r.y });
+    }
   } else if (treatment === "none") {
     const whole = await sharp(photo.data).rotate().resize(r.w, r.h, { fit: "inside" }).png().toBuffer();
     const m = await sharp(whole).metadata();
@@ -217,7 +279,7 @@ export async function composeFree(input: FreeCompositionInput): Promise<FreeComp
       const part = await interfaceLayers(element, capture, tones);
       layers.push(...part.layers);
       screens.push(part.screen);
-      protectedRects.push({ kind: "key_object", ...part.screen.screenRect, element: element.id });
+      protectedRects.push({ kind: "key_object", ...clipToCanvas(part.screen.screenRect), element: element.id });
       executed.push(`${element.id}: tela ${element.sourceKey} (${element.frame}) em ${element.rect.w}×${element.rect.h} @ ${element.rect.x},${element.rect.y} — trecho ${part.screen.sourceRegion.w}×${part.screen.sourceRegion.h} @ ${part.screen.sourceRegion.x},${part.screen.sourceRegion.y}, texto da tela ≈ ${part.screen.renderedTextPx.toFixed(1)} px`);
       continue;
     }
@@ -227,7 +289,7 @@ export async function composeFree(input: FreeCompositionInput): Promise<FreeComp
       const part = await productLayers(element, productPhoto, executed);
       layers.push(...part.layers);
       products.push(part.evidence);
-      protectedRects.push({ kind: "product", ...part.evidence.rect, element: element.id });
+      protectedRects.push({ kind: "product", ...clipToCanvas(part.evidence.rect), element: element.id });
       executed.push(`${element.id}: produto ${element.sourceKey} (${part.evidence.treatment}) em ${part.evidence.rect.w}×${part.evidence.rect.h} @ ${part.evidence.rect.x},${part.evidence.rect.y}`);
     }
   }

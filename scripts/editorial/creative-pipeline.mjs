@@ -587,13 +587,39 @@ export const REVIEW_CRITERIA = {
   conceito: "coerência com o conceito aprovado", comunicacao: "clareza da comunicação comercial", headline: "qualidade da headline", persuasao: "potencial persuasivo",
   fotografia: "qualidade fotográfica", composicao: "composição, hierarquia e legibilidade", marca: "identidade visual", naturalidade: "naturalidade e contemporaneidade dos elementos",
 };
+/**
+ * EXCELÊNCIA ARTÍSTICA (09/12/2026, prova 028c): a revisão deu 8,6 a uma peça que o cliente avaliou em 6,7 ("funcional,
+ * limpa e legível, mas parece apresentação de sistema"). Causa: 10 dos 12 critérios medem fidelidade/correção (uma peça
+ * correta tira 9 em quase todos), "fotografia" levou 9 numa peça sem foto ("10 quando não se aplica") e o revisor lia a
+ * justificativa do Diretor. Agora a ARTE tem notas próprias, com régua ancorada, e não se mistura à média técnica:
+ * correto ≠ excelente. A aprovação técnica continua a mesma; a nota de arte decide a revisão de direção de arte.
+ */
+export const ART_CRITERIA = {
+  direcao_arte: "direção de arte (peça de agência × apresentação de sistema)", originalidade: "originalidade da solução visual", impacto: "impacto no feed (para o scroll)",
+  tipografia: "tipografia profissional e hierarquia", equilibrio: "equilíbrio e aproveitamento do espaço", integracao: "integração entre os elementos (real, gerado, gráfico)",
+};
+/** Nota de arte abaixo deste alvo pede uma revisão de direção de arte (quando há orçamento). */
+export const ART_TARGET = 7.5;
+
 /** Etapa que corrige cada critério quando a nota é baixa e a revisão não apontou o elemento. */
 export const CRITERION_STAGE = { pauta: "conceito", obrigatorios: "ativo_real", produto: "fotografia", ativo_real: "ativo_real", conceito: "conceito", comunicacao: "texto", headline: "texto", persuasao: "conceito", fotografia: "fotografia", composicao: "layout", marca: "fotografia", naturalidade: "fotografia" };
 export const REVIEW_STAGES = ["texto", "tipografia", "layout", "logo", "ativo_real", "fotografia", "conceito"];
 
-export function sceneReviewV2(review) {
+/** Notas de arte (média, a mais baixa e a crítica do revisor). */
+export function artScores(review) {
+  const scores = review?.art && typeof review.art === "object" ? review.art : undefined;
+  if (!scores) return undefined;
+  const values = Object.keys(ART_CRITERIA).map((key) => ({ key, label: ART_CRITERIA[key], value: Number(scores[key]) })).filter((item) => Number.isFinite(item.value));
+  if (!values.length) return undefined;
+  const mean = Math.round((values.reduce((sum, item) => sum + item.value, 0) / values.length) * 10) / 10;
+  const weakest = [...values].sort((a, b) => a.value - b.value).slice(0, 2).map((item) => `${item.label} (${item.value}/10)`);
+  return { scores: Object.fromEntries(values.map((item) => [item.key, item.value])), mean, weakest, critique: String(review.artCritique ?? "").slice(0, 500) };
+}
+
+export function sceneReviewV2(review, { skip = [] } = {}) {
   const scores = review.criteria && typeof review.criteria === "object" ? review.criteria : {};
-  const values = Object.keys(REVIEW_CRITERIA).map((key) => ({ key, label: REVIEW_CRITERIA[key], value: Number(scores[key]) })).filter((item) => Number.isFinite(item.value));
+  // Critério que não se aplica a esta peça (ex.: fotografia numa peça sem foto) fica fora da média — antes valia "10".
+  const values = Object.keys(REVIEW_CRITERIA).filter((key) => !skip.includes(key)).map((key) => ({ key, label: REVIEW_CRITERIA[key], value: Number(scores[key]) })).filter((item) => Number.isFinite(item.value));
   if (!values.length || !["approve", "reject"].includes(review.verdict)) return { verdict: "unavailable" };
   const elements = (Array.isArray(review.elements) ? review.elements : []).filter((item) => item && REVIEW_STAGES.includes(item.stage))
     .map((item) => ({ element: String(item.element ?? "").slice(0, 80), problem: String(item.problem ?? "").slice(0, 220), severity: ["grave", "media", "leve"].includes(item.severity) ? item.severity : "media", stage: item.stage })).slice(0, 8);
@@ -616,19 +642,20 @@ export function sceneReviewV2(review) {
   const graves = diagnosis.filter((item) => item.severity === "grave");
   const invented = objective.filter((item) => item.code === "informacao_falsa");
   const summary = String(review.summary ?? "").slice(0, 300);
-  if (review.verdict === "approve" && !weak.length && !graves.length && !invented.length) return { verdict: "approve", scores, diagnosis, objective, summary, mean: Math.round(mean * 10) / 10 };
+  const art = artScores(review);
+  if (review.verdict === "approve" && !weak.length && !graves.length && !invented.length) return { verdict: "approve", scores, diagnosis, objective, summary, mean: Math.round(mean * 10) / 10, ...(art ? { art } : {}), ...(skip.length ? { skipped: skip } : {}) };
   const localOnly = diagnosis.length && diagnosis.every((item) => ["ativo_real", "layout", "tipografia", "logo"].includes(item.stage));
   const message = `${weak.length ? `Abaixo do padrão em: ${weak.map((item) => `${item.label} (${item.value}/10)`).join(", ")}. ` : ""}${diagnosis.filter((item) => item.severity !== "leve").map((item) => `[${item.stage}] ${item.element}: ${item.problem}`).join(" | ")}${summary ? ` — ${summary}` : ""}`.slice(0, 600);
   return {
-    verdict: "reject", scores, diagnosis, objective, summary, mean: Math.round(mean * 10) / 10,
+    verdict: "reject", scores, diagnosis, objective, summary, mean: Math.round(mean * 10) / 10, ...(art ? { art } : {}),
     findings: invented.length
       ? [{ code: "INVENTED_DATA", message: `A cena desenhou dado que parece verificado e não vem da pauta/captura: ${invented.map((item) => item.detail).join(" ")}` }]
       : [{ code: localOnly ? "COMPOSITION_SCORE_LOW" : "QUALITY_SCORE_LOW", message: message || "Reprovada na revisão por critérios." }],
   };
 }
 
-export function sceneReviewFromVerdict(review) {
-  if (review && review.criteria && typeof review.criteria === "object") return sceneReviewV2(review);
+export function sceneReviewFromVerdict(review, options) {
+  if (review && review.criteria && typeof review.criteria === "object") return sceneReviewV2(review, options);
   if (!review || typeof review.paletteMatches !== "boolean" || typeof review.directionMatches !== "boolean" || !["approve", "reject"].includes(review.verdict)) return { verdict: "unavailable" };
   const all = Array.isArray(review.findings) ? review.findings.filter((item) => typeof item === "string") : [];
   const invented = all.filter((item) => INVENTED_DATA_FINDING.test(item.normalize("NFD").replace(/[̀-ͯ]/g, "")));
@@ -665,7 +692,7 @@ export function logoAdjustment(reason, current = {}) {
 // ---------------------------------------------------------------- composição livre (08/12/2026)
 
 /** Códigos da prova sem custo da composição livre que voltam para o Diretor corrigir (nada é descartado em silêncio). */
-export const FREE_LAYOUT_BLOCKING = new Set(["MUST_SHOW_ABSENT", "INTERFACE_ILLEGIBLE", "INTERFACE_TRIMMED", "TEXT_OVERFLOW", "OVERLAP", "FOCAL_COMPETITION", "MISSING_HEADLINE", "MISSING_INTERFACE", "SOURCE_UNKNOWN", "OUT_OF_CANVAS", "TOO_SMALL", "PHOTO_MISSING_AREA", "LAYOUT_MISSING", "CAPTURE_NO_INTERFACE"]);
+export const FREE_LAYOUT_BLOCKING = new Set(["MUST_SHOW_ABSENT", "MUST_SHOW_OFF_CANVAS", "INTERFACE_ILLEGIBLE", "INTERFACE_TRIMMED", "TEXT_OVERFLOW", "OVERLAP", "FOCAL_COMPETITION", "MISSING_HEADLINE", "MISSING_INTERFACE", "SOURCE_UNKNOWN", "OUT_OF_CANVAS", "TOO_SMALL", "PHOTO_MISSING_AREA", "LAYOUT_MISSING", "CAPTURE_NO_INTERFACE"]);
 
 /**
  * Deslocamento da foto para tirar o assunto de baixo do texto (correção local, sem gerar): empurra a foto no sentido
@@ -696,8 +723,11 @@ export function sceneShiftAway(hits, current = { x: 0, y: 0 }) {
  * 5) revisão por critérios com a composição planejada; reprovação → correção na ordem local → foto → conceito.
  * Devolve o mesmo formato de produceScreen (+ `layoutBlocked`/`needsLayout` com os problemas para o Diretor).
  */
-export async function produceFreeScreen({ planned, brand, layout, captures, history, render, generateAi, reviewScene, contract, locateMustShow, recapture, inspectCapture, reuse, maxGenerations = 2, maxRenders = 3, onRender, seriesKey }) {
+export async function produceFreeScreen({ planned, brand, layout, captures, history, render, generateAi, reviewScene, contract, locateMustShow, recapture, inspectCapture, reuse, maxGenerations = 2, maxRenders = 3, onRender, seriesKey, contested = [] }) {
   const attempts = [];
+  // LEITURA INCERTA (09/12/2026, prova 028c): o que o OCR não confirmou NÃO é dado como ausente — vira item que a revisão
+  // visual confere na captura original (imagem 2). `contested`: códigos de leitura que o Diretor contestou na revisão.
+  const checks = [];
   const localFixes = [];
   const screen = withoutRepeatedCta(planned.screen);
   const { spec: planSpec } = planned;
@@ -756,11 +786,15 @@ export async function produceFreeScreen({ planned, brand, layout, captures, hist
     const blocking = blockingOf(probe.feasibility.issues).filter((item) => !(item.code === "TEXT_ILLEGIBLE" && overPhoto.has(item.element)));
     if (probe.feasibility.layoutSpec) spec = probe.feasibility.layoutSpec;
     for (const fix of probe.feasibility.adjustments ?? []) if (/trecho ampliado/.test(fix)) localFixes.push({ code: "MUST_SHOW_REGION", fix, keptScene: true });
-    // Interface de verdade no trecho mostrado (OCR): trecho só com foto/fundo da página não prova nada.
+    for (const item of probe.feasibility.issues ?? []) if (item.code === "MUST_SHOW_UNCONFIRMED") checks.push(item.message);
+    // Interface de verdade no trecho mostrado (OCR): trecho só com foto/fundo da página não prova nada. Nenhuma palavra
+    // lida = bloqueio; poucas palavras = leitura incerta (letra espaçada, texto claro em botão escuro) → a revisão confere.
     for (const shown of probe.feasibility.screens ?? []) {
       const ui = inspectCapture ? await inspectCapture(shown.captureId, shown.sourceRegion, available[shown.captureId]).catch(() => undefined) : undefined;
       if (ui) shown.interfaceWords = ui.count;
-      if (ui && ui.count < MIN_INTERFACE_WORDS) blocking.push({ code: "CAPTURE_NO_INTERFACE", element: shown.element, blocking: true, message: `${shown.element}: o trecho mostrado da tela real não tem interface legível (${ui.count} palavra(s) lida(s))` });
+      if (!ui || ui.count >= MIN_INTERFACE_WORDS) continue;
+      if (ui.count === 0 && !contested.includes("CAPTURE_NO_INTERFACE")) blocking.push({ code: "CAPTURE_NO_INTERFACE", element: shown.element, blocking: true, message: `${shown.element}: o trecho mostrado da tela real não tem interface legível (nenhuma palavra lida)` });
+      else checks.push(`${shown.element}: a leitura automática achou só ${ui.count} palavra(s) de interface no trecho${ui.words?.length ? ` (${ui.words.join(", ")})` : ""} — confirme que é interface legível de verdade`);
     }
     attempts.push({ attempt: 0, archetype: "livre", outcome: blocking.length ? "preflight_blocked" : "preflight_pass", codes: blocking.map((item) => item.code),
       measures: { screens: (probe.feasibility.screens ?? []).map((item) => `${item.element} ${item.renderedTextPx}px${item.interfaceWords !== undefined ? ` ${item.interfaceWords} palavras` : ""}`).join("; ") },
@@ -823,7 +857,9 @@ export async function produceFreeScreen({ planned, brand, layout, captures, hist
     // CONTRATO por código (obrigatórios) antes de pagar a revisão.
     if (contract && result.gate) {
       const screenEvidence = result.evidence?.screen;
-      const ui = screenEvidence?.composited && inspectCapture ? await inspectCapture(screenEvidence.captureId ?? interfaces()[0]?.source, screenEvidence.sourceRegion, available[screenEvidence.captureId ?? interfaces()[0]?.source]).catch(() => undefined) : undefined;
+      const read = screenEvidence?.composited && inspectCapture ? await inspectCapture(screenEvidence.captureId ?? interfaces()[0]?.source, screenEvidence.sourceRegion, available[screenEvidence.captureId ?? interfaces()[0]?.source]).catch(() => undefined) : undefined;
+      // Leitura parcial (1–3 palavras) já virou item de conferência da revisão; só "nenhuma palavra" viola o contrato aqui.
+      const ui = read && read.count > 0 && read.count < MIN_INTERFACE_WORDS ? undefined : read;
       const violations = contractViolations(contract, { evidence: result.evidence, interface: ui, mode: planSpec.mode });
       if (violations.length) {
         attempts.push({ attempt, archetype: "livre", outcome: "contract_violation", codes: violations.map((item) => item.code), reason: violations.map((item) => item.message).join(" | ").slice(0, 400) });
@@ -836,7 +872,7 @@ export async function produceFreeScreen({ planned, brand, layout, captures, hist
     }
     // 5) REVISÃO POR CRITÉRIOS com a composição planejada (a composição é decisão criativa: sempre revisada).
     if (result.gate.approved === true && reviewScene) {
-      const sceneReview = await reviewScene({ spec: planSpec, instruction: planned.instruction, image: result.image, preview: result.preview, capturePreview: result.capturePreview, layout: spec, quality: result.quality });
+      const sceneReview = await reviewScene({ spec: planSpec, instruction: planned.instruction, image: result.image, preview: result.preview, capturePreview: result.capturePreview, layout: spec, quality: result.quality, checks: [...new Set(checks)].slice(0, 4), hasPhoto: spec.background.kind === "photo" });
       if (generation) generation.sceneReview = sceneReview;
       const verified = await render({ ...request, fidelity: { ...request.fidelity, sceneReviewRequired: true, sceneReview } });
       if (!result.gate.imageSha256 || verified.gate?.imageSha256 !== result.gate.imageSha256) return { ok: false, attempts, localFixes, generation, reason: "A arte mudou durante a revisão visual." };

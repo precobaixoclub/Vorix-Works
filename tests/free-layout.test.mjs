@@ -90,7 +90,7 @@ test("layout: sobreposição só declarada; ponto focal sem concorrente maior; l
   assert.ok(codes(blockingIssues(sanitizeLayoutSpec(noScreen, { screens: SCREENS, requireInterface: true }).issues)).includes("MISSING_INTERFACE"));
 });
 
-test("mustShow: frase localizada amplia o trecho (registrado); frase que a captura não tem = MUST_SHOW_ABSENT (não se inventa interface)", () => {
+test("mustShow: frase localizada amplia o trecho (registrado); frase que a leitura não achou = NÃO CONFIRMADA (a revisão visual confere), sem bloquear", () => {
   const boxes = [{ word: "escolhidos", x: 22, y: 8, w: 240, h: 50 }, { word: "com", x: 270, y: 8, w: 90, h: 50 }, { word: "intencao", x: 370, y: 8, w: 215, h: 50 }, { word: "refinar", x: 60, y: 334, w: 60, h: 16 }, { word: "busca", x: 124, y: 334, w: 50, h: 16 }];
   const title = locatePhrase(boxes, "Escolhidos com intenção.");
   assert.deepEqual(title, { x: 22, y: 8, w: 563, h: 50 });
@@ -99,7 +99,25 @@ test("mustShow: frase localizada amplia o trecho (registrado); frase que a captu
   assert.ok(grown.expanded && grown.region.x < 0.03 && grown.region.y < 0.01);
   const { spec } = sanitizeLayoutSpec(column(), { screens: SCREENS });
   const applied = applyMustShow(spec, { tela: [{ text: "Escolhidos com intenção.", box: title }, { text: "Fale com a gente" }] }, SCREENS);
-  assert.ok(applied.issues.some((item) => item.code === "MUST_SHOW_ABSENT" && item.blocking && /Fale com a gente/.test(item.message)));
+  // 09/12/2026 (prova 028c): o OCR não leu "Todos" numa pílula escura que ESTAVA na captura. Ausência de leitura não
+  // prova ausência do texto — vira item a conferir na revisão visual, não bloqueio.
+  const unconfirmed = applied.issues.find((item) => item.code === "MUST_SHOW_UNCONFIRMED");
+  assert.ok(unconfirmed && !unconfirmed.blocking && /Fale com a gente/.test(unconfirmed.message), JSON.stringify(applied.issues));
+  assert.ok(!applied.issues.some((item) => item.code === "MUST_SHOW_ABSENT"));
+});
+
+test("mustShow com sangria: frase localizada que cai FORA do quadro bloqueia (MUST_SHOW_OFF_CANVAS) com a medida", () => {
+  const raw = column();
+  // Janela sangrando à direita: metade da tela fica fora do quadro.
+  raw.elements[0] = { ...raw.elements[0], rect: { x: 600, y: 300, w: 900, h: 545 }, region: { x: 0, y: 0, w: 1, h: 1 }, frame: "none" };
+  const { spec, issues } = sanitizeLayoutSpec(raw, { screens: SCREENS });
+  assert.ok(!codes(blockingIssues(issues)).includes("OUT_OF_CANVAS"), "sangria de até 65% é recurso, não erro: " + JSON.stringify(issues));
+  const right = { x: 1100, y: 300, w: 120, h: 30 };
+  const left = { x: 40, y: 300, w: 120, h: 30 };
+  const outside = applyMustShow(spec, { tela: [{ text: "Fale com a gente", box: right }] }, SCREENS);
+  assert.ok(outside.issues.some((item) => item.code === "MUST_SHOW_OFF_CANVAS" && item.blocking), JSON.stringify(outside.issues));
+  const inside = applyMustShow(spec, { tela: [{ text: "Catálogo", box: left }] }, SCREENS);
+  assert.ok(!inside.issues.some((item) => item.code === "MUST_SHOW_OFF_CANVAS"), JSON.stringify(inside.issues));
 });
 
 test("Diretor: brief e schema da composição livre (só peça única), conferência na seleção e registro da estrutura", () => {
@@ -189,11 +207,11 @@ const plannedSoftware = { spec: { mode: "software", subject: { kind: "feature", 
 const photoLayout = () => sanitizeLayoutSpec({ background: { kind: "photo", tone: "dark", photo: { x: 0, y: 0, w: 1080, h: 720 }, subject: "objeto", subjectArea: { x: 600, y: 100, w: 400, h: 500 } }, elements: [E({ id: "tela", role: "interface", rect: { x: 560, y: 760, w: 480, h: 520 }, source: "S1", region: { x: 0.008, y: 0, w: 0.38, h: 0.6 }, frame: "card", layer: 2 }), E({ id: "titulo", role: "headline", rect: { x: 56, y: 760, w: 470, h: 300 } }), E({ id: "cta", role: "cta", rect: { x: 56, y: 1100, w: 470, h: 70 } }), E({ id: "logo", role: "logo", rect: { x: 56, y: 1220, w: 220, h: 70 } })], focal: "tela", overlaps: [], scrim: "none", rationale: "" }, { screens: SCREENS });
 
 async function runFree({ layout = sanitizeLayoutSpec(column(), { screens: SCREENS }), reviews = [review("approve")], generateAi, locateMustShow, recapture, maxGenerations = 2 } = {}) {
-  const calls = { generate: 0, review: 0, generateArgs: [] };
+  const calls = { generate: 0, review: 0, generateArgs: [], reviewArgs: [] };
   const result = await produceFreeScreen({
     planned: plannedSoftware, brand: await brandRequest(), layout, captures: await capturesFor(), history: [], render: (request) => renderArt(request),
     generateAi: async (args) => { calls.generate += 1; calls.generateArgs.push(args); return generateAi ? generateAi(args) : { base: await scene(), layout: "top", logoPlacement: "bottom_right", protectedAreas: [] }; },
-    reviewScene: async () => reviews[Math.min(calls.review++, reviews.length - 1)], locateMustShow, recapture, maxGenerations,
+    reviewScene: async (args) => { calls.reviewArgs.push(args); return reviews[Math.min(calls.review++, reviews.length - 1)]; }, locateMustShow, recapture, maxGenerations,
   });
   return { result, calls };
 }
@@ -217,14 +235,16 @@ test("pipeline livre: bloqueio geométrico volta ao Diretor ANTES de gerar (layo
   assert.equal(calls.generate + calls.review, 0);
 });
 
-test("pipeline livre: frase exigida ausente → recaptura local; sem recaptura → MUST_SHOW_ABSENT antes de gerar", async () => {
+test("pipeline livre: frase exigida não lida → recaptura local; sem recaptura → segue e a revisão visual CONFERE (não bloqueia)", async () => {
   const raw = column();
   raw.elements[0].mustShow = ["Fale com a gente"];
   const layout = sanitizeLayoutSpec(raw, { screens: SCREENS });
   const locate = async (id, phrases) => phrases.map((text) => (id.endsWith("~recaptura") ? { text, box: { x: 30, y: 20, w: 200, h: 30 } } : { text }));
-  const blocked = await runFree({ layout, locateMustShow: locate });
-  assert.equal(blocked.result.layoutBlocked, true);
-  assert.ok(blocked.result.issues.some((item) => item.code === "MUST_SHOW_ABSENT"));
+  const unread = await runFree({ layout, locateMustShow: locate });
+  assert.equal(unread.result.ok, true, unread.result.reason);
+  assert.equal(unread.calls.generate, 0);
+  assert.ok(unread.calls.reviewArgs[0].checks.some((line) => /Fale com a gente/.test(line) && /não foi confirmado/.test(line)), JSON.stringify(unread.calls.reviewArgs[0].checks));
+  assert.equal(unread.calls.reviewArgs[0].hasPhoto, false);
   let recaptured = 0;
   const fresh = { id: "cap-wide~recaptura", data: await capture(2560, 1600), width: 2560, height: 1600, devicePixelRatio: 2, feature: "catalogo", form: "desktop" };
   const ok = await runFree({ layout, locateMustShow: locate, recapture: async () => { recaptured += 1; return fresh; } });

@@ -2,7 +2,7 @@ import { isPositiveLesson } from "./creative-memory.js";
 import { sanitizeTypography, typographyLines, typographySchema, type TypographyChoice } from "./typography.js";
 import { DIRECTOR_MUST_SHOW, type DirectorMustShow } from "./composition-contract.js";
 import { advertisingCopySchema, copyBriefLines, sanitizeAdvertisingCopy, unsupportedClaim, type AdvertisingCopy } from "./advertising-copy.js";
-import { layoutBriefLines, layoutSignature, layoutSpecSchema, layoutSummary, sanitizeLayoutSpec, type LayoutProduct, type LayoutScreen, type SanitizeLayoutContext, type SanitizedLayout } from "./layout-spec.js";
+import { artDirectionLines, layoutBriefLines, layoutSignature, layoutSpecSchema, layoutSummary, sanitizeLayoutSpec, type LayoutProduct, type LayoutScreen, type SanitizeLayoutContext, type SanitizedLayout } from "./layout-spec.js";
 /**
  * DIRETOR CRIATIVO AUTÔNOMO — camada compartilhada ANTES da produção de imagem, carrossel e vídeo.
  *
@@ -294,6 +294,7 @@ export function creativeBriefLines(input: CreativeBriefInput): string[] {
     ...stagingLines(input),
     ...(input.layout && input.medium === "image" ? [
       ...layoutBriefLines(input.layout),
+      ...artDirectionLines(),
       `Encenação × composição: staging.screenUse "window" = a tela real entra como elemento interface do layout (mesma tela e trecho em staging.screenId/region); "none" = sem tela; "device" = aparelho FÍSICO em perspectiva dentro de uma foto gerada — montado pelo compositor de aparelho (aí o layout não posiciona a tela; use só quando o aparelho na cena for o argumento).`,
     ] : []),
     // SEMÂNTICA DA CENA (07/12/2026, prova VWX-028: telefone fixo com fio e catálogo impresso numa peça de loja virtual —

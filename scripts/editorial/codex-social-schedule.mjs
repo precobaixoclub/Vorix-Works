@@ -9,10 +9,11 @@ import { PENDING_VALIDATION_MAX_MS, previousReasonsOf, reasonIsRepetition, redoC
 import { finalReviewDecision, finalReviewMode, finalReviewPrompt, finalReviewSchema, parseFinalReview } from "./final-review.mjs";
 import { locatePhrase, ocrCheck, ocrWordBoxes, pricesIn, wordsInRegion } from "./ocr-check.mjs";
 import { createAudit, createLedger, findInterrupted, interruptionKind, pruneAudit, pruneLedger, tokenBreakdown } from "./run-ledger.mjs";
-import { addToReviewQueue, aiReviewFromVerdict, logoAdjustment, produceFreeScreen, produceScreen, productReviewPrompt, REVIEW_CRITERIA, REVIEW_STAGES, reviewSkipIds, sceneReviewFromVerdict, screenApprovals } from "./creative-pipeline.mjs";
+import { addToReviewQueue, aiReviewFromVerdict, ART_CRITERIA, ART_TARGET, logoAdjustment, produceFreeScreen, produceScreen, productReviewPrompt, REVIEW_CRITERIA, REVIEW_STAGES, reviewSkipIds, sceneReviewFromVerdict, screenApprovals } from "./creative-pipeline.mjs";
 import { buildCreativeContract, contractBrief, requiresRealScreen } from "./creative-contract.mjs";
 import { imageLeanArgs, leanArgs } from "./codex-lean.mjs";
-import { pngSize, resolveGeneratedImage } from "./generated-image.mjs";
+import { imageSize, resolveGeneratedImage } from "./generated-image.mjs";
+import { loadCalibration as loadCalibrationFrom, saveBrandFacts as saveBrandFactsTo, storedBrandFacts as storedBrandFactsFrom } from "./brand-memory-files.mjs";
 
 const basedir = new URL("./", import.meta.url);
 const agentHome = "/var/lib/vorix-codex";
@@ -252,6 +253,15 @@ const sceneReviewSchemaV2 = {
   },
 };
 sceneReviewSchemaV2.required.push("captionChoice", "captionReason");
+// Notas de ARTE (09/12/2026) — régua própria, fora da média técnica (ver creative-pipeline.mjs#ART_CRITERIA).
+sceneReviewSchemaV2.properties.art = { type: "object", additionalProperties: false, required: Object.keys(ART_CRITERIA), properties: Object.fromEntries(Object.keys(ART_CRITERIA).map((key) => [key, SCORE])) };
+sceneReviewSchemaV2.properties.artCritique = { type: "string" };
+sceneReviewSchemaV2.required.push("art", "artCritique");
+
+// Fatos verificados e régua real do cliente: arquivos por empresa em agentHome (brand-memory-files.mjs).
+const saveBrandFacts = (workspaceId, facts) => saveBrandFactsTo(workspaceId, facts, join(agentHome, "brand-facts"));
+const storedBrandFacts = (workspaceId) => storedBrandFactsFrom(workspaceId, { root: join(agentHome, "brand-facts") });
+const loadCalibration = (workspaceId, jobDir) => loadCalibrationFrom(workspaceId, jobDir, join(agentHome, "calibration"));
 
 /** Revisão visual pelo Codex (mesmo plano, sem custo por imagem): foto original × imagem gerada. Falha = inconclusivo. */
 async function reviewWithCodex(jobDir, { images, prompt, schema: outputSchema, step = "revisao", engine = CODEX_ENGINE.routine, audit, auditName }) {
@@ -682,11 +692,17 @@ async function runWorkspace(workspaceId) {
       const opsBefore = operations.length;
       const research = selection.site && !redo ? await researchFacts({ brand: brand.name, site: selection.site }, idea, operations, { medium: "imagem", model: process.env.VORIX_RESEARCH_MODEL || "claude-sonnet-5-5" }).catch((error) => { operations.push({ step: "pesquisa na internet (imagem)", outcome: "failed", detail: String(error?.message ?? error).slice(0, 200) }); return []; }) : [];
       const researchFailure = operations.slice(opsBefore).find((op) => /^pesquisa/.test(op.step ?? "") && op.outcome === "failed");
-      if (researchFailure) degradations.push({ step: "pesquisa de fatos na página da marca", required: false, reason: String(researchFailure.detail ?? "indisponível").slice(0, 200), effect: "conceito e texto só com a pauta (sem fatos novos); nada foi inventado no lugar" });
-      if (research.length) {
+      if (research.length && !homolog) await saveBrandFacts(workspaceId, research).catch(() => undefined);
+      // Pesquisa indisponível ou sem resultado: fatos já confirmados desta empresa (com fonte e data) no lugar.
+      const stored = !research.length && selection.site && !redo ? await storedBrandFacts(workspaceId) : [];
+      if (stored.length) operations.push({ step: "fatos verificados armazenados", operation: "stored_facts", outcome: "ok", detail: `${stored.length} fato(s) confirmados em pesquisas anteriores: ${stored.map((f) => `${f.fact} [${f.source}, ${String(f.seenAt).slice(0, 10)}]`).join(" | ")}`.slice(0, 600) });
+      if (researchFailure) degradations.push({ step: "pesquisa de fatos na página da marca", required: false, reason: String(researchFailure.detail ?? "indisponível").slice(0, 200),
+        effect: stored.length ? `usados ${stored.length} fato(s) já verificados e armazenados (com fonte e data) + o Perfil da Marca; nada inventado` : "conceito e texto com a pauta e o Perfil da Marca (nenhum fato verificado armazenado ainda); nada foi inventado no lugar" });
+      const facts = research.length ? research : stored;
+      if (facts.length) {
         directionPrompt = `${selection.creativeBrief.prompt}
-FATOS REAIS PESQUISADOS AGORA (confirmados na página, com fonte — use no conceito, na cena e no texto quando fortalecerem a ideia): ${research.map((f) => `${f.fact} [${f.source}]`).join(" | ")}`;
-        copySource = `${copySource}\n${research.map((f) => f.fact).join("\n")}`;
+${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com fonte — use no conceito, na cena e no texto quando fortalecerem a ideia)" : "FATOS VERIFICADOS ARMAZENADOS (confirmados em pesquisas anteriores na página da fonte, com a data em que foram vistos — use quando fortalecerem a ideia; não trate como novidade)"}: ${facts.map((f) => `${f.fact} [${f.source}${!research.length && f.seenAt ? `, visto em ${String(f.seenAt).slice(0, 10)}` : ""}]`).join(" | ")}`;
+        copySource = `${copySource}\n${facts.map((f) => f.fact).join("\n")}`;
       }
       // Telas reais da empresa como IMAGEM (S1, S2… na ordem do prompt): o Diretor enxerga a página para escolher tela e região.
       for (const item of selection.screenCatalog ?? []) {
@@ -823,7 +839,10 @@ FATOS REAIS PESQUISADOS AGORA (confirmados na página, com fonte — use no conc
     const captionReviewLines = () => proposedCaption && CAPTION_REFINE !== "off"
       ? [`LEGENDA: escolha em captionChoice qual publicar — "original" (do Bolsão): "${String(idea.caption ?? "").slice(0, 600)}" ou "proposta" (do Diretor): "${proposedCaption.slice(0, 600)}". Escolha a proposta só se ela for mais alinhada ao conceito e à pauta SEM mudar o objetivo comercial, sem inventar função, preço, oferta ou promessa e sem quebrar as regras da marca e da rede. captionReason: o motivo em 1 frase. A legenda não entra nas notas da arte.`]
       : [`captionChoice: "original" e captionReason: "" (não há proposta de legenda).`];
-    const reviewScene = async ({ image, preview, capturePreview, screen, layout }) => {
+    // RÉGUA REAL DO CLIENTE (09/12/2026): peças desta marca que o cliente avaliou com nota (calibration/<workspace>/index.json
+    // + as imagens). Entram na revisão como referência visual da escala — o revisor compara, não copia.
+    const calibration = await loadCalibration(workspaceId, jobDir);
+    const reviewScene = async ({ image, preview, capturePreview, screen, layout, quality, checks = [], hasPhoto }) => {
       reviewCount += 1;
       const output = join(jobDir, "arte-para-revisao.jpg");
       await writeFile(output, Buffer.from(preview ?? image, "base64"), { mode: 0o644 });
@@ -833,6 +852,10 @@ FATOS REAIS PESQUISADOS AGORA (confirmados na página, com fonte — use no conc
         await writeFile(shown, Buffer.from(capturePreview, "base64"), { mode: 0o644 });
         images.push(shown);
       }
+      const anchors = calibration.filter((item) => item.path).slice(0, 2);
+      const anchorStart = images.length + 1;
+      images.push(...anchors.map((item) => item.path));
+      const photoApplies = hasPhoto ?? !layout;
       const started = Date.now();
       const index = (screen?.index ?? 1) - 1;
       const slide = direction?.direction?.staging ? (plan.screens.length > 1 ? direction.direction.staging.slides?.[index] : direction.direction.staging) : undefined;
@@ -846,11 +869,15 @@ FATOS REAIS PESQUISADOS AGORA (confirmados na página, com fonte — use no conc
         contractBrief(contract, { screenIndex: index, total: screen?.total ?? 1, scene: slide?.scene }),
         ...(slide?.framing || slide?.role ? [`ENCENAÇÃO PREVISTA (direção, não texto da arte): ${[slide.role, slide.framing].filter(Boolean).join(" · ")}`] : []),
         // Composição livre: o que o Diretor desenhou (o revisor confere se foi executado E se a composição é boa).
-        ...(layout && direction?.layoutSummary ? [`COMPOSIÇÃO PLANEJADA PELO DIRETOR (executada pelo compositor): ${direction.layoutSummary}${layout.rationale ? ` Intenção: ${layout.rationale}` : ""}`] : []),
+        // 09/12/2026: só a GEOMETRIA do plano (conferir a execução). A justificativa do Diretor ("a margem vazia distingue a
+        // vitrine…") ancorava o revisor a defender a decisão que ele deveria julgar — fica fora.
+        ...(layout && direction?.layoutSummary ? [`COMPOSIÇÃO PLANEJADA PELO DIRETOR (confira se foi executada; julgue a qualidade dela pelo que vê): ${direction.layoutSummary}`] : []),
+        ...(quality?.metrics?.summary ? [`ESTRUTURA MEDIDA (objetiva, pelo código): ${quality.metrics.summary}.`] : []),
+        ...(checks.length ? [`CONFIRA NA IMAGEM 2 (a leitura automática não confirmou — pode ser falha dela): ${checks.join(" | ")}. Se o item realmente faltar, registre obrigatorio_ausente; se aparecer, não é defeito.`] : []),
         ...(learnedRejections.length ? [`O CLIENTE JÁ REPROVOU NESTA MARCA (repetir é defeito): ${learnedRejections.join(" | ")}`] : []),
         redoCheck,
         ``,
-        `NOTAS em criteria (inteiros 1–10; 10 = campanha nacional; 10 também quando o critério não se aplica a esta peça):`,
+        `NOTAS TÉCNICAS em criteria (inteiros 1–10; 10 = campanha nacional; medem correção e fidelidade${photoApplies ? "" : `; esta peça NÃO tem foto gerada: em fotografia repita a nota de composicao (fica fora da média)`}):`,
         `- pauta: comunica o objetivo e a mensagem da pauta para o público dela;`,
         `- obrigatorios: cada item de OBRIGATÓRIOS está visível e reconhecível;`,
         `- produto: o produto/serviço anunciado aparece como é (não outro, não genérico);`,
@@ -865,16 +892,20 @@ FATOS REAIS PESQUISADOS AGORA (confirmados na página, com fonte — use no conc
         `- naturalidade: cada elemento da cena é atual e trabalha pela mensagem — nada datado, decorativo, aleatório ou de banco de imagem.`,
         `DEFEITOS em elements: cada problema concreto com o ELEMENTO (o que na imagem), o problema, a severidade (grave = impede publicar; media = baixa a qualidade; leve = detalhe) e a ETAPA que corrige: texto (frase do título/apoio), tipografia (fonte, tamanho, peso), layout (posição, respiro, véu, corte), logo (aplicação da logo), ativo_real (trecho ou inserção da tela/produto real), fotografia (a imagem gerada: luz, objeto, pessoa, cenário), conceito (a ideia não funciona ou não é a aprovada). Não liste como defeito o estilo escolhido pelo conceito.`,
         `ERROS OBJETIVOS em objective: informacao_falsa (número, preço, gráfico, depoimento ou função que não vem da pauta nem da tela real), obrigatorio_ausente, texto_cortado, sobreposicao_leitura (algo cobre o texto), sobreposicao_objeto (título, apoio, chamada ou logo passando por cima de pessoa, rosto, produto ou objeto importante da cena — uma cadeira, um bule — sem que isso seja um efeito intencional e bem resolvido). Lista vazia se não houver.`,
+        `NOTAS DE ARTE em art (inteiros 1–10) — régua de AGÊNCIA, independente das técnicas: uma peça pode ser 9 em correção e 6 em arte. Âncoras: 9–10 = peça de campanha premiável, ideia visual própria e memorável; 8 = anúncio de agência forte (protagonista dominante, tipografia trabalhada, tensão ou profundidade, nada sobrando); 6–7 = correta e limpa, mas previsível — estrutura de apresentação de sistema (título + imagem + rodapé empilhados), protagonista tímido, espaço sobrando sem função, pouco impacto; 4–5 = amadora; 1–3 = quebrada. Não dê 8+ sem apontar o que a torna de agência.`,
+        `- direcao_arte: parece peça de agência ou slide/apresentação do produto; - originalidade: solução visual própria ou o óbvio do segmento; - impacto: para o scroll no feed; - tipografia: contraste de escala e peso, título trabalhado, hierarquia profissional; - equilibrio: equilíbrio e aproveitamento do espaço (vazio com função × sobra); - integracao: os elementos (tela/produto real, foto, formas, texto) formam uma imagem só ou estão apenas colocados lado a lado.`,
+        ...(anchors.length ? [`RÉGUA REAL DESTA MARCA — imagens ${anchors.map((_, index) => anchorStart + index).join(" e ")}: peças avaliadas pelo cliente: ${anchors.map((item, index) => `imagem ${anchorStart + index} = nota ${item.grade} do cliente ("${item.note}")`).join("; ")}. Compare a direção de arte da imagem 1 com elas antes de dar as notas de arte.`] : []),
+        `artCritique: 1–2 frases concretas — o que separa a imagem 1 de uma peça de agência excelente (o que mudar na composição, escala, tipografia ou cena).`,
         ...captionReviewLines(),
-        `verdict "reject" se houver defeito grave, erro objetivo ou nota abaixo de 6. summary: 1–2 frases com o principal.`,
+        `verdict "reject" se houver defeito grave, erro objetivo ou nota técnica abaixo de 6 (as notas de arte não reprovam: elas guiam a revisão de direção de arte). summary: 1–2 frases com o principal.`,
       ].filter((line) => line !== undefined).join("\n");
       const rawReview = await reviewWithCodex(jobDir, { images, schema: sceneReviewSchemaV2, step: "revisao-cena", prompt, engine: SCENE_REVIEW_ENGINE, audit, auditName: `revisao-cena-${String(reviewCount).padStart(2, "0")}-tela${screen?.index ?? 1}` });
-      const review = sceneReviewFromVerdict(rawReview);
+      const review = sceneReviewFromVerdict(rawReview, { skip: photoApplies ? [] : ["fotografia"] });
       if (proposedCaption && rawReview?.captionChoice) review.caption = { choice: rawReview.captionChoice === "proposta" ? "proposta" : "original", reason: String(rawReview.captionReason ?? "").slice(0, 300) };
       operations.push({ step: "revisão visual da cena", operation: "ai_review", engine: "codex", model: `${SCENE_REVIEW_ENGINE.model} (${SCENE_REVIEW_ENGINE.effort})`, inputs: capturePreview ? ["prévia da arte", "trecho real da tela"] : ["prévia da arte"], durationMs: Date.now() - started,
         outcome: review.verdict === "approve" ? "ok" : review.verdict === "reject" ? "rejected" : "failed",
-        detail: `${review.mean !== undefined ? `média ${review.mean}` : ""}${review.diagnosis?.length ? ` · ${review.diagnosis.filter((item) => item.severity !== "leve").map((item) => `[${item.stage}] ${item.element}: ${item.problem}`).join(" | ")}` : ""}${review.summary ? ` · ${review.summary}` : ""}`.slice(0, 600),
-        ...(review.diagnosis?.length ? { diagnosis: review.diagnosis } : {}), ...(review.scores ? { criteria: review.scores } : {}) });
+        detail: `${review.mean !== undefined ? `média ${review.mean}` : ""}${review.art ? ` · arte ${review.art.mean}` : ""}${review.diagnosis?.length ? ` · ${review.diagnosis.filter((item) => item.severity !== "leve").map((item) => `[${item.stage}] ${item.element}: ${item.problem}`).join(" | ")}` : ""}${review.summary ? ` · ${review.summary}` : ""}`.slice(0, 600),
+        ...(review.diagnosis?.length ? { diagnosis: review.diagnosis } : {}), ...(review.scores ? { criteria: review.scores } : {}), ...(review.art ? { art: review.art } : {}) });
       return review;
     };
     const final = [];
@@ -943,10 +974,11 @@ FATOS REAIS PESQUISADOS AGORA (confirmados na página, com fonte — use no conc
         const shot = shots.find((entry) => entry.ok);
         if (!shot) throw new Error("o gravador não devolveu a foto");
         const bytes = await readFile(shot.path);
-        const size = pngSize(bytes);
-        if (!size) throw new Error("foto da recaptura inválida");
+        // O gravador grava JPEG (mesmo com nome .png): o tamanho vem do cabeçalho de qualquer formato de imagem.
+        const size = imageSize(bytes);
+        if (!size) throw new Error("foto da recaptura inválida (formato não reconhecido)");
         const fresh = { id: `${captureId}~recaptura`, data: bytes.toString("base64"), width: size.width, height: size.height, devicePixelRatio: 2, feature: item.feature, form: item.form, label: `${item.label} (recaptura)` };
-        operations.push({ step: "recaptura da tela real", operation: "capture_refresh", engine: "gravador local (contêiner isolado)", inputs: [captureId], durationMs: Date.now() - started, outcome: "ok", detail: `${item.sourceUrl} rolada até "${phrases[0]}" — ${size.width}×${size.height}` });
+        operations.push({ step: "recaptura da tela real", operation: "capture_refresh", engine: "gravador local (contêiner isolado)", inputs: [captureId], durationMs: Date.now() - started, outcome: "ok", detail: `${item.sourceUrl} rolada até "${phrases[0]}" — ${size.width}×${size.height} ${size.format}` });
         return fresh;
       } catch (error) {
         operations.push({ step: "recaptura da tela real", operation: "capture_refresh", engine: "gravador local", inputs: [captureId], durationMs: Date.now() - started, outcome: "failed", detail: String(error?.message ?? error).slice(0, 200) });
@@ -984,47 +1016,113 @@ FATOS REAIS PESQUISADOS AGORA (confirmados na página, com fonte — use no conc
      * bloqueio antes de gerar (legibilidade, corte, mustShow, texto que não cabe) ou defeito de montagem na revisão voltam
      * para ele com os problemas medidos; a foto já gerada é reaproveitada quando a orientação dela não muda.
      */
+    const runFree = (i, planned, screenHistory, layout, generation, { tag = "", contested = [] } = {}) => (async () => produceFreeScreen({
+      planned, brand, layout, captures: layout?.spec ? await freeCaptures(layout.spec) : {}, history: screenHistory, render: (request) => callContainer(renderer, request),
+      generateAi: async (args) => { freeGenerations += 1; return generateAi(args); }, reviewScene: (args) => reviewScene({ ...args, screen: { index: i + 1, total: plan.screens.length } }),
+      contract, locateMustShow, recapture: recaptureScreen, inspectCapture, ...(generation ? { reuse: generation } : {}), seriesKey: planned.spec.seriesKey,
+      maxGenerations: Math.max(0, 2 - freeGenerations), onRender: auditRender(i + 1, tag), contested,
+    }))();
+    // Estado da direção que uma revisão troca (para voltar à versão anterior quando a nova não é melhor).
+    const directionState = () => ({ layout: direction.direction.layout, layoutScene: direction.layoutScene, layoutSummary: direction.layoutSummary, recordLayout: direction.record?.layout });
+    const adoptDirection = (state) => {
+      direction.direction.layout = state.layout;
+      direction.layoutScene = state.layoutScene;
+      direction.layoutSummary = state.layoutSummary;
+      if (direction.record) direction.record.layout = state.recordLayout ?? direction.record.layout;
+    };
+    // Leituras (OCR) que o Diretor pode contestar; geometria (legibilidade, corte, sobreposição) não se contesta.
+    const READING_CODES = new Set(["CAPTURE_NO_INTERFACE", "MUST_SHOW_UNCONFIRMED", "MUST_SHOW_ABSENT"]);
+    /**
+     * REVISÃO DE DIREÇÃO DE ARTE (09/12/2026): a peça passou na técnica, mas a nota de ARTE ficou abaixo do alvo — o
+     * Diretor redesenha a composição UMA vez com a crítica do revisor e as medidas da estrutura (mesmo conceito e texto;
+     * pode pedir foto se ela trouxer evolução real). Fica a versão com a nota de arte maior; as duas ficam registradas.
+     */
+    const artRevision = async (i, planned, screenHistory, logAttempts, result, { tag = "", label = "" } = {}) => {
+      const art = result.sceneReview?.art;
+      if (!art || art.mean >= ART_TARGET || artRevisions >= 1 || codexQuota || !selection.creativeBrief || process.env.VORIX_ART_REVISION === "off") return result;
+      artRevisions += 1;
+      const started = Date.now();
+      const before = directionState();
+      const note = [`REVISÃO DE DIREÇÃO DE ARTE da tela ${i + 1} — a peça está correta (aprovada na revisão técnica), mas a direção de arte ficou em ${art.mean}/10 (alvo ${ART_TARGET}). Mantenha o MESMO conceito ("${direction.record?.name ?? ""}"), o mesmo texto (copy) e a mesma tipografia; REDESENHE o layout para virar uma peça de agência.`,
+        `Mais fracos: ${art.weakest.join(", ")}.`,
+        ...(art.critique ? [`Crítica do revisor: ${art.critique}`] : []),
+        ...(result.quality?.metrics?.summary ? [`Estrutura medida da versão atual: ${result.quality.metrics.summary}.`] : []),
+        `Use os RECURSOS DE DIREÇÃO DE ARTE se servirem (escala do protagonista, sangria, perspectiva, lupa no detalhe que prova o benefício, anotação, título como imagem, pílula na chamada, foto quando ela trouxer emoção ou contexto que a tela sozinha não traz). Não devolva a mesma estrutura com ajustes pequenos.`,
+        `COMPOSIÇÃO ATUAL: ${JSON.stringify(compactLayout(result.layoutSpec ?? direction.direction.layout?.spec))}`].join("\n");
+      const again = await consultDirector(note, "diretor-arte");
+      const next = again?.direction?.layout;
+      const nextBlocking = (next?.issues ?? []).filter((item) => item.blocking);
+      if (!next?.spec || nextBlocking.length) {
+        operations.push({ step: `tela ${i + 1}`, operation: "art_direction_revision", engine: "codex", model: `${CODEX_ENGINE.creative.model} (${CODEX_ENGINE.creative.effort})`, durationMs: Date.now() - started, outcome: "failed",
+          detail: `arte ${art.mean} → ${next?.spec ? `composição nova barrada (${nextBlocking.map((item) => item.code).join(", ")})` : "sem composição nova"} · mantida a versão aprovada`.slice(0, 300) });
+        return { ...result, artRevision: { from: art.mean, to: null, kept: "anterior" } };
+      }
+      adoptDirection({ layout: next, layoutScene: again.layoutScene, layoutSummary: again.layoutSummary, recordLayout: again.record?.layout });
+      const keepPhoto = result.generation && orientationOf(next.spec) && orientationOf(next.spec) === orientationOf(result.layoutSpec);
+      const second = await runFree(i, planned, screenHistory, next, keepPhoto ? { ...result.generation } : undefined, { tag: `${tag}-arte` });
+      logAttempts(second, `${label} (direção de arte)`);
+      for (const fix of second.localFixes ?? []) operations.push({ step: `tela ${i + 1}`, operation: "local_fix", engine: "compositor livre", outcome: "ok", detail: `${fix.code}: ${fix.fix}`.slice(0, 300) });
+      const after = second.ok ? second.sceneReview?.art?.mean : undefined;
+      const better = second.ok && after !== undefined && after > art.mean;
+      operations.push({ step: `tela ${i + 1}`, operation: "art_direction_revision", engine: "codex", model: `${CODEX_ENGINE.creative.model} (${CODEX_ENGINE.creative.effort})`, durationMs: Date.now() - started, outcome: better ? "ok" : "rejected",
+        detail: `arte ${art.mean} → ${after ?? (second.ok ? "sem nota" : "não aprovada")} · ${better ? "nova versão adotada" : "mantida a versão anterior"} · ${String(again.layoutSummary ?? "").slice(0, 160)}`.slice(0, 400) });
+      contract.reformulations.push({ kind: "direção de arte", screen: i + 1, at: new Date().toISOString(), reason: `${art.weakest.join(", ")}${art.critique ? ` — ${art.critique}` : ""}`.slice(0, 400), to: again.layoutSummary ?? null, accepted: better, scores: { before: art.mean, after: after ?? null } });
+      if (better) return { ...second, artRevision: { from: art.mean, to: after, kept: "nova" } };
+      adoptDirection(before);
+      return { ...result, artRevision: { from: art.mean, to: after ?? null, kept: "anterior" } };
+    };
+    /**
+     * Uma tela pela composição livre, com as revisões da COMPOSIÇÃO pelo Diretor (no máximo MAX_LAYOUT_REVISIONS por peça):
+     * bloqueio antes de gerar (legibilidade, corte, mustShow, texto que não cabe) ou defeito de montagem na revisão voltam
+     * para ele com os problemas medidos; a foto já gerada é reaproveitada quando a orientação dela não muda.
+     * 09/12/2026: o problema que VOLTA depois de uma revisão é marcado como repetido (o Diretor muda a abordagem em vez de
+     * repetir a instrução) e leitura de OCR pode ser contestada; aprovada com arte abaixo do alvo → revisão de direção de arte.
+     */
     const produceFree = async (i, planned, screenHistory, logAttempts, { reuse, tag = "", label = "" } = {}) => {
       let generation = reuse;
       let result;
+      let contested = [];
+      const seenIssues = new Map();
       for (;;) {
         const layout = direction.direction.layout;
         const showsScreen = layout?.spec?.elements?.some((item) => item.role === "interface");
         if (layout?.spec && requiresRealScreen(contract) && !showsScreen) {
           result = { ok: false, layoutBlocked: true, attempts: [{ attempt: 0, archetype: "livre", outcome: "preflight_blocked", codes: ["MISSING_INTERFACE"], reason: "Composição sem a tela real, que é obrigatória nesta peça (contrato)." }], issues: [{ code: "MISSING_INTERFACE", message: "a peça precisa mostrar a tela real (obrigatório do contrato) e a composição não tem elemento interface", blocking: true }], reason: "Composição: sem a tela real obrigatória" };
         } else {
-          result = await produceFreeScreen({
-            planned, brand, layout, captures: layout?.spec ? await freeCaptures(layout.spec) : {}, history: screenHistory, render: (request) => callContainer(renderer, request),
-            generateAi: async (args) => { freeGenerations += 1; return generateAi(args); }, reviewScene: (args) => reviewScene({ ...args, screen: { index: i + 1, total: plan.screens.length } }),
-            contract, locateMustShow, recapture: recaptureScreen, inspectCapture, ...(generation ? { reuse: generation } : {}), seriesKey: planned.spec.seriesKey,
-            maxGenerations: Math.max(0, 2 - freeGenerations), onRender: auditRender(i + 1, `${tag}${layoutRevisions ? `-composicao${layoutRevisions}` : ""}`),
-          });
+          result = await runFree(i, planned, screenHistory, layout, generation, { tag: `${tag}${layoutRevisions ? `-composicao${layoutRevisions}` : ""}`, contested });
         }
         logAttempts(result, `${label}${layoutRevisions ? ` (composição revisada ${layoutRevisions})` : ""}`);
         for (const fix of result.localFixes ?? []) operations.push({ step: `tela ${i + 1}`, operation: "local_fix", engine: "compositor livre", outcome: "ok", detail: `${fix.code}: ${fix.fix}`.slice(0, 300) });
-        if (result.ok || !(result.layoutBlocked || result.needsLayout) || layoutRevisions >= MAX_LAYOUT_REVISIONS || codexQuota || !selection.creativeBrief) return result;
+        if (result.ok) return artRevision(i, planned, screenHistory, logAttempts, result, { tag, label });
+        if (!(result.layoutBlocked || result.needsLayout) || layoutRevisions >= MAX_LAYOUT_REVISIONS || codexQuota || !selection.creativeBrief) return result;
         layoutRevisions += 1;
         const started = Date.now();
         const issues = (result.issues ?? []).slice(0, 8);
+        const signature = (item) => `${item.code}|${item.element ?? ""}`;
+        const repeated = issues.filter((item) => seenIssues.has(signature(item)));
+        for (const item of issues) seenIssues.set(signature(item), (seenIssues.get(signature(item)) ?? 0) + 1);
+        const readings = issues.filter((item) => READING_CODES.has(item.code));
         const note = [`REVISÃO DA COMPOSIÇÃO da tela ${i + 1} (${layoutRevisions}/${MAX_LAYOUT_REVISIONS}) — mantenha o MESMO conceito ("${direction.record?.name ?? ""}"), o mesmo texto (copy) e a mesma tipografia; devolva a direção com o layout CORRIGIDO.`,
           result.layoutBlocked ? `A composição foi conferida ANTES de gerar qualquer imagem e não pode ser executada como está:` : `A peça montada foi revisada e a MONTAGEM tem defeitos (a foto ${generation || result.generation ? "já gerada será reaproveitada se a área dela mantiver a orientação" : "ainda não foi gerada"}):`,
-          ...issues.map((item) => `- ${item.message}`),
+          ...issues.map((item) => `- ${item.message}${repeated.includes(item) ? " [REPETIDO: a correção anterior não resolveu]" : ""}`),
+          ...(repeated.length ? [`Os itens REPETIDOS voltaram depois da sua última correção: mude a ABORDAGEM (outra tela, outro trecho, outra caixa, outro elemento) — não repita a mesma instrução.`] : []),
+          ...(readings.length ? [`Itens de LEITURA AUTOMÁTICA (OCR) podem estar errados: se você vê na imagem anexada da tela que o texto/a interface está lá, mantenha a decisão e comece layout.rationale com "CONTESTO:" e o motivo — a revisão visual confere na captura original.`] : []),
           `COMPOSIÇÃO ATUAL (corrija o que foi apontado; o resto pode ficar): ${JSON.stringify(compactLayout(result.layoutSpec ?? layout?.spec))}`].join("\n");
         const again = await consultDirector(note, "diretor-composicao");
         const next = again?.direction?.layout;
         const nextBlocking = (next?.issues ?? []).filter((item) => item.blocking);
+        const contests = readings.length && /^\s*CONTESTO\b/i.test(String(next?.spec?.rationale ?? ""));
+        contested = contests ? [...new Set([...contested, ...readings.map((item) => item.code)])] : contested;
         operations.push({ step: `tela ${i + 1}`, operation: "director_layout_revision", engine: "codex", model: `${CODEX_ENGINE.creative.model} (${CODEX_ENGINE.creative.effort})`, durationMs: Date.now() - started, outcome: next?.spec ? "ok" : "failed",
-          detail: `${issues.map((item) => item.code).join(", ")} → ${next?.spec ? `nova composição${nextBlocking.length ? ` (ainda com ${nextBlocking.map((item) => item.code).join(", ")})` : ""}: ${String(again.layoutSummary ?? "").slice(0, 200)}` : "sem composição nova"}`.slice(0, 400) });
-        contract.reformulations.push({ kind: "composição", screen: i + 1, at: new Date().toISOString(), reason: issues.map((item) => item.message).join(" | ").slice(0, 400), to: again?.layoutSummary ?? null, accepted: Boolean(next?.spec) });
+          detail: `${issues.map((item) => item.code).join(", ")}${repeated.length ? ` (repetido: ${repeated.map((item) => item.code).join(", ")})` : ""}${contests ? " · leitura CONTESTADA pelo Diretor → conferência visual" : ""} → ${next?.spec ? `nova composição${nextBlocking.length ? ` (ainda com ${nextBlocking.map((item) => item.code).join(", ")})` : ""}: ${String(again.layoutSummary ?? "").slice(0, 200)}` : "sem composição nova"}`.slice(0, 400) });
+        contract.reformulations.push({ kind: "composição", screen: i + 1, at: new Date().toISOString(), reason: issues.map((item) => item.message).join(" | ").slice(0, 400), to: again?.layoutSummary ?? null, accepted: Boolean(next?.spec), ...(repeated.length ? { repeated: repeated.map((item) => item.code) } : {}), ...(contests ? { contested: readings.map((item) => item.code) } : {}) });
         if (!next?.spec) return result;
         const keepPhoto = result.generation && orientationOf(next.spec) && orientationOf(next.spec) === orientationOf(result.layoutSpec ?? layout?.spec);
         generation = keepPhoto ? { ...result.generation } : undefined;
-        direction.direction.layout = next;
-        direction.layoutScene = again.layoutScene;
-        direction.layoutSummary = again.layoutSummary;
-        if (direction.record) direction.record.layout = again.record?.layout ?? direction.record.layout;
+        adoptDirection({ layout: next, layoutScene: again.layoutScene, layoutSummary: again.layoutSummary, recordLayout: again.record?.layout });
       }
     };
+    let artRevisions = 0;
     let freeGenerations = 0;
     const compactLayout = (spec) => spec ? { background: spec.background, focal: spec.focal, scrim: spec.scrim, overlaps: spec.overlaps,
       elements: spec.elements.map((item) => ({ id: item.id, role: item.role, rect: item.rect, ...(item.sourceKey ? { source: item.sourceKey } : {}), ...(item.region ? { region: Object.fromEntries(Object.entries(item.region).map(([k, v]) => [k, Math.round(v * 1000) / 1000])) } : {}), ...(item.frame !== "none" ? { frame: item.frame } : {}), ...(item.mustShow?.length ? { mustShow: item.mustShow } : {}), ...(item.text ? { text: item.text } : {}), align: item.align, size: item.size, color: item.color })) } : null;

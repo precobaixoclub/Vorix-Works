@@ -176,10 +176,28 @@ test("Vorix: o símbolo roxo não dispensa contraste nas letras da assinatura", 
   const generic = await renderArt(input);
   assert.equal(generic.quality.logo.treatment, "none", "somente o roxo já passa na regra anterior");
   const result = await renderArt({ ...input, logoConfig: { preserveWordmarkContrast: true } });
-  assert.equal(result.quality.logo.treatment, "mono");
-  assert.ok(result.quality.logo.contrast >= 4.5);
+  // 06/12/2026: NEGATIVO da logo — as letras escuras ficam claras e o símbolo roxo continua roxo (antes tudo virava branco).
+  assert.equal(result.quality.logo.treatment, "negative");
+  assert.ok(result.quality.logo.contrast >= 3);
   assert.ok(result.quality.logo.rawContrast < 1.5);
   const { rect, color } = result.quality.logo;
   const raw = await pixels(result.image);
   assert.ok(distance(at(raw, rect.x + rect.w * 0.95, rect.y + rect.h / 2), hex(color)) < 32, "as letras escuras da logo ficaram claras");
+  const purple = [0xA3, 0x5B, 0xFF];
+  let kept = false;
+  for (let fx = 0.05; fx < 0.35 && !kept; fx += 0.01) for (let fy = 0.1; fy < 0.9 && !kept; fy += 0.05) kept = distance(at(raw, rect.x + rect.w * fx, rect.y + rect.h * fy), purple) < 40;
+  assert.ok(kept, "o símbolo roxo da marca foi preservado");
+});
+
+test("negativo da logo: cor da marca sem contraste no fundo → versão monocromática; logo toda neutra → mono", async () => {
+  const { negativeLogo } = await import("../scripts/editorial/codex-social-render.mjs");
+  const source = '<svg xmlns="http://www.w3.org/2000/svg" width="440" height="150"><path fill="#3A1D6E" d="M10 15h40l40 70 40-70h40L90 140z"/><path fill="#141414" d="M180 18h38v115h-38zm63 0h38v115h-38z"/></svg>';
+  const data = (await sharp(Buffer.from(source)).png().toBuffer()).toString("base64");
+  const input = { ...TEXT, profile: PROFILE_DARK, base: await base("#171320"), layout: "top", logoPlacement: "bottom_right", logos: [{ data, variant: "PRIMARY", backgrounds: [] }], logoConfig: { preserveWordmarkContrast: true } };
+  const result = await renderArt(input);
+  assert.equal(result.quality.logo.treatment, "mono", "roxo escuro sobre fundo escuro não chega a 3:1");
+  const neutral = await sharp(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="200" height="80"><rect x="10" y="10" width="180" height="60" fill="#151515"/></svg>')).png().toBuffer();
+  const negative = await negativeLogo(neutral, "DARK", "#FAFAFA");
+  assert.equal(negative.chromaTone, null);
+  assert.equal(await negativeLogo(neutral, "LIGHT", "#111111"), null, "nada neutro e claro para trocar no fundo claro");
 });

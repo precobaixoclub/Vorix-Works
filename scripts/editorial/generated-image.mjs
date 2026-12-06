@@ -12,6 +12,40 @@ export function pngSize(bytes) {
   return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
 }
 
+/**
+ * Largura/altura de PNG, JPEG ou WEBP pelo cabeçalho (09/12/2026, prova 028c: o gravador do site grava JPEG — com nome
+ * .png — e a recaptura, que só lia PNG, descartou uma foto válida como "inválida").
+ */
+export function imageSize(bytes) {
+  if (!bytes || bytes.length < 16) return undefined;
+  const png = pngSize(bytes);
+  if (png) return { ...png, format: "png" };
+  if (bytes[0] === 0xff && bytes[1] === 0xd8) {
+    let offset = 2;
+    while (offset + 9 < bytes.length) {
+      if (bytes[offset] !== 0xff) { offset += 1; continue; }
+      const marker = bytes[offset + 1];
+      if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) { offset += 2; continue; }
+      const length = bytes.readUInt16BE(offset + 2);
+      // SOF0..SOF15 (exceto DHT 0xC4, JPG 0xC8, DAC 0xCC): altura e largura do quadro.
+      if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) {
+        const height = bytes.readUInt16BE(offset + 5), width = bytes.readUInt16BE(offset + 7);
+        return width && height ? { width, height, format: "jpeg" } : undefined;
+      }
+      if (length < 2) return undefined;
+      offset += 2 + length;
+    }
+    return undefined;
+  }
+  if (bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP" && bytes.length >= 30) {
+    const chunk = bytes.toString("ascii", 12, 16);
+    if (chunk === "VP8X") return { width: 1 + bytes.readUIntLE(24, 3), height: 1 + bytes.readUIntLE(27, 3), format: "webp" };
+    if (chunk === "VP8 ") return { width: bytes.readUInt16LE(26) & 0x3fff, height: bytes.readUInt16LE(28) & 0x3fff, format: "webp" };
+    if (chunk === "VP8L") { const b = bytes.readUInt32LE(21); return { width: (b & 0x3fff) + 1, height: ((b >> 14) & 0x3fff) + 1, format: "webp" }; }
+  }
+  return undefined;
+}
+
 const IMAGE_EXT = /\.(png|jpe?g|webp)$/i;
 
 /** Assinatura do arquivo (PNG, JPEG, WEBP): extensão certa com conteúdo de imagem de verdade. */

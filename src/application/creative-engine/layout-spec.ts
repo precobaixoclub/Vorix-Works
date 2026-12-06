@@ -41,7 +41,8 @@ export type LayoutElement = {
   sourceKey?: string;
   /** Trecho da captura (frações 0..1). Ausente = a página inteira a partir do topo. */
   region?: Box;
-  frame: "browser" | "card" | "phone" | "none";
+  /** "circle" = lupa: o trecho num círculo (detalhe ampliado que prova o benefício). */
+  frame: "browser" | "card" | "phone" | "circle" | "none";
   /** Textos da interface que precisam aparecer no trecho (conferidos por OCR na captura real). */
   mustShow: string[];
   shape: "rect" | "rounded" | "circle" | "line" | "none";
@@ -49,6 +50,19 @@ export type LayoutElement = {
   /** Rótulo: texto curto do Diretor (conferido como o texto da peça: nada de número/promessa fora da pauta). */
   text?: string;
   treatment: "cutout" | "framed" | "none";
+  // ---- RECURSOS DE DIREÇÃO DE ARTE (09/12/2026, prova 028c: "parece apresentação de sistema, não publicidade") — todos
+  // opcionais; o Diretor usa quando servem ao conceito. Nenhum é obrigatório nem vira molde.
+  /** Tela/produto em perspectiva (girada para a esquerda ou direita, com profundidade). */
+  tilt?: "none" | "left" | "right";
+  /** Rotação no plano (graus, −15..15) de tela, produto ou forma — ângulo dinâmico. */
+  rotate?: number;
+  /** Estilo do texto: "tight" (entrelinha e espaçamento apertados, título como imagem), "caps" (caixa alta espaçada),
+   * "pill" (texto dentro de uma pílula na cor da marca — chamada/etiqueta), "marker" (faixa de marca-texto atrás). */
+  style?: "plain" | "tight" | "caps" | "pill" | "marker";
+  /** Rótulo-anotação: ponto do quadro (px) para onde o rótulo aponta com um fio (o detalhe que prova o benefício). */
+  pointTo?: { x: number; y: number };
+  /** Forma: "solid", "gradient" (degradê até transparente), "glow" (luz difusa), "outline" (contorno). */
+  fill?: "solid" | "gradient" | "glow" | "outline";
 };
 export type LayoutBackground = {
   kind: "photo" | "brand" | "solid" | "gradient";
@@ -74,7 +88,7 @@ export type LayoutIssue = { code: LayoutIssueCode; element?: string; message: st
 export type LayoutIssueCode =
   | "LAYOUT_MISSING" | "SOURCE_UNKNOWN" | "MISSING_HEADLINE" | "MISSING_INTERFACE" | "OUT_OF_CANVAS" | "TOO_SMALL"
   | "OVERLAP" | "FOCAL_COMPETITION" | "INTERFACE_ILLEGIBLE" | "INTERFACE_TRIMMED" | "TEXT_OVERFLOW" | "LABEL_REJECTED"
-  | "MUST_SHOW_ABSENT" | "PHOTO_MISSING_AREA";
+  | "MUST_SHOW_ABSENT" | "MUST_SHOW_UNCONFIRMED" | "MUST_SHOW_OFF_CANVAS" | "PHOTO_MISSING_AREA";
 
 // ------------------------------------------------------------------------------------------------ schema do Diretor
 
@@ -91,14 +105,18 @@ export const layoutSpecSchema = {
     elements: {
       type: "array", items: {
         type: "object", additionalProperties: false,
-        required: ["id", "role", "rect", "layer", "align", "size", "color", "source", "region", "frame", "mustShow", "shape", "opacity", "text", "treatment"],
+        required: ["id", "role", "rect", "layer", "align", "size", "color", "source", "region", "frame", "mustShow", "shape", "opacity", "text", "treatment", "tilt", "rotate", "style", "pointTo", "fill"],
         properties: {
           id: { type: "string" }, role: { type: "string", enum: ["headline", "support", "cta", "logo", "interface", "product", "shape", "label"] },
           rect: box, layer: { type: "integer" }, align: { type: "string", enum: ["left", "center", "right"] }, size: { type: "integer" },
           color: { type: "string", enum: ["auto", "foreground", "accent", "primary", "inverse", "muted"] }, source: { type: "string" }, region: box,
-          frame: { type: "string", enum: ["browser", "card", "phone", "none"] }, mustShow: { type: "array", items: { type: "string" } },
+          frame: { type: "string", enum: ["browser", "card", "phone", "circle", "none"] }, mustShow: { type: "array", items: { type: "string" } },
           shape: { type: "string", enum: ["rect", "rounded", "circle", "line", "none"] }, opacity: { type: "number" }, text: { type: "string" },
           treatment: { type: "string", enum: ["cutout", "framed", "none"] },
+          tilt: { type: "string", enum: ["none", "left", "right"] }, rotate: { type: "number" },
+          style: { type: "string", enum: ["plain", "tight", "caps", "pill", "marker"] },
+          pointTo: { type: "object", additionalProperties: false, required: ["x", "y"], properties: { x: { type: "number" }, y: { type: "number" } } },
+          fill: { type: "string", enum: ["solid", "gradient", "glow", "outline"] },
         },
       },
     },
@@ -122,8 +140,104 @@ export function layoutBriefLines(input: { screens?: readonly LayoutScreen[]; pro
     `REGRAS FÍSICAS (o sistema confere ANTES de gerar e devolve para você corrigir): texto e logo dentro de ${SAFE_MARGIN} px da borda; texto que não cabe na caixa no corpo mínimo é recusado; a tela só é legível se o texto dela ficar com ≥ ${MIN_INTERFACE_TEXT_PX} px na arte — a largura máxima do trecho é ≈ (largura da caixa × ${UI_TEXT_CSS_PX} ÷ ${MIN_INTERFACE_TEXT_PX}) px da captura (ex.: caixa de 600 px mostra até ~${Math.floor((600 * UI_TEXT_CSS_PX) / MIN_INTERFACE_TEXT_PX)} px de largura da captura); texto sobre tela, produto, logo ou outro texto só se declarado em overlaps com o motivo; focal = id do elemento principal (ou "photo") — nenhum outro elemento visual pode ficar maior que ele; scrim = tratamento atrás do texto sobre foto ("none", "soft", "panel").`,
     ...(screens.length ? [`TAMANHO DAS TELAS (px da captura): ${screens.map((item) => `${item.key} ${item.width ?? "?"}×${item.height ?? "?"}${item.form === "mobile" ? " (celular)" : ""}`).join("; ")}.`] : []),
     ...(products.length ? [`FOTOS DE PRODUTO DISPONÍVEIS: ${products.map((item) => `${item.key} = ${item.label ?? item.id}`).join("; ")}.`] : []),
+    `RECURSOS DE DIREÇÃO DE ARTE (opcionais, por elemento): tela e produto podem SANGRAR (rect passando da borda do quadro — o que sai fica cortado; mantenha dentro o que precisa ser lido), tilt "left"/"right" (perspectiva com profundidade), rotate (−15 a 15 graus), frame "circle" (lupa: um detalhe da tela ampliado num círculo, em geral uma 2ª interface da mesma tela com region menor); texto com style "tight" (título como imagem: entrelinha e espaço apertados), "caps" (caixa alta espaçada), "pill" (texto numa pílula na cor da marca — chamada, etiqueta) ou "marker" (faixa de marca-texto atrás); label com pointTo {x,y} = fio do rótulo até o ponto do quadro que ele comenta (anotação que aponta o detalhe que prova o benefício; {0,0} = sem fio); shape com fill "gradient", "glow" (luz difusa da marca), "outline" ou "solid". Sem uso: tilt "none", rotate 0, style "plain", pointTo {0,0}, fill "solid".`,
     `Desenhe a composição que melhor conta ESTE conceito (assimetria, coluna, sangria, close, só tipografia, foto inteira…); o que você não puser em elements não aparece. Explique em layout.rationale como a composição serve à mensagem.`,
   ];
+}
+
+/**
+ * DIREÇÃO DE ARTE PUBLICITÁRIA (09/12/2026). Prova 028c (65e306c9): composição livre executada à risca, revisão 8,6 —
+ * e o cliente deu 6,7: "funcional, limpa e legível, mas parece apresentação de sistema, não publicidade de agência".
+ * O Diretor desenhava título no topo + captura centralizada + faixa de rodapé, porque nada no pedido falava de ofício
+ * de direção de arte. Princípios de agência (não moldes): o Diretor decide quando cada um serve.
+ */
+export function artDirectionLines(): string[] {
+  return [
+    `DIREÇÃO DE ARTE PUBLICITÁRIA — pense como diretor de arte de agência, não como quem monta um slide de apresentação do sistema:`,
+    `- Um protagonista domina o quadro (escala é impacto): o elemento principal ocupa grande parte da peça e os secundários ficam claramente menores; três blocos do mesmo peso = nenhuma hierarquia.`,
+    `- Tensão e profundidade em vez de pilha: sangria, sobreposição intencional (título encostando ou invadindo a tela de propósito), camadas, perspectiva, diagonal, close num detalhe. Alinhar tudo à esquerda em faixas empilhadas é o padrão de apresentação.`,
+    `- Tipografia como imagem: título curto e grande, entrelinha apertada, contraste de peso e tamanho; o destaque de cor numa palavra que carrega a ideia.`,
+    `- Espaço negativo é decisão: respiro em volta do protagonista; sobra sem função (coluna vazia, faixa morta) é desperdício.`,
+    `- Mostre o benefício, não só o produto: o detalhe da tela/produto que cumpre a promessa ampliado, anotado ou em uso.`,
+    `- Integração: tela ou produto real dentro de uma atmosfera (luz, sombra, superfície, contexto de uso) quando a emoção ou o contexto vendem mais que o objeto sozinho.`,
+    `- FOTO GERADA: gere quando ela traz o que os ativos reais não trazem (pessoa e emoção, uso real, ambiente, atmosfera, escala) e a peça fica claramente melhor; não gere quando a tela/produto real bem dirigido já é a peça mais forte. A decisão é pela comunicação, não pela economia.`,
+    `- Antes de fechar, pergunte: no feed, isto parece um anúncio de agência ou um slide de onboarding? Se for slide, redesenhe. "Título no topo + captura no meio + faixa de rodapé" só quando for comprovadamente a melhor ideia — e diga por quê em layout.rationale.`,
+  ];
+}
+
+// ------------------------------------------------------------------------------------------------ medidas da composição
+
+/** Parte da caixa dentro do quadro. */
+export function visibleBox(b: Box): Box {
+  const x0 = Math.max(0, b.x), y0 = Math.max(0, b.y), x1 = Math.min(W, b.x + b.w), y1 = Math.min(H, b.y + b.h);
+  return { x: x0, y: y0, w: Math.max(0, x1 - x0), h: Math.max(0, y1 - y0) };
+}
+
+export type CompositionMetrics = {
+  /** Área visível do protagonista (fração do quadro). */
+  focalShare: number;
+  /** Maior retângulo vazio (sem elemento nem foto), fração do quadro, e onde fica. */
+  emptyShare: number;
+  emptyZone?: string;
+  bleed: boolean;
+  depth: boolean;
+  columns: boolean;
+  /** Elementos empilhados em faixas, sem coluna, sangria nem profundidade (estrutura de apresentação). */
+  stacked: boolean;
+  /** Bordas esquerdas iguais na maioria dos elementos. */
+  leftAligned: boolean;
+  summary: string;
+};
+
+/**
+ * MEDIDAS OBJETIVAS DA ESTRUTURA (sem IA): protagonista, vazio, sangria, profundidade, colunas, pilha. Não bloqueiam
+ * nada — entram na revisão (régua objetiva ao lado do olhar) e na revisão de direção de arte do Diretor.
+ */
+export function compositionMetrics(spec: LayoutSpec): CompositionMetrics {
+  const items = spec.elements.filter((item) => item.role !== "logo");
+  const solid = items.filter((item) => item.role !== "shape");
+  const focal = spec.focal === "photo" ? (spec.background.subjectArea ?? spec.background.photo) : spec.elements.find((item) => item.id === spec.focal)?.rect;
+  const focalShare = focal ? Math.round((area(visibleBox(focal)) / (W * H)) * 100) / 100 : 0;
+  // Vazio: grade de 40 px; marca o que tem elemento (formas incluídas) ou foto.
+  const cell = 40, cols = Math.ceil(W / cell), rows = Math.ceil(H / cell);
+  const used = Array.from({ length: rows }, () => new Array<boolean>(cols).fill(false));
+  const mark = (b: Box) => { const v = visibleBox(b); for (let r = Math.floor(v.y / cell); r < Math.min(rows, Math.ceil((v.y + v.h) / cell)); r += 1) for (let c = Math.floor(v.x / cell); c < Math.min(cols, Math.ceil((v.x + v.w) / cell)); c += 1) used[r]![c] = true; };
+  if (spec.background.kind === "photo" && spec.background.photo) mark(spec.background.photo);
+  for (const item of spec.elements) if (!(item.role === "shape" && item.shape === "line")) mark(item.rect);
+  let best = { a: 0, r0: 0, c0: 0, r1: 0, c1: 0 };
+  const heights = new Array<number>(cols).fill(0);
+  for (let r = 0; r < rows; r += 1) {
+    for (let c = 0; c < cols; c += 1) heights[c] = used[r]![c] ? 0 : heights[c]! + 1;
+    for (let c = 0; c < cols; c += 1) {
+      let minH = Infinity;
+      for (let k = c; k < cols && heights[k]! > 0; k += 1) {
+        minH = Math.min(minH, heights[k]!);
+        const a = minH * (k - c + 1);
+        if (a > best.a) best = { a, r0: r - minH + 1, c0: c, r1: r, c1: k };
+      }
+    }
+  }
+  const emptyShare = Math.round(((best.a * cell * cell) / (W * H)) * 100) / 100;
+  const emptyZone = best.a ? zone({ x: best.c0 * cell, y: best.r0 * cell, w: (best.c1 - best.c0 + 1) * cell, h: (best.r1 - best.r0 + 1) * cell }) : undefined;
+  const bleed = items.some((item) => !isTextRole(item.role) && (item.rect.x < 0 || item.rect.y < 0 || item.rect.x + item.rect.w > W || item.rect.y + item.rect.h > H));
+  const depth = items.some((item) => (item.tilt && item.tilt !== "none") || Math.abs(item.rotate ?? 0) >= 2 || item.frame === "circle")
+    || spec.overlaps.some((o) => { const a = spec.elements.find((e) => e.id === o.a), b = spec.elements.find((e) => e.id === o.b); return Boolean(a && b && a.role !== "shape" && b.role !== "shape" && a.role !== "logo" && b.role !== "logo"); });
+  const columns = solid.some((a, i) => solid.slice(i + 1).some((b) => {
+    const v = Math.min(a.rect.y + a.rect.h, b.rect.y + b.rect.h) - Math.max(a.rect.y, b.rect.y);
+    const hDisjoint = a.rect.x + a.rect.w <= b.rect.x + 8 || b.rect.x + b.rect.w <= a.rect.x + 8;
+    return hDisjoint && v > 0.3 * Math.min(a.rect.h, b.rect.h);
+  }));
+  const lefts = solid.map((item) => Math.round(item.rect.x / 16));
+  const mode = lefts.length ? Math.max(...lefts.map((value) => lefts.filter((other) => Math.abs(other - value) <= 1).length)) : 0;
+  const leftAligned = solid.length >= 3 && mode >= Math.ceil(solid.length * 0.75);
+  const stacked = !columns && !bleed && !depth;
+  const parts = [
+    `protagonista ${Math.round(focalShare * 100)}% do quadro`,
+    stacked ? `estrutura em pilha (faixas umas sobre as outras, sem coluna, sangria nem profundidade)` : [columns ? "colunas" : "", bleed ? "sangria" : "", depth ? "profundidade/sobreposição" : ""].filter(Boolean).join(" + "),
+    leftAligned ? "quase tudo alinhado na mesma margem esquerda" : "",
+    emptyShare >= 0.06 ? `maior área vazia ${Math.round(emptyShare * 100)}% do quadro (${emptyZone})` : "sem área vazia relevante",
+  ].filter(Boolean);
+  return { focalShare, emptyShare, ...(emptyZone ? { emptyZone } : {}), bleed, depth, columns, stacked, leftAligned, summary: parts.join("; ") };
 }
 
 // ------------------------------------------------------------------------------------------------ conferência
@@ -154,6 +268,16 @@ function clampBox(raw: unknown): Box | undefined {
   w = x1 - x; h = y1 - y;
   return w > 0 && h > 0 ? { x, y, w, h } : undefined;
 }
+/** Caixa que pode SANGRAR (passar da borda): mantida como pedida se ao menos 35% dela fica dentro do quadro. */
+function bleedBox(raw: unknown): Box | undefined {
+  const r = raw as Record<string, unknown> | undefined;
+  if (!r) return undefined;
+  const b = { x: Math.round(num(r.x)), y: Math.round(num(r.y)), w: Math.round(num(r.w)), h: Math.round(num(r.h)) };
+  if (b.w <= 0 || b.h <= 0 || b.w > 3 * W || b.h > 3 * H) return undefined;
+  const inside = area(visibleBox(b));
+  if (inside < 0.35 * area(b)) return undefined;
+  return b;
+}
 /** Região em frações 0..1 (w = 0 → ausente). */
 function fractionBox(raw: unknown): Box | undefined {
   const r = raw as Record<string, unknown> | undefined;
@@ -182,7 +306,7 @@ export function interfaceViewport(rect: Box, frame: LayoutElement["frame"]): Box
  * proporção da caixa que CONTÉM a região pedida, centrado nela e dentro da captura. Só quando a captura não tem
  * altura/largura para isso o trecho é aparado (registrado). Devolve também a altura do texto da interface na arte.
  */
-export function fitInterfaceRegion(region: Box | undefined, capture: { width: number; height: number; devicePixelRatio?: number }, viewport: Box) {
+export function fitInterfaceRegion(region: Box | undefined, capture: { width: number; height: number; devicePixelRatio?: number }, viewport: Box, options: { center?: boolean } = {}) {
   const cw = capture.width, ch = capture.height;
   const want = region ? { x: region.x * cw, y: region.y * ch, w: region.w * cw, h: region.h * ch } : { x: 0, y: 0, w: cw, h: ch };
   const aspect = viewport.h / viewport.w;
@@ -196,13 +320,17 @@ export function fitInterfaceRegion(region: Box | undefined, capture: { width: nu
   // começo da região — a leitura começa à esquerda (demo 08/12: centrado, o título "Escolhidos…" perdia o começo).
   // Vertical: a partir do TOPO da região (o começo do que importa sempre visível). Sem região: a página do topo.
   const x = Math.max(0, Math.min(cw - w, w >= want.w ? want.x + want.w / 2 - w / 2 : want.x));
-  const y = region ? Math.max(0, Math.min(ch - h, want.y)) : 0;
+  // Lente circular (09/12/2026): o círculo corta os cantos — o recorte fica CENTRADO no trecho pedido nos dois eixos.
+  const y = region ? Math.max(0, Math.min(ch - h, options.center ? want.y + want.h / 2 - h / 2 : want.y)) : 0;
   const crop = { x: Math.round(x), y: Math.round(y), w: Math.round(Math.min(w, cw)), h: Math.round(Math.min(h, ch)) };
   const zoom = viewport.w / crop.w;
   const textPx = Math.round(UI_TEXT_CSS_PX * (capture.devicePixelRatio ?? 1) * zoom * 10) / 10;
   const lostShare = region ? 1 - intersectionArea(crop, want) / Math.max(1, area(want)) : 0;
   return { crop, zoom: Math.round(zoom * 1000) / 1000, textPx, trimmed: trimmed && lostShare > 0.05, lostShare: Math.round(lostShare * 100) / 100 };
 }
+
+/** Lado de trás da tela em perspectiva (tilt): fração da altura do lado da frente. */
+export const TILT_SCALE = 0.86;
 
 /** Fração máxima do trecho pedido que pode ficar fora do recorte antes de bloquear. */
 export const MAX_REGION_LOSS = 0.25;
@@ -275,8 +403,10 @@ export function sanitizeLayoutSpec(raw: unknown, ctx: SanitizeLayoutContext): Sa
     if (!role) continue;
     let id = cut(item.id, 24).replace(/[^\w-]/g, "") || `${role}${index + 1}`;
     while (seen.has(id)) id = `${id}_${index}`;
-    const rawRect = clampBox(item.rect);
-    if (!rawRect) { block("OUT_OF_CANVAS", `${id} (${role}) sem caixa válida dentro do quadro`, id); continue; }
+    // SANGRIA (09/12/2026): tela, produto e forma podem passar da borda (o que sai é cortado); ao menos 35% dentro.
+    const bleeds = role === "interface" || role === "product" || role === "shape";
+    const rawRect = bleeds ? bleedBox(item.rect) : clampBox(item.rect);
+    if (!rawRect) { block("OUT_OF_CANVAS", `${id} (${role}) sem caixa válida dentro do quadro${bleeds ? " (sangria: ao menos 35% da caixa precisa ficar dentro)" : ""}`, id); continue; }
     let rect = rawRect;
     if (isTextRole(role) || role === "logo") {
       const safe = insideSafe(rect);
@@ -288,12 +418,32 @@ export function sanitizeLayoutSpec(raw: unknown, ctx: SanitizeLayoutContext): Sa
     const element: LayoutElement = {
       id, role, rect, layer: Math.round(num(item.layer, index)), align: item.align === "center" || item.align === "right" ? item.align : "left",
       size: Math.max(0, Math.min(200, Math.round(num(item.size)))), color: ["foreground", "accent", "primary", "inverse", "muted"].includes(String(item.color)) ? (item.color as LayoutColor) : "auto",
-      frame: ["browser", "card", "phone"].includes(String(item.frame)) ? (item.frame as LayoutElement["frame"]) : "none",
+      frame: ["browser", "card", "phone", "circle"].includes(String(item.frame)) ? (item.frame as LayoutElement["frame"]) : "none",
       mustShow: (Array.isArray(item.mustShow) ? item.mustShow : []).map((text) => cut(text, 80)).filter(Boolean).slice(0, 4),
       shape: ["rect", "rounded", "circle", "line"].includes(String(item.shape)) ? (item.shape as LayoutElement["shape"]) : "none",
       opacity: Math.max(0, Math.min(1, num(item.opacity, 1))) || 1,
       treatment: item.treatment === "cutout" || item.treatment === "framed" ? item.treatment : "none",
     };
+    // Recursos de direção de arte (só onde se aplicam; o resto é ignorado e registrado).
+    const tilt = item.tilt === "left" || item.tilt === "right" ? item.tilt : "none";
+    if (tilt !== "none") { if (role === "interface" || role === "product") element.tilt = tilt; else adjustments.push(`${id}: perspectiva só vale para tela ou produto — ignorada`); }
+    const rotate = Math.round(Math.max(-15, Math.min(15, num(item.rotate))) * 10) / 10;
+    if (Math.abs(rotate) >= 0.5) { if (role === "interface" || role === "product" || role === "shape") element.rotate = rotate; else adjustments.push(`${id}: rotação só vale para tela, produto ou forma — ignorada`); }
+    if (element.tilt && element.rotate) { delete element.rotate; adjustments.push(`${id}: perspectiva e rotação juntas — mantida a perspectiva`); }
+    const style = ["tight", "caps", "pill", "marker"].includes(String(item.style)) ? (item.style as LayoutElement["style"]) : "plain";
+    if (style !== "plain") { if (isTextRole(role)) element.style = style; }
+    const pointRaw = item.pointTo as Record<string, unknown> | undefined;
+    const point = pointRaw ? { x: Math.round(num(pointRaw.x)), y: Math.round(num(pointRaw.y)) } : undefined;
+    if (role === "label" && point && (point.x > 0 || point.y > 0) && point.x < W && point.y < H) element.pointTo = point;
+    const fill = ["gradient", "glow", "outline"].includes(String(item.fill)) ? (item.fill as LayoutElement["fill"]) : "solid";
+    if (role === "shape" && fill !== "solid") element.fill = fill;
+    if (element.frame === "circle" && role !== "interface") element.frame = "none";
+    // Janela de navegador, celular e lupa ficam retos (a moldura não acompanha perspectiva/rotação no compositor).
+    if ((element.tilt || element.rotate) && role === "interface" && ["browser", "phone", "circle"].includes(element.frame)) {
+      delete element.tilt; delete element.rotate;
+      adjustments.push(`${id}: perspectiva/rotação valem para tela em recorte ("card") ou sem moldura — moldura ${element.frame} fica reta`);
+    }
+    if (element.tilt && role === "product") { delete element.tilt; adjustments.push(`${id}: perspectiva só vale para tela — produto usa rotate`); }
     if (role === "interface") {
       const key = cut(item.source, 8).toUpperCase();
       const screen = screens.get(key);
@@ -356,8 +506,9 @@ export function sanitizeLayoutSpec(raw: unknown, ctx: SanitizeLayoutContext): Sa
   for (const [i, a] of solid.entries()) {
     for (const b of solid.slice(i + 1)) {
       if (!(isTextRole(a.role) || isTextRole(b.role) || a.role === "logo" || b.role === "logo")) continue;
-      const shared = intersectionArea(a.rect, b.rect);
-      if (shared > 0.04 * Math.min(area(a.rect), area(b.rect)) && !declared(a.id, b.id)) block("OVERLAP", `${a.id} (${a.role}) e ${b.id} (${b.role}) se sobrepõem em ${Math.round((shared / Math.min(area(a.rect), area(b.rect))) * 100)}% sem sobreposição declarada`, a.id);
+      const va = visibleBox(a.rect), vb = visibleBox(b.rect);
+      const shared = intersectionArea(va, vb);
+      if (shared > 0.04 * Math.min(area(va), area(vb)) && !declared(a.id, b.id)) block("OVERLAP", `${a.id} (${a.role}) e ${b.id} (${b.role}) se sobrepõem em ${Math.round((shared / Math.min(area(va), area(vb))) * 100)}% sem sobreposição declarada`, a.id);
     }
   }
 
@@ -366,10 +517,11 @@ export function sanitizeLayoutSpec(raw: unknown, ctx: SanitizeLayoutContext): Sa
   const focalElement = elements.find((item) => item.id === focalId);
   const focal = focalElement ? focalId : focalId === "photo" && kind === "photo" ? "photo" : (elements.find((item) => VISUAL_ROLES.has(item.role)) ?? elements.find((item) => item.role === "headline"))?.id ?? "photo";
   if (focal !== focalId) adjustments.push(`ponto focal "${focalId || "vazio"}" inexistente: considerado ${focal}`);
-  const focalArea = focal === "photo" ? area(background.subjectArea ?? background.photo ?? { x: 0, y: 0, w: W, h: H }) : area(elements.find((item) => item.id === focal)!.rect);
+  const focalArea = focal === "photo" ? area(background.subjectArea ?? background.photo ?? { x: 0, y: 0, w: W, h: H }) : area(visibleBox(elements.find((item) => item.id === focal)!.rect));
   if (focalElement && !isTextRole(focalElement.role)) {
     for (const item of elements.filter((entry) => VISUAL_ROLES.has(entry.role) && entry.id !== focal)) {
-      if (area(item.rect) > focalArea * 1.15) block("FOCAL_COMPETITION", `${item.id} (${item.role}) ocupa ${Math.round(area(item.rect) / 1000)} mil px², mais que o ponto focal ${focal} (${Math.round(focalArea / 1000)} mil px²) — compete com ele`, item.id);
+      const visible = area(visibleBox(item.rect));
+      if (visible > focalArea * 1.15) block("FOCAL_COMPETITION", `${item.id} (${item.role}) ocupa ${Math.round(visible / 1000)} mil px², mais que o ponto focal ${focal} (${Math.round(focalArea / 1000)} mil px²) — compete com ele`, item.id);
     }
   }
 
@@ -389,10 +541,14 @@ export function interfaceIssues(elements: readonly LayoutElement[], screens: rea
     const screen = screens.find((entry) => entry.id === item.source);
     if (!screen?.width || !screen.height) continue;
     const viewport = interfaceViewport(item.rect, item.frame);
-    const fit = fitInterfaceRegion(item.region, { width: screen.width, height: screen.height, devicePixelRatio: screen.devicePixelRatio }, viewport);
+    const fitted = fitInterfaceRegion(item.region, { width: screen.width, height: screen.height, devicePixelRatio: screen.devicePixelRatio }, viewport, { center: item.frame === "circle" });
+    // Perspectiva encolhe o lado de trás da tela (~10%): a legibilidade é medida no lado menor.
+    const fit = item.tilt && item.tilt !== "none" ? { ...fitted, textPx: Math.round(fitted.textPx * TILT_SCALE * 10) / 10 } : fitted;
     if (fit.textPx < MIN_INTERFACE_TEXT_PX) {
-      const max = maxLegibleRegionWidth(viewport.w, screen.devicePixelRatio);
-      issues.push({ code: "INTERFACE_ILLEGIBLE", element: item.id, blocking: true, message: `${item.id}: o trecho de ${fit.crop.w} px de largura de ${item.sourceKey ?? item.source} numa caixa de ${viewport.w} px deixa o texto da tela com ${fit.textPx} px (mínimo ${MIN_INTERFACE_TEXT_PX}) — use um trecho de até ${max} px de largura (${(max / screen.width).toFixed(2)} da captura) ou uma caixa mais larga` });
+      // A largura máxima sugerida já desconta a perspectiva — senão a correção indicada continuaria barrada.
+      const tilted = fit !== fitted;
+      const max = Math.floor(maxLegibleRegionWidth(viewport.w, screen.devicePixelRatio) * (tilted ? TILT_SCALE : 1));
+      issues.push({ code: "INTERFACE_ILLEGIBLE", element: item.id, blocking: true, message: `${item.id}: o trecho de ${fit.crop.w} px de largura de ${item.sourceKey ?? item.source} numa caixa de ${viewport.w} px${tilted ? " em perspectiva" : ""} deixa o texto da tela com ${fit.textPx} px (mínimo ${MIN_INTERFACE_TEXT_PX}) — use um trecho de até ${max} px de largura (${(max / screen.width).toFixed(2)} da captura)${tilted ? ", a tela reta" : ""} ou uma caixa mais larga` });
     }
     // Perder parte do trecho pedido é mudar a decisão: acima de 25% bloqueia (o Diretor ajusta trecho ou caixa).
     if (fit.trimmed) issues.push({ code: "INTERFACE_TRIMMED", element: item.id, blocking: fit.lostShare > MAX_REGION_LOSS, message: `${item.id}: a captura ${item.sourceKey ?? item.source} não tem altura para o trecho pedido na proporção desta caixa — ${Math.round(fit.lostShare * 100)}% do trecho fica fora (o que cabe: ${fit.crop.w}×${fit.crop.h} px da captura). Use um trecho mais estreito, uma caixa menos alta ou outra captura` });
@@ -413,9 +569,25 @@ export function applyMustShow(spec: LayoutSpec, located: Record<string, Readonly
     const screen = screens.find((entry) => entry.id === item.source);
     if (item.role !== "interface" || !phrases?.length || !screen?.width || !screen.height) return item;
     const next = regionWithMustShow(item.region, phrases, { width: screen.width, height: screen.height });
-    for (const text of next.missing) issues.push({ code: "MUST_SHOW_ABSENT", element: item.id, blocking: true, message: `${item.id}: "${text}" não aparece na captura ${item.sourceKey ?? item.source} — a tela real não mostra esse texto (escolha outra tela, outro texto exigido ou nenhum)` });
+    // 09/12/2026 (prova 028c): o OCR não leu "Todos" (texto claro num botão escuro) e o sistema disse ao Diretor que a
+    // tela "não mostra esse texto" — falso; custou uma revisão e a reformulação do conceito. Não ser lido pelo OCR NÃO
+    // prova ausência: vira "não confirmado" (sem bloqueio) e a revisão visual, que vê a captura original, confere.
+    for (const text of next.missing) issues.push({ code: "MUST_SHOW_UNCONFIRMED", element: item.id, blocking: false, message: `${item.id}: "${text}" não foi confirmado pela leitura automática da captura ${item.sourceKey ?? item.source} (o texto pode existir — a revisão visual confere na captura original)` });
     if (next.expanded && next.region) adjustments.push(`${item.id}: trecho ampliado para mostrar ${phrases.filter((entry) => entry.box).map((entry) => `"${entry.text}"`).join(", ")}`);
-    return next.region ? { ...item, region: next.region } : item;
+    const moved = next.region ? { ...item, region: next.region } : item;
+    // Sangria: a frase exigida (localizada) precisa cair DENTRO do quadro — geometria, não leitura: aqui bloqueia.
+    const placed = phrases.filter((entry) => entry.box);
+    if (placed.length && (item.rect.x < 0 || item.rect.y < 0 || item.rect.x + item.rect.w > W || item.rect.y + item.rect.h > H)) {
+      const viewport = interfaceViewport(moved.rect, moved.frame);
+      const fit = fitInterfaceRegion(moved.region, { width: screen.width, height: screen.height, devicePixelRatio: screen.devicePixelRatio }, viewport, { center: moved.frame === "circle" });
+      for (const entry of placed) {
+        const b = entry.box!;
+        const x0 = viewport.x + (b.x - fit.crop.x) * fit.zoom, y0 = viewport.y + (b.y - fit.crop.y) * fit.zoom;
+        const x1 = x0 + b.w * fit.zoom, y1 = y0 + b.h * fit.zoom;
+        if (x0 < 0 || y0 < 0 || x1 > W || y1 > H) issues.push({ code: "MUST_SHOW_OFF_CANVAS", element: item.id, blocking: true, message: `${item.id}: "${entry.text}" fica fora do quadro por causa da sangria — mova a caixa ou o trecho para que ele apareça` });
+      }
+    }
+    return moved;
   });
   issues.push(...interfaceIssues(elements, screens));
   return { spec: { ...spec, elements }, issues, adjustments };

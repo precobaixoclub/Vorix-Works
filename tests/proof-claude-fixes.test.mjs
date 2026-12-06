@@ -163,3 +163,10 @@ test("cota descoberta é gravada na hora; logo: assinatura completa antes do sí
   assert.doesNotMatch(schedule, /codexQuota \?\?= quotaMessage/);
   assert.match(read("scripts/editorial/codex-social-render.mjs"), /\+ Number\(entry\.logo\.variant !== "SYMBOL"\) \* 4/);
 });
+
+test("auditoria: a decisão do Diretor nomeia o provedor real (o enum \"codex\" não aparece como provedor no relay)", () => {
+  const schedule = read("scripts/editorial/codex-social-schedule.mjs");
+  assert.match(schedule, /const directionDecisionLabel = \(decision\) => decision === "codex" \? `escolha da IA \(\$\{AI_ENGINE\}\) mantida`/);
+  assert.match(schedule, / · \$\{directionDecisionLabel\(direction\.direction\.decision\)\}/);
+  assert.doesNotMatch(schedule, / · \$\{direction\.direction\.decision\}/);
+});

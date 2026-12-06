@@ -80,6 +80,9 @@ const engineArgs = ({ model, effort }) => ["-c", `model_reasoning_effort="${effo
  */
 const relay = process.env.VORIX_AI_PROVIDER === "relay" ? createRelay({ dir: process.env.VORIX_RELAY_DIR }) : undefined;
 const AI_ENGINE = relay ? "claude-code (relay)" : "codex";
+// Auditoria (06/12/2026): "codex" no contrato do Diretor quer dizer "a escolha da IA foi mantida" (× override/fallback),
+// não o provedor — no texto da operação mostra o provedor real desta execução.
+const directionDecisionLabel = (decision) => decision === "codex" ? `escolha da IA (${AI_ENGINE}) mantida` : decision === "override" ? "escolha da IA ajustada pelo motor" : decision === "fallback" ? "plano da pauta (sem escolha válida da IA)" : String(decision ?? "");
 // Capacidades DECLARADAS pelo provedor antes da execução (ai-providers.mjs): o que falta é adaptado no brief e no schema
 // do Diretor, não descoberto no meio da produção. Codex: tudo disponível — pedido e schema idênticos aos de antes.
 const provider = describeProvider();
@@ -931,7 +934,7 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
       const keepFont = redo && redoJob?.previousTypography?.face && !/\b(fonte|letra|tipograf)/i.test(String(redoJob.reason ?? ""));
       if (direction?.direction?.typography && !keepFont) brand.typography = direction.direction.typography;
       operations.push({ step: "direção criativa", operation: "creative_direction", engine: AI_ENGINE, model: providerLabel(CODEX_ENGINE.creative), promptChars: selection.creativeBrief.prompt.length, durationMs: Date.now() - started, outcome: direction ? "ok" : "failed",
-        detail: (direction ? `${direction.record.name} (${direction.record.language})${direction.direction.typography ? ` · fonte ${direction.direction.typography.face}` : ""} · ${direction.direction.decision}${direction.direction.warnings.length ? ` · ${direction.direction.warnings.join("; ")}` : ""}` : "sem direção: segue o plano da pauta").slice(0, 300) });
+        detail: (direction ? `${direction.record.name} (${direction.record.language})${direction.direction.typography ? ` · fonte ${direction.direction.typography.face}` : ""} · ${directionDecisionLabel(direction.direction.decision)}${direction.direction.warnings.length ? ` · ${direction.direction.warnings.join("; ")}` : ""}` : "sem direção: segue o plano da pauta").slice(0, 300) });
     }
     await ledger.checkpoint("diretor", { director: direction?.record ? { ...direction.record, ...(direction.direction?.mustShow?.length ? { mustShow: direction.direction.mustShow } : {}) } : null });
     // SEM DIRETOR (07/12/2026): antes seguia "o plano da pauta" em silêncio — e o resgate conceitual decidia a peça. Fora do

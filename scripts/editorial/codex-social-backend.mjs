@@ -1582,6 +1582,32 @@ async function run() {
   const input = { ...scope, base: { caption, media }, destinations: accounts.map(accountId => ({ accountId, format })) };
   const checks = await c.social.posts.validate(input);
   for (const check of checks) requireCondition(!check.issues.length && !check.warnings.length, `${check.network}: ${[...check.issues.map(issue => issue.message), ...check.warnings].join(". ")}`);
+  // PROVA OPERACIONAL (06/12/2026): arte EXPERIMENTAL enviada SÓ PARA APROVAÇÃO no WhatsApp (mesmo fluxo dos vídeos de prova).
+  // O post é só o veículo do pedido: nasce aguardando aprovação, a decisão o encerra sem agendar nem publicar (ver
+  // whatsapp-approval-service: approvalOnly), a pauta continua disponível e a decisão não ensina a memória (NOT_EXPERIMENTAL).
+  if (mode === "validate" && request.approvalOnly === true) {
+    requireCondition(request.experimental === true, "Somente aprovação de imagem é exclusiva da prova experimental");
+    const guard = verifyApprovedArt(request.images.map(image => Buffer.from(image, "base64")), request.creative?.approvals);
+    requireCondition(guard.ok, guard.ok ? "" : guard.reason);
+    const { rows: [rule] } = await db.query(`select enabled, approver_phone from whatsapp_approval_rules where tenant_id=$1 and workspace_id=$2`, [tenantId, workspaceId]);
+    requireCondition(rule?.enabled === true && Boolean(rule.approver_phone), "Aprovação pelo WhatsApp desligada para esta marca — envio bloqueado (sem ela o post seria agendado)");
+    const experimentKey = `editorial:experimental:${idea.id}:${createHash("sha256").update(request.images.join("")).digest("hex").slice(0, 16)}`;
+    const sent = await c.publicationRepository.getPlanByIdempotency({ ...scope, idempotencyKey: `social:${experimentKey}` });
+    requireCondition(!sent || sent.state === "cancelled", "Esta arte experimental já foi enviada para aprovação");
+    // Horário só de referência, 7 dias à frente: o pedido "somente aprovação" nunca agenda (nem por prazo).
+    const testSlot = `${new Intl.DateTimeFormat("sv-SE", { timeZone: timezone, dateStyle: "short" }).format(new Date(Date.now() + 7 * 86400000))}T23:00`;
+    const post = await c.social.posts.create({ ...input, actor, idempotencyKey: experimentKey, when: { mode: "schedule", localDateTime: testSlot, timezone }, source: {
+      artifacts: [{ artifactId: idea.id, artifactType: "image", schemaId: "social.post", schemaVersion: 1,
+        checksum: createHash("sha256").update(media.map(item => item.url).join("\n")).digest("hex"),
+        payload: { editorialIdeaId: idea.id, externalId: idea.externalId, imageUrls: media.map(item => item.url), ...(creativeRecord ? { creative: creativeRecord } : {}),
+          approvalOnly: true, experimental: true, ideaTitle: `[teste] ${idea.title}`.slice(0, 120), concept: `Legenda: ${caption}`.slice(0, 400) } }],
+    } });
+    if (post.state !== "AWAITING_APPROVAL") {
+      await c.social.posts.cancel({ ...scope, postId: post.id, actor }).catch(() => undefined);
+      throw new Error(`Post de aprovação nasceu em ${post.state} (esperado AWAITING_APPROVAL) — cancelado, nada será publicado`);
+    }
+    return { awaitingApproval: summarizes(post), idea: idea.externalId, experimental: true, caption };
+  }
   if (mode === "validate") return { validated: true, idea: idea.externalId, screens: media.length, networks: checks.map(check => check.network) };
   // Nenhuma peça reprovada volta: a mesma sequência de imagens com a mesma legenda de uma versão que o cliente
   // reprovou é bloqueada aqui, no backend, para qualquer origem (piloto, refação, recuperação).

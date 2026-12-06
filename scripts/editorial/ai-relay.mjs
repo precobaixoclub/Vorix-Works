@@ -1,0 +1,90 @@
+// PROVEDOR "RELAY" DE IA (06/12/2026, prova operacional com o Claude Code como motor — SÓ HOMOLOGAÇÃO).
+// O motor continua o mesmo: em vez de `codex exec`, cada etapa de julgamento (Diretor, revisões, editor de layout,
+// refação) grava um PEDIDO na pasta do relay — a instrução exata, o schema da resposta e as imagens — e espera a
+// RESPOSTA. Quem responde é um agente isolado do Claude Code que só vê esse pedido (mesmo contrato do `codex exec
+// --ephemeral`: instrução + imagens + schema → JSON). Nada é decidido fora do pedido.
+// Liga com VORIX_AI_PROVIDER=relay (e VORIX_RELAY_DIR). Produção não define a chave: o Codex continua o provedor.
+// A geração de foto (GPT Image) não tem equivalente no Claude: o adaptador declara a etapa indisponível.
+// JavaScript puro (host).
+
+import { copyFile, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { basename, extname, join } from "node:path";
+
+/** Modelo por papel: criação (Diretor, reescrita da refação) no forte; julgamentos no intermediário. */
+export function relayModelFor(role, env = process.env) {
+  return role === "creative" ? env.VORIX_RELAY_CREATIVE_MODEL || "opus" : env.VORIX_RELAY_ROUTINE_MODEL || "sonnet";
+}
+
+/** Orçamento da prova: número máximo de chamadas (o pedido além dele falha antes de ser gravado). */
+export function relayBudget(env = process.env) {
+  const calls = Number(env.VORIX_AI_MAX_CALLS);
+  return { maxCalls: Number.isFinite(calls) && calls > 0 ? Math.floor(calls) : 12 };
+}
+
+const slug = (text) => String(text ?? "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "etapa";
+
+/**
+ * Cria o relay. `dir`: pasta da prova (pedidos numerados). `wait(ms)`: espera (injetável nos testes).
+ * Cada pedido: <dir>/<NN>-<etapa>/pedido.json + imagens; a resposta chega em resposta.json ({ output, meta }).
+ */
+export function createRelay({ dir, timeoutMs = 45 * 60_000, pollMs = 3000, budget = relayBudget(), wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), now = () => Date.now() } = {}) {
+  if (!dir) throw new Error("VORIX_RELAY_DIR obrigatório com VORIX_AI_PROVIDER=relay");
+  let calls = 0;
+  const log = [];
+  return {
+    get calls() { return calls; },
+    log,
+    async ask({ step, role = "routine", prompt, schema, images = [] }) {
+      if (calls >= budget.maxCalls) throw new Error(`ORCAMENTO_IA: limite de ${budget.maxCalls} chamadas da prova atingido — etapa "${step}" não executada`);
+      calls += 1;
+      const id = `${String(calls).padStart(2, "0")}-${slug(step)}`;
+      const folder = join(dir, id);
+      await mkdir(folder, { recursive: true });
+      const names = [];
+      for (const [index, path] of images.entries()) {
+        const name = `imagem-${String(index + 1).padStart(2, "0")}-${slug(basename(path, extname(path)))}${extname(path).toLowerCase() || ".jpg"}`;
+        await copyFile(path, join(folder, name));
+        names.push(name);
+      }
+      const model = relayModelFor(role);
+      const request = { id, step, role, model, createdAt: new Date(now()).toISOString(), images: names, schema, prompt, promptChars: prompt.length };
+      await writeFile(join(folder, "pedido.json"), JSON.stringify(request, null, 1));
+      const started = now();
+      for (;;) {
+        const raw = await readFile(join(folder, "resposta.json"), "utf8").catch(() => undefined);
+        if (raw) {
+          let parsed;
+          try { parsed = JSON.parse(raw); } catch { throw new Error(`Resposta do relay inválida (${id})`); }
+          if (parsed?.error) throw new Error(`Relay: ${String(parsed.error).slice(0, 300)}`);
+          if (!parsed?.output || typeof parsed.output !== "object") throw new Error(`Relay sem o objeto pedido (${id})`);
+          const meta = { id, step, model: parsed.meta?.model ?? model, durationMs: now() - started, ...(parsed.meta ?? {}) };
+          log.push(meta);
+          return { output: parsed.output, meta };
+        }
+        if (now() - started > timeoutMs) throw new Error(`Tempo limite do relay (${Math.round(timeoutMs / 60000)} min) em ${id}`);
+        await wait(pollMs);
+      }
+    },
+  };
+}
+
+/** Consumo no formato do registro do piloto (por etapa), a partir do que o agente informou (tokens totais quando só houver isso). */
+export function relayUsageRow(meta) {
+  const input = Number(meta?.inputTokens ?? 0), cached = Number(meta?.cachedInputTokens ?? 0), output = Number(meta?.outputTokens ?? 0);
+  const total = Number(meta?.totalTokens ?? input + output);
+  return { inputTokens: input || (output ? 0 : total), cachedInputTokens: cached, outputTokens: output, totalTokens: total, measured: Boolean(meta?.inputTokens || meta?.outputTokens) ? "por tipo" : meta?.totalTokens ? "total do agente (sem divisão entrada/saída)" : "não informado" };
+}
+
+/** Pedidos ainda sem resposta (para o operador do relay). */
+export async function pendingRequests(dir) {
+  const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+  const pending = [];
+  for (const entry of entries.filter((item) => item.isDirectory()).sort((a, b) => a.name.localeCompare(b.name))) {
+    const has = async (file) => Boolean(await readFile(join(dir, entry.name, file)).catch(() => undefined));
+    if (await has("pedido.json") && !(await has("resposta.json"))) pending.push(entry.name);
+  }
+  return pending;
+}
+
+/** Linha para o Diretor quando o provedor não gera fotografia (limite técnico registrado, não preferência criativa). */
+export const NO_PHOTO_LINE = `LIMITE TÉCNICO DESTA EXECUÇÃO (registrado): a geração de fotografia (GPT Image) está indisponível com o provedor de IA atual — background.kind "photo" não pode ser gerado e uma cena gerada cairia na composição controlada. Escolha uma estratégia executável sem foto gerada (telas reais S1…, produtos reais, formas, rótulos e tipografia da marca, com os recursos de direção de arte). É um limite desta execução, não uma preferência criativa.`;

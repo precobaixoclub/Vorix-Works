@@ -188,6 +188,12 @@ test("repetição: imagem quase idêntica ou mesma estrutura seguida é reprovad
   assert.equal(assessVariety(item("ffff0000ffff0000", "x", "s"), [item("ffff0000ffff0000", "x", "s")]).ok, false);
   const layout = assessVariety(item("aaaa0000aaaa0000", "print_detail"), [item("0000ffff0000ffff", "print_detail"), item("ffffffff00000000", "print_detail")]);
   assert.ok(layout.findings.some((finding) => finding.code === "REPETITION_LAYOUT"));
+  // Composição livre (designer programático): o arquétipo é a estratégia, não um molde — 3ª peça do designer com arte
+  // diferente passa (refação RAA-049 barrada por isso); arte quase igual continua reprovada pela camada perceptual.
+  const free = (dHashValue) => ({ archetype: "designer_programatico", textLayout: "free", productCount: 0, palette: [], dHash: dHashValue });
+  assert.equal(assessVariety(free("aaaa0000aaaa0000"), [free("0000ffff0000ffff"), free("ffffffff00000000")]).ok, true);
+  const copy = assessVariety(free("aaaa0000aaaa0000"), [free("aaaa0000aaaa0001"), free("ffffffff00000000")]);
+  assert.deepEqual(copy.findings.map((finding) => finding.code), ["REPETITION_PERCEPTUAL"]);
 });
 
 test("Quality Gate: produto errado não passa por ter a paleta certa; tela fictícia/vazia reprova; composição fiel aprova", () => {

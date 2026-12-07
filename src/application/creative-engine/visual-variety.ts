@@ -12,7 +12,8 @@
 
 export type VisualFingerprint = {
   archetype: string;
-  textLayout: "top" | "left" | "bottom";
+  /** "free" = composição livre (designer programático, peça por estratégia): não há molde de layout para comparar. */
+  textLayout: "top" | "left" | "bottom" | "free";
   productCount: number;
   /** Até 3 cores dominantes (#RRGGBB). */
   palette: string[];
@@ -72,7 +73,10 @@ export function assessVariety(candidate: VisualFingerprint, history: readonly Vi
     }
   });
   // Mesma estrutura em 2 das 3 últimas peças = layout repetido, mesmo com fotos diferentes.
-  const sameStructure = recent.slice(0, 3).filter((item) => structuralKey(item) === structuralKey(candidate)).length;
+  // COMPOSIÇÃO LIVRE (07/12/2026, refação RAA-049): em "free" o arquétipo nomeia a ESTRATÉGIA (designer_programatico), não
+  // um molde — toda peça do designer tem a mesma "estrutura" por definição e a 3ª era barrada como repetida. Nesse caso vale
+  // só a camada perceptual acima (a arte em si), que continua recusando a peça quase igual.
+  const sameStructure = candidate.textLayout === "free" ? 0 : recent.slice(0, 3).filter((item) => structuralKey(item) === structuralKey(candidate)).length;
   if (sameStructure >= 2) {
     findings.push({ code: "REPETITION_LAYOUT", message: `Mesma composição (${candidate.archetype}, texto ${candidate.textLayout}) em ${sameStructure} das 3 peças anteriores.`, againstIndex: 0 });
   }

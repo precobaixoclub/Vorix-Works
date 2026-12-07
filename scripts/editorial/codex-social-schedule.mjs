@@ -20,10 +20,23 @@ import { quotaBlocked, readQuotaState, readRateLimits, recordQuotaExhausted } fr
 import { knowledgeForIdea, knowledgeLines, loadBrandKnowledge } from "./brand-knowledge.mjs";
 import { loadCreativeReferences, referenceLines } from "./creative-references.mjs";
 import { createRelay, createServerClaude, NO_PHOTO_LINE, relayModelFor, relayUsageRow } from "./ai-relay.mjs";
-import { capabilitiesForBrief, describeProvider, directorSchemaFor } from "./ai-providers.mjs";
+import { capabilitiesForBrief, claudeFallbackEnv, describeProvider, directorSchemaFor } from "./ai-providers.mjs";
 import { saveVersion } from "./version-store.mjs";
 import { artImprovement, assetCapacityLines, availableStrategies, commercialProblems, kitAssetGaps, ownKitStrategiesOn, pickStrategy, STRATEGIES, strategyBriefLines, usesOwnProduction, versionChoice, withStrategy } from "./creative-strategies.mjs";
 import { adoptReturn, contactSheetFiles, verifyDerivedProducts, copyDesignFiles, designEvidence, designerContainerSession, designerLimits, designerPreflight, designerPrompt, designerSmokeRender, designerSchema, designPackage, fullAdEvidence, fullAdOps, fullAdPrompt, fullAdSchema, IMGTOOL, keepRejectedImages, keptApprovedText, loadDesignSource, missingReferences, ocrTextGaps, prepareDesignKit, referenceProblems, renderDesignKit, repairLogoReferences, restoreProtected, runCapture, sansMarginName, saveDesignSource, snapshotProtected } from "./design-studio.mjs";
+
+// RESERVA AUTOMÁTICA (07/12/2026): cota do Codex esgotada (estado gravado) → esta mesma execução roda de novo, já com o
+// Claude do servidor (claudeFallbackEnv), ANTES de qualquer trabalho; saída e código do filho passam direto (o executor de
+// refação lê a última linha). Cota de volta → segue no Codex, sem mudança. VORIX_CLAUDE_FALLBACK=off desliga.
+{
+  const fallback = claudeFallbackEnv(process.env, quotaBlocked(await readQuotaState("/var/lib/vorix-codex/codex-quota.json").catch(() => undefined)), { claudeReady: existsSync("/etc/vorix-claude/oauth-token") });
+  if (fallback) {
+    console.error(JSON.stringify({ time: new Date().toISOString(), fallback: "claude (servidor)", reason: fallback.VORIX_AI_FALLBACK_REASON }));
+    const child = spawn(process.execPath, process.argv.slice(1), { stdio: "inherit", env: { ...process.env, ...fallback } });
+    for (const signal of ["SIGTERM", "SIGINT"]) process.on(signal, () => child.kill(signal));
+    process.exit(await new Promise((resolve) => child.once("close", (code) => resolve(code ?? 1))));
+  }
+}
 
 const basedir = new URL("./", import.meta.url);
 const agentHome = "/var/lib/vorix-codex";

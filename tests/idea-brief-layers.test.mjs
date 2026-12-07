@@ -214,7 +214,7 @@ test("piloto e refação consultam o estado da cota ANTES de chamar o Codex (sem
   assert.ok(gate > 0 && gate < schedule.indexOf("const wantsResearch = Boolean(selection.site"), "a trava vem antes da pesquisa e do Diretor");
   assert.ok(gate < schedule.indexOf("await researchFacts("), "a trava vem antes da chamada real da pesquisa");
   assert.match(schedule, /const storedQuota = probeImage \? undefined : quotaBlocked\(await readQuotaState\(QUOTA_FILE\)\);/);
-  assert.match(redo, /const quota = job\.video \? undefined : quotaBlocked\(/);
+  assert.match(redo, /const codexBlocked = job\.video \|\| serverClaude \? undefined : quotaBlocked\(/);
   // Chave da pauta em camadas DESLIGADA por padrão (só "on" liga).
   assert.match(schedule, /const BRIEF_LAYERS = process\.env\.VORIX_BRIEF_LAYERS === "on";/);
   const comparativa = readFileSync(new URL("../scripts/editorial/art-studio/comparativa.mjs", import.meta.url), "utf8");

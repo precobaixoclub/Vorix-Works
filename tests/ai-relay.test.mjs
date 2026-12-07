@@ -205,8 +205,36 @@ test("executor de refação: horário 12h/19h de outro dia agenda com VORIX_SLOT
   assert.deepEqual(plan({ slot: "2026-12-07T12:00" }, "2026-12-07", at(evening)), { hour: "12", mode: "publish" });
   assert.equal(plan({ slot: "2026-12-08T15:00" }, "2026-12-07", at(evening)).mode, "publish");
   assert.equal(plan({ slot: "2026-12-20T12:00" }, "2026-12-07", at(evening)).mode, "publish");
-  assert.match(source, /const quota = job\.video \|\| serverClaude \? undefined : quotaBlocked\(/);
+  assert.match(source, /const codexBlocked = job\.video \|\| serverClaude \? undefined : quotaBlocked\(/);
   assert.match(source, /const serverClaude = process\.env\.VORIX_AI_PROVIDER === "claude";/);
   assert.match(source, /VORIX_REDO_JOB: file, \.\.\.\(slotDate \? \{ VORIX_SLOT_DATE: slotDate \} : \{\}\)/);
   assert.match(source, /for \(const workspaceId of onlyWorkspace \? workspaces\.filter\(\(item\) => item === onlyWorkspace\) : workspaces\) \{/);
+});
+
+test("reserva automática: Codex sem cota → Claude do servidor com o perfil das produções reais; cota de volta, escolha explícita ou desligada → nada muda", async () => {
+  const { claudeFallbackEnv } = await import("../scripts/editorial/ai-providers.mjs");
+  const quota = "Cota semanal do Codex (GPT) em 100% — bloqueada até 2026-12-10T14:16:15.000Z";
+  const env = claudeFallbackEnv({}, quota);
+  assert.equal(env.VORIX_AI_PROVIDER, "claude");
+  assert.equal(env.VORIX_STRATEGY_DESIGNER, "on");
+  assert.equal(env.VORIX_STRATEGY_ROUNDS, "2");
+  assert.equal(env.VORIX_CLAUDE_LEAN, "on");
+  assert.equal(env.VORIX_EDITORIAL_FORMAT, "single_image");
+  assert.match(env.VORIX_AI_FALLBACK_REASON, /Cota semanal/);
+  // Refação: refaz a pauta reprovada no formato dela (sem filtro de formato); chave já definida não é trocada.
+  const redo = claudeFallbackEnv({ VORIX_REDO_JOB: "/x.json", VORIX_STRATEGY_ROUNDS: "3" }, quota);
+  assert.equal(redo.VORIX_EDITORIAL_FORMAT, undefined);
+  assert.equal(redo.VORIX_STRATEGY_ROUNDS, undefined);
+  assert.equal(claudeFallbackEnv({}, undefined), undefined);
+  assert.equal(claudeFallbackEnv({ VORIX_AI_PROVIDER: "claude" }, quota), undefined);
+  assert.equal(claudeFallbackEnv({ VORIX_AI_PROVIDER: "relay" }, quota), undefined);
+  assert.equal(claudeFallbackEnv({ VORIX_CLAUDE_FALLBACK: "off" }, quota), undefined);
+  assert.equal(claudeFallbackEnv({}, quota, { claudeReady: false }), undefined);
+  // O piloto troca ANTES de qualquer trabalho (reexecuta com o ambiente somado); o executor de refação não devolve à fila.
+  const schedule = readFileSync("scripts/editorial/codex-social-schedule.mjs", "utf8").replace(/\r\n/g, "\n");
+  const head = schedule.slice(0, schedule.indexOf("const basedir = "));
+  assert.match(head, /const fallback = claudeFallbackEnv\(process\.env, quotaBlocked\(await readQuotaState\("\/var\/lib\/vorix-codex\/codex-quota\.json"\)/);
+  assert.match(head, /spawn\(process\.execPath, process\.argv\.slice\(1\), \{ stdio: "inherit", env: \{ \.\.\.process\.env, \.\.\.fallback \} \}\)/);
+  const runner = readFileSync("scripts/editorial/codex-social-redo.mjs", "utf8").replace(/\r\n/g, "\n");
+  assert.match(runner, /const quota = codexBlocked && !claudeFallbackEnv\(process\.env, codexBlocked, \{ claudeReady: existsSync\("\/etc\/vorix-claude\/oauth-token"\) \}\) \? codexBlocked : undefined;/);
 });

@@ -91,3 +91,19 @@ export function directorSchemaFor(schema, capabilities) {
   walk(copy);
   return copy;
 }
+
+/**
+ * RESERVA AUTOMÁTICA (07/12/2026, pedido do cliente): cota do Codex esgotada → a execução de IMAGEM (piloto e refação) roda
+ * com o Claude do servidor, sem ninguém trocar nada; quando a cota volta, o Codex retoma sozinho. Devolve o ambiente a somar
+ * (ou undefined = segue no Codex). Não age quando o provedor já foi escolhido (VORIX_AI_PROVIDER), quando desligada
+ * (VORIX_CLAUDE_FALLBACK=off) ou sem a credencial do Claude do servidor. Perfil = o das produções reais pelo Claude
+ * (designer programático, 2 rodadas, pauta em camadas, contexto enxuto, 10 chamadas); chave já definida não é trocada.
+ * Formato: só peça única fora da refação (a refação refaz a pauta que foi reprovada, seja qual for o formato).
+ */
+export function claudeFallbackEnv(env, quota, { claudeReady = true } = {}) {
+  if (!quota || env.VORIX_AI_PROVIDER || env.VORIX_CLAUDE_FALLBACK === "off" || !claudeReady) return undefined;
+  const profile = { VORIX_AI_MAX_CALLS: "10", VORIX_BRIEF_LAYERS: "on", VORIX_STRATEGY_DESIGNER: "on", VORIX_STRATEGY_FALLBACK: "off", VORIX_STRATEGY_ROUNDS: "2", VORIX_CLAUDE_LEAN: "on",
+    ...(env.VORIX_REDO_JOB ? {} : { VORIX_EDITORIAL_FORMAT: "single_image" }) };
+  const keep = Object.fromEntries(Object.entries(profile).filter(([key]) => env[key] === undefined || env[key] === ""));
+  return { ...keep, VORIX_AI_PROVIDER: "claude", VORIX_AI_FALLBACK_REASON: String(quota).slice(0, 200) };
+}

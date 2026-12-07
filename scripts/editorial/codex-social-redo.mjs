@@ -2,6 +2,8 @@ import { spawn } from "node:child_process";
 import { readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { quotaBlocked, readQuotaState } from "./codex-quota.mjs";
+import { claudeFallbackEnv } from "./ai-providers.mjs";
+import { existsSync } from "node:fs";
 
 /**
  * Refação depois da reprovação no WhatsApp (timer a cada 2 min, mesma trava do piloto).
@@ -79,7 +81,10 @@ for (const workspaceId of onlyWorkspace ? workspaces.filter((item) => item === o
     if (!job) break;
     // Cota do Codex sabidamente esgotada (estado gravado, codex-quota.mjs): a refação de imagem volta para a fila SEM abrir
     // o piloto — antes cada retomada (a cada 30 min) abria um processo só para descobrir a cota de novo. Vídeo segue.
-    const quota = job.video || serverClaude ? undefined : quotaBlocked(await readQuotaState(join(agentHome, "codex-quota.json")));
+    // RESERVA AUTOMÁTICA (07/12/2026): com o Claude do servidor disponível, a refação de imagem NÃO volta para a fila — o
+    // piloto troca sozinho de provedor (claudeFallbackEnv). Sem o Claude (ou VORIX_CLAUDE_FALLBACK=off), segue como antes.
+    const codexBlocked = job.video || serverClaude ? undefined : quotaBlocked(await readQuotaState(join(agentHome, "codex-quota.json")));
+    const quota = codexBlocked && !claudeFallbackEnv(process.env, codexBlocked, { claudeReady: existsSync("/etc/vorix-claude/oauth-token") }) ? codexBlocked : undefined;
     if (quota) {
       await callContainer({ workspaceId, action: "finish_redo", jobId: job.id, status: "pending", detail: `COTA_CODEX: ${quota}`.slice(0, 600) })
         .catch((error) => console.error(JSON.stringify({ workspace: workspaceId, redo: job.id, error: `falha ao devolver à fila: ${error.message}`.slice(0, 300) })));

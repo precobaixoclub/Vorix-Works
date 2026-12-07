@@ -20,7 +20,7 @@ import { loadCreativeReferences, referenceLines } from "./creative-references.mj
 import { createRelay, NO_PHOTO_LINE, relayModelFor, relayUsageRow } from "./ai-relay.mjs";
 import { capabilitiesForBrief, describeProvider, directorSchemaFor } from "./ai-providers.mjs";
 import { artImprovement, availableStrategies, pickStrategy, STRATEGIES, strategyBriefLines, usesOwnProduction, withStrategy } from "./creative-strategies.mjs";
-import { adoptReturn, contactSheetFiles, copyDesignFiles, designEvidence, designerContainerSession, designerPrompt, designerSchema, designPackage, fullAdEvidence, fullAdOps, fullAdPrompt, fullAdSchema, IMGTOOL, keptApprovedText, loadDesignSource, missingReferences, ocrTextGaps, prepareDesignKit, renderDesignKit, restoreProtected, runCapture, saveDesignSource, snapshotProtected } from "./design-studio.mjs";
+import { adoptReturn, contactSheetFiles, copyDesignFiles, designEvidence, designerContainerSession, designerLimits, designerPrompt, designerSchema, designPackage, fullAdEvidence, fullAdOps, fullAdPrompt, fullAdSchema, IMGTOOL, keepRejectedImages, keptApprovedText, loadDesignSource, missingReferences, ocrTextGaps, prepareDesignKit, referenceProblems, renderDesignKit, repairLogoReferences, restoreProtected, runCapture, sansMarginName, saveDesignSource, snapshotProtected } from "./design-studio.mjs";
 
 const basedir = new URL("./", import.meta.url);
 const agentHome = "/var/lib/vorix-codex";
@@ -1432,8 +1432,16 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
           inventory.logos.push({ file: "logo-negativo.png", variant: "NEGATIVE", backgrounds: ["DARK"], derived: true });
           if (!primaryLogo.backgrounds?.length) primaryLogo.backgrounds = ["LIGHT"];
         }).catch(() => undefined);
-        await writeFile(join(kit, "inventario.json"), JSON.stringify(inventory, null, 1));
       }
+      // LOGO SEM MARGEM (07/12/2026, retomada da CMKV-030b): o motor deriva de cada logo PNG a versão sem a margem
+      // transparente (trim do arquivo oficial) — o designer usa a do motor em vez de recortar a dele (nome reservado, recusado).
+      const trimSources = inventory.logos.filter((item) => item.file.endsWith(".png") && !item.trimmedFrom);
+      if (trimSources.length) {
+        await imgOps(trimSources.map((item) => ({ op: "trim", in: `kit/public/${item.file}`, out: `kit/public/${sansMarginName(item.file)}` }))).then(() => {
+          for (const item of trimSources) inventory.logos.push({ file: sansMarginName(item.file), variant: item.variant, backgrounds: item.backgrounds ?? [], derived: true, trimmedFrom: item.file });
+        }).catch((error) => note("kept", `logo sem margem não derivado: ${String(error?.message ?? error).slice(0, 160)}`));
+      }
+      await writeFile(join(kit, "inventario.json"), JSON.stringify(inventory, null, 1));
       // Fotografia do que é do motor no kit (código de medição, briefing, texto aprovado, ativos oficiais): restaurada e
       // conferida antes de cada render — o designer não altera a medição nem troca logo, tela ou produto.
       const protectedKit = await snapshotProtected(kit);
@@ -1504,21 +1512,24 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
             // DESIGNER PROGRAMÁTICO (e híbrido): sessão do designer → o piloto adota só o código/imagens que ele devolveu e
             // renderiza ELE MESMO no contêiner isolado; a medição do DOM é a evidência.
             const designerStarted = Date.now();
+            // LIMITES EFETIVOS (perfil pela complexidade da pauta e pelo modo da rodada) — impostos pelo executor da sessão.
+            const limits = designerLimits({ inventory, mode });
             if (relay) {
-              const prompt = designerPrompt({ pkgText, workdir: ".", render: "node render-local.mjs", look: "Abra out/previa.jpg com Read", fixes, round, mode, contact, redo: redoBrief,
+              const prompt = designerPrompt({ pkgText, workdir: ".", render: "node render-local.mjs", look: "Abra out/previa.jpg com Read", fixes, round, mode, contact, redo: redoBrief, budget: limits,
                 tools: "Para preparar imagens: node imagem.mjs '<lista JSON de operações>' — crop {in, out, region:{x,y,w,h} em px ou frações}, resize {in, out, width, height}, trim {in, out}, cutout {in, out, threshold} (fundo liso vira transparência); caminhos relativos ao kit (public/...), saída com nome novo em public/; várias operações numa chamada." });
-              const asked = await relay.ask({ step: `designer-r${round}`, role: "creative", kind: "design", prompt, schema: designerSchema, attach: kit });
+              const asked = await relay.ask({ step: `designer-r${round}`, role: "creative", kind: "design", prompt, schema: designerSchema, attach: kit, limits });
               recordRelayUsage("designer", asked.meta);
               answer = asked.output;
               returnedText = JSON.parse(await readFile(join(asked.folder, "retorno", "src", "texto.json"), "utf8").catch(() => "null"));
               adoption = await adoptReturn(join(asked.folder, "retorno"), kit);
-              await audit.record(`estrategia-designer-r${round}.json`, { provider: "relay", relayId: asked.meta.id, usage: relayUsageRow(asked.meta), ...adoption, trace: asked.meta.trace ?? null, prompt, response: answer });
+              await keepRejectedImages(join(asked.folder, "retorno"), adoption.rejected, join(out, "recusados"));
+              await audit.record(`estrategia-designer-r${round}.json`, { provider: "relay", relayId: asked.meta.id, usage: relayUsageRow(asked.meta), ...adoption, limits, budget: asked.meta.budget ?? null, limitHit: asked.meta.limitHit ?? null, source: asked.meta.source ?? null, trace: asked.meta.trace ?? null, prompt, response: answer });
             } else {
               const agentName = process.env.VORIX_DESIGNER_AGENT === "claude" ? "claude" : "gpt";
-              const prompt = designerPrompt({ pkgText, fixes, round, mode, contact, redo: redoBrief, look: agentName === "gpt" ? "Abra /out/previa.jpg com a ferramenta view_image" : "Abra /out/previa.jpg com Read", tools: "sharp disponível em node (createRequire(\"/app/package.json\")(\"sharp\")) para preparar imagens em /kit/public (nome novo)." });
+              const prompt = designerPrompt({ pkgText, fixes, round, mode, contact, redo: redoBrief, budget: limits, look: agentName === "gpt" ? "Abra /out/previa.jpg com a ferramenta view_image" : "Abra /out/previa.jpg com Read", tools: "sharp disponível em node (createRequire(\"/app/package.json\")(\"sharp\")) para preparar imagens em /kit/public (nome novo)." });
               const claudeAsk = await import(new URL("claude-ask.mjs", basedir).href);
               const studio = await import(new URL("programmatic-studio.mjs", basedir).href);
-              const session = await designerContainerSession({ agent: agentName, kit, out, prompt, deps: { run: runCapture,
+              const session = await designerContainerSession({ agent: agentName, kit, out, prompt, limits, deps: { run: runCapture,
                 claude: { token: claudeAsk.CLAUDE.token, network: studio.STUDIO.network, proxy: studio.STUDIO.proxy, tools: studio.STUDIO.tools, model: process.env.VORIX_DESIGNER_CLAUDE_MODEL || "claude-opus-5-5" },
                 codex: { auth: join(agentHome, ".codex/auth.json"), network: "vorix-estudio-gpt", proxy: "http://vorix-estudio-gpt-proxy:3128", tools: new URL("tools", basedir).pathname, model: CODEX_ENGINE.creative.model, effort: "medium" } } });
               if (agentName === "gpt") {
@@ -1538,7 +1549,9 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
               }
               returnedText = session.returnedText;
               adoption = { adopted: session.adopted ?? [], rejected: session.rejected ?? [] };
-              await audit.record(`estrategia-designer-r${round}.json`, { provider: agentName, ms: session.ms, code: session.code, ...adoption, trace: session.trace ?? null, prompt, response: answer ?? null, stderr: session.stderr.slice(-1500) });
+              if (session.limitHit) note("kept", `designer encerrado pelo executor no limite (${session.limitHit.kind}: ${session.limitHit.value} de ${session.limitHit.limit}) — adotada a ${session.source === "ultima-valida" ? "última versão válida" : "versão final"}`);
+              else if (session.source === "ultima-valida") note("kept", `versão final do designer inválida (${session.finalIssues.join("; ").slice(0, 300)}) — adotada a última versão válida`);
+              await audit.record(`estrategia-designer-r${round}.json`, { provider: agentName, ms: session.ms, code: session.code, ...adoption, limits, budget: session.budget, limitHit: session.limitHit, source: session.source, finalIssues: session.finalIssues, trace: session.trace ?? null, prompt, response: answer ?? null, stderr: session.stderr.slice(-1500) });
             }
             // Retorno recusado (código fora dos limites, credencial, ativo oficial trocado): a rodada falha com o motivo,
             // que volta ao designer como correção. Imagem recusada só é registrada (o render acusa se faltar).
@@ -1547,14 +1560,26 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
             if (refusedCode.length) throw new Error(`código do designer recusado: ${refusedCode.map((item) => `${item.file} — ${item.reason}`).join("; ")}`);
             // Arte que aponta para imagem ausente no kit (recusada na adoção ou não devolvida): a rodada falha AQUI, com o
             // arquivo e o motivo — antes o render do piloto falhava com 404 e o designer não via a causa (prova CMKV-030b).
-            const missing = await missingReferences(kit);
-            if (missing.length) throw new Error(`a arte usa arquivo(s) que não entraram no kit: ${missing.map((name) => { const refused = adoption.rejected.find((item) => item.file === `public/${name}`); return refused ? refused.reason : `"${name}" não foi devolvido`; }).join("; ")}`);
+            let missing = await missingReferences(kit);
+            // REPARO DETERMINÍSTICO (sem IA): logo que o designer recortou e o motor recusou → se for o MESMO logo de um
+            // arquivo do motor (oficial, negativo, sem margem), troca só o nome no código. Outra imagem volta ao designer.
+            if (missing.length) {
+              const repairStarted = Date.now();
+              const repair = await repairLogoReferences({ kit, missing, inventory, rejectedDir: join(out, "recusados"),
+                compare: (pairs) => imgOps(pairs.map((pair) => ({ op: "compare", a: `rodada-${round}/recusados/${pair.a}`, b: `kit/public/${pair.b}` }))) });
+              for (const item of repair.repaired) {
+                operations.push({ step: `tela ${i + 1}`, operation: "deterministic_repair", engine: "local:reparo determinístico (sem IA)", outcome: "ok", durationMs: Date.now() - repairStarted,
+                  detail: `referência ao logo recusado "${item.from}" trocada pelo arquivo do motor "${item.to}" (mesmo logo: ${item.size?.w}×${item.size?.h}, diferença ${item.diff}) em ${item.files.join(", ")}` });
+              }
+              missing = await missingReferences(kit);
+            }
+            if (missing.length) throw new Error(`MECANICO: ${(await referenceProblems(kit, missing, adoption.rejected, inventory)).join(" ")}`);
             if (returnedText && !keptApprovedText(copy, returnedText)) note("kept", "o designer alterou o texto aprovado — vale o texto do Diretor (o render confere este)");
             // Código de medição, briefing e texto aprovado exatamente como no preparo; ativo oficial alterado = rodada falha.
             const restored = await restoreProtected(kit, protectedKit);
             if (restored.length) note("kept", `arquivos do motor restaurados antes do render: ${restored.join(", ")}`);
             const render = await renderDesignKit({ kit, out, isolatedRun: host.isolatedRun, chown: (paths) => own(...paths) });
-            if (!render.ok) throw new Error(`render do designer: ${render.error}`);
+            if (!render.ok) throw new Error(`${/^imagem public\//.test(render.error) || render.kind === "code" ? "MECANICO: " : ""}render do designer: ${render.error}`);
             evidence = designEvidence(render.checks, inventory);
             image = (await readFile(render.file)).toString("base64");
             // Fonte desta rodada (código + imagens do designer): a versão USADA é guardada no fim, para a refação.
@@ -1566,7 +1591,8 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
           attempts.push({ attempt: round, archetype: id, outcome: "failed", reason: detail.slice(0, 300) });
           note("failed", `rodada ${round}: ${detail}`);
           if (/^(COTA|ORCAMENTO_IA)/.test(detail) || codexQuota) break;
-          fixes = [`a rodada anterior falhou: ${detail.slice(0, 240)}`];
+          // Falha mecânica (referência, código recusado, render): a mensagem EXATA (arquivo, linha, o que trocar) vai ao designer.
+          fixes = [/^MECANICO: /.test(detail) ? detail.replace(/^MECANICO: /, "").slice(0, 900) : `a rodada anterior falhou: ${detail.slice(0, 400)}`];
           continue;
         }
         let gated = await gateFor(image, evidence);

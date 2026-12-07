@@ -128,6 +128,18 @@ if (isMain) try {
     if (o.op === "resize") await sharp(at(o.in)).resize({ width: Math.min(4096, o.width ?? undefined) || undefined, height: Math.min(4096, o.height ?? undefined) || undefined, fit: o.fit ?? "inside", withoutEnlargement: o.enlarge !== true }).png().toFile(at(o.out));
     if (o.op === "trim") await sharp(at(o.in)).trim({ threshold: o.threshold ?? 10 }).png().toFile(at(o.out));
     if (o.op === "cutout") extra = await cutout(o);
+    // Comparação de duas imagens (reparo determinístico: o arquivo recusado é igual a uma derivação oficial do motor?):
+    // tamanhos e diferença média dos pixels (0..1) numa grade 96×96 com a transparência sobre cinza médio.
+    if (o.op === "compare") {
+      const [ma, mb] = [await sharp(at(o.a)).metadata(), await sharp(at(o.b)).metadata()];
+      const grid = (p) => sharp(at(p)).resize(96, 96, { fit: "fill" }).flatten({ background: "#808080" }).removeAlpha().raw().toBuffer();
+      const [pa, pb] = [await grid(o.a), await grid(o.b)];
+      let sum = 0;
+      for (let i = 0; i < pa.length; i += 1) sum += Math.abs(pa[i] - pb[i]);
+      extra = { a: { w: ma.width, h: ma.height }, b: { w: mb.width, h: mb.height }, sameSize: ma.width === mb.width && ma.height === mb.height, diff: Math.round((sum / pa.length / 255) * 10000) / 10000 };
+      results.push({ file: o.a, ...extra });
+      continue;
+    }
     if (o.op === "jpeg" && o.size) await sharp(at(o.in)).rotate().flatten({ background: "#ffffff" }).resize(o.size.w, o.size.h, { fit: "cover" }).jpeg({ quality: o.quality ?? 92 }).toFile(at(o.out));
     const m = await sharp(at(o.out ?? o.in)).metadata();
     results.push({ file: o.out ?? o.in, width: m.width, height: m.height, ...extra });

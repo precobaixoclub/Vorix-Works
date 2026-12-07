@@ -15,6 +15,7 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { copyFile, cp, lstat, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { extname, join } from "node:path";
+import { StringDecoder } from "node:string_decoder";
 import { fileURLToPath } from "node:url";
 import { commercialFidelityLines } from "./creative-contract.mjs";
 
@@ -26,6 +27,8 @@ export function artKitSource(env = process.env) {
   return existsSync(here("art-kit/render-art.mjs")) ? here("art-kit/") : here("../../assets/art-kit/");
 }
 export const IMGTOOL = here("art-studio/imgtool.mjs");
+export const DESIGNER_RENDER = here("art-studio/designer-render.mjs");
+export const READ_ONCE_HOOK = here("art-studio/read-once-hook.mjs");
 const FONT_DIRS = [here("video-kit/public/fonts"), "/opt/vorix-editorial/video-kit/public/fonts", "/opt/zuno/src/infrastructure/rendering/assets"];
 const STATIC_FONTS = ["barlow-condensed-bold.ttf", "dm-serif-display-regular.ttf"];
 
@@ -50,24 +53,117 @@ const SVG_FORBIDDEN = /<script|<foreignObject|\son[a-z]+\s*=|javascript:|(?:xlin
 const CSS_FORBIDDEN = /@import|url\(\s*["']?(?:https?:|\/\/)|expression\s*\(|behavior\s*:/i;
 /** Motivo de um nome RESERVADO em public/ — a mesma frase vai ao designer no render dele, na adoção e na correção. */
 export const reservedNameReason = (name) => (/^logo/i.test(name)
-  ? `"${name}": derivado do logo não é aceito — o logo entra SEMPRE pelo arquivo oficial (logo-N.png ou logo-negativo.png), sem recorte nem edição; tamanho e respiro por CSS`
+  ? `"${name}": derivado do logo feito pelo designer não é aceito — o logo entra SEMPRE por um arquivo do motor (logo-N.png, logo-negativo.png ou a versão "-sem-margem" que o motor já preparou), sem recorte nem edição sua; tamanho e respiro por CSS`
   : `"${name}": nome reservado do motor (logo*, M1…, P1…, R1…, G1…, _*) — dê outro nome à imagem que você preparou (ex.: recorte-P1.png)`);
+
+/** Nome da derivação SEM MARGEM de um logo, produzida pelo próprio motor (trim do arquivo oficial): logo-1.png → logo-1-sem-margem.png. */
+export const sansMarginName = (file) => file.replace(/(\.[a-z]+)$/i, "-sem-margem.png");
+
+/** Toda referência staticFile("…") do código em <dir>/src/art: { name, file (src/art/…), line }. */
+export async function staticReferences(dir) {
+  const refs = [];
+  const walk = async (path, rel) => {
+    for (const entry of await readdir(path, { withFileTypes: true }).catch(() => [])) {
+      if (entry.isSymbolicLink()) continue;
+      if (entry.isDirectory()) { await walk(join(path, entry.name), `${rel}/${entry.name}`); continue; }
+      if (!/[.](tsx?|css)$/.test(entry.name)) continue;
+      const code = await readFile(join(path, entry.name), "utf8").catch(() => "");
+      for (const match of code.matchAll(/staticFile[(]\s*["'`]([^"'`$]+)["'`]\s*[)]/g)) {
+        refs.push({ name: match[1].replace(/^[/]+/, ""), file: `${rel}/${entry.name}`, line: code.slice(0, match.index).split("\n").length });
+      }
+    }
+  };
+  await walk(join(dir, "src", "art"), "src/art");
+  return refs;
+}
 
 /** Arquivos que o código do designer referencia por staticFile("…") e que não existem em public/ do kit. */
 export async function missingReferences(kit) {
   const missing = new Set();
-  const walk = async (dir) => {
-    for (const entry of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
-      if (entry.isDirectory()) { await walk(join(dir, entry.name)); continue; }
-      if (!/[.](tsx?|css)$/.test(entry.name)) continue;
-      const code = await readFile(join(dir, entry.name), "utf8").catch(() => "");
-      for (const match of code.matchAll(/staticFile[(]\s*["'`]([^"'`$]+)["'`]\s*[)]/g)) {
-        if (!existsSync(join(kit, "public", ...match[1].replace(/^[/]+/, "").split("/")))) missing.add(match[1]);
-      }
-    }
-  };
-  await walk(join(kit, "src", "art"));
+  for (const ref of await staticReferences(kit)) if (!existsSync(join(kit, "public", ...ref.name.split("/")))) missing.add(ref.name);
   return [...missing];
+}
+
+/**
+ * MENSAGEM EXATA de uma referência quebrada (07/12/2026, item 3): arquivo e linha do código, o nome usado, por que não
+ * entrou no kit e o que trocar — vai assim ao designer (nunca "a rodada falhou" genérico).
+ */
+export async function referenceProblems(kit, missing, rejected = [], inventory) {
+  const sites = (await staticReferences(kit)).filter((ref) => missing.includes(ref.name));
+  const logos = (inventory?.logos ?? []).map((item) => item.file);
+  return missing.map((name) => {
+    const where = sites.filter((ref) => ref.name === name).map((ref) => `${ref.file}:${ref.line}`).join(", ") || "src/art";
+    const refused = rejected.find((item) => item.file === `public/${name}`);
+    const fix = /^logo/i.test(name)
+      ? `troque por um logo do motor (${logos.join(", ") || "logo-N.png"}) — tamanho e respiro por CSS`
+      : refused ? `renomeie a imagem (ex.: recorte-${name.replace(/^[_]+/, "")}) e atualize o staticFile` : `devolva public/${name} ou troque a referência por um arquivo existente`;
+    return `ARQUIVO ${where}: staticFile("${name}") — ${refused ? `recusado na adoção: ${refused.reason}` : "o arquivo não foi devolvido"}. CORRIJA: ${fix}.`;
+  });
+}
+
+/** Tolerância da comparação de logo (média da diferença por canal numa grade 96×96, 0–1) e do tamanho (px). */
+export const LOGO_MATCH = { diff: 0.006, sizePx: 2 };
+
+/**
+ * REPARO DETERMINÍSTICO DO LOGO (07/12/2026, retomada da prova CMKV-030b): o designer referenciou um logo que ELE recortou
+ * (nome reservado, recusado na adoção). Sem chamada de IA, o motor compara a imagem recusada com os logos do próprio motor
+ * (oficial, negativo e as versões sem margem que o motor derivou) e, se for o MESMO logo (mesmo tamanho ± LOGO_MATCH.sizePx e
+ * pixels iguais dentro de LOGO_MATCH.diff), troca só o nome no staticFile do código. O arquivo recusado nunca entra no kit;
+ * imagem diferente (recolorida, distorcida, outro recorte) não é reparada e volta ao designer com a mensagem exata.
+ * `compare(pairs)` → [{ a:{w,h}, b:{w,h}, sameSize, diff }] (imgtool "compare", no contêiner).
+ */
+export async function repairLogoReferences({ kit, missing, inventory, rejectedDir, compare }) {
+  const repaired = [];
+  const unresolved = [];
+  const logos = (inventory?.logos ?? []).map((item) => item.file);
+  for (const name of missing) {
+    if (!/^logo/i.test(name) || !SAFE_NAME.test(name) || !existsSync(join(rejectedDir, name))) { unresolved.push({ name, reason: "não é um logo recusado disponível para comparação" }); continue; }
+    const results = await compare(logos.map((file) => ({ a: name, b: file }))).catch((error) => { unresolved.push({ name, reason: `comparação indisponível: ${String(error?.message ?? error).slice(0, 160)}` }); return undefined; });
+    if (!results) continue;
+    const close = results.map((result, index) => ({ file: logos[index], ...result }))
+      .filter((item) => item.a && item.b && Math.abs(item.a.w - item.b.w) <= LOGO_MATCH.sizePx && Math.abs(item.a.h - item.b.h) <= LOGO_MATCH.sizePx && Number(item.diff) <= LOGO_MATCH.diff)
+      .sort((x, y) => x.diff - y.diff);
+    if (!close.length) { unresolved.push({ name, reason: "não é idêntico a nenhum logo do motor (oficial, negativo ou sem margem)", nearest: results.map((result, index) => ({ file: logos[index], diff: result?.diff, size: result?.b })).sort((x, y) => x.diff - y.diff)[0] }); continue; }
+    const files = await replaceStaticFile(kit, name, close[0].file);
+    repaired.push({ from: name, to: close[0].file, diff: close[0].diff, size: close[0].a, files });
+  }
+  return { repaired, unresolved };
+}
+
+/** Troca staticFile("de") por staticFile("para") no código de src/art (só essa string). Devolve os arquivos alterados. */
+async function replaceStaticFile(kit, from, to) {
+  const changed = [];
+  const escaped = from.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const re = new RegExp(`staticFile\\(\\s*(["'\`])/?${escaped}\\1\\s*\\)`, "g");
+  for (const ref of [...new Set((await staticReferences(kit)).filter((item) => item.name === from).map((item) => item.file))]) {
+    const path = join(kit, ...ref.split("/"));
+    const code = await readFile(path, "utf8");
+    const next = code.replace(re, (_, quote) => `staticFile(${quote}${to}${quote})`);
+    if (next !== code) { await writeFile(path, next); changed.push(ref); }
+  }
+  return changed;
+}
+
+/** Problemas do retorno ANTES de adotar (sem escrever no kit): código recusado e referências a imagem recusada ou ausente. */
+export async function returnIssues(dir, kit, { secrets = [] } = {}) {
+  const dry = await adoptReturn(dir, kit, { secrets, dryRun: true });
+  const refused = new Set(dry.rejected.map((item) => item.file));
+  const issues = dry.rejected.filter((item) => item.file.startsWith("src/art/")).map((item) => `${item.file}: ${item.reason}`);
+  for (const ref of await staticReferences(dir)) {
+    const rel = `public/${ref.name}`;
+    if (refused.has(rel)) issues.push(`${ref.file}:${ref.line} usa ${rel}, recusado`);
+    else if (!existsSync(join(dir, "public", ...ref.name.split("/"))) && !existsSync(join(kit, "public", ...ref.name.split("/")))) issues.push(`${ref.file}:${ref.line} usa ${rel}, ausente`);
+  }
+  return { issues, rejected: dry.rejected };
+}
+
+/** Texto útil de uma falha do render: a imagem que deu 404 (o Remotion corta a causa no fim da pilha) antes do resto. */
+export function renderErrorDetail(text) {
+  const raw = String(text ?? "");
+  const image = raw.match(/\/public\/([\w.-]+\.(?:png|jpe?g|webp|svg))/i) ?? raw.match(/staticFile\(\s*["'`]([\w.-]+)["'`]/);
+  const status = raw.match(/HTTP status code[^\d]{0,20}(\d{3})|\b(404|403|500)\b/);
+  const head = image ? `imagem public/${image[1]} não carregou${status ? ` (HTTP ${status[1] ?? status[2]})` : ""} — o arquivo não está no kit ou é inválido. ` : "";
+  return `${head}${raw.slice(-(head ? 360 : 600))}`;
 }
 
 const magicOk = (bytes) => (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) || (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) || (bytes.slice(0, 4).toString() === "RIFF" && bytes.slice(8, 12).toString() === "WEBP");
@@ -153,20 +249,12 @@ export async function prepareDesignKit({ kit, brandName, palette = [], logos = [
   await writeFile(join(kit, "src", "brief.ts"), `// Gerado pelo estúdio de design do motor.\nexport const BRIEF = ${JSON.stringify(brief, null, 1)} as const;\n`);
   await writeFile(join(kit, "src", "texto.json"), JSON.stringify(text, null, 1));
   await writeFile(join(kit, "src", "art", "Art.tsx"), `import React from "react";\nimport { AbsoluteFill } from "remotion";\n// Ponto de partida vazio: o designer escreve este arquivo inteiro.\nexport const Art: React.FC = () => <AbsoluteFill style={{ background: "#ffffff" }} />;\n`);
-  // Render do designer: o texto aprovado (texto.json) vira o texto obrigatório conferido no render.
-  await writeFile(join(kit, "render.mjs"), `import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";\n${RESERVED_CHECK}const b = JSON.parse(readFileSync("/kit/src/brief.json", "utf8"));\nif (existsSync("/kit/src/texto.json")) { try { const t = JSON.parse(readFileSync("/kit/src/texto.json", "utf8")); b.screens = [{ mustInclude: Object.fromEntries(["headline", "support", "cta"].filter((k) => t[k]).map((k) => [k, t[k]])) }]; writeFileSync("/kit/src/brief.json", JSON.stringify(b)); } catch (e) { console.error("texto.json ilegível: " + e.message); } }\nawait import("/kit/render-art.mjs");\n`);
+  // Render do designer COM GUARDA (art-studio/designer-render.mjs): nome reservado, referência ausente, render repetido,
+  // limite de renders e a última versão válida guardada — antes de gastar um render.
+  await copyFile(DESIGNER_RENDER, join(kit, "render.mjs"));
   await writeFile(join(kit, "inventario.json"), JSON.stringify(inventory, null, 1));
   return inventory;
 }
-
-// No render do DESIGNER, a mesma regra da adoção do piloto: imagem nova com nome reservado é recusada ali, com o motivo,
-// para ele corrigir na própria sessão (prova CMKV-030b: o render dele aceitava e só o do piloto falhava, com 404 e sem
-// explicação).
-const RESERVED_CHECK = `const inv = JSON.parse(readFileSync("/kit/inventario.json", "utf8"));
-const own = new Set([...inv.logos, ...inv.captures, ...inv.products, ...inv.references, ...inv.generated].map((i) => i.file).concat(["_contato.jpg", "_anterior.jpg"]));
-const bad = readdirSync("/kit/public").filter((f) => f !== "fonts" && !own.has(f) && /^(logo|[MPRG][0-9]+[.]|_)/i.test(f));
-if (bad.length) { console.log(JSON.stringify({ ok: false, kind: "code", error: "imagem com nome reservado em public/: " + bad.join(", ") + " — o motor recusa: o logo entra só pelo arquivo oficial (sem recorte nem edição; tamanho por CSS) e as outras imagens precisam de outro nome (ex.: recorte-P1.png)" })); process.exit(0); }
-`;
 
 /** Pacote comum (texto) de uma peça: contrato, intenção do Diretor, marca, fatos, memória, ativos e referências. */
 export function designPackage({ contractText, concept, layoutIntent, strategyReason, copy, identity = {}, facts = [], restrictions = [], memory = [], inventory }) {
@@ -189,7 +277,7 @@ export function designPackage({ contractText, concept, layoutIntent, strategyRea
 }
 
 function assetsText(inventory) {
-  const logos = inventory.logos.map((item) => `${item.file} = logo oficial${item.backgrounds?.length ? ` para fundo ${item.backgrounds.join("/").toLowerCase()}` : ""}${item.derived ? " (versão negativa derivada do arquivo oficial)" : ""}`);
+  const logos = inventory.logos.map((item) => `${item.file} = ${item.trimmedFrom ? `${item.trimmedFrom} SEM a margem transparente (mesmo logo, recortado pelo motor — use quando precisar do tamanho visível exato)` : `logo oficial${item.backgrounds?.length ? ` para fundo ${item.backgrounds.join("/").toLowerCase()}` : ""}${item.derived ? " (versão negativa derivada do arquivo oficial)" : ""}`}`);
   return list([
     `LOGO OFICIAL: ${logos.join(" | ")}.`,
     inventory.captures.length ? `TELAS REAIS DO PRODUTO (capturas, ambiente de demonstração): ${inventory.captures.map((item) => `${item.file} = ${item.label ?? item.key} (${item.width}×${item.height}${item.devicePixelRatio > 1 ? `, densidade ${item.devicePixelRatio}×` : ""})${item.reading?.length ? ` — leitura: ${item.reading.slice(0, 6).join(" · ")}` : ""}`).join(" | ")}. Usar tela NÃO é obrigatório.` : "",
@@ -202,11 +290,97 @@ function assetsText(inventory) {
 /** Ativos da folha de contato, na ordem em que aparecem nela (o prompt diz a mesma ordem). */
 export const contactSheetFiles = (inventory) => [...inventory.captures, ...inventory.products, ...inventory.generated, ...inventory.references, ...inventory.logos.filter((item) => !item.derived)].map((item) => item.file).slice(0, 16);
 
-/** Orçamento da sessão do designer (turnos do agente e renders) — vale no contêiner e no operador do relay. */
-export const DESIGNER_BUDGET = { turns: 30, renders: 4 };
+/**
+ * LIMITES EFETIVOS DO DESIGNER (07/12/2026): controlados pelo EXECUTOR, não só pedidos ao modelo. Três contagens diferentes:
+ *   - modelCalls: chamadas ao modelo (mensagens distintas do assistente no stream; uma chamada pode pedir várias ferramentas);
+ *   - toolOps: operações de ferramenta (cada tool_use: Read, Edit, Bash…; a resposta final estruturada não conta);
+ *   - "turnos" do CLI (num_turns) só são registrados — misturam as duas coisas.
+ * Mais renders, minutos e tokens de entrada acumulados (contexto de cada chamada somado). No limite o executor ENCERRA a
+ * sessão e adota a última versão renderizada sem problemas (<out>/valida). Perfis por complexidade da pauta; ajuste fino
+ * por VORIX_DESIGNER_PROFILE (nome) e VORIX_DESIGNER_LIMITS (JSON com os campos). Prova CMKV-030b (criação, 3 ativos):
+ * 24 chamadas, 43 operações, 5 renders, 11 min, 896 mil tokens de entrada — cabe no perfil "padrao".
+ */
+export const DESIGNER_PROFILES = {
+  simples: { modelCalls: 18, toolOps: 40, renders: 3, minutes: 12, inputTokens: 650_000 },
+  padrao: { modelCalls: 28, toolOps: 56, renders: 5, minutes: 16, inputTokens: 1_000_000 },
+  complexa: { modelCalls: 36, toolOps: 75, renders: 6, minutes: 22, inputTokens: 1_500_000 },
+  // Correção pontual e rodada de melhoria: parte do código existente, mudança localizada.
+  ajuste: { modelCalls: 12, toolOps: 26, renders: 2, minutes: 8, inputTokens: 350_000 },
+};
+const LIMIT_KEYS = Object.keys(DESIGNER_PROFILES.padrao);
+
+/** Limites da sessão: perfil pela complexidade (ativos que podem entrar, foto gerada) e pelo modo da rodada. */
+export function designerLimits({ inventory = {}, mode, env = process.env } = {}) {
+  const assets = (inventory.captures?.length ?? 0) + (inventory.products?.length ?? 0) + (inventory.generated?.length ?? 0);
+  const byPauta = (inventory.generated?.length ?? 0) > 0 || assets >= 5 ? "complexa" : assets <= 1 ? "simples" : "padrao";
+  const profile = DESIGNER_PROFILES[env.VORIX_DESIGNER_PROFILE] ? env.VORIX_DESIGNER_PROFILE : mode === "melhoria" || mode === "correcao" ? "ajuste" : byPauta;
+  let override = {};
+  try { override = JSON.parse(env.VORIX_DESIGNER_LIMITS || "{}") ?? {}; } catch { override = {}; }
+  const limits = { profile, ...DESIGNER_PROFILES[profile] };
+  for (const key of LIMIT_KEYS) if (Number(override[key]) > 0) limits[key] = Math.round(Number(override[key]));
+  return limits;
+}
+/** Compatibilidade (testes/relatórios antigos): o perfil padrão em "turnos" = chamadas ao modelo. */
+export const DESIGNER_BUDGET = { turns: DESIGNER_PROFILES.padrao.modelCalls, renders: DESIGNER_PROFILES.padrao.renders };
+
+const RENDER_CMD = /\brender(?:-local)?\.mjs\b/;
+/**
+ * Monitor do executor sobre o stream-json do Claude Code: conta chamadas ao modelo (ids distintos), operações de
+ * ferramenta (ids de tool_use distintos, sem a resposta final), renders (Bash com render*.mjs), tokens de entrada
+ * acumulados e minutos. Passou de um limite → `onLimit({ kind, value, limit }, status)` UMA vez (o executor encerra).
+ */
+export function createDesignerMonitor(limits, { onLimit, onStatus, now = Date.now } = {}) {
+  const started = now();
+  const calls = new Map();
+  const toolIds = new Set();
+  let toolOps = 0, renders = 0, stopped, pending = "";
+  const inputTokens = () => [...calls.values()].reduce((sum, value) => sum + value, 0);
+  const status = () => {
+    const minutes = Math.round(((now() - started) / 60_000) * 10) / 10;
+    const current = { modelCalls: calls.size, toolOps, renders, inputTokens: inputTokens(), minutes };
+    const text = `orçamento (${limits.profile}): chamadas ${current.modelCalls}/${limits.modelCalls} · operações ${toolOps}/${limits.toolOps} · renders ${renders}/${limits.renders} · ${minutes}/${limits.minutes} min${limits.inputTokens ? ` · entrada ${Math.round(current.inputTokens / 1000)}/${Math.round(limits.inputTokens / 1000)} mil tokens` : ""}`;
+    return { ...current, limits, stopped: stopped ?? null, text };
+  };
+  const check = () => {
+    if (stopped) return;
+    const current = { ...status(), minutes: (now() - started) / 60_000 };
+    for (const kind of LIMIT_KEYS) {
+      if (limits[kind] && current[kind] > limits[kind]) { stopped = { kind, value: kind === "minutes" ? Math.round(current.minutes * 10) / 10 : current[kind], limit: limits[kind] }; onLimit?.(stopped, status()); return; }
+    }
+  };
+  const line = (text) => {
+    if (!text.startsWith("{")) return;
+    let event; try { event = JSON.parse(text); } catch { return; }
+    if (event.type !== "assistant" || !event.message) return;
+    const usage = event.message.usage ?? {};
+    const id = event.message.id ?? `m${calls.size}`;
+    calls.set(id, Math.max(calls.get(id) ?? 0, Number(usage.input_tokens ?? 0) + Number(usage.cache_read_input_tokens ?? 0) + Number(usage.cache_creation_input_tokens ?? 0)));
+    for (const block of event.message.content ?? []) {
+      if (block.type !== "tool_use" || block.name === "StructuredOutput") continue;
+      const key = block.id ?? `${id}:${toolIds.size}`;
+      if (toolIds.has(key)) continue;
+      toolIds.add(key);
+      toolOps += 1;
+      if (block.name === "Bash" && RENDER_CMD.test(String(block.input?.command ?? ""))) renders += 1;
+    }
+    check();
+    onStatus?.(status());
+  };
+  return {
+    feed(chunk) { pending += String(chunk); const lines = pending.split("\n"); pending = lines.pop(); for (const item of lines) line(item.trim()); },
+    line,
+    tick() { check(); return status(); },
+    status,
+    get stopped() { return stopped; },
+  };
+}
+
+/** Linha de orçamento do pedido ao designer (os mesmos números que o executor impõe). */
+export const budgetLine = (limits) => `até ${limits.modelCalls} chamadas ao modelo, ${limits.toolOps} operações de ferramenta, ${limits.renders} renders e ${limits.minutes} min${limits.inputTokens ? ` (${Math.round(limits.inputTokens / 1000)} mil tokens de entrada somados)` : ""}`;
 
 /** Pedido ao designer programático (Claude ou GPT). `render`/`look`: como ele renderiza e vê o resultado no ambiente dele. */
-export function designerPrompt({ pkgText, workdir = "/kit", render = "node /kit/render.mjs", look = "Abra /out/previa.jpg com Read", fixes = [], round = 1, tools = "", mode, budget = DESIGNER_BUDGET, contact = [], redo }) {
+export function designerPrompt({ pkgText, workdir = "/kit", render = "node /kit/render.mjs", look = "Abra /out/previa.jpg com Read", fixes = [], round = 1, tools = "", mode, budget, contact = [], redo }) {
+  const limits = budget?.modelCalls ? budget : { profile: "padrao", ...DESIGNER_PROFILES.padrao };
   const kind = mode ?? (fixes.length ? "correcao" : "criacao");
   return list([
     `Você é DIRETOR DE ARTE e DESIGNER SÊNIOR de uma grande agência. Crie UM anúncio de feed (1080×1350, 4:5) em código React/CSS/SVG (Remotion, Chromium), como um designer no computador: componha, renderize, OLHE e corrija até estar no nível de campanha de grande agência que vende — não uma apresentação de software, um slide ou um template.`,
@@ -214,12 +388,12 @@ export function designerPrompt({ pkgText, workdir = "/kit", render = "node /kit/
     `AUTONOMIA: a linguagem visual, a composição, a tipografia, o uso das cores, dos ativos e dos recursos gráficos são decisão sua. Nada é obrigatório quanto à forma (foto, tela, recorte, metáfora, tipografia pura, profundidade, máscaras, gradientes, blend modes, grid quebrado, perspectiva). Use o que servir à ideia — inclusive quantos e quais ativos usar (nenhum ativo listado é obrigatório; não repita a composição de outra peça só porque os ativos são os mesmos).`,
     `ONDE ESTÁ TUDO: escreva ${workdir}/src/art/Art.tsx (pode criar ${workdir}/src/art/*.tsx). Arquivos em ${workdir}/public (staticFile("nome")).${contact.length ? ` ${workdir}/public/_contato.jpg mostra os ativos numa imagem só, nesta ordem (esquerda→direita, cima→baixo): ${contact.join(", ")} — veja os ativos por ela e abra um arquivo individual só se for usá-lo e precisar do detalhe.` : ""} Fontes por nome: Inter, Archivo (wdth 62–125%), Bricolage Grotesque, Space Grotesk, Manrope, Sora, DM Sans, Fraunces, Playfair Display, Barlow Condensed (700), DM Serif Display (400).${tools ? ` ${tools}` : ""}`,
     `MARCAÇÕES: logo com <Img src={staticFile("logo-N.png")} data-protect="logo">; cada tela real com data-protect="screen"; produto/rosto com data-protect="product"/"face". Dê nome aos objetos da cena com data-el="nome" (ex.: data-el="calendario"). SOBREPOSIÇÃO INTENCIONAL (texto ou objeto sobre outro, de propósito) é declarada no elemento de cima ou no de baixo: data-overlap-ok="nome-do-outro" (texto = "texto"; "*" = qualquer) — sem declaração, a medição acusa texto encostado ou sobre objeto, objeto cobrindo texto e produto/tela/logo coberto. O texto aprovado está em ${workdir}/src/texto.json (não altere as palavras).`,
-    `LIMITES DO CÓDIGO: importe só react, remotion, @remotion/* e arquivos seus de src/art/; sem console, window, document, rede, require ou import dinâmico (o código roda na página que mede a arte e seria recusado). Imagens que você preparar ganham NOME NOVO em public/ (ex.: recorte-P1.png); nomes começando por logo, M1…, P1…, R1…, G1… ou _ são reservados do motor e recusados. O LOGO entra sempre pelo arquivo oficial (logo-N.png ou logo-negativo.png), sem recorte nem edição — tamanho e respiro por CSS.`,
+    `LIMITES DO CÓDIGO: importe só react, remotion, @remotion/* e arquivos seus de src/art/; sem console, window, document, rede, require ou import dinâmico (o código roda na página que mede a arte e seria recusado). Imagens que você preparar ganham NOME NOVO em public/ (ex.: recorte-P1.png); nomes começando por logo, M1…, P1…, R1…, G1… ou _ são reservados do motor e recusados. O LOGO entra sempre por um arquivo do motor (logo-N.png, logo-negativo.png ou as versões "-sem-margem" já recortadas pelo motor), sem recorte nem edição sua — tamanho e respiro por CSS.`,
     `RENDERIZAR: ${render} → a última linha mostra os "problems" medidos (margem 40 px, texto cortado, corpo mínimo 26 px, textos sobrepostos, colisão de texto com objeto, área protegida coberta, logo, texto aprovado presente, imagem ampliada) e, quando houver, "toConfirm" (contato com imagem que você confere olhando) e "intentional" (o que você declarou). ${look} (prévia 720×900) a cada rodada e julgue como diretor de arte: impacto, originalidade, sofisticação, clareza comercial, legibilidade no celular, fidelidade à marca e aos ativos. A arte inteira (arte-1.png) só para conferir detalhe fino.`,
     kind === "melhoria" ? `MELHORIA ARTÍSTICA (rodada ${round}): a sua versão anterior foi APROVADA tecnicamente, mas a direção de arte ficou abaixo do alvo. O código dela já está em ${workdir}/src/art/Art.tsx e a arte em ${workdir}/public/_anterior.jpg — parta dela (não recomece do zero) e eleve o que a revisão apontou: ${fixes.slice(0, 9).join(" | ")}. Uma mudança que piore a leitura ou o produto será descartada (a melhor versão é preservada).` : "",
     kind === "refacao" ? `REFAÇÃO — o cliente REPROVOU a versão anterior. Motivo literal: "${String(redo?.reason ?? "").slice(0, 500)}".${redo?.criteria?.length ? ` Critérios verificáveis que a nova arte precisa cumprir: ${redo.criteria.slice(0, 6).join(" | ")}.` : ""}${redo?.keep ? ` Manter igual: ${redo.keep}.` : ""}${redo?.change ? ` Mudar: ${redo.change}.` : ""}${redo?.code === false ? ` O código da versão reprovada não está disponível; a arte reprovada está em ${workdir}/public/_anterior.jpg —` : ` O código da versão reprovada está em ${workdir}/src/art/Art.tsx e a arte reprovada em ${workdir}/public/_anterior.jpg:`} corrija a CAUSA do motivo no nível que ele exige (ajuste pontual, nova composição ou nova ideia visual) e preserve o que o cliente não criticou.${fixes.length ? ` Também: ${fixes.slice(0, 6).join(" | ")}.` : ""}` : "",
     kind === "correcao" ? `CORREÇÃO OBRIGATÓRIA desta rodada ${round} (revisão da versão anterior, cujo código já está em ${workdir}/src/art/Art.tsx): ${fixes.slice(0, 8).join(" | ")} — corrija sem desmontar o que está bom.` : "",
-    `PLANO DE TRABALHO (orçamento desta sessão: até ${budget.turns} turnos e ${budget.renders} renders): 1) entenda o pedido e os ativos (inventário acima${contact.length ? " + _contato.jpg" : ""}) — não releia o que já leu; 2) escreva o Art.tsx inteiro de uma vez; 3) renderize e olhe a prévia; 4) corrija com Edit pontual (reescreva o arquivo inteiro só se a composição mudar); prepare várias imagens numa chamada só. Não renderize sem mudar algo. Termine com o render final sem "problems".`,
+    `PLANO DE TRABALHO — LIMITES DESTA SESSÃO, impostos pelo executor: ${budgetLine(limits)}. No limite a sessão é ENCERRADA e fica a última versão renderizada sem problems (cada render mostra o orçamento gasto). 1) entenda o pedido e os ativos (inventário acima${contact.length ? " + _contato.jpg" : ""}) — não releia o que já leu (releitura de arquivo inalterado é bloqueada); 2) escreva o Art.tsx inteiro de uma vez; 3) renderize e olhe a prévia; 4) AGRUPE as correções entre renders: todas as mudanças que a prévia pede numa rodada (Edit pontual; reescreva o arquivo só se a composição mudar), várias imagens numa chamada só; render sem mudança é recusado. Termine com o render final sem "problems".`,
     `No fim devolva: concept (name, idea, why_it_sells), copy (o texto exato da arte), summary (2 frases), decisions, fixes (o que viu no render e corrigiu), renders, done (true se o último render saiu sem problems).`,
   ]);
 }
@@ -244,7 +418,7 @@ export async function renderDesignKit({ kit, out, isolatedRun, chown }) {
   if (chown) await chown([kit, out]);
   const started = Date.now();
   const run = await isolatedRun({ name: "arte", mounts: [{ host: kit, at: "/kit" }, { host: out, at: "/out", rw: true }], args: ["/kit/render-art.mjs"], memory: "4g", timeoutMs: 600_000 });
-  if (!run.result?.ok) return { ok: false, ms: Date.now() - started, error: String(run.result?.error ?? run.stderr ?? "render sem resultado").slice(-600), kind: run.result?.kind };
+  if (!run.result?.ok) return { ok: false, ms: Date.now() - started, error: renderErrorDetail(run.result?.error ?? run.stderr ?? "render sem resultado"), kind: run.result?.kind };
   const checks = JSON.parse(await readFile(join(out, "checks.json"), "utf8").catch(() => "{}"));
   return { ok: true, ms: Date.now() - started, file: join(out, "arte-1.png"), problems: run.result.problems ?? [], checks };
 }
@@ -291,7 +465,7 @@ export function designEvidence(checks, inventory) {
  * credencial e excesso de tamanho/quantidade. Arquivo idêntico ao do kit é ignorado (cópia de trabalho inteira).
  * Devolve { adopted, rejected: [{ file, reason }] }.
  */
-export async function adoptReturn(from, kit, { secrets = [], limits = RETURN_LIMITS } = {}) {
+export async function adoptReturn(from, kit, { secrets = [], limits = RETURN_LIMITS, dryRun = false } = {}) {
   const adopted = [];
   const rejected = [];
   const accepted = [];
@@ -326,6 +500,7 @@ export async function adoptReturn(from, kit, { secrets = [], limits = RETURN_LIM
     }
   };
   await walk(from);
+  if (dryRun) return { adopted: accepted.map((item) => item.rel), rejected };
   for (const { rel, bytes } of accepted) {
     await mkdir(join(kit, ...rel.split("/").slice(0, -1)), { recursive: true });
     await writeFile(join(kit, ...rel.split("/")), bytes);
@@ -585,25 +760,30 @@ export function ocrTextGaps(approved, ocrText) {
  * Anthropic) e token do servidor; GPT: rede própria (proxy só para a OpenAI) e cópia TEMPORÁRIA da credencial do Codex,
  * apagada no fim. Devolve a resposta do designer e o consumo medido. `deps` injeta processo, caminhos e credenciais.
  */
-export async function designerContainerSession({ agent, kit, out, prompt, deps }) {
-  const { run, image = "zuno-video-worker:latest", minutes = 30, turns = DESIGNER_BUDGET.turns + 10, claude, codex } = deps;
-  const studioOut = join(out, "estudio"), home = join(out, `home-${agent}`), work = join(out, "kit-trabalho");
-  for (const dir of [studioOut, home]) await mkdir(dir, { recursive: true });
+export async function designerContainerSession({ agent, kit, out, prompt, deps, limits = designerLimits() }) {
+  const { run, image = "zuno-video-worker:latest", claude, codex } = deps;
+  const minutes = limits.minutes ?? 30;
+  const studioOut = join(out, "estudio"), home = join(out, `home-${agent}`), work = join(out, "kit-trabalho"), hooks = join(out, "ganchos");
+  for (const dir of [studioOut, home, hooks]) await mkdir(dir, { recursive: true });
   // CÓPIA DE TRABALHO (07/12/2026): o designer edita uma cópia; o kit que o piloto renderiza só recebe o que passa pela
   // adoção (adoptReturn) e o código protegido é restaurado antes do render. Antes o kit era montado com escrita.
   await rm(work, { recursive: true, force: true });
   await cp(kit, work, { recursive: true });
+  // Limites para a guarda do render (renders) e o gancho de leitura única (montado só leitura, fora do kit).
+  await writeFile(join(work, "_limites.json"), JSON.stringify(limits));
+  await copyFile(READ_ONCE_HOOK, join(hooks, "read-once-hook.mjs"));
   const id = `vorix-sbx-design-${agent}-${Date.now()}`;
   const common = ["run", "--rm", "-i", "--name", id, "--read-only", "--tmpfs", "/tmp:rw,exec,size=3g", "--shm-size", "1g", "--cpus", "4", "--memory", "5g", "--memory-swap", "5g", "--pids-limit", "1024",
-    "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--user", "1000:1000", "-w", "/kit", "-v", `${work}:/kit:rw`, "-v", `${studioOut}:/out:rw`, "-e", "NO_PROXY=localhost,127.0.0.1"];
+    "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--user", "1000:1000", "-w", "/kit", "-v", `${work}:/kit:rw`, "-v", `${studioOut}:/out:rw`, "-v", `${hooks}:/opt/ganchos:ro`, "-e", "NO_PROXY=localhost,127.0.0.1"];
   const env = { PATH: process.env.PATH ?? "/usr/bin:/bin" };
   let args;
   if (agent === "claude") {
     env.CLAUDE_CODE_OAUTH_TOKEN = (await readFile(claude.token, "utf8")).trim();
+    const settings = { hooks: { PreToolUse: [{ matcher: "Read", hooks: [{ type: "command", command: "node /opt/ganchos/read-once-hook.mjs" }] }] } };
     args = [...common, "--network", claude.network, "-e", `HTTPS_PROXY=${claude.proxy}`, "-e", `HTTP_PROXY=${claude.proxy}`, "-e", "HOME=/home/estudio", "-e", "CLAUDE_CONFIG_DIR=/home/estudio/.claude",
-      "-e", "DISABLE_AUTOUPDATER=1", "-e", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "-e", "CLAUDE_CODE_OAUTH_TOKEN", "-v", `${home}:/home/estudio:rw`, "-v", `${claude.tools}:/opt/claude-tools:ro`,
+      "-e", "DISABLE_AUTOUPDATER=1", "-e", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "-e", "CLAUDE_CODE_OAUTH_TOKEN", "-e", "VORIX_READ_STATE=/tmp/vorix-leituras.json", "-v", `${home}:/home/estudio:rw`, "-v", `${claude.tools}:/opt/claude-tools:ro`,
       "--entrypoint", "/opt/claude-tools/node_modules/.bin/claude", image, "-p", "--output-format", "stream-json", "--verbose", "--json-schema", JSON.stringify(designerSchema), "--permission-mode", "bypassPermissions",
-      "--no-session-persistence", "--strict-mcp-config", "--max-turns", String(turns), "--disallowedTools", "WebSearch,WebFetch,Task,Agent", "--model", claude.model];
+      "--no-session-persistence", "--strict-mcp-config", "--settings", JSON.stringify(settings), "--max-turns", String(limits.modelCalls + 10), "--disallowedTools", "WebSearch,WebFetch,Task,Agent", "--model", claude.model];
   } else {
     await copyFile(codex.auth, join(home, "auth.json"));
     await writeFile(join(studioOut, "schema.json"), JSON.stringify(designerSchema));
@@ -613,27 +793,67 @@ export async function designerContainerSession({ agent, kit, out, prompt, deps }
   }
   await run("chown", ["-R", "1000:1000", out]);
   const started = Date.now();
+  // MONITOR DO EXECUTOR: conta pelo stream (Claude) e encerra o contêiner no limite; o tempo vale para os dois agentes
+  // (GPT: tempo e renders — o stream do Codex não traz as mesmas contagens).
+  let limitHit;
+  const stop = (reason) => { if (limitHit) return; limitHit = reason; run("docker", ["kill", id]).catch(() => undefined); };
+  const writeStatus = (status) => writeFile(join(studioOut, "_orcamento.json"), JSON.stringify(status)).catch(() => undefined);
+  const monitor = createDesignerMonitor(agent === "claude" ? limits : { ...limits, modelCalls: 0, toolOps: 0, inputTokens: 0, renders: 0 }, { onLimit: (reason) => stop(reason) });
+  let lastWrite = 0;
+  const timer = setInterval(() => { const status = monitor.tick(); if (Date.now() - lastWrite > 4000) { lastWrite = Date.now(); writeStatus(status); } }, 2000);
   let result;
   try {
-    result = await run("timeout", [String(minutes * 60), "docker", ...args], { input: prompt, timeoutMs: minutes * 60_000 + 60_000, env });
+    result = await run("timeout", [String(minutes * 60 + 30), "docker", ...args], { input: prompt, timeoutMs: minutes * 60_000 + 90_000, env,
+      onStdout: (chunk) => { monitor.feed(chunk); if (Date.now() - lastWrite > 4000) { lastWrite = Date.now(); writeStatus(monitor.status()); } } });
   } finally {
+    clearInterval(timer);
     await run("docker", ["rm", "-f", id]);
     await rm(join(home, "auth.json"), { force: true });
   }
   const ms = Date.now() - started;
+  if (!limitHit && ms > minutes * 60_000) limitHit = { kind: "minutes", value: Math.round(ms / 6000) / 10, limit: minutes };
+  // VALIDAÇÃO DETERMINÍSTICA antes de devolver ao piloto: código recusável, imagem recusada ou ausente. Parou no limite ou a
+  // versão final é inválida → adota a ÚLTIMA VERSÃO VÁLIDA (render sem problems guardado pela guarda em /out/valida).
+  const secrets = [env.CLAUDE_CODE_OAUTH_TOKEN].filter(Boolean);
+  const finalCheck = await returnIssues(work, kit, { secrets });
+  const valid = join(studioOut, "valida");
+  let source = work, from = "final";
+  if ((limitHit || finalCheck.issues.length) && existsSync(join(valid, "src", "art"))) {
+    const validCheck = await returnIssues(valid, kit, { secrets });
+    if (!validCheck.issues.length) { source = valid; from = "ultima-valida"; }
+  }
   const returnedText = JSON.parse(await readFile(join(work, "src", "texto.json"), "utf8").catch(() => "null"));
-  const adoption = await adoptReturn(work, kit, { secrets: [env.CLAUDE_CODE_OAUTH_TOKEN].filter(Boolean) });
+  const adoption = await adoptReturn(source, kit, { secrets });
+  // Imagens recusadas ficam guardadas (fora do kit) para o reparo determinístico comparar com os ativos do motor.
+  await keepRejectedImages(source, adoption.rejected, join(out, "recusados"));
   await rm(work, { recursive: true, force: true });
-  return { stdout: result.stdout, stderr: result.stderr, code: result.code, ms, ...adoption, returnedText, ...(agent === "claude" ? { trace: designerTrace(result.stdout) } : {}) };
+  return { stdout: result.stdout, stderr: result.stderr, code: result.code, ms, ...adoption, returnedText, source: from, limitHit: limitHit ?? null, finalIssues: finalCheck.issues, budget: monitor.status(),
+    ...(agent === "claude" ? { trace: designerTrace(result.stdout) } : {}) };
+}
+
+/** Copia as imagens recusadas na adoção para `dest` (nome seguro, só PNG/JPEG/WebP) — nunca para o kit. */
+export async function keepRejectedImages(from, rejected, dest) {
+  const kept = [];
+  for (const item of rejected ?? []) {
+    const name = item.file.startsWith("public/") ? item.file.slice("public/".length) : undefined;
+    if (!name || !SAFE_NAME.test(name) || !/\.(png|jpe?g|webp)$/i.test(name)) continue;
+    const bytes = await readFile(join(from, "public", name)).catch(() => undefined);
+    if (!bytes || !magicOk(bytes) || bytes.length > RETURN_LIMITS.fileBytes) continue;
+    await mkdir(dest, { recursive: true });
+    await writeFile(join(dest, name), bytes);
+    kept.push(name);
+  }
+  return kept;
 }
 
 /** Processo com saída capturada (nunca rejeita): { code, stdout, stderr }. */
-export function runCapture(program, args, { input, timeoutMs = 600_000, env } = {}) {
+export function runCapture(program, args, { input, timeoutMs = 600_000, env, onStdout } = {}) {
   return new Promise((resolve) => {
     const child = spawn(program, args, { stdio: ["pipe", "pipe", "pipe"], ...(env ? { env } : {}) });
     const out = [], err = [];
     const timer = setTimeout(() => child.kill("SIGKILL"), timeoutMs);
-    child.stdout.on("data", (bytes) => out.push(bytes));
+    const decoder = new StringDecoder("utf8");
+    child.stdout.on("data", (bytes) => { out.push(bytes); if (onStdout) { try { onStdout(decoder.write(bytes)); } catch { /* o monitor nunca derruba a sessão */ } } });
     child.stderr.on("data", (bytes) => err.push(bytes));
     child.stdin.on("error", () => undefined);
     child.once("error", (error) => { clearTimeout(timer); resolve({ code: -1, stdout: "", stderr: String(error?.message ?? error) }); });

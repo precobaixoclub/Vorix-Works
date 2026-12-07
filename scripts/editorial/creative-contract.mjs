@@ -76,7 +76,7 @@ const pautaRestrictions = (ideaBrief) => (ideaBrief?.restrictions ?? []).map((te
 export function commercialFidelityLines(facts = [], { max = 12 } = {}) {
   const list = [...new Set(facts.map((fact) => String(fact).replace(/\s+/g, " ").trim()).filter(Boolean))].slice(0, max);
   return [
-    `FIDELIDADE COMERCIAL (vale para a arte, o texto e a legenda): pode ser afirmado o que está na PAUTA (objetivo, mensagem, público, chamada, legenda) e nos FATOS VERIFICADOS DA EMPRESA${list.length ? " abaixo" : ""} — com qualquer palavra de mesmo sentido (ex.: "gratuita" = "grátis" = "sem custo"). Nenhum fato é obrigatório: use só os que fortalecem esta pauta. Continua proibido número, preço, prazo, promessa, função, depoimento ou resultado que não esteja em nenhum dos dois.`,
+    `FIDELIDADE COMERCIAL (vale para a arte, o texto e a legenda): pode ser afirmado o que está na PAUTA (objetivo, mensagem, público, chamada, legenda) e nos FATOS VERIFICADOS DA EMPRESA${list.length ? " abaixo" : ""} — com qualquer palavra de mesmo sentido (ex.: "gratuita" = "grátis" = "sem custo"). Mesmo sentido inclui o MESMO OBJETO, as MESMAS CONDIÇÕES e o MESMO ALCANCE: "criação gratuita" não autoriza "publicação grátis"; "grátis por 7 dias" não autoriza "grátis"; o que a fonte diz ser pago nunca vira gratuito; "tudo", "sempre", "ilimitado" só se a fonte disser. Nenhum fato é obrigatório: use só os que fortalecem esta pauta. Continua proibido número, preço, prazo, promessa, função, depoimento ou resultado que não esteja em nenhum dos dois.`,
     ...(list.length ? [`FATOS VERIFICADOS DA EMPRESA (com origem): ${list.map((fact) => fact.slice(0, 220)).join(" | ")}`] : []),
   ];
 }

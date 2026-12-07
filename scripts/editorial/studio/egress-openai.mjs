@@ -1,4 +1,5 @@
-// Filtro de saída do estúdio do GPT (prova de conceito, 04/12/2026): mesmo desenho do filtro do estúdio do Claude
+// Filtro de saída do estúdio do GPT (04/12/2026; implantado em /opt/vorix-editorial/studio desde 07/12/2026 — antes rodava
+// de uma pasta temporária da prova, /var/tmp/arte-poc): mesmo desenho do filtro do estúdio do Claude
 // (studio/egress-proxy.mjs), mas só abre túnel HTTPS para os domínios da OpenAI/ChatGPT. Roda num contêiner PRÓPRIO, numa
 // rede Docker interna própria — o filtro e a rede do estúdio de vídeo ficam intocados.
 import { createServer } from "node:http";

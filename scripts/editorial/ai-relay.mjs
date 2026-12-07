@@ -38,7 +38,7 @@ export function createRelay({ dir, timeoutMs = 45 * 60_000, pollMs = 3000, budge
     log,
     // `attach` (07/12/2026, designer programático): pasta copiada para <pedido>/kit — o agente trabalha nela e devolve o que
     // produziu em <pedido>/retorno antes da resposta. O piloto lê só o retorno (e renderiza ele mesmo, no contêiner isolado).
-    async ask({ step, role = "routine", prompt, schema, images = [], attach, kind }) {
+    async ask({ step, role = "routine", prompt, schema, images = [], attach, kind, limits }) {
       if (calls >= budget.maxCalls) throw new Error(`ORCAMENTO_IA: limite de ${budget.maxCalls} chamadas da prova atingido — etapa "${step}" não executada`);
       calls += 1;
       const id = `${String(calls).padStart(2, "0")}-${slug(step)}`;
@@ -52,7 +52,7 @@ export function createRelay({ dir, timeoutMs = 45 * 60_000, pollMs = 3000, budge
       }
       if (attach) await cp(attach, join(folder, "kit"), { recursive: true });
       const model = relayModelFor(role);
-      const request = { id, step, role, model, createdAt: new Date(now()).toISOString(), images: names, schema, prompt, promptChars: prompt.length, ...(kind ? { kind } : {}), ...(attach ? { kit: "kit", returnDir: "retorno" } : {}) };
+      const request = { id, step, role, model, createdAt: new Date(now()).toISOString(), images: names, schema, prompt, promptChars: prompt.length, ...(kind ? { kind } : {}), ...(attach ? { kit: "kit", returnDir: "retorno" } : {}), ...(limits ? { limits } : {}) };
       await writeFile(join(folder, "pedido.json"), JSON.stringify(request, null, 1));
       const started = now();
       for (;;) {

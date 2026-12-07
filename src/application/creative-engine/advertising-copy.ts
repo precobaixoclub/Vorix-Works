@@ -83,6 +83,85 @@ export function supportedPromiseFamilies(source: string): string[] {
   return PROMISE_FAMILIES.filter((family) => (src.match(family.re) ?? []).length > 0).map((family) => family.name);
 }
 
+/*
+ * ESCOPO DA PROMESSA (07/12/2026): a família de sentido sozinha liberava demais — "criação gratuita" na fonte deixaria
+ * passar "publicação grátis". Agora cada promessa do texto precisa de uma ocorrência na fonte que preserve:
+ *   - o OBJETO: as palavras de conteúdo em volta da promessa (mesma frase) cruzam com as da fonte ("Criem grátis" ↔
+ *     "criação gratuita"); verbo de entrada sem objeto ("Comece grátis") só com gratuidade incondicional na fonte;
+ *   - sem CONFLITO: o que a fonte diz que é pago ("só paga ao publicar") não aparece como gratuito;
+ *   - o ALCANCE: "tudo", "sempre", "ilimitado", "completo"… perto da promessa só se a fonte também disser;
+ *   - as CONDIÇÕES: "por 7 dias", "no primeiro pedido", "acima de", "no plano X"… da fonte vão junto.
+ */
+const STOP = new Set(("a o as os e de da do das dos em no na nos nas num numa um uma uns umas para pra pro por pelo pela pelos pelas com que se seu sua seus suas " +
+  "voce voces vc nosso nossa ja so mais muito agora aqui la link bio ao aos ou isso esse essa este esta isto quando como hoje ser e eh esta estao fica ficar " +
+  "tem ter vai vao pode podem eu nos ele ela eles elas lhe me te tambem ainda bem mesmo entao porque pois sobre entre ate sem custo zero graca pagar nada gratis").split(" "));
+const ENTRY = new Set(["comec", "inici", "experiment", "test", "entr", "us", "aproveit", "conhec"]);
+const WIDEN_RE = /\b(tudo|tod[oa]s?|qualquer|sempre|ilimitad\w*|sem limites?|vitalici\w*|complet[oa]s?|integral\w*|total(?:mente)?)\b/;
+const CONDITION_RE = /\b(?:(?:de|por|durante) (?:\d+|um|uma|dois|duas|tres|sete|quinze|trinta) (?:dias?|mes(?:es)?|semanas?|horas?|anos?)|no primeir[oa] (?:mes|ano|pedido|lote|compra|semana)|na primeira compra|ate (?:o dia |dia )?\d+[\w/]*|para os primeiros \w+|acima de \S+|a partir de \S+|no plano \w+|para novos \w+|por tempo limitado|em pedidos (?:acima|a partir) \S+(?: \S+)?)/g;
+const PAID_RE = /\b(paga\w*|pago|pagos|cobrad\w*|cobra\w*|custa\w*|assinatura)\b/g;
+const BREAK_RE = /^(paga\w*|pago|pagos|cobra\w*|custa\w*|mas|porem|exceto|menos|so|apenas|depois)$/;
+const keyOf = (word: string) => word
+  .replace(/(acoes|acao|icoes|icao|amentos?|amente|mente|ando|endo|indo|ados|adas|ado|ada|idos|idas|ido|ida|ar|er|ir|am|em|as|es|os|a|e|o|s)$/, "")
+  .replace(/qu/g, "c").slice(0, 5);
+const sentencesOf = (text: string) => norm(text).split(/[.!?;:\n]+/).map((part) => part.replace(/[^a-z0-9%$ ]+/g, " ").replace(/\s+/g, " ").trim()).filter(Boolean);
+const contentKeys = (words: string[]) => new Set(words.filter((word) => word.length > 2 && !STOP.has(word) && !/^\d/.test(word)).map(keyOf).filter((key) => key.length >= 2));
+
+type Occurrence = { keys: Set<string>; widen: boolean; conditions: string[]; sentence: string };
+/** Ocorrências de uma família: palavras de conteúdo em volta (±span, mesma frase), ampliadores e condições da frase. */
+function occurrences(text: string, re: RegExp, span: number): Occurrence[] {
+  const found: Occurrence[] = [];
+  for (const sentence of sentencesOf(text)) {
+    for (const match of sentence.matchAll(new RegExp(re.source, "g"))) {
+      // A janela para no contraste ("mas", "só", "paga…"): o que vem depois dele não é o objeto da promessa.
+      const words = (part: string) => part.split(" ").filter(Boolean);
+      const beforeAll = words(sentence.slice(0, match.index));
+      const cut = beforeAll.map((word, index) => (BREAK_RE.test(word) ? index : -1)).filter((index) => index >= 0).at(-1) ?? -1;
+      const before = beforeAll.slice(cut + 1).slice(-span);
+      const afterAll = words(sentence.slice((match.index ?? 0) + match[0].length));
+      const stop = afterAll.findIndex((word) => BREAK_RE.test(word));
+      const after = (stop >= 0 ? afterAll.slice(0, stop) : afterAll).slice(0, span);
+      const near = [...before, ...after].join(" ");
+      found.push({ keys: contentKeys([...before, ...after]), widen: WIDEN_RE.test(near), conditions: [...sentence.matchAll(CONDITION_RE)].map((item) => item[0]), sentence });
+    }
+  }
+  return found;
+}
+/** O que a FONTE diz que é pago (palavras logo depois de "paga", "cobrado", "assinatura"…). */
+function paidKeys(source: string): Set<string> {
+  const keys = new Set<string>();
+  for (const sentence of sentencesOf(source)) {
+    for (const match of sentence.matchAll(PAID_RE)) {
+      const after = sentence.slice((match.index ?? 0) + match[0].length).split(" ").filter(Boolean).slice(0, 4);
+      for (const key of contentKeys(after)) keys.add(key);
+    }
+  }
+  return keys;
+}
+
+/** Promessa do texto sem respaldo NO MESMO SENTIDO, CONDIÇÃO E ALCANCE da fonte — motivo, ou undefined. */
+export function promiseScopeProblem(text: string, source: string, family: { name: string; re: RegExp }): string | undefined {
+  const inText = occurrences(text, family.re, 5);
+  if (!inText.length) return undefined;
+  const inSource = occurrences(source, family.re, 6);
+  if (!inSource.length) return `promessa (${family.name}) não está na pauta nem nos fatos verificados`;
+  const paid = paidKeys(source);
+  for (const claim of inText) {
+    const conflict = [...claim.keys].filter((key) => paid.has(key) && !inSource.some((item) => item.keys.has(key)));
+    if (conflict.length) return `promessa (${family.name}) sobre o que a fonte diz ser pago: "${claim.sentence.slice(0, 80)}"`;
+    const objectKeys = [...claim.keys].filter((key) => !ENTRY.has(key));
+    const matches = objectKeys.length
+      ? inSource.filter((item) => objectKeys.some((key) => item.keys.has(key)))
+      : inSource.filter((item) => !item.conditions.length);
+    if (!matches.length) return objectKeys.length
+      ? `promessa (${family.name}) com outro objeto: "${claim.sentence.slice(0, 80)}" — a fonte afirma só para "${inSource.map((item) => item.sentence.slice(0, 60)).join(" | ")}"`
+      : `promessa (${family.name}) sem objeto, e a fonte só a afirma com condição`;
+    if (claim.widen && !matches.some((item) => item.widen)) return `promessa (${family.name}) com alcance maior que o da fonte: "${claim.sentence.slice(0, 80)}"`;
+    const kept = matches.find((item) => item.conditions.every((condition) => norm(text).replace(/[^a-z0-9%$ ]+/g, " ").replace(/\s+/g, " ").includes(condition)));
+    if (!kept) return `promessa (${family.name}) sem a condição da fonte ("${matches[0].conditions.join("; ")}")`;
+  }
+  return undefined;
+}
+
 function unsupported(text: string, source: string): string | undefined {
   const src = norm(source);
   for (const match of norm(text).matchAll(NUMBER_RE)) {
@@ -93,6 +172,11 @@ function unsupported(text: string, source: string): string | undefined {
   for (const family of PROMISE_FAMILIES) {
     const found = norm(text).match(family.re);
     if (found?.length && !allowed.has(family.name)) return `promessa "${found[0]}" (${family.name}) não está na pauta nem nos fatos verificados`;
+    // Família presente na fonte: confere objeto, conflito com o que é pago, alcance e condições.
+    if (found?.length && family.name !== "totalidade") {
+      const problem = promiseScopeProblem(text, source, family);
+      if (problem) return problem;
+    }
   }
   return undefined;
 }

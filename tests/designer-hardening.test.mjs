@@ -98,7 +98,7 @@ test("retorno do designer: código que mexe na medição, rede, credencial, SVG/
   assert.match(returnFileProblem("src/art/a.css", code("@import url(https://x.y/a.css);")), /CSS/);
   assert.match(returnFileProblem("public/recorte.png", code("não é imagem")), /imagem inválida/);
   assert.match(returnFileProblem("public/M1.png", code("x")), /nome reservado do motor/);
-  assert.match(returnFileProblem("public/logo-1.png", code("x")), /derivado do logo não é aceito/);
+  assert.match(returnFileProblem("public/logo-1.png", code("x")), /derivado do logo feito pelo designer não é aceito/);
   assert.match(returnFileProblem("public/_contato.jpg", code("x")), /nome reservado do motor/);
   assert.match(returnFileProblem("src/outro.tsx", code(ok)), /caminho fora/);
   assert.match(returnFileProblem("src/art/../index.tsx", code(ok)), /caminho fora/);
@@ -156,7 +156,8 @@ test("pedido ao designer: modos (criação, correção, melhoria, refação), or
   const base = { pkgText: "PACOTE", contact: ["M1.png", "P1.png"] };
   const create = designerPrompt(base);
   assert.match(create, /_contato\.jpg mostra os ativos numa imagem só, nesta ordem .*M1\.png, P1\.png/);
-  assert.match(create, new RegExp(`até ${DESIGNER_BUDGET.turns} turnos e ${DESIGNER_BUDGET.renders} renders`));
+  assert.match(create, new RegExp(`até ${DESIGNER_BUDGET.turns} chamadas ao modelo, \\d+ operações de ferramenta, ${DESIGNER_BUDGET.renders} renders`));
+  assert.match(create, /impostos pelo executor/);
   assert.match(create, /LIMITES DO CÓDIGO/);
   assert.match(create, /Abra \/out\/previa\.jpg/);
   assert.doesNotMatch(create, /CORREÇÃO OBRIGATÓRIA|MELHORIA ARTÍSTICA|REFAÇÃO/);
@@ -247,17 +248,17 @@ test("prova CMKV-030b: logo aparado com nome reservado — o designer vê a recu
     await writeFile(join(from, "public", "logo-neg-trim.png"), await png());
     const { adopted, rejected } = await adoptReturn(from, kit);
     assert.deepEqual(adopted, ["src/art/Art.tsx"]);
-    assert.match(rejected[0].reason, /derivado do logo não é aceito — o logo entra SEMPRE pelo arquivo oficial/);
+    assert.match(rejected[0].reason, /derivado do logo feito pelo designer não é aceito — o logo entra SEMPRE por um arquivo do motor/);
     assert.deepEqual(await missingReferences(kit), ["logo-neg-trim.png"], "o piloto vê a referência quebrada antes do render");
     assert.match(reservedNameReason("M7.png"), /nome reservado do motor/);
-    // O render do designer (render.mjs do kit) aplica a mesma regra e explica a recusa na sessão dele.
+    // O render do designer (render.mjs do kit = guarda art-studio/designer-render.mjs) aplica a mesma regra e explica a recusa.
     await writeFile(join(kit, "public", "logo-neg-trim.png"), await png());
-    const source = (await readFile(join(kit, "render.mjs"), "utf8")).split("const b =")[0].replaceAll('"/kit/', `"${kit.split(String.fromCharCode(92)).join("/")}/`);
-    await writeFile(join(dir, "checagem.mjs"), source);
-    const line = JSON.parse(execFileSync(process.execPath, [join(dir, "checagem.mjs")], { encoding: "utf8" }).trim());
+    const env = { ...process.env, VORIX_KIT_DIR: kit, VORIX_OUT_DIR: join(dir, "out") };
+    const line = JSON.parse(execFileSync(process.execPath, [join(kit, "render.mjs")], { encoding: "utf8", env }).trim());
     assert.equal(line.ok, false);
-    assert.match(line.error, /nome reservado em public\/: logo-neg-trim\.png .* logo entra só pelo arquivo oficial/);
+    assert.match(line.error, /nome reservado em public\/: logo-neg-trim\.png .* logo entra só por um arquivo do motor/);
     await rm(join(kit, "public", "logo-neg-trim.png"));
-    assert.equal(execFileSync(process.execPath, [join(dir, "checagem.mjs")], { encoding: "utf8" }).trim(), "", "sem nome reservado, segue para o render");
+    const after = JSON.parse(execFileSync(process.execPath, [join(kit, "render.mjs")], { encoding: "utf8", env }).trim());
+    assert.match(after.error, /src\/art\/Art\.tsx:3 staticFile\("logo-neg-trim\.png"\)/, "sem nome reservado: a referência ausente é acusada com arquivo:linha, antes do render");
   } finally { await rm(dir, { recursive: true, force: true }); }
 });

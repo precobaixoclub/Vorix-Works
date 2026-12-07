@@ -75,6 +75,29 @@ test("fidelidade comercial por sentido (prova RA-NOVA-2026-038): 'grátis' vale 
   assert.equal(fact.headline, "Monte o site grátis");
 });
 
+test("fidelidade comercial com ESCOPO: a família não basta — objeto, o que é pago, alcance e condições da fonte", async () => {
+  const { unsupportedClaim: claim } = await import("../dist/application/creative-engine/advertising-copy.js");
+  const raa = "A data está marcada. Falta a página.\nDespertar interesse em casais que ainda não conhecem a marca e conduzir à criação gratuita.";
+  const fact = "Pauta sem preço.\nO casal cria o site sem custo e só paga ao publicar.";
+  // Mantém o que a fonte diz, com outra palavra.
+  assert.equal(claim("Criem e personalizem grátis.", raa), undefined);
+  assert.equal(claim("Comecem grátis pelo link na bio", raa), undefined);
+  assert.equal(claim("Monte o site grátis", fact), undefined);
+  // Criação gratuita NÃO é publicação gratuita.
+  assert.match(claim("Publicação grátis do site", raa), /outro objeto/);
+  assert.match(claim("Publique grátis", fact), /a fonte diz ser pago/);
+  assert.match(claim("Crie e publique grátis", fact), /a fonte diz ser pago/);
+  // Alcance maior que o da fonte.
+  assert.ok(claim("Tudo grátis para sempre", raa));
+  // Condição da fonte não pode sumir.
+  assert.match(claim("Teste grátis", "Teste grátis por 7 dias."), /condição/);
+  assert.equal(claim("Teste grátis por 7 dias", "Teste grátis por 7 dias."), undefined);
+  assert.match(claim("Frete grátis", "Frete grátis na primeira compra."), /na primeira compra/);
+  assert.match(claim("Estampa garantida", "A estampa DTF tem garantia de 6 meses."), /de 6 meses/);
+  assert.equal(claim("Estampa DTF com garantia de 6 meses", "A estampa DTF tem garantia de 6 meses."), undefined);
+  assert.match(claim("Entrega garantida", "A estampa DTF tem garantia de 6 meses."), /outro objeto/);
+});
+
 test("contrato: tela real obrigatória vem da pauta (frase afirmativa), do mustShow ou da encenação — nunca da frase condicional", () => {
   const fromPauta = mandatoryAssets({ idea: ideaSoftware, mode: "software", direction: { staging: { screenUse: "none" } }, screensAvailable: true });
   const screen = fromPauta.find((item) => item.kind === "real_capture");

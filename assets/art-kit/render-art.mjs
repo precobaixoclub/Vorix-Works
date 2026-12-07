@@ -3,7 +3,7 @@
 // Validações determinísticas (código da Vorix, não opinião): dimensões, texto cortado/fora da margem, corpo mínimo,
 // textos sobrepostos, texto sobre área protegida, logo presente e legível, textos obrigatórios da TELA presentes,
 // imagem ampliada. Sempre termina com UMA linha JSON: { ok, screens, problems } ou { ok:false, kind, error }.
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 
 const W = 1080, H = 1350;
@@ -69,18 +69,20 @@ export function measures(probe, { maxTexts = 16, maxImages = 8 } = {}) {
 }
 
 /**
- * CACHE DO EMPACOTADOR POR SESSÃO (07/12/2026, eficiência: 4 renders = 354 s na PBC-020, cada um recompilando React +
- * Remotion do zero). `VORIX_RENDER_CACHE` = diretório da SESSÃO (tmpfs do contêiner do designer, ou pasta da execução no
- * render do piloto) — nunca compartilhado entre sessões, marcas ou execuções. A validade de cada módulo é decidida pelo
- * HASH DO CONTEÚDO (não pela data do arquivo): Art.tsx, brief e a raiz do kit alterados sempre recompilam; só o que não
- * mudou (bibliotecas) é reaproveitado. As imagens de public/ são copiadas de novo a cada render (nada de imagem velha).
+ * CACHE DO EMPACOTADOR POR SESSÃO (07/12/2026, eficiência: 4 renders = 354 s na PBC-020; medido: o empacotamento é ~95%
+ * de cada render, navegador + quadros ~3 s). `VORIX_RENDER_CACHE` = diretório da SESSÃO (tmpfs do contêiner do designer,
+ * ou pasta da execução no render do piloto) — nunca compartilhado entre sessões, marcas ou execuções. Usa o cache
+ * OFICIAL do Remotion (enableCaching + rootDir = a pasta da sessão; o Remotion grava em <pasta>/.cache/webpack e
+ * sobrescreveria qualquer `cache` próprio). A validade de cada módulo é decidida pelo HASH DO CONTEÚDO (snapshot — esta
+ * parte o Remotion não sobrescreve): Art.tsx, brief e a raiz do kit alterados sempre recompilam; só o que não mudou
+ * (bibliotecas) é reaproveitado. As imagens de public/ são copiadas de novo a cada render (nada de imagem velha).
  * Sem a variável (ou caminho inválido): o comportamento antigo, sem cache.
  */
 export function bundleCacheConfig(dir = process.env.VORIX_RENDER_CACHE) {
-  if (typeof dir !== "string" || !dir.startsWith("/") || /(^|\/)\.\.(\/|$)/.test(dir)) return {};
+  if (typeof dir !== "string" || !dir.startsWith("/") || /(^|\/)\.\.(\/|$)/.test(dir)) return { enableCaching: false, override: {} };
   return {
-    cache: { type: "filesystem", cacheDirectory: dir, name: "arte", compression: false, buildDependencies: {} },
-    snapshot: { module: { hash: true, timestamp: false }, resolve: { hash: true, timestamp: false }, resolveBuildDependencies: { hash: true, timestamp: false }, buildDependencies: { hash: true, timestamp: false } },
+    enableCaching: true, rootDir: dir,
+    override: { snapshot: { module: { hash: true, timestamp: false }, resolve: { hash: true, timestamp: false }, resolveBuildDependencies: { hash: true, timestamp: false }, buildDependencies: { hash: true, timestamp: false } } },
   };
 }
 
@@ -92,11 +94,13 @@ async function main() {
   const { openBrowser, renderStill, selectComposition } = await import("/app/motion-graphics/node_modules/@remotion/renderer/dist/index.js");
   const brief = JSON.parse(readFileSync("/kit/src/brief.json", "utf8"));
   const cacheConfig = bundleCacheConfig();
+  if (cacheConfig.rootDir) mkdirSync(cacheConfig.rootDir, { recursive: true });
   let t = Date.now();
-  const serveUrl = await bundle({ entryPoint: "/kit/src/index.tsx", outDir: "/tmp/bundle", publicDir: "/kit/public", enableCaching: false,
-    webpackOverride: (c) => ({ ...c, resolve: { ...c.resolve, modules: ["/app/motion-graphics/node_modules", "node_modules"] }, resolveLoader: { ...c.resolveLoader, modules: ["/app/motion-graphics/node_modules", "node_modules"] }, ...cacheConfig }) });
+  const serveUrl = await bundle({ entryPoint: "/kit/src/index.tsx", outDir: "/tmp/bundle", publicDir: "/kit/public", enableCaching: cacheConfig.enableCaching,
+    ...(cacheConfig.rootDir ? { rootDir: cacheConfig.rootDir } : {}),
+    webpackOverride: (c) => ({ ...c, resolve: { ...c.resolve, modules: ["/app/motion-graphics/node_modules", "node_modules"] }, resolveLoader: { ...c.resolveLoader, modules: ["/app/motion-graphics/node_modules", "node_modules"] }, ...cacheConfig.override }) });
   t = lap("bundle", t);
-  timings.cache = Boolean(cacheConfig.cache);
+  timings.cache = cacheConfig.enableCaching;
   const CHROME_ROOT = "/app/motion-graphics/node_modules/.remotion/chrome-headless-shell";
   const browserExecutable = existsSync(CHROME_ROOT) ? readdirSync(CHROME_ROOT).map((v) => `${CHROME_ROOT}/${v}/linux64/chrome-headless-shell-linux64/chrome-headless-shell`).find((p) => existsSync(p)) : undefined;
   const chromiumOptions = { gl: "swangle" };

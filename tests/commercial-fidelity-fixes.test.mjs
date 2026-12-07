@@ -146,15 +146,18 @@ test("reprovação pelo operador: cancela, abre a refação da MESMA ideia e rei
 test("render: cache do empacotador só com diretório da sessão; validade pelo HASH do conteúdo (código alterado recompila)", async () => {
   process.env.VORIX_ART_CHECKS_ONLY = "1";
   const { bundleCacheConfig } = await import("../assets/art-kit/render-art.mjs");
-  assert.deepEqual(bundleCacheConfig(undefined), {}, "sem variável: comportamento antigo");
-  assert.deepEqual(bundleCacheConfig("relativo/cache"), {});
-  assert.deepEqual(bundleCacheConfig("/tmp/../etc"), {});
+  const off = { enableCaching: false, override: {} };
+  assert.deepEqual(bundleCacheConfig(undefined), off, "sem variável: comportamento antigo");
+  assert.deepEqual(bundleCacheConfig("relativo/cache"), off);
+  assert.deepEqual(bundleCacheConfig("/tmp/../etc"), off);
   const config = bundleCacheConfig("/tmp/render-cache");
-  assert.equal(config.cache.type, "filesystem");
-  assert.equal(config.cache.cacheDirectory, "/tmp/render-cache");
-  for (const key of ["module", "resolve", "buildDependencies", "resolveBuildDependencies"]) assert.deepEqual(config.snapshot[key], { hash: true, timestamp: false });
+  // Cache OFICIAL do Remotion na pasta da sessão (o Remotion sobrescreve `cache` próprio — medido 07/12: sem ganho).
+  assert.equal(config.enableCaching, true);
+  assert.equal(config.rootDir, "/tmp/render-cache");
+  assert.equal(config.override.cache, undefined);
+  for (const key of ["module", "resolve", "buildDependencies", "resolveBuildDependencies"]) assert.deepEqual(config.override.snapshot[key], { hash: true, timestamp: false });
   const art = source("assets/art-kit/render-art.mjs");
-  assert.match(art, /publicDir: "\/kit\/public", enableCaching: false,/, "as imagens de public\/ são copiadas a cada render");
+  assert.match(art, /publicDir: "\/kit\/public", enableCaching: cacheConfig\.enableCaching,/, "as imagens de public\/ são copiadas a cada render");
   assert.match(art, /writeFileSync\("\/out\/_tempos\.json"/, "tempos por fase fora da linha do designer");
 });
 

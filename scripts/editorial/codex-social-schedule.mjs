@@ -1876,7 +1876,9 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
       // RESGATE CONCEITUAL: só quando não há conceito a abandonar (sem Diretor — refação, produto físico sem direção) e o
       // resgate preserva os obrigatórios. Fica registrado como degradação.
       const rescueKeepsContract = !requiresRealScreen(contract) || planned.rescue?.spec?.mode === "software";
-      if (!result.ok && planned.rescue && (!redoJob || imageMayChange) && !direction && rescueKeepsContract) {
+      // Refação LOCALIZADA que não passou não cai no resgate (06/12/2026, prova CMKV-030/CB5H): o resgate refaz a tela no
+      // modo antigo e pede fotografia nova — o cliente pediu correção da peça, não outra peça. Para com o motivo real.
+      if (!result.ok && planned.rescue && (!redoJob || imageMayChange) && !direction && rescueKeepsContract && !freeRedo) {
         const firstReason = result.reason;
         const rescue = { ...planned, ...planned.rescue, screen: planned.screen };
         const rescued = await produceScreen({

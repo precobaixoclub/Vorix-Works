@@ -75,6 +75,8 @@ test("refação localizada na composição livre: só com a chave, sem novo conc
   // Backend: catálogo de produtos e composição livre também na refação, só quando o piloto pede.
   assert.match(backend, /\(!request\.textOverride \|\| request\.freeLayoutRedo === true\)\n        \? await productCatalogFor/);
   assert.match(schedule, /FREE_LAYOUT_REDO && redoJob\?\.previousLayouts\?\.length \? \{ freeLayoutRedo: true \}/);
+  // Refação localizada reprovada NÃO cai no resgate conceitual (que pede fotografia nova e refaz a peça): para com o motivo.
+  assert.match(schedule, /if \(!result\.ok && planned\.rescue && \(!redoJob \|\| imageMayChange\) && !direction && rescueKeepsContract && !freeRedo\) \{/);
 });
 
 test("aprovação experimental: a mesma arte só volta ao WhatsApp como NOVO pedido com rodada explícita (sem ela, nada muda)", () => {

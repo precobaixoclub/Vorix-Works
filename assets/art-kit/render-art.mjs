@@ -58,6 +58,16 @@ export function checkScreen(probe, must, logoFile) {
   return { problems, minFont: texts.length ? Math.min(...texts.map((t) => t.fontSize)) : null, texts: texts.length, toConfirm, intentional };
 }
 
+// MEDIDAS COMPACTAS na própria saída do render (07/12/2026, eficiência): na 030b o designer gastou 2 chamadas abrindo o
+// checks.json (4,5 mil caracteres) para saber onde cada texto e imagem caíram. A saída agora traz o essencial em uma linha
+// por elemento — texto (início, corpo, caixa) e imagem (arquivo, caixa, ampliação) —, com teto de tamanho.
+const box = (b) => `${Math.round(b.x)},${Math.round(b.y)} ${Math.round(b.w)}x${Math.round(b.h)}`;
+export function measures(probe, { maxTexts = 16, maxImages = 8 } = {}) {
+  const texts = (probe?.texts ?? []).slice(0, maxTexts).map((t) => `"${String(t.text).replace(/\s+/g, " ").slice(0, 28)}" ${t.fontSize}px @${box(t.box)}`);
+  const images = (probe?.images ?? []).slice(0, maxImages).map((i) => `${i.src} @${box(i.box)}${i.upscale > 1 ? ` ×${i.upscale}` : ""}`);
+  return { texts, images };
+}
+
 async function main() {
   const { bundle } = await import("/app/motion-graphics/node_modules/@remotion/bundler/dist/index.js");
   const { openBrowser, renderStill, selectComposition } = await import("/app/motion-graphics/node_modules/@remotion/renderer/dist/index.js");
@@ -95,7 +105,7 @@ async function main() {
   writeFileSync("/out/checks.json", JSON.stringify({ screens, problems, probes: [...probes.values()] }, null, 1));
   const confirm = screens.flatMap((s) => s.toConfirm.map((item) => `tela ${s.screen}: ${item}`));
   const declared = screens.flatMap((s) => s.intentional.map((item) => `tela ${s.screen}: ${item}`));
-  done({ ok: true, screens: screens.map(({ screen, minFont, texts, problems: p }) => ({ screen, minFont, texts, problems: p.length })), problems, ...(confirm.length ? { toConfirm: confirm } : {}), ...(declared.length ? { intentional: declared } : {}) });
+  done({ ok: true, screens: screens.map(({ screen, minFont, texts, problems: p }) => ({ screen, minFont, texts, problems: p.length, ...measures(probes.get(screen - 1)) })), problems, ...(confirm.length ? { toConfirm: confirm } : {}), ...(declared.length ? { intentional: declared } : {}) });
 }
 
 // Executa sempre (node /kit/render-art.mjs ou importado pelo render.mjs do designer); nos testes (VORIX_ART_CHECKS_ONLY=1)

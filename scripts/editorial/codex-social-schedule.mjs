@@ -1,6 +1,7 @@
 import { researchFacts } from "./editorial-research.mjs";
 import { spawn } from "node:child_process";
-import { mkdir, mkdtemp, readFile, realpath, writeFile, chown, rm } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, readdir, readFile, realpath, writeFile, chown, rm } from "node:fs/promises";
 import { basename, isAbsolute, join, relative, sep } from "node:path";
 import { createHash } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -20,7 +21,7 @@ import { loadCreativeReferences, referenceLines } from "./creative-references.mj
 import { createRelay, NO_PHOTO_LINE, relayModelFor, relayUsageRow } from "./ai-relay.mjs";
 import { capabilitiesForBrief, describeProvider, directorSchemaFor } from "./ai-providers.mjs";
 import { artImprovement, availableStrategies, pickStrategy, STRATEGIES, strategyBriefLines, usesOwnProduction, withStrategy } from "./creative-strategies.mjs";
-import { adoptReturn, contactSheetFiles, copyDesignFiles, designEvidence, designerContainerSession, designerLimits, designerPrompt, designerSchema, designPackage, fullAdEvidence, fullAdOps, fullAdPrompt, fullAdSchema, IMGTOOL, keepRejectedImages, keptApprovedText, loadDesignSource, missingReferences, ocrTextGaps, prepareDesignKit, referenceProblems, renderDesignKit, repairLogoReferences, restoreProtected, runCapture, sansMarginName, saveDesignSource, snapshotProtected } from "./design-studio.mjs";
+import { adoptReturn, contactSheetFiles, copyDesignFiles, designEvidence, designerContainerSession, designerLimits, designerPreflight, designerPrompt, designerSmokeRender, designerSchema, designPackage, fullAdEvidence, fullAdOps, fullAdPrompt, fullAdSchema, IMGTOOL, keepRejectedImages, keptApprovedText, loadDesignSource, missingReferences, ocrTextGaps, prepareDesignKit, referenceProblems, renderDesignKit, repairLogoReferences, restoreProtected, runCapture, sansMarginName, saveDesignSource, snapshotProtected } from "./design-studio.mjs";
 
 const basedir = new URL("./", import.meta.url);
 const agentHome = "/var/lib/vorix-codex";
@@ -43,7 +44,17 @@ const mode = requestedHour === "auto" && currentHour !== 11 && currentHour !== 1
 if (!["12", "19"].includes(hour) || !["schedule", "select", "validate", "reconcile", "publish"].includes(mode)
   || (workspace && !workspaces.includes(workspace))) throw new Error("Uso: node codex-social-schedule.mjs auto|12|19 [schedule|select|validate|reconcile|publish] [workspace] [imagem de teste]");
 if (probeImage && mode !== "validate") throw new Error("Imagem de teste permitida apenas na validação");
-const slot = `${localTime().slice(0,10)}T${hour}:00`;
+// DATA DO HORÁRIO (07/12/2026, produção real pelo Claude enquanto o Codex está sem cota): por padrão, hoje. VORIX_SLOT_DATE
+// (AAAA-MM-DD, só com a marca indicada, de hoje até 7 dias) preenche um horário vago adiante pelo MESMO fluxo — chave do
+// horário, aprovação da marca e consumo da pauta iguais aos do piloto diário.
+function slotDateFor(requested, today, hasWorkspace) {
+  if (!requested) return today;
+  if (!hasWorkspace || !/^\d{4}-\d{2}-\d{2}$/.test(requested)) throw new Error("VORIX_SLOT_DATE exige AAAA-MM-DD e a marca indicada");
+  const days = (Date.parse(`${requested}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86_400_000;
+  if (!(days >= 0 && days <= 7)) throw new Error(`VORIX_SLOT_DATE fora da janela (hoje até 7 dias): ${requested}`);
+  return requested;
+}
+const slot = `${slotDateFor(process.env.VORIX_SLOT_DATE?.trim(), localTime().slice(0, 10), Boolean(workspace))}T${hour}:00`;
 if (mode === "schedule" && localTime() >= slot) throw new Error(`Horário ${slot} já passou`);
 // VORIX_EDITORIAL_IDEA (id ou código da pauta, só com uma marca indicada): refaz aquela pauta específica,
 // com chave própria — na CMKV pode publicar na hora (passando pela aprovação da marca, quando ligada).
@@ -79,7 +90,8 @@ export const CODEX_ENGINE = {
 const engineArgs = ({ model, effort }) => ["-c", `model_reasoning_effort="${effort}"`, "--model", model];
 /**
  * PROVEDOR DE IA (06/12/2026): "codex" (produção, padrão) ou "relay" — prova operacional com o Claude Code como motor,
- * SÓ EM HOMOLOGAÇÃO (VORIX_AI_PROVIDER=relay + VORIX_RELAY_DIR; ver ai-relay.mjs). O motor, os contratos, as validações e o
+ * homologação e, desde 07/12/2026 (Codex sem cota; autorizado pelo cliente), produção REAL operada, marca por marca, com
+ * aprovação no WhatsApp (VORIX_AI_PROVIDER=relay + VORIX_RELAY_DIR; ver ai-relay.mjs). O motor, os contratos, as validações e o
  * registro são os mesmos; muda só quem responde às etapas de julgamento. A foto gerada (GPT Image) fica indisponível.
  */
 const relay = process.env.VORIX_AI_PROVIDER === "relay" ? createRelay({ dir: process.env.VORIX_RELAY_DIR }) : undefined;
@@ -1479,12 +1491,16 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
       let previousRaw;
       let improving = false;
       let previousArt;
+      // Erro mecânico que o reparo determinístico não resolveu → a próxima rodada é o pedido MÍNIMO (modo "mecanico").
+      let mechanical = false;
+      let lastAnswer;
       for (let round = 1; round <= STRATEGY_ROUNDS; round += 1) {
         const out = join(root, `rodada-${round}`);
         await mkdir(out, { recursive: true });
         let image, evidence, answer;
         let returnedText, adoption = { adopted: [], rejected: [] };
-        const mode = round === 1 && redoBrief ? "refacao" : improving ? "melhoria" : fixes.length ? "correcao" : undefined;
+        const mode = round === 1 && redoBrief ? "refacao" : improving ? "melhoria" : mechanical ? "mecanico" : fixes.length ? "correcao" : undefined;
+        mechanical = false;
         try {
           if (id === "peca_completa_ia") {
             // PEÇA COMPLETA: o GPT Image desenha o anúncio inteiro; a tela real e o logo oficial entram depois, exatos.
@@ -1514,19 +1530,30 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
             const designerStarted = Date.now();
             // LIMITES EFETIVOS (perfil pela complexidade da pauta e pelo modo da rodada) — impostos pelo executor da sessão.
             const limits = designerLimits({ inventory, mode });
+            // VERIFICAÇÃO PRÉVIA (sem IA): kit, ativos, nomes reservados, escrita, dependências, limites, provedor e um render
+            // mínimo (cache do dia). Barrou → a rodada para AQUI, sem sessão criativa e sem nova tentativa.
+            const pre = await designerPreflight({ kit, out, inventory, limits,
+              provider: async () => relay ? (relay.remaining < 1 ? "orçamento de chamadas da execução esgotado" : undefined)
+                : process.env.VORIX_DESIGNER_AGENT === "claude" ? undefined : codexQuota || undefined,
+              smoke: () => designerSmokeRender({ kit, dir: join(root, "teste-render"), cacheFile: join(agentHome, "designer-render-teste.json"),
+                render: ({ kit: testKit, out: testOut }) => renderDesignKit({ kit: testKit, out: testOut, isolatedRun: host.isolatedRun, chown: (paths) => own(...paths) }) }) });
+            operations.push({ step: `tela ${i + 1}`, operation: "designer_preflight", engine: "local:verificação prévia (sem IA)", outcome: pre.ok ? "ok" : "blocked", durationMs: pre.ms, detail: pre.ok ? pre.checks.join(", ") : pre.problems.join(" | ").slice(0, 600) });
+            if (!pre.ok) throw new Error(`PREFLIGHT: ${pre.problems.join(" | ").slice(0, 900)}`);
+            const publicFiles = mode === "mecanico" ? (await readdir(join(kit, "public"), { withFileTypes: true })).filter((entry) => entry.isFile() && !entry.name.startsWith("_")).map((entry) => entry.name) : [];
             if (relay) {
-              const prompt = designerPrompt({ pkgText, workdir: ".", render: "node render-local.mjs", look: "Abra out/previa.jpg com Read", fixes, round, mode, contact, redo: redoBrief, budget: limits,
+              const prompt = designerPrompt({ pkgText, workdir: ".", render: "node render-local.mjs", look: "Abra out/previa.jpg com Read", preview: "out/previa.jpg", fixes, round, mode, contact, redo: redoBrief, budget: limits, files: publicFiles, previous: lastAnswer,
                 tools: "Para preparar imagens: node imagem.mjs '<lista JSON de operações>' — crop {in, out, region:{x,y,w,h} em px ou frações}, resize {in, out, width, height}, trim {in, out}, cutout {in, out, threshold} (fundo liso vira transparência); caminhos relativos ao kit (public/...), saída com nome novo em public/; várias operações numa chamada." });
               const asked = await relay.ask({ step: `designer-r${round}`, role: "creative", kind: "design", prompt, schema: designerSchema, attach: kit, limits });
               recordRelayUsage("designer", asked.meta);
               answer = asked.output;
+              if (answer?.concept) lastAnswer = answer;
               returnedText = JSON.parse(await readFile(join(asked.folder, "retorno", "src", "texto.json"), "utf8").catch(() => "null"));
               adoption = await adoptReturn(join(asked.folder, "retorno"), kit);
               await keepRejectedImages(join(asked.folder, "retorno"), adoption.rejected, join(out, "recusados"));
               await audit.record(`estrategia-designer-r${round}.json`, { provider: "relay", relayId: asked.meta.id, usage: relayUsageRow(asked.meta), ...adoption, limits, budget: asked.meta.budget ?? null, limitHit: asked.meta.limitHit ?? null, source: asked.meta.source ?? null, trace: asked.meta.trace ?? null, prompt, response: answer });
             } else {
               const agentName = process.env.VORIX_DESIGNER_AGENT === "claude" ? "claude" : "gpt";
-              const prompt = designerPrompt({ pkgText, fixes, round, mode, contact, redo: redoBrief, budget: limits, look: agentName === "gpt" ? "Abra /out/previa.jpg com a ferramenta view_image" : "Abra /out/previa.jpg com Read", tools: "sharp disponível em node (createRequire(\"/app/package.json\")(\"sharp\")) para preparar imagens em /kit/public (nome novo)." });
+              const prompt = designerPrompt({ pkgText, fixes, round, mode, contact, redo: redoBrief, budget: limits, files: publicFiles, previous: lastAnswer, look: agentName === "gpt" ? "Abra /out/previa.jpg com a ferramenta view_image" : "Abra /out/previa.jpg com Read", tools: "sharp disponível em node (createRequire(\"/app/package.json\")(\"sharp\")) para preparar imagens em /kit/public (nome novo)." });
               const claudeAsk = await import(new URL("claude-ask.mjs", basedir).href);
               const studio = await import(new URL("programmatic-studio.mjs", basedir).href);
               const session = await designerContainerSession({ agent: agentName, kit, out, prompt, limits, deps: { run: runCapture,
@@ -1539,6 +1566,7 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
               } else {
                 let res; try { res = JSON.parse(session.stdout.trim().split("\n").filter((line) => line.startsWith("{")).at(-1) ?? "null"); } catch { res = undefined; }
                 answer = res?.structured_output;
+                if (answer?.concept) lastAnswer = answer;
                 // Consumo do designer no contêiner (Claude): o resultado do CLI, com sessão válida ou não (registrado igual).
                 if (res?.usage) {
                   const usage = claudeAsk.claudeUsage(res, session.ms);
@@ -1590,9 +1618,12 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
           const detail = String(error?.message ?? error);
           attempts.push({ attempt: round, archetype: id, outcome: "failed", reason: detail.slice(0, 300) });
           note("failed", `rodada ${round}: ${detail}`);
-          if (/^(COTA|ORCAMENTO_IA)/.test(detail) || codexQuota) break;
+          // Verificação prévia barrou (aqui ou no operador do relay): problema mecânico previsível — nenhuma nova sessão.
+          if (/^(Relay: )?(COTA|ORCAMENTO_IA|PREFLIGHT)/.test(detail) || codexQuota) break;
           // Falha mecânica (referência, código recusado, render): a mensagem EXATA (arquivo, linha, o que trocar) vai ao designer.
           fixes = [/^MECANICO: /.test(detail) ? detail.replace(/^MECANICO: /, "").slice(0, 900) : `a rodada anterior falhou: ${detail.slice(0, 400)}`];
+          // O código do designer foi adotado e só falta a correção mecânica → pedido mínimo (não a sessão inteira de novo).
+          mechanical = /^MECANICO: /.test(detail) && existsSync(join(kit, "src", "art", "Art.tsx"));
           continue;
         }
         let gated = await gateFor(image, evidence);

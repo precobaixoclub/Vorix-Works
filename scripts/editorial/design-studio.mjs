@@ -12,9 +12,9 @@
 
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { copyFile, cp, lstat, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
-import { extname, join } from "node:path";
+import { extname, isAbsolute, join, resolve } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { fileURLToPath } from "node:url";
 import { commercialFidelityLines } from "./creative-contract.mjs";
@@ -28,7 +28,7 @@ export function artKitSource(env = process.env) {
 }
 export const IMGTOOL = here("art-studio/imgtool.mjs");
 export const DESIGNER_RENDER = here("art-studio/designer-render.mjs");
-export const READ_ONCE_HOOK = here("art-studio/read-once-hook.mjs");
+export const DESIGNER_GUARD = here("art-studio/designer-guard.mjs");
 const FONT_DIRS = [here("video-kit/public/fonts"), "/opt/vorix-editorial/video-kit/public/fonts", "/opt/zuno/src/infrastructure/rendering/assets"];
 const STATIC_FONTS = ["barlow-condensed-bold.ttf", "dm-serif-display-regular.ttf"];
 
@@ -147,11 +147,16 @@ async function replaceStaticFile(kit, from, to) {
   return changed;
 }
 
+export const ART_MISSING = "src/art/Art.tsx ausente — a arte não foi escrita";
+/** Marca do Art.tsx de partida (vazio) que o preparo do kit grava: na cópia de trabalho de uma CRIAÇÃO ele é removido. */
+export const PLACEHOLDER_MARK = "Ponto de partida vazio";
+
 /** Problemas do retorno ANTES de adotar (sem escrever no kit): código recusado e referências a imagem recusada ou ausente. */
 export async function returnIssues(dir, kit, { secrets = [] } = {}) {
   const dry = await adoptReturn(dir, kit, { secrets, dryRun: true });
   const refused = new Set(dry.rejected.map((item) => item.file));
   const issues = dry.rejected.filter((item) => item.file.startsWith("src/art/")).map((item) => `${item.file}: ${item.reason}`);
+  if (!existsSync(join(dir, "src", "art", "Art.tsx"))) issues.push(ART_MISSING);
   for (const ref of await staticReferences(dir)) {
     const rel = `public/${ref.name}`;
     if (refused.has(rel)) issues.push(`${ref.file}:${ref.line} usa ${rel}, recusado`);
@@ -251,7 +256,7 @@ export async function prepareDesignKit({ kit, brandName, palette = [], logos = [
   await writeFile(join(kit, "src", "brief.json"), JSON.stringify(brief));
   await writeFile(join(kit, "src", "brief.ts"), `// Gerado pelo estúdio de design do motor.\nexport const BRIEF = ${JSON.stringify(brief, null, 1)} as const;\n`);
   await writeFile(join(kit, "src", "texto.json"), JSON.stringify(text, null, 1));
-  await writeFile(join(kit, "src", "art", "Art.tsx"), `import React from "react";\nimport { AbsoluteFill } from "remotion";\n// Ponto de partida vazio: o designer escreve este arquivo inteiro.\nexport const Art: React.FC = () => <AbsoluteFill style={{ background: "#ffffff" }} />;\n`);
+  await writeFile(join(kit, "src", "art", "Art.tsx"), `import React from "react";\nimport { AbsoluteFill } from "remotion";\n// ${PLACEHOLDER_MARK}: o designer escreve este arquivo inteiro.\nexport const Art: React.FC = () => <AbsoluteFill style={{ background: "#ffffff" }} />;\n`);
   // Render do designer COM GUARDA (art-studio/designer-render.mjs): nome reservado, referência ausente, render repetido,
   // limite de renders e a última versão válida guardada — antes de gastar um render.
   await copyFile(DESIGNER_RENDER, join(kit, "render.mjs"));
@@ -307,12 +312,18 @@ export const contactSheetFiles = (inventory) => [...inventory.captures, ...inven
  * chamada SEM nenhum render — o limite de tokens não pode cortar antes do de chamadas. As chamadas são o controle principal.
  */
 export const TOKENS_PER_CALL = 45_000;
+// EFICIÊNCIA (07/12/2026, rastro da CMKV-030b): das 24 chamadas da r1, 13 não produziram arte (6 contornando o caminho
+// curto do Windows, 2 explorando, 2 lendo checks.json, 2 recortando o logo, 1 render recusado). Com o fluxo de UMA resposta
+// por iteração (escrever + renderizar + olhar juntos), a verificação prévia e a guarda de ferramentas, a criação cabe em
+// 6–10 chamadas; os tetos ficam com folga para uma composição válida terminar, sem esconder desperdício.
 export const DESIGNER_PROFILES = {
-  simples: { modelCalls: 18, toolOps: 40, renders: 3, minutes: 12, inputTokens: 850_000 },
-  padrao: { modelCalls: 28, toolOps: 56, renders: 5, minutes: 16, inputTokens: 1_300_000 },
-  complexa: { modelCalls: 36, toolOps: 75, renders: 6, minutes: 22, inputTokens: 1_700_000 },
+  simples: { modelCalls: 12, toolOps: 34, renders: 3, minutes: 12, inputTokens: 540_000 },
+  padrao: { modelCalls: 16, toolOps: 44, renders: 4, minutes: 15, inputTokens: 720_000 },
+  complexa: { modelCalls: 22, toolOps: 60, renders: 5, minutes: 20, inputTokens: 990_000 },
   // Correção pontual e rodada de melhoria: parte do código existente, mudança localizada.
-  ajuste: { modelCalls: 12, toolOps: 26, renders: 2, minutes: 8, inputTokens: 600_000 },
+  ajuste: { modelCalls: 8, toolOps: 22, renders: 2, minutes: 8, inputTokens: 360_000 },
+  // Erro mecânico que o código não conseguiu reparar (referência, código recusado): pedido mínimo com o erro exato.
+  mecanico: { modelCalls: 4, toolOps: 8, renders: 1, minutes: 5, inputTokens: 180_000 },
 };
 const LIMIT_KEYS = Object.keys(DESIGNER_PROFILES.padrao);
 
@@ -320,7 +331,7 @@ const LIMIT_KEYS = Object.keys(DESIGNER_PROFILES.padrao);
 export function designerLimits({ inventory = {}, mode, env = process.env } = {}) {
   const assets = (inventory.captures?.length ?? 0) + (inventory.products?.length ?? 0) + (inventory.generated?.length ?? 0);
   const byPauta = (inventory.generated?.length ?? 0) > 0 || assets >= 5 ? "complexa" : assets <= 1 ? "simples" : "padrao";
-  const profile = DESIGNER_PROFILES[env.VORIX_DESIGNER_PROFILE] ? env.VORIX_DESIGNER_PROFILE : mode === "melhoria" || mode === "correcao" ? "ajuste" : byPauta;
+  const profile = DESIGNER_PROFILES[env.VORIX_DESIGNER_PROFILE] ? env.VORIX_DESIGNER_PROFILE : mode === "mecanico" ? "mecanico" : mode === "melhoria" || mode === "correcao" ? "ajuste" : byPauta;
   let override = {};
   try { override = JSON.parse(env.VORIX_DESIGNER_LIMITS || "{}") ?? {}; } catch { override = {}; }
   const limits = { profile, ...DESIGNER_PROFILES[profile] };
@@ -340,12 +351,15 @@ const RENDER_CMD = /\brender(?:-local)?\.mjs\b/;
 export function createDesignerMonitor(limits, { onLimit, onStatus, now = Date.now } = {}) {
   const started = now();
   const calls = new Map();
+  const parts = new Map();
   const toolIds = new Set();
   let toolOps = 0, renders = 0, stopped, pending = "";
   const inputTokens = () => [...calls.values()].reduce((sum, value) => sum + value, 0);
+  // Composição do consumo, SEM misturar cache com entrada nova: entrada nova, cache gravado, cache lido e saída por chamada.
+  const usageParts = () => [...parts.values()].reduce((sum, item) => ({ newInput: sum.newInput + item.newInput, cacheWrite: sum.cacheWrite + item.cacheWrite, cacheRead: sum.cacheRead + item.cacheRead, output: sum.output + item.output }), { newInput: 0, cacheWrite: 0, cacheRead: 0, output: 0 });
   const status = () => {
     const minutes = Math.round(((now() - started) / 60_000) * 10) / 10;
-    const current = { modelCalls: calls.size, toolOps, renders, inputTokens: inputTokens(), minutes };
+    const current = { modelCalls: calls.size, toolOps, renders, inputTokens: inputTokens(), minutes, usage: usageParts() };
     const text = `orçamento (${limits.profile}): chamadas ${current.modelCalls}/${limits.modelCalls} · operações ${toolOps}/${limits.toolOps} · renders ${renders}/${limits.renders} · ${minutes}/${limits.minutes} min${limits.inputTokens ? ` · entrada ${Math.round(current.inputTokens / 1000)}/${Math.round(limits.inputTokens / 1000)} mil tokens` : ""}`;
     return { ...current, limits, stopped: stopped ?? null, text };
   };
@@ -363,6 +377,8 @@ export function createDesignerMonitor(limits, { onLimit, onStatus, now = Date.no
     const usage = event.message.usage ?? {};
     const id = event.message.id ?? `m${calls.size}`;
     calls.set(id, Math.max(calls.get(id) ?? 0, Number(usage.input_tokens ?? 0) + Number(usage.cache_read_input_tokens ?? 0) + Number(usage.cache_creation_input_tokens ?? 0)));
+    const prev = parts.get(id) ?? { newInput: 0, cacheWrite: 0, cacheRead: 0, output: 0 };
+    parts.set(id, { newInput: Math.max(prev.newInput, Number(usage.input_tokens ?? 0)), cacheWrite: Math.max(prev.cacheWrite, Number(usage.cache_creation_input_tokens ?? 0)), cacheRead: Math.max(prev.cacheRead, Number(usage.cache_read_input_tokens ?? 0)), output: Math.max(prev.output, Number(usage.output_tokens ?? 0)) });
     for (const block of event.message.content ?? []) {
       if (block.type !== "tool_use" || block.name === "StructuredOutput") continue;
       const key = block.id ?? `${id}:${toolIds.size}`;
@@ -387,22 +403,46 @@ export function createDesignerMonitor(limits, { onLimit, onStatus, now = Date.no
 export const budgetLine = (limits) => `até ${limits.modelCalls} chamadas ao modelo, ${limits.toolOps} operações de ferramenta, ${limits.renders} renders e ${limits.minutes} min${limits.inputTokens ? ` (${Math.round(limits.inputTokens / 1000)} mil tokens de entrada somados)` : ""}`;
 
 /** Pedido ao designer programático (Claude ou GPT). `render`/`look`: como ele renderiza e vê o resultado no ambiente dele. */
-export function designerPrompt({ pkgText, workdir = "/kit", render = "node /kit/render.mjs", look = "Abra /out/previa.jpg com Read", fixes = [], round = 1, tools = "", mode, budget, contact = [], redo }) {
+export function designerPrompt({ pkgText, workdir = "/kit", render = "node /kit/render.mjs", look = "Abra /out/previa.jpg com Read", preview = "/out/previa.jpg", fixes = [], round = 1, tools = "", mode, budget, contact = [], redo, files = [], previous }) {
   const limits = budget?.modelCalls ? budget : { profile: "padrao", ...DESIGNER_PROFILES.padrao };
   const kind = mode ?? (fixes.length ? "correcao" : "criacao");
+  if (kind === "mecanico") return mechanicalPrompt({ workdir, render, fixes, files, previous, limits });
+  // O código anterior existe nas rodadas que partem dele; na criação (e na refação sem código) o Art.tsx começa inexistente.
+  const fromCode = kind === "melhoria" || kind === "correcao" || (kind === "refacao" && redo?.code !== false);
+  const first = fromCode
+    ? `1ª resposta: Read de ${workdir}/src/art/Art.tsx${kind === "correcao" ? "" : ` e de ${workdir}/public/_anterior.jpg`}. 2ª resposta: TODOS os Edit que o pedido exige + \`${render}\` + Read da prévia (${preview}).`
+    : `1ª resposta: ${contact.length ? `Read de ${workdir}/public/_contato.jpg` : "Read do ativo que você for usar"}${kind === "refacao" ? ` e de ${workdir}/public/_anterior.jpg` : ""} (na MESMA resposta, um ativo individual só se for usá-lo e precisar do detalhe). 2ª resposta: Write do ${workdir}/src/art/Art.tsx COMPLETO (o arquivo ainda não existe; exporte \`export const Art: React.FC\`, importando de react e remotion) + \`${render}\` + Read da prévia (${preview}).`;
   return list([
     `Você é DIRETOR DE ARTE e DESIGNER SÊNIOR de uma grande agência. Crie UM anúncio de feed (1080×1350, 4:5) em código React/CSS/SVG (Remotion, Chromium), como um designer no computador: componha, renderize, OLHE e corrija até estar no nível de campanha de grande agência que vende — não uma apresentação de software, um slide ou um template.`,
     pkgText,
     `AUTONOMIA: a linguagem visual, a composição, a tipografia, o uso das cores, dos ativos e dos recursos gráficos são decisão sua. Nada é obrigatório quanto à forma (foto, tela, recorte, metáfora, tipografia pura, profundidade, máscaras, gradientes, blend modes, grid quebrado, perspectiva). Use o que servir à ideia — inclusive quantos e quais ativos usar (nenhum ativo listado é obrigatório; não repita a composição de outra peça só porque os ativos são os mesmos).`,
-    `ONDE ESTÁ TUDO: escreva ${workdir}/src/art/Art.tsx (pode criar ${workdir}/src/art/*.tsx). Arquivos em ${workdir}/public (staticFile("nome")).${contact.length ? ` ${workdir}/public/_contato.jpg mostra os ativos numa imagem só, nesta ordem (esquerda→direita, cima→baixo): ${contact.join(", ")} — veja os ativos por ela e abra um arquivo individual só se for usá-lo e precisar do detalhe.` : ""} Fontes por nome: Inter, Archivo (wdth 62–125%), Bricolage Grotesque, Space Grotesk, Manrope, Sora, DM Sans, Fraunces, Playfair Display, Barlow Condensed (700), DM Serif Display (400).${tools ? ` ${tools}` : ""}`,
-    `MARCAÇÕES: logo com <Img src={staticFile("logo-N.png")} data-protect="logo">; cada tela real com data-protect="screen"; produto/rosto com data-protect="product"/"face". Dê nome aos objetos da cena com data-el="nome" (ex.: data-el="calendario"). SOBREPOSIÇÃO INTENCIONAL (texto ou objeto sobre outro, de propósito) é declarada no elemento de cima ou no de baixo: data-overlap-ok="nome-do-outro" (texto = "texto"; "*" = qualquer) — sem declaração, a medição acusa texto encostado ou sobre objeto, objeto cobrindo texto e produto/tela/logo coberto. O texto aprovado está em ${workdir}/src/texto.json (não altere as palavras).`,
+    `ONDE ESTÁ TUDO: escreva ${workdir}/src/art/Art.tsx (pode criar ${workdir}/src/art/*.tsx). Arquivos em ${workdir}/public (staticFile("nome")) — os nomes estão no inventário acima.${contact.length ? ` ${workdir}/public/_contato.jpg mostra os ativos numa imagem só, nesta ordem (esquerda→direita, cima→baixo): ${contact.join(", ")}.` : ""} Fontes por nome: Inter, Archivo (wdth 62–125%), Bricolage Grotesque, Space Grotesk, Manrope, Sora, DM Sans, Fraunces, Playfair Display, Barlow Condensed (700), DM Serif Display (400).${tools ? ` ${tools}` : ""}`,
+    `MARCAÇÕES: logo com <Img src={staticFile("logo-N.png")} data-protect="logo">; cada tela real com data-protect="screen"; produto/rosto com data-protect="product"/"face". Dê nome aos objetos da cena com data-el="nome" (ex.: data-el="calendario"). SOBREPOSIÇÃO INTENCIONAL (texto ou objeto sobre outro, de propósito) é declarada no elemento de cima ou no de baixo: data-overlap-ok="nome-do-outro" (texto = "texto"; "*" = qualquer) — sem declaração, a medição acusa texto encostado ou sobre objeto, objeto cobrindo texto e produto/tela/logo coberto. Use EXATAMENTE as palavras do texto aprovado acima.`,
     `LIMITES DO CÓDIGO: importe só react, remotion, @remotion/* e arquivos seus de src/art/; sem console, window, document, rede, require ou import dinâmico (o código roda na página que mede a arte e seria recusado). Imagens que você preparar ganham NOME NOVO em public/ (ex.: recorte-P1.png); nomes começando por logo, M1…, P1…, R1…, G1… ou _ são reservados do motor e recusados. O LOGO entra sempre por um arquivo do motor (logo-N.png, logo-negativo.png ou as versões "-sem-margem" já recortadas pelo motor), sem recorte nem edição sua — tamanho e respiro por CSS.`,
-    `RENDERIZAR: ${render} → a última linha mostra os "problems" medidos (margem 40 px, texto cortado, corpo mínimo 26 px, textos sobrepostos, colisão de texto com objeto, área protegida coberta, logo, texto aprovado presente, imagem ampliada) e, quando houver, "toConfirm" (contato com imagem que você confere olhando) e "intentional" (o que você declarou). ${look} (prévia 720×900) a cada rodada e julgue como diretor de arte: impacto, originalidade, sofisticação, clareza comercial, legibilidade no celular, fidelidade à marca e aos ativos. A arte inteira (arte-1.png) só para conferir detalhe fino.`,
+    `RENDERIZAR: \`${render}\` → a linha final traz os "problems" medidos (margem 40 px, texto cortado, corpo mínimo 26 px, textos sobrepostos, colisão de texto com objeto, área protegida coberta, logo, texto aprovado presente, imagem ampliada), as MEDIDAS de cada tela (cada texto: início, corpo, caixa x,y largura×altura; cada imagem: arquivo, caixa, ampliação) e, quando houver, "toConfirm" (contato com imagem que você confere olhando) e "intentional" (o que você declarou). ${look} (prévia 720×900) a cada rodada e julgue como diretor de arte: impacto, originalidade, sofisticação, clareza comercial, legibilidade no celular, fidelidade à marca e aos ativos. A arte inteira (arte-1.png) só para conferir detalhe fino.`,
     kind === "melhoria" ? `MELHORIA ARTÍSTICA (rodada ${round}): a sua versão anterior foi APROVADA tecnicamente, mas a direção de arte ficou abaixo do alvo. O código dela já está em ${workdir}/src/art/Art.tsx e a arte em ${workdir}/public/_anterior.jpg — parta dela (não recomece do zero) e eleve o que a revisão apontou: ${fixes.slice(0, 9).join(" | ")}. Uma mudança que piore a leitura ou o produto será descartada (a melhor versão é preservada).` : "",
     kind === "refacao" ? `REFAÇÃO — o cliente REPROVOU a versão anterior. Motivo literal: "${String(redo?.reason ?? "").slice(0, 500)}".${redo?.criteria?.length ? ` Critérios verificáveis que a nova arte precisa cumprir: ${redo.criteria.slice(0, 6).join(" | ")}.` : ""}${redo?.keep ? ` Manter igual: ${redo.keep}.` : ""}${redo?.change ? ` Mudar: ${redo.change}.` : ""}${redo?.code === false ? ` O código da versão reprovada não está disponível; a arte reprovada está em ${workdir}/public/_anterior.jpg —` : ` O código da versão reprovada está em ${workdir}/src/art/Art.tsx e a arte reprovada em ${workdir}/public/_anterior.jpg:`} corrija a CAUSA do motivo no nível que ele exige (ajuste pontual, nova composição ou nova ideia visual) e preserve o que o cliente não criticou.${fixes.length ? ` Também: ${fixes.slice(0, 6).join(" | ")}.` : ""}` : "",
     kind === "correcao" ? `CORREÇÃO OBRIGATÓRIA desta rodada ${round} (revisão da versão anterior, cujo código já está em ${workdir}/src/art/Art.tsx): ${fixes.slice(0, 8).join(" | ")} — corrija sem desmontar o que está bom.` : "",
-    `PLANO DE TRABALHO — LIMITES DESTA SESSÃO, impostos pelo executor: ${budgetLine(limits)}. No limite a sessão é ENCERRADA e fica a última versão renderizada sem problems (cada render mostra o orçamento gasto) — RENDERIZE CEDO: o primeiro render antes da metade das chamadas; sem render, nada do que você fez é aproveitado. 1) entenda o pedido e os ativos (inventário acima${contact.length ? " + _contato.jpg" : ""}) — não releia o que já leu (releitura de arquivo inalterado é bloqueada); 2) escreva o Art.tsx inteiro de uma vez; 3) renderize e olhe a prévia; 4) AGRUPE as correções entre renders: todas as mudanças que a prévia pede numa rodada (Edit pontual; reescreva o arquivo só se a composição mudar), várias imagens numa chamada só; render sem mudança é recusado. Termine com o render final sem "problems".`,
+    // FLUXO DE UMA RESPOSTA POR ITERAÇÃO (07/12/2026, rastro da CMKV-030b): cada chamada reenvia o histórico inteiro; na r1
+    // "escrever", "renderizar" e "olhar" foram chamadas separadas, e 13 de 24 chamadas não produziram arte. Ferramentas da
+    // mesma resposta rodam em ordem (Write → Bash → Read vê o render novo) — testado no CLI.
+    `COMO TRABALHAR — cada resposta sua reenvia o histórico inteiro, então o custo cresce com o NÚMERO DE RESPOSTAS: faça cada passo numa ÚNICA resposta com várias ferramentas (elas rodam em ordem). ${first} Cada rodada seguinte = UMA resposta: TODAS as mudanças que a prévia pede (Edit pontual; reescreva o arquivo só se a composição mudar) + \`${render}\` + Read da prévia. Quando a prévia estiver no nível e o render sem problems → resposta final. Meta: ${fromCode ? "3 a 5" : "4 a 8"} respostas. Tudo de que você precisa está neste pedido e na linha de cada render: não liste pastas nem abra texto.json, brief, inventário, checks.json ou o código do kit (o executor bloqueia), e não releia arquivo que não mudou.`,
+    `LIMITES DESTA SESSÃO (impostos pelo executor): ${budgetLine(limits)}. Sem nenhum render até a chamada ${Math.ceil(limits.modelCalls * 0.4)}, só escrever o código e renderizar fica liberado; a chamada ${limits.modelCalls} é só para a resposta final; no limite a sessão é encerrada e vale a última versão renderizada sem problems (cada render mostra o orçamento gasto).`,
     `No fim devolva: concept (name, idea, why_it_sells), copy (o texto exato da arte), summary (2 frases), decisions, fixes (o que viu no render e corrigiu), renders, done (true se o último render saiu sem problems).`,
+  ]);
+}
+
+/**
+ * PEDIDO MÍNIMO PARA ERRO MECÂNICO (07/12/2026): o código não conseguiu reparar sozinho (referência quebrada, código que o
+ * render não compila). Na retomada da CMKV-030b uma sessão completa (pedido de 14 mil caracteres, 9 chamadas, 168 mil
+ * tokens) foi gasta trocando um nome de arquivo. Aqui vai só o erro exato, os arquivos disponíveis e a resposta anterior.
+ */
+function mechanicalPrompt({ workdir, render, fixes, files, previous, limits }) {
+  return list([
+    `Você é o designer desta peça (anúncio 1080×1350 em React/Remotion). A arte já está pronta em ${workdir}/src/art/. O motor encontrou um ERRO MECÂNICO que o código não conseguiu reparar sozinho. Corrija SÓ isto, sem mudar a composição: ${fixes.slice(0, 4).join(" | ")}`,
+    files.length ? `Arquivos disponíveis em ${workdir}/public (staticFile("nome")): ${files.slice(0, 40).join(", ")}. Nomes começando por logo, M1…, P1…, R1…, G1… ou _ são do motor — você não cria arquivo com esses nomes; o logo entra só por um arquivo do motor.` : "",
+    `COMO TRABALHAR: 1ª resposta: Read do arquivo citado no erro. 2ª resposta: o Edit + \`${render}\`. Render sem problems → resposta final. Não abra mais nada. Limites: ${budgetLine(limits)}.`,
+    `Resposta final: concept e copy IGUAIS aos da sua versão${previous?.concept ? ` (${JSON.stringify({ concept: previous.concept, copy: previous.copy }).slice(0, 900)})` : ""}; summary (1 frase), decisions [], fixes (o que corrigiu), renders, done.`,
   ]);
 }
 
@@ -428,7 +468,7 @@ export async function renderDesignKit({ kit, out, isolatedRun, chown }) {
   const run = await isolatedRun({ name: "arte", mounts: [{ host: kit, at: "/kit" }, { host: out, at: "/out", rw: true }], args: ["/kit/render-art.mjs"], memory: "4g", timeoutMs: 600_000 });
   if (!run.result?.ok) return { ok: false, ms: Date.now() - started, error: renderErrorDetail(run.result?.error ?? run.stderr ?? "render sem resultado"), kind: run.result?.kind };
   const checks = JSON.parse(await readFile(join(out, "checks.json"), "utf8").catch(() => "{}"));
-  return { ok: true, ms: Date.now() - started, file: join(out, "arte-1.png"), problems: run.result.problems ?? [], checks };
+  return { ok: true, ms: Date.now() - started, file: join(out, "arte-1.png"), problems: run.result.problems ?? [], screens: run.result.screens ?? [], checks };
 }
 
 /**
@@ -760,6 +800,122 @@ export function ocrTextGaps(approved, ocrText) {
   return gaps;
 }
 
+// ------------------------------------------------------------------------------------------------ preparo e verificação prévia
+
+/**
+ * CÓPIA DE TRABALHO do designer (a mesma no contêiner do servidor e no operador local): cópia do kit, limites para a guarda
+ * do render e, quando o Art.tsx ainda é o de partida (vazio), ele NÃO vai — na 030b o designer gastou uma chamada lendo o
+ * arquivo vazio só porque o Write de um arquivo existente exige leitura antes. Código anterior (correção, melhoria,
+ * refação) fica.
+ */
+export async function prepareWorkCopy({ kit, work, limits }) {
+  await rm(work, { recursive: true, force: true });
+  await cp(kit, work, { recursive: true });
+  const art = join(work, "src", "art", "Art.tsx");
+  if ((await readFile(art, "utf8").catch(() => "")).includes(PLACEHOLDER_MARK)) await rm(art, { force: true });
+  if (limits) await writeFile(join(work, "_limites.json"), JSON.stringify(limits));
+}
+
+const KIT_FILES = ["src/index.tsx", "render-art.mjs", "render.mjs", "src/brief.json", "src/texto.json", "inventario.json"];
+const RESERVED_EXTRA = /^(logo|[MPRG][0-9]+[.]|_)/i;
+const writeProbe = async (dir) => {
+  const probe = join(dir, `.vorix-sonda-${process.pid}-${Date.now()}`);
+  try { await writeFile(probe, "ok"); await rm(probe, { force: true }); return undefined; } catch (error) { return String(error?.code ?? error?.message ?? error); }
+};
+
+/**
+ * VERIFICAÇÃO PRÉVIA DETERMINÍSTICA (07/12/2026): nenhuma sessão criativa começa se um problema mecânico previsível
+ * impediria a conclusão. Reaproveita as verificações existentes (adoção em simulação, regra de nomes reservados da guarda,
+ * leitura dos ativos pelo cabeçalho, limites coerentes) e acrescenta o que o rastro da CMKV-030b mostrou faltar: caminho real
+ * (o nome curto do Windows, CLEVER~1, fez o Claude Code recusar gravações em 17 chamadas somadas), escrita onde o designer
+ * grava (código, imagens, saída e versão válida), dependências do render e provedor/orçamento. `provider()` → motivo ou
+ * undefined; `smoke()` → { ok, error } (render mínimo com cache diário — designerSmokeRender). Sem custo de IA.
+ */
+export async function designerPreflight({ kit, work, out, inventory, limits, provider, smoke, platform = process.platform }) {
+  const started = Date.now();
+  const problems = [], checks = [];
+  // 1. caminhos absolutos e reais
+  for (const [label, dir] of [["kit", kit], ["cópia de trabalho", work], ["saída", out]]) {
+    if (!dir) continue;
+    if (!isAbsolute(dir)) { problems.push(`${label}: caminho relativo (${dir})`); continue; }
+    if (/(^|[\\/])[^\\/]*~\d/.test(dir)) { problems.push(`${label}: caminho com nome curto do Windows (${dir}) — o Claude Code recusa gravar nele; use o caminho real`); continue; }
+    let real;
+    try { real = realpathSync.native(dir); } catch { problems.push(`${label}: não existe (${dir})`); continue; }
+    const norm = (path) => resolve(path).replace(/\\/g, "/").replace(/\/$/, "");
+    if (platform === "win32" && norm(real).toLowerCase() !== norm(dir).toLowerCase()) problems.push(`${label}: o caminho real é ${real}, não ${dir} — use o caminho real`);
+  }
+  checks.push("caminhos");
+  // 2. escrita onde o designer e a guarda gravam
+  const base = work ?? kit;
+  for (const dir of [join(base, "src", "art"), join(base, "public"), out].filter(Boolean)) {
+    if (!existsSync(dir)) { problems.push(`pasta ausente: ${dir}`); continue; }
+    const error = await writeProbe(dir);
+    if (error) problems.push(`sem escrita em ${dir} (${error})`);
+  }
+  checks.push("escrita");
+  // 3. kit: código de medição, briefing, texto aprovado, inventário, fontes e ativos legíveis
+  for (const file of KIT_FILES) if (!existsSync(join(kit, ...file.split("/")))) problems.push(`kit sem ${file}`);
+  try { const text = JSON.parse(await readFile(join(kit, "src", "texto.json"), "utf8")); if (!String(text.headline ?? "").trim()) problems.push("texto aprovado sem título (texto.json)"); } catch { problems.push("texto.json ilegível"); }
+  const inv = inventory ?? JSON.parse(await readFile(join(kit, "inventario.json"), "utf8").catch(() => "null"));
+  if (!inv) problems.push("inventário ilegível");
+  else {
+    if (!(inv.fonts > 0) && !(await readdir(join(kit, "public", "fonts")).catch(() => [])).some((file) => file.endsWith(".ttf"))) problems.push("nenhuma fonte no kit");
+    if (!inv.logos?.length) problems.push("nenhum logo oficial no kit");
+    const listed = [...(inv.logos ?? []), ...(inv.captures ?? []), ...(inv.products ?? []), ...(inv.references ?? []), ...(inv.generated ?? [])];
+    for (const item of listed) {
+      const bytes = await readFile(join(kit, "public", item.file)).catch(() => undefined);
+      if (!bytes) problems.push(`ativo do inventário ausente: public/${item.file}`);
+      else if (/\.(png|jpe?g|webp)$/i.test(item.file) && !magicOk(bytes)) problems.push(`ativo ilegível (não é PNG/JPEG/WebP): public/${item.file}`);
+    }
+    const own = new Set(listed.map((item) => item.file).concat(["_contato.jpg", "_anterior.jpg"]));
+    for (const dir of [...new Set([kit, base])]) {
+      const extra = (await readdir(join(dir, "public"), { withFileTypes: true }).catch(() => [])).filter((entry) => entry.isFile() && !own.has(entry.name) && RESERVED_EXTRA.test(entry.name));
+      if (extra.length) problems.push(`nome reservado fora do inventário em ${dir === kit ? "kit" : "cópia"}/public: ${extra.map((entry) => entry.name).join(", ")}`);
+    }
+  }
+  checks.push("kit");
+  // 4. adoção em simulação: o que já está na cópia passaria pela adoção do piloto (Art.tsx ausente = criação, esperado)
+  if (work) {
+    const dry = await returnIssues(work, kit);
+    const creation = !existsSync(join(work, "src", "art", "Art.tsx"));
+    for (const issue of dry.issues) if (!(creation && issue === ART_MISSING)) problems.push(`adoção: ${issue}`);
+  }
+  checks.push("adoção");
+  // 5. dependências do designer e do motor
+  for (const [label, path] of [["guarda do render", DESIGNER_RENDER], ["guarda de ferramentas", DESIGNER_GUARD], ["ferramenta de imagem", IMGTOOL]]) if (!existsSync(path)) problems.push(`${label} ausente (${path})`);
+  checks.push("dependências");
+  // 6. orçamento coerente (o teto de tokens nunca corta antes do de chamadas; sobra render)
+  if (limits && (!(limits.modelCalls > 0) || !(limits.renders >= 1) || (limits.inputTokens && limits.inputTokens < limits.modelCalls * TOKENS_PER_CALL))) problems.push(`limites incoerentes: ${JSON.stringify(limits)}`);
+  checks.push("orçamento");
+  // 7. provedor (cota, orçamento da execução, credencial) e 8. render mínimo — só com o resto em ordem
+  if (!problems.length && provider) { const reason = await provider(); if (reason) problems.push(`provedor: ${reason}`); checks.push("provedor"); }
+  if (!problems.length && smoke) { const result = await smoke(); if (!result?.ok) problems.push(`render de teste falhou: ${String(result?.error ?? "sem resultado").slice(0, 400)}`); checks.push(result?.cached ? "render (cache do dia)" : "render"); }
+  return { ok: !problems.length, problems, checks, ms: Date.now() - started };
+}
+
+/**
+ * RENDER MÍNIMO de teste (Remotion + Chromium + fontes + uma imagem do kit + logo) numa cópia descartável do kit. Resultado
+ * guardado por dia e pela versão do código de medição: o custo (um render) é pago uma vez por dia, não por peça.
+ */
+export async function designerSmokeRender({ kit, dir, cacheFile, render, day = new Date().toISOString().slice(0, 10) }) {
+  const hash = createHash("sha256").update(day);
+  for (const file of ["render-art.mjs", "src/index.tsx"]) hash.update(await readFile(join(kit, ...file.split("/"))).catch(() => Buffer.from("-")));
+  const key = hash.digest("hex").slice(0, 16);
+  const cached = JSON.parse(await readFile(cacheFile, "utf8").catch(() => "null"));
+  if (cached?.key === key && cached.ok) return { ok: true, cached: true };
+  const inventory = JSON.parse(await readFile(join(kit, "inventario.json"), "utf8"));
+  const logo = inventory.logos?.[0]?.file;
+  const image = [...(inventory.products ?? []), ...(inventory.captures ?? []), ...(inventory.generated ?? [])][0]?.file;
+  await rm(dir, { recursive: true, force: true });
+  await cp(kit, dir, { recursive: true });
+  await writeFile(join(dir, "src", "art", "Art.tsx"), `import React from "react";\nimport { AbsoluteFill, Img, staticFile } from "remotion";\nexport const Art: React.FC = () => (<AbsoluteFill style={{ background: "#fff", fontFamily: "Inter" }}>${image ? `<Img src={staticFile(${JSON.stringify(image)})} style={{ position: "absolute", left: 80, top: 300, width: 600 }} />` : ""}${logo ? `<Img src={staticFile(${JSON.stringify(logo)})} data-protect="logo" style={{ position: "absolute", left: 80, top: 80, width: 240 }} />` : ""}<div style={{ position: "absolute", left: 80, bottom: 120, fontSize: 64 }}>teste</div></AbsoluteFill>);\n`);
+  const started = Date.now();
+  const result = await render({ kit: dir, out: join(dir, "saida") }).catch((error) => ({ ok: false, error: String(error?.message ?? error) }));
+  await writeFile(cacheFile, JSON.stringify({ key, ok: Boolean(result.ok), at: new Date().toISOString(), ms: Date.now() - started, error: result.ok ? undefined : String(result.error ?? "").slice(0, 400) })).catch(() => undefined);
+  await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+  return { ok: Boolean(result.ok), cached: false, error: result.error, ms: Date.now() - started };
+}
+
 // ------------------------------------------------------------------------------------------------ sessão no servidor
 
 /**
@@ -768,6 +924,9 @@ export function ocrTextGaps(approved, ocrText) {
  * Anthropic) e token do servidor; GPT: rede própria (proxy só para a OpenAI) e cópia TEMPORÁRIA da credencial do Codex,
  * apagada no fim. Devolve a resposta do designer e o consumo medido. `deps` injeta processo, caminhos e credenciais.
  */
+/** Ferramentas fora da sessão do designer: rede, subagentes e EXPLORAÇÃO (a lista de arquivos está no pedido; Glob custou 2 chamadas e 7 mil caracteres na 030b). */
+export const DESIGNER_DISALLOWED = "WebSearch,WebFetch,Task,Agent,Glob,Grep,LS,NotebookEdit,TodoWrite";
+
 export async function designerContainerSession({ agent, kit, out, prompt, deps, limits = designerLimits() }) {
   const { run, image = "zuno-video-worker:latest", claude, codex } = deps;
   const minutes = limits.minutes ?? 30;
@@ -775,11 +934,11 @@ export async function designerContainerSession({ agent, kit, out, prompt, deps, 
   for (const dir of [studioOut, home, hooks]) await mkdir(dir, { recursive: true });
   // CÓPIA DE TRABALHO (07/12/2026): o designer edita uma cópia; o kit que o piloto renderiza só recebe o que passa pela
   // adoção (adoptReturn) e o código protegido é restaurado antes do render. Antes o kit era montado com escrita.
-  await rm(work, { recursive: true, force: true });
-  await cp(kit, work, { recursive: true });
-  // Limites para a guarda do render (renders) e o gancho de leitura única (montado só leitura, fora do kit).
-  await writeFile(join(work, "_limites.json"), JSON.stringify(limits));
-  await copyFile(READ_ONCE_HOOK, join(hooks, "read-once-hook.mjs"));
+  await prepareWorkCopy({ kit, work, limits });
+  // Guarda de ferramentas (montada só leitura, fora do kit) e verificação prévia da cópia: nada de sessão se ela não puder terminar.
+  await copyFile(DESIGNER_GUARD, join(hooks, "designer-guard.mjs"));
+  const pre = await designerPreflight({ kit, work, out: studioOut, limits });
+  if (!pre.ok) throw new Error(`PREFLIGHT: ${pre.problems.join(" | ").slice(0, 900)}`);
   const id = `vorix-sbx-design-${agent}-${Date.now()}`;
   const common = ["run", "--rm", "-i", "--name", id, "--read-only", "--tmpfs", "/tmp:rw,exec,size=3g", "--shm-size", "1g", "--cpus", "4", "--memory", "5g", "--memory-swap", "5g", "--pids-limit", "1024",
     "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--user", "1000:1000", "-w", "/kit", "-v", `${work}:/kit:rw`, "-v", `${studioOut}:/out:rw`, "-v", `${hooks}:/opt/ganchos:ro`, "-e", "NO_PROXY=localhost,127.0.0.1"];
@@ -787,11 +946,11 @@ export async function designerContainerSession({ agent, kit, out, prompt, deps, 
   let args;
   if (agent === "claude") {
     env.CLAUDE_CODE_OAUTH_TOKEN = (await readFile(claude.token, "utf8")).trim();
-    const settings = { hooks: { PreToolUse: [{ matcher: "Read", hooks: [{ type: "command", command: "node /opt/ganchos/read-once-hook.mjs" }] }] } };
+    const settings = { hooks: { PreToolUse: [{ matcher: "*", hooks: [{ type: "command", command: "node /opt/ganchos/designer-guard.mjs" }] }] } };
     args = [...common, "--network", claude.network, "-e", `HTTPS_PROXY=${claude.proxy}`, "-e", `HTTP_PROXY=${claude.proxy}`, "-e", "HOME=/home/estudio", "-e", "CLAUDE_CONFIG_DIR=/home/estudio/.claude",
-      "-e", "DISABLE_AUTOUPDATER=1", "-e", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "-e", "CLAUDE_CODE_OAUTH_TOKEN", "-e", "VORIX_READ_STATE=/tmp/vorix-leituras.json", "-v", `${home}:/home/estudio:rw`, "-v", `${claude.tools}:/opt/claude-tools:ro`,
+      "-e", "DISABLE_AUTOUPDATER=1", "-e", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "-e", "CLAUDE_CODE_OAUTH_TOKEN", "-e", "VORIX_READ_STATE=/tmp/vorix-leituras.json", "-e", "VORIX_KIT_DIR=/kit", "-e", "VORIX_OUT_DIR=/out", "-v", `${home}:/home/estudio:rw`, "-v", `${claude.tools}:/opt/claude-tools:ro`,
       "--entrypoint", "/opt/claude-tools/node_modules/.bin/claude", image, "-p", "--output-format", "stream-json", "--verbose", "--json-schema", JSON.stringify(designerSchema), "--permission-mode", "bypassPermissions",
-      "--no-session-persistence", "--strict-mcp-config", "--settings", JSON.stringify(settings), "--max-turns", String(limits.modelCalls + 10), "--disallowedTools", "WebSearch,WebFetch,Task,Agent", "--model", claude.model];
+      "--no-session-persistence", "--strict-mcp-config", "--settings", JSON.stringify(settings), "--max-turns", String(limits.modelCalls + 10), "--disallowedTools", DESIGNER_DISALLOWED, "--model", claude.model];
   } else {
     await copyFile(codex.auth, join(home, "auth.json"));
     await writeFile(join(studioOut, "schema.json"), JSON.stringify(designerSchema));
@@ -807,12 +966,13 @@ export async function designerContainerSession({ agent, kit, out, prompt, deps, 
   const stop = (reason) => { if (limitHit) return; limitHit = reason; run("docker", ["kill", id]).catch(() => undefined); };
   const writeStatus = (status) => writeFile(join(studioOut, "_orcamento.json"), JSON.stringify(status)).catch(() => undefined);
   const monitor = createDesignerMonitor(agent === "claude" ? limits : { ...limits, modelCalls: 0, toolOps: 0, inputTokens: 0, renders: 0 }, { onLimit: (reason) => stop(reason) });
-  let lastWrite = 0;
+  let lastWrite = 0, lastCalls = -1;
+  await writeStatus(monitor.status());
   const timer = setInterval(() => { const status = monitor.tick(); if (Date.now() - lastWrite > 4000) { lastWrite = Date.now(); writeStatus(status); } }, 2000);
   let result;
   try {
     result = await run("timeout", [String(minutes * 60 + 30), "docker", ...args], { input: prompt, timeoutMs: minutes * 60_000 + 90_000, env,
-      onStdout: (chunk) => { monitor.feed(chunk); if (Date.now() - lastWrite > 4000) { lastWrite = Date.now(); writeStatus(monitor.status()); } } });
+      onStdout: (chunk) => { monitor.feed(chunk); const status = monitor.status(); if (status.modelCalls !== lastCalls || Date.now() - lastWrite > 4000) { lastCalls = status.modelCalls; lastWrite = Date.now(); writeStatus(status); } } });
   } finally {
     clearInterval(timer);
     await run("docker", ["rm", "-f", id]);

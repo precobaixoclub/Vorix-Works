@@ -6,7 +6,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import sharp from "sharp";
-import { adoptReturn, createDesignerMonitor, designerLimits, DESIGNER_PROFILES, keepRejectedImages, missingReferences, prepareDesignKit, READ_ONCE_HOOK, referenceProblems, renderErrorDetail, repairLogoReferences, returnIssues, sansMarginName, staticReferences } from "../scripts/editorial/design-studio.mjs";
+import { adoptReturn, createDesignerMonitor, designerLimits, DESIGNER_PROFILES, keepRejectedImages, missingReferences, prepareDesignKit, DESIGNER_GUARD, referenceProblems, renderErrorDetail, repairLogoReferences, returnIssues, sansMarginName, staticReferences } from "../scripts/editorial/design-studio.mjs";
 
 // 07/12/2026 — retomada da prova CMKV-030b: reparo determinístico do logo recusado, mensagens exatas, limites efetivos do
 // designer controlados pelo executor (chamadas, operações, renders, tempo, tokens), guarda do render e leitura única.
@@ -106,11 +106,13 @@ test("limites do designer: perfil pela complexidade da pauta e pelo modo; ajuste
   // Coerência: o teto de tokens nunca corta antes do de chamadas (retomada CMKV-030b: 350 mil para 12 chamadas parou a
   // melhoria sem nenhum render; a sessão real somou 378 mil em 12 chamadas).
   for (const [name, profile] of Object.entries(DESIGNER_PROFILES)) assert.ok(profile.inputTokens >= profile.modelCalls * 45_000, name);
-  assert.ok(DESIGNER_PROFILES.ajuste.inputTokens > 378_148, "a sessão de melhoria medida cabe no perfil ajuste");
   assert.equal(designerLimits({ inventory: {}, env: { VORIX_DESIGNER_LIMITS: '{"modelCalls":40,"inputTokens":100000}' } }).inputTokens, 40 * 45_000, "ajuste fino incoerente é corrigido");
-  // A sessão real da prova CMKV-030b (criação) cabe no perfil padrão: o limite não bloqueia a criação.
+  // 07/12 (eficiência): a r1 da CMKV-030b usou 24 chamadas, 11 delas úteis (escrever, renderizar, olhar, ajustar, responder);
+  // no fluxo de uma resposta por iteração a criação cabe em 6–10 — o perfil padrão tem folga sobre as úteis, não sobre o desperdício.
   const p = DESIGNER_PROFILES.padrao;
-  assert.ok(24 <= p.modelCalls && 43 <= p.toolOps && 5 <= p.renders && 11.2 <= p.minutes && 896_062 <= p.inputTokens);
+  assert.ok(p.modelCalls >= 11 && p.modelCalls < 24 && p.renders >= 4);
+  assert.equal(designerLimits({ inventory: { products: [1, 2, 3] }, mode: "mecanico", env: {} }).profile, "mecanico");
+  assert.ok(DESIGNER_PROFILES.mecanico.modelCalls <= 4 && DESIGNER_PROFILES.mecanico.renders === 1);
 });
 
 test("monitor do executor: chamadas (ids distintos), operações, renders, tokens somados, tempo; para UMA vez no limite", () => {
@@ -124,6 +126,7 @@ test("monitor do executor: chamadas (ids distintos), operações, renders, token
   monitor.feed(text.slice(50));
   let status = monitor.status();
   assert.deepEqual([status.modelCalls, status.toolOps, status.renders, status.inputTokens], [2, 3, 1, 2020], "a mesma tool_use repetida no stream conta uma vez");
+  assert.deepEqual(status.usage, { newInput: 20, cacheWrite: 0, cacheRead: 2000, output: 0 }, "cache lido separado da entrada nova");
   assert.equal(hits.length, 0);
   monitor.line(msg("c", [["StructuredOutput"]]));
   assert.equal(monitor.status().toolOps, 3, "a resposta final não é operação de ferramenta");
@@ -163,6 +166,9 @@ test("guarda do render do designer: render repetido não conta, limite de render
     assert.ok(!existsSync(join(out, "valida", "public", "logo-1.png")), "ativo oficial não vai para a versão guardada");
     await writeFile(join(kit, "src", "art", "Art.tsx"), `${ART("logo-1-sem-margem.png")}// mais um\n`);
     assert.match(render().error, /limite de 2 renders desta sessão atingido/);
+    // Criação sem o Art.tsx escrito: recusa com o que fazer, sem contar render.
+    await rm(join(kit, "src", "art", "Art.tsx"));
+    assert.match(render().error, /src\/art\/Art\.tsx ainda não existe/);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
@@ -171,8 +177,8 @@ test("leitura única: reler arquivo inalterado é bloqueado com o motivo; depois
   try {
     const file = join(dir, "previa.jpg");
     await writeFile(file, "a");
-    const env = { ...process.env, VORIX_READ_STATE: join(dir, "estado.json") };
-    const hook = (input) => spawnSync(process.execPath, [READ_ONCE_HOOK], { input: JSON.stringify(input), env, encoding: "utf8" });
+    const env = { ...process.env, VORIX_READ_STATE: join(dir, "estado.json"), VORIX_KIT_DIR: dir, VORIX_OUT_DIR: join(dir, "out") };
+    const hook = (input) => spawnSync(process.execPath, [DESIGNER_GUARD], { input: JSON.stringify(input), env, encoding: "utf8" });
     const read = { session_id: "s1", tool_name: "Read", tool_input: { file_path: file } };
     assert.equal(hook(read).status, 0);
     const blocked = hook(read);
@@ -182,7 +188,7 @@ test("leitura única: reler arquivo inalterado é bloqueado com o motivo; depois
     await new Promise((resolve) => setTimeout(resolve, 30));
     await writeFile(file, "bb");
     assert.equal(hook(read).status, 0, "arquivo mudou (novo render): pode ler de novo");
-    assert.equal(hook({ ...read, tool_name: "Edit" }).status, 0, "só Read é controlado");
+    assert.equal(hook({ ...read, tool_name: "Edit" }).status, 0, "editar não é leitura");
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 

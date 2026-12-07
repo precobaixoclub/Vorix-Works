@@ -24,6 +24,7 @@ const pub = readdirSync(join(K, "public")).filter((file) => file !== "fonts" && 
 const bad = pub.filter((file) => !own.has(file) && /^(logo|[MPRG][0-9]+[.]|_)/i.test(file));
 if (bad.length) say({ ok: false, kind: "code", error: `imagem com nome reservado em public/: ${bad.join(", ")} — o motor recusa: o logo entra só por um arquivo do motor (logo-N.png, logo-negativo.png ou a versão -sem-margem já recortada; tamanho por CSS) e as outras imagens precisam de outro nome (ex.: recorte-P1.png)` });
 
+if (!existsSync(join(K, "src", "art", "Art.tsx"))) say({ ok: false, kind: "code", error: "src/art/Art.tsx ainda não existe — escreva o arquivo inteiro com Write (export const Art: React.FC) e renderize na mesma resposta (este pedido não contou como render)" });
 const files = [];
 const walk = (dir) => { for (const entry of readdirSync(dir, { withFileTypes: true })) { const path = join(dir, entry.name); if (entry.isDirectory()) walk(path); else if (/[.](tsx?|css)$/.test(entry.name)) files.push(path); } };
 walk(join(K, "src", "art"));
@@ -61,11 +62,14 @@ if (existsSync(join(K, "src", "texto.json"))) {
     writeFileSync(join(K, "src", "brief.json"), JSON.stringify(brief));
   } catch (error) { console.error(`texto.json ilegível: ${error.message}`); }
 }
-const run = spawnSync(process.execPath, [join(K, "render-art.mjs")], { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], maxBuffer: 1 << 26 });
+// VORIX_RENDER_ART: outro executor do MESMO render (o operador local da prova renderiza no contêiner do servidor) — a guarda
+// acima e a versão válida abaixo são as mesmas. A saída intermediária do render (empacotador, navegador) NÃO volta ao
+// designer: só a linha final (cada linha devolvida fica no contexto de todas as chamadas seguintes).
+const run = spawnSync(process.execPath, [process.env.VORIX_RENDER_ART || join(K, "render-art.mjs")], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 1 << 26 });
 const lines = String(run.stdout ?? "").trim().split("\n");
 let result;
-try { result = JSON.parse(lines.at(-1)); } catch { result = { ok: false, error: lines.slice(-5).join(" ").slice(-600) || "render sem resultado" }; }
-if (lines.length > 1) console.log(lines.slice(0, -1).join("\n"));
+try { result = JSON.parse(lines.at(-1)); } catch { result = { ok: false, error: `${lines.slice(-3).join(" ")} ${String(run.stderr ?? "").slice(-300)}`.trim().slice(-600) || "render sem resultado" }; }
+if (!result.ok && result.error) result.error = String(result.error).slice(-900);
 if (result.ok && !(result.problems ?? []).length) {
   rmSync(join(O, "valida"), { recursive: true, force: true });
   cpSync(join(K, "src", "art"), join(O, "valida", "src", "art"), { recursive: true });

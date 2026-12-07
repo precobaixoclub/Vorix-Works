@@ -36,3 +36,22 @@ test("texto cortado = o próprio texto sai da caixa que recorta (fundo com overf
   assert.match(probe, /if \(clipY && \(own\.y < c\.y - 2 \|\| own\.y \+ own\.h > c\.y \+ c\.h \+ 2\)\) clipped = true;/);
   assert.match(probe, /s\.textOverflow === "ellipsis" && e\.scrollWidth > e\.clientWidth \+ 2/);
 });
+
+test("sobreposição de textos medida linha a linha: destaque que quebra de linha não é defeito; texto sobre texto continua", async () => {
+  process.env.VORIX_ART_CHECKS_ONLY = "1";
+  const { checkScreen } = await import("../assets/art-kit/render-art.mjs");
+  const t = (text, box, lines) => ({ text, box, lines, fontSize: 40, clipped: false });
+  // Medidas reais da PBC-023 r2 (parágrafo com "modelo exato" destacado): caixas-envelope se cruzam, linhas não.
+  const inline = [
+    t("Termo genérico mistura de tudo.", { x: 60, y: 1090, w: 560, h: 48 }, [{ x: 60, y: 1090, w: 560, h: 48 }]),
+    t("Com o modelo exato", { x: 60, y: 1090, w: 960, h: 96 }, [{ x: 625, y: 1090, w: 395, h: 48 }, { x: 60, y: 1138, w: 40, h: 48 }]),
+    t(", a comparação fica mais limpa.", { x: 60, y: 1090, w: 960, h: 96 }, [{ x: 1000, y: 1090, w: 20, h: 48 }, { x: 100, y: 1138, w: 420, h: 48 }]),
+  ];
+  assert.ok(!checkScreen({ texts: inline }, {}).problems.some((p) => /sobrepostos/.test(p)));
+  const stacked = [t("Um texto por baixo", { x: 80, y: 200, w: 700, h: 72 }, [{ x: 80, y: 200, w: 700, h: 72 }]), t("Outro por cima", { x: 120, y: 215, w: 600, h: 72 }, [{ x: 120, y: 215, w: 600, h: 72 }])];
+  assert.ok(checkScreen({ texts: stacked }, {}).problems.some((p) => /textos sobrepostos: "Um texto por baixo" × "Outro por cima"/.test(p)));
+  // Medição antiga (sem linhas): a caixa continua valendo.
+  assert.ok(checkScreen({ texts: stacked.map(({ lines, ...rest }) => rest) }, {}).problems.some((p) => /sobrepostos/.test(p)));
+  const probe = (await import("node:fs")).readFileSync(new URL("../assets/art-kit/src/index.tsx", import.meta.url), "utf8");
+  assert.match(probe, /lines: lineRects\.slice\(0, 12\)\.map\(rel\)/);
+});

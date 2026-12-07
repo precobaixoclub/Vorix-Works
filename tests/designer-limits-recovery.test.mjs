@@ -237,3 +237,37 @@ test("filtro de saída do estúdio do GPT (implantado em studio/): só HTTPS 443
   for (const flag of ["--restart unless-stopped", "--read-only", "--user 1000:1000", "--cap-drop ALL", "--security-opt no-new-privileges", "--pids-limit 256"]) assert.ok(script.includes(flag), flag);
   assert.match(script, /não é interna — recuse/);
 });
+
+// 07/12/2026, PBC-NOVO-2026-023 r2: render vazio + render recusado ("nada mudou") + 1 render real = sessão de melhoria
+// encerrada "no limite de 2 renders" — a guarda dizia "não contou", o monitor do executor contava.
+test("render sem resultado vira falha de infraestrutura explícita e não gasta render; o monitor devolve o que não contou", async () => {
+  const dir = await tmp();
+  try {
+    const { kit } = await kitWithLogo(dir);
+    const out = join(dir, "out");
+    await writeFile(join(kit, "src", "art", "Art.tsx"), ART("logo-1-sem-margem.png"));
+    await writeFile(join(kit, "render-art.mjs"), `if (process.env.VAZIO) console.log("{}"); else console.log(JSON.stringify({ ok: true, problems: [] }));\n`);
+    await writeFile(join(kit, "_limites.json"), JSON.stringify({ renders: 2 }));
+    await mkdir(out, { recursive: true });
+    const render = (extra = {}) => JSON.parse(execFileSync(process.execPath, [join(kit, "render.mjs")], { encoding: "utf8", env: { ...process.env, VORIX_KIT_DIR: kit, VORIX_OUT_DIR: out, ...extra } }).trim().split("\n").at(-1));
+    const empty = render({ VAZIO: "1" });
+    assert.equal(empty.ok, false);
+    assert.equal(empty.kind, "infra");
+    assert.match(empty.error, /o render não devolveu resultado \(falha de infraestrutura, não do seu código\).*rode o mesmo render de novo, sem mudar nada \(este pedido não contou como render\)/);
+    const retry = render();
+    assert.deepEqual([retry.ok, retry.render], [true, "1 de 2"], "o mesmo código renderiza de novo (sem 'nada mudou') e conta como o 1º render");
+
+    const hits = [];
+    const monitor = createDesignerMonitor({ profile: "t", modelCalls: 9, toolOps: 20, renders: 2, minutes: 5, inputTokens: 0 }, { onLimit: (hit) => hits.push(hit) });
+    const call = (id) => JSON.stringify({ type: "assistant", message: { id, usage: {}, content: [{ type: "tool_use", id: `${id}-r`, name: "Bash", input: { command: "node render-local.mjs" } }] } });
+    const result = (id, text) => JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: `${id}-r`, content: text }] } });
+    monitor.line(call("a")); monitor.line(result("a", JSON.stringify(empty)));
+    monitor.line(call("b")); monitor.line(result("b", '{"ok":false,"kind":"budget","error":"nada mudou desde o último render — mude o código ou as imagens antes de renderizar (este pedido não contou como render)"}'));
+    monitor.line(call("c")); monitor.line(result("c", '{"ok":true,"problems":[],"render":"1 de 2"}'));
+    assert.equal(monitor.status().renders, 1, "só o render de verdade conta");
+    monitor.line(call("d")); monitor.line(result("d", '{"ok":true,"problems":[],"render":"2 de 2"}'));
+    assert.deepEqual(hits, [], "2 renders reais dentro do limite de 2: a sessão segue até a resposta final");
+    monitor.line(call("e"));
+    assert.deepEqual(hits, [{ kind: "renders", value: 3, limit: 2 }], "o 3º render de verdade continua barrado");
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});

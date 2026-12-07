@@ -72,7 +72,7 @@ const Probe: React.FC<{ root: React.RefObject<HTMLDivElement | null> }> = ({ roo
       const box = host.getBoundingClientRect();
       const k = WIDTH / (box.width || WIDTH);
       const rel = (r: DOMRect): Box => ({ x: Math.round((r.left - box.left) * k), y: Math.round((r.top - box.top) * k), w: Math.round(r.width * k), h: Math.round(r.height * k) });
-      const texts: { text: string; box: Box; fontSize: number; weight: string; family: string; color: string; opacity: number; clipped: boolean }[] = [];
+      const texts: { text: string; box: Box; lines: Box[]; fontSize: number; weight: string; family: string; color: string; opacity: number; clipped: boolean }[] = [];
       // Elemento e linhas de cada texto medido (para as colisões com objetos, abaixo).
       const textNodes: { index: number; el: HTMLElement; lines: DOMRect[] }[] = [];
       const walker = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
@@ -104,8 +104,12 @@ const Probe: React.FC<{ root: React.RefObject<HTMLDivElement | null> }> = ({ roo
           if (clipY && (own.y < c.y - 2 || own.y + own.h > c.y + c.h + 2)) clipped = true;
           if (!clipped && s.textOverflow === "ellipsis" && e.scrollWidth > e.clientWidth + 2) clipped = true;
         }
-        texts.push({ text: text.slice(0, 160), box: rel(r), fontSize: Math.round(parseFloat(cs.fontSize || "0") * scale * k), weight: cs.fontWeight, family: cs.fontFamily.split(",")[0]!.replace(/["']/g, ""), color: cs.color, opacity: Math.round(o * 100) / 100, clipped });
-        textNodes.push({ index: texts.length - 1, el, lines: Array.from(range.getClientRects()).filter((line) => line.width >= 2 && line.height >= 2) });
+        const lineRects = Array.from(range.getClientRects()).filter((line) => line.width >= 2 && line.height >= 2);
+        // LINHAS do texto (07/12/2026, PBC-023 r2 e VWX-034): palavra destacada (<span>) no meio de um parágrafo que quebra
+        // de linha vira 3 textos cujas CAIXAS-ENVELOPE se cruzam sem nenhuma letra sobreposta — a sobreposição é medida
+        // linha a linha (render-art.mjs).
+        texts.push({ text: text.slice(0, 160), box: rel(r), lines: lineRects.slice(0, 12).map(rel), fontSize: Math.round(parseFloat(cs.fontSize || "0") * scale * k), weight: cs.fontWeight, family: cs.fontFamily.split(",")[0]!.replace(/["']/g, ""), color: cs.color, opacity: Math.round(o * 100) / 100, clipped });
+        textNodes.push({ index: texts.length - 1, el, lines: lineRects });
       }
       const images = Array.from(host.querySelectorAll("img")).slice(0, 40).map((img) => {
         const r = img.getBoundingClientRect();

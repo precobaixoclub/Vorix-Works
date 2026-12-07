@@ -395,6 +395,7 @@ export function createDesignerMonitor(limits, { onLimit, onStatus, now = Date.no
   const calls = new Map();
   const parts = new Map();
   const toolIds = new Set();
+  const renderIds = new Set();
   let toolOps = 0, renders = 0, stopped, pending = "";
   const inputTokens = () => [...calls.values()].reduce((sum, value) => sum + value, 0);
   // Composição do consumo, SEM misturar cache com entrada nova: entrada nova, cache gravado, cache lido e saída por chamada.
@@ -415,6 +416,18 @@ export function createDesignerMonitor(limits, { onLimit, onStatus, now = Date.no
   const line = (text) => {
     if (!text.startsWith("{")) return;
     let event; try { event = JSON.parse(text); } catch { return; }
+    // RENDER QUE NÃO CONTOU (07/12/2026, PBC-023 r2): a guarda do render recusa sem renderizar (nada mudou, arquivo
+    // ausente, nome reservado, falha de infraestrutura) e diz ao designer "este pedido não contou como render" — mas aqui
+    // toda chamada contava, e a sessão de melhoria (limite 2) foi encerrada "no limite" com 1 render de verdade. O
+    // resultado da ferramenta devolve o render ao orçamento, com a mesma regra da guarda.
+    if (event.type === "user") {
+      for (const block of event.message?.content ?? []) {
+        if (block?.type !== "tool_result" || !renderIds.has(block.tool_use_id)) continue;
+        const body = typeof block.content === "string" ? block.content : JSON.stringify(block.content ?? "");
+        if (/não contou como render/.test(body)) { renderIds.delete(block.tool_use_id); renders = Math.max(0, renders - 1); }
+      }
+      return;
+    }
     if (event.type !== "assistant" || !event.message) return;
     const usage = event.message.usage ?? {};
     const id = event.message.id ?? `m${calls.size}`;
@@ -427,7 +440,7 @@ export function createDesignerMonitor(limits, { onLimit, onStatus, now = Date.no
       if (toolIds.has(key)) continue;
       toolIds.add(key);
       toolOps += 1;
-      if (block.name === "Bash" && RENDER_CMD.test(String(block.input?.command ?? ""))) renders += 1;
+      if (block.name === "Bash" && RENDER_CMD.test(String(block.input?.command ?? ""))) { renders += 1; renderIds.add(key); }
     }
     check();
     onStatus?.(status());

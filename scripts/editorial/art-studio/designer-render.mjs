@@ -69,6 +69,16 @@ const run = spawnSync(process.execPath, [process.env.VORIX_RENDER_ART || join(K,
 const lines = String(run.stdout ?? "").trim().split("\n");
 let result;
 try { result = JSON.parse(lines.at(-1)); } catch { result = { ok: false, error: `${lines.slice(-3).join(" ")} ${String(run.stderr ?? "").slice(-300)}`.trim().slice(-600) || "render sem resultado" }; }
+// RENDER SEM RESULTADO (07/12/2026, PBC-023 r2): a execução voltou "{}" — sem imagem, sem medidas e sem erro — e o
+// designer gastou 3 respostas procurando uma prévia que não existia. Resultado sem `ok` (ou falha de infraestrutura) não é
+// defeito do código dele: vira erro explícito e o render é DEVOLVIDO ao orçamento (a mesma frase "não contou como render"
+// que o monitor do executor reconhece).
+if (typeof result?.ok !== "boolean" || (!result.ok && result.kind === "infra")) {
+  state.count -= 1;
+  state.last = "";
+  writeFileSync(stateFile, JSON.stringify(state));
+  say({ ok: false, kind: "infra", error: `o render não devolveu resultado (falha de infraestrutura, não do seu código)${result?.error ? `: ${String(result.error).slice(-300)}` : ""} — rode o mesmo render de novo, sem mudar nada (este pedido não contou como render)`, budget: budgetText() });
+}
 if (!result.ok && result.error) result.error = String(result.error).slice(-900);
 // PRODUTO PEQUENO (07/12/2026, CMKV-020): o Quality Gate só reconhece o produto pela foto oficial (P1.png…) e barra abaixo
 // de 12% da arte (FIDELITY_LIMITS.minProductCoverage). Na r1 o designer recortou a foto num arquivo novo, o render não

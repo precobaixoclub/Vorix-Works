@@ -24,9 +24,15 @@ export function checkScreen(probe, must, logoFile) {
     if (b.x < MARGIN || b.y < MARGIN || b.x + b.w > W - MARGIN || b.y + b.h > H - MARGIN) problems.push(`texto a menos de ${MARGIN}px da borda ou fora do quadro: "${t.text.slice(0, 50)}"`);
     if (t.fontSize < MIN_FONT) problems.push(`texto pequeno demais para celular (${t.fontSize}px < ${MIN_FONT}px): "${t.text.slice(0, 50)}"`);
   }
+  // SOBREPOSIÇÃO LINHA A LINHA (07/12/2026, PBC-023 r2 barrada e VWX-034 sem destaque na chamada): palavra destacada no meio
+  // de um parágrafo que quebra de linha gera caixas-envelope que se cruzam sem letra nenhuma sobreposta. Com as linhas
+  // medidas, a conta é a mesma (12% da menor área) sobre as LINHAS de cada texto; sem elas (medição antiga), a caixa.
+  const parts = (t) => (Array.isArray(t.lines) && t.lines.length ? t.lines : [t.box]);
+  const area = (list) => list.reduce((sum, b) => sum + b.w * b.h, 0);
   for (let i = 0; i < texts.length; i += 1) for (let j = i + 1; j < texts.length; j += 1) {
-    const a = texts[i].box, b = texts[j].box;
-    if (inter(a, b) > 0.12 * Math.min(a.w * a.h, b.w * b.h)) problems.push(`textos sobrepostos: "${texts[i].text.slice(0, 30)}" × "${texts[j].text.slice(0, 30)}"`);
+    const a = parts(texts[i]), b = parts(texts[j]);
+    const shared = a.reduce((sum, x) => sum + b.reduce((acc, y) => acc + inter(x, y), 0), 0);
+    if (shared > 0.12 * Math.min(area(a), area(b))) problems.push(`textos sobrepostos: "${texts[i].text.slice(0, 30)}" × "${texts[j].text.slice(0, 30)}"`);
   }
   // Texto sobre área protegida: a sobreposição DECLARADA intencional (data-overlap-ok na área) não é defeito.
   for (const p of prot.filter((p) => p.kind !== "logo" && !(p.overlapOk ?? []).some((name) => name === "*" || name === "texto"))) for (const t of texts) if (inter(p.box, t.box) > 0.15 * t.box.w * t.box.h) problems.push(`texto sobre área protegida (${p.kind}): "${t.text.slice(0, 40)}"`);

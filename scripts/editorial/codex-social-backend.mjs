@@ -818,6 +818,9 @@ async function claimRedo() {
     // versões da composição livre (a enviada e as alternativas) — base da refação localizada (VORIX_FREE_LAYOUT_REDO).
     ...(creative.copy?.source === "diretor" && creative.copy.headline ? { previousCopy: { headline: String(creative.copy.headline), body: String(creative.copy.support ?? "") } } : {}),
     ...(Array.isArray(creative.layoutVersions) && creative.layoutVersions.length ? { previousLayouts: creative.layoutVersions.slice(0, 3) } : {}),
+    // 07/12/2026: peça feita por estratégia própria (designer programático/híbrida) — a refação volta para ela, com o código
+    // guardado da versão reprovada (o piloto carrega pela adoção segura). Só a chave segura viaja; nunca arquivos.
+    ...(creative.designSource?.strategy && /^[\w.-]+\/[\w.-]+\/[\w.-]+$/.test(String(creative.designSource.key ?? "")) ? { previousDesign: { strategy: String(creative.designSource.strategy), key: String(creative.designSource.key) } } : {}),
     scopeHint: { text: hint.text, image: hint.image, caption: hint.caption, product: hint.product, logo: hint.logo, unclear: hint.reading.unclear, changed: hint.changed, kept: hint.kept },
     previousArchetypes: Array.isArray(plan?.payload?.creative?.archetypes) ? plan.payload.creative.archetypes.map(String) : [],
     reasons: history.map(row => row.reason), previousProducts: [...new Set(history.flatMap(row => Array.isArray(row.codes) ? row.codes.map(String) : []))],

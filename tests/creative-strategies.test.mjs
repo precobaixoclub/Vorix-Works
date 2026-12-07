@@ -39,10 +39,12 @@ test("oferta pelas capacidades: o Claude (relay) recebe o designer, nunca a peç
   assert.ok(!blocked.offered.includes("peca_completa_ia") && !blocked.offered.includes("producao_hibrida") && blocked.offered.includes("designer_programatico"), "sem cota: nada que gere imagem");
 });
 
-test("carrossel e refação não recebem estratégia nova; sem composição livre, o padrão é o arquétipo", () => {
+test("carrossel e refação de outra estratégia não recebem estratégia nova; sem composição livre, o padrão é o arquétipo", () => {
   const env = { VORIX_STRATEGY_DESIGNER: "on" };
   assert.ok(!availableStrategies({ env, capabilities: codex, singleImage: false }).offered.includes("designer_programatico"));
   assert.ok(!availableStrategies({ env, capabilities: codex, redo: true }).offered.includes("designer_programatico"));
+  // Refação de peça feita pelo designer: a MESMA estratégia volta (com o código guardado); as outras novas, não.
+  assert.ok(availableStrategies({ env, capabilities: codex, redo: true, redoStrategy: "designer_programatico" }).offered.includes("designer_programatico"));
   const noFree = availableStrategies({ env: {}, capabilities: codex, freeLayout: false });
   assert.deepEqual(noFree.offered, ["composicao_deterministica"]);
   assert.equal(pickStrategy(undefined, noFree.offered, { freeLayout: false }).id, "composicao_deterministica");
@@ -102,12 +104,14 @@ test("retorno do designer: só código e imagens do kit — raiz de medição, b
     await writeFile(join(from, "src", "texto.json"), "{}");
     await writeFile(join(from, "src", "index.tsx"), "// trocado");
     await writeFile(join(from, "src", "brief.json"), "{}");
-    await writeFile(join(from, "public", "recorte.png"), "x");
+    await writeFile(join(from, "public", "recorte.png"), await sharp({ create: { width: 4, height: 4, channels: 3, background: "#fff" } }).png().toBuffer());
     await writeFile(join(from, "public", "fonts", "a.ttf"), "x");
     await writeFile(join(from, "render.mjs"), "x");
     await writeFile(join(from, "public", "script.sh"), "x");
-    const adopted = (await adoptReturn(from, kit)).sort();
-    assert.deepEqual(adopted, ["public/recorte.png", "src/art/Art.tsx", "src/texto.json"]);
+    // 07/12/2026: o texto aprovado (texto.json) também não vem mais do retorno — vale sempre o do Diretor.
+    const { adopted, rejected } = await adoptReturn(from, kit);
+    assert.deepEqual(adopted.sort(), ["public/recorte.png", "src/art/Art.tsx"]);
+    assert.deepEqual(rejected.map((item) => item.file).sort(), ["public/script.sh", "src/brief.json", "src/index.tsx", "src/texto.json"]);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 

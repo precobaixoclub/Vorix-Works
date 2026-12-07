@@ -1,11 +1,22 @@
 // Executado DENTRO do contêiner isolado (imagem do worker, que tem o sharp): operações de imagem do estúdio de arte.
 //   node /t/imgtool.mjs /w/ops.json   (caminhos relativos a /w)
 // ops: jpeg | meta | thumb | fit45 (enquadra no feed 1080×1350, recorte central) | logo (aplica o logo OFICIAL exato num
-// canto, com placa de contraste quando o fundo pede) | sheet (prancha da série) → uma linha JSON { ok, results }.
+// canto, com placa de contraste quando o fundo pede) | sheet (prancha da série) | crop | resize | trim | cutout (preparo de
+// imagem do designer) → uma linha JSON { ok, results }.
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-const sharp = createRequire("/app/package.json")("sharp");
-const at = (p) => `/w/${p}`;
+// sharp só na execução (o módulo é importável nos testes, que conferem a validação de caminho).
+let sharp;
+// Caminho SEMPRE relativo a /w (07/12/2026): sem absoluto, sem "..", sem caractere fora do seguro — o pedido vem de um
+// designer (IA) e não pode ler nem gravar fora da pasta da operação.
+export const safeRel = (p) => {
+  const text = String(p ?? "");
+  if (!text || text.startsWith("/") || text.includes("\\") || text.split("/").some((part) => !part || part === "." || part === ".." || !/^[\w.-]+$/.test(part))) throw new Error(`caminho recusado: ${text.slice(0, 80)}`);
+  return text;
+};
+// Pasta base e origem do sharp: no contêiner /w e /app; fora dele (operador local da prova) pelo ambiente.
+const BASE = process.env.IMGTOOL_BASE || "/w";
+const at = (p) => `${BASE}/${safeRel(p)}`;
 const W = 1080, H = 1350;
 
 async function placeLogo(o) {
@@ -27,8 +38,29 @@ async function placeLogo(o) {
   return { variant: chosen.file, lum: Math.round(lum * 100) / 100, box: { x: left, y: top, w: meta.width, h: meta.height } };
 }
 
-try {
+// Remoção de fundo por limiar: pixels próximos da cor dos cantos (fundo liso de estúdio) viram transparência, com borda suave.
+async function cutout(o) {
+  const { data, info } = await sharp(at(o.in)).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const { width, height } = info;
+  const px = (x, y) => (y * width + x) * 4;
+  const corners = [px(0, 0), px(width - 1, 0), px(0, height - 1), px(width - 1, height - 1)];
+  const bg = [0, 1, 2].map((c) => corners.reduce((sum, i) => sum + data[i + c], 0) / 4);
+  const t = o.threshold ?? 28, soft = o.soft ?? 18;
+  let cleared = 0;
+  for (let i = 0; i < data.length; i += 4) {
+    const d = Math.hypot(data[i] - bg[0], data[i + 1] - bg[1], data[i + 2] - bg[2]);
+    const a = d <= t ? 0 : d >= t + soft ? 255 : Math.round(((d - t) / soft) * 255);
+    if (a < data[i + 3]) { data[i + 3] = a; if (a === 0) cleared += 1; }
+  }
+  await sharp(data, { raw: { width, height, channels: 4 } }).png().toFile(at(o.out));
+  return { background: bg.map(Math.round), cleared: Math.round((cleared / (width * height)) * 1000) / 1000 };
+}
+
+const isMain = Boolean(process.argv[1]) && import.meta.url.endsWith(`/${process.argv[1].replace(/^.*[\\/]/, "")}`);
+if (isMain) try {
+  sharp = createRequire(process.env.IMGTOOL_SHARP_FROM || "/app/package.json")("sharp");
   const ops = JSON.parse(readFileSync(process.argv[2], "utf8"));
+  if (!Array.isArray(ops) || ops.length > 40) throw new Error("lista de operações inválida (máx. 40)");
   const results = [];
   for (const o of ops) {
     let extra = {};
@@ -82,6 +114,20 @@ try {
         .composite(await Promise.all(o.ins.map(async (p, i) => ({ input: await sharp(at(p)).resize(tw, th, { fit: "cover" }).toBuffer(), left: 12 + (i % cols) * (tw + 12), top: 12 + Math.floor(i / cols) * (th + 12) }))))
         .jpeg({ quality: 82 }).toFile(at(o.out));
     }
+    // Preparo de imagem do designer: recorte (px ou frações 0..1), redimensionamento, aparo da borda lisa e recorte de fundo.
+    if (o.op === "crop") {
+      const m = await sharp(at(o.in)).metadata();
+      const r = o.region ?? {};
+      const frac = [r.x, r.y, r.w, r.h].every((v) => typeof v === "number" && v >= 0 && v <= 1);
+      const region = frac ? { left: Math.round(r.x * m.width), top: Math.round(r.y * m.height), width: Math.round(r.w * m.width), height: Math.round(r.h * m.height) } : { left: Math.round(r.x), top: Math.round(r.y), width: Math.round(r.w), height: Math.round(r.h) };
+      region.left = Math.max(0, Math.min(m.width - 1, region.left)); region.top = Math.max(0, Math.min(m.height - 1, region.top));
+      region.width = Math.max(1, Math.min(m.width - region.left, region.width)); region.height = Math.max(1, Math.min(m.height - region.top, region.height));
+      await sharp(at(o.in)).extract(region).png().toFile(at(o.out));
+      extra = { region };
+    }
+    if (o.op === "resize") await sharp(at(o.in)).resize({ width: Math.min(4096, o.width ?? undefined) || undefined, height: Math.min(4096, o.height ?? undefined) || undefined, fit: o.fit ?? "inside", withoutEnlargement: o.enlarge !== true }).png().toFile(at(o.out));
+    if (o.op === "trim") await sharp(at(o.in)).trim({ threshold: o.threshold ?? 10 }).png().toFile(at(o.out));
+    if (o.op === "cutout") extra = await cutout(o);
     if (o.op === "jpeg" && o.size) await sharp(at(o.in)).rotate().flatten({ background: "#ffffff" }).resize(o.size.w, o.size.h, { fit: "cover" }).jpeg({ quality: o.quality ?? 92 }).toFile(at(o.out));
     const m = await sharp(at(o.out ?? o.in)).metadata();
     results.push({ file: o.out ?? o.in, width: m.width, height: m.height, ...extra });

@@ -50,6 +50,16 @@ const effectiveOpacity = (el: Element | null, stop: Element): number => {
   return o;
 };
 
+/** Sobreposições declaradas como intencionais no elemento ou num ancestral: data-overlap-ok="nome outro-nome" ou "*". */
+const overlapOk = (el: Element | null): string[] => {
+  const out: string[] = [];
+  for (let e = el; e; e = e.parentElement) {
+    const value = e.getAttribute?.("data-overlap-ok");
+    if (value) out.push(...value.split(/[\s,]+/).filter(Boolean));
+  }
+  return out;
+};
+
 /** Medição da tela renderizada (depois das fontes e imagens), com o número da tela. */
 const Probe: React.FC<{ root: React.RefObject<HTMLDivElement | null> }> = ({ root }) => {
   const frame = useCurrentFrame();
@@ -63,6 +73,8 @@ const Probe: React.FC<{ root: React.RefObject<HTMLDivElement | null> }> = ({ roo
       const k = WIDTH / (box.width || WIDTH);
       const rel = (r: DOMRect): Box => ({ x: Math.round((r.left - box.left) * k), y: Math.round((r.top - box.top) * k), w: Math.round(r.width * k), h: Math.round(r.height * k) });
       const texts: { text: string; box: Box; fontSize: number; weight: string; family: string; color: string; opacity: number; clipped: boolean }[] = [];
+      // Elemento e linhas de cada texto medido (para as colisões com objetos, abaixo).
+      const textNodes: { index: number; el: HTMLElement; lines: DOMRect[] }[] = [];
       const walker = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
       for (let n = walker.nextNode(); n && texts.length < 80; n = walker.nextNode()) {
         const text = (n.textContent ?? "").replace(/\s+/g, " ").trim();
@@ -82,6 +94,7 @@ const Probe: React.FC<{ root: React.RefObject<HTMLDivElement | null> }> = ({ roo
           if (s.overflow !== "visible" && (e.scrollWidth > e.clientWidth + 2 || e.scrollHeight > e.clientHeight + 2)) { clipped = true; break; }
         }
         texts.push({ text: text.slice(0, 160), box: rel(r), fontSize: Math.round(parseFloat(cs.fontSize || "0") * scale * k), weight: cs.fontWeight, family: cs.fontFamily.split(",")[0]!.replace(/["']/g, ""), color: cs.color, opacity: Math.round(o * 100) / 100, clipped });
+        textNodes.push({ index: texts.length - 1, el, lines: Array.from(range.getClientRects()).filter((line) => line.width >= 2 && line.height >= 2) });
       }
       const images = Array.from(host.querySelectorAll("img")).slice(0, 40).map((img) => {
         const r = img.getBoundingClientRect();
@@ -92,8 +105,75 @@ const Probe: React.FC<{ root: React.RefObject<HTMLDivElement | null> }> = ({ roo
         const scaleY = img.naturalHeight ? (r.height * k) / img.naturalHeight : 0;
         return { src, box: rel(r), opacity: Math.round(o * 100) / 100, natural: { w: img.naturalWidth, h: img.naturalHeight }, upscale: Math.round((cover ? Math.max(scaleX, scaleY) : Math.min(scaleX, scaleY)) * 100) / 100 };
       }).filter((i) => i.opacity >= 0.05 && i.box.w >= 4 && i.box.h >= 4);
-      const protectedAreas = Array.from(host.querySelectorAll("[data-protect]")).map((el) => ({ kind: el.getAttribute("data-protect") ?? "object", box: rel(el.getBoundingClientRect()) }));
-      console.log(`VORIX_ART ${JSON.stringify({ frame, texts, images, protectedAreas })}`);
+      const protectedAreas = Array.from(host.querySelectorAll("[data-protect]")).map((el) => ({ kind: el.getAttribute("data-protect") ?? "object", box: rel(el.getBoundingClientRect()), overlapOk: overlapOk(el) }));
+      // COLISÕES (07/12/2026, prova RA-NOVA-2026-038: as argolas do calendário encostavam no título e a medição só via texto
+      // × texto). Objetos da cena = imagens, SVGs e elementos nomeados (data-el) ou protegidos (data-protect); fundo sem nome
+      // (> 55% do quadro) não conta. A conferência é por PONTOS com o hit-test do próprio Chromium (respeita a forma do SVG,
+      // não só a caixa): texto sobre objeto, objeto sobre texto e área protegida coberta. Sobreposição INTENCIONAL é
+      // declarada pelo designer com data-overlap-ok="nome" (ou "*") e vai à revisão como intencional, sem bloquear.
+      const nameOf = (el: Element): string => {
+        const file = el instanceof HTMLImageElement ? (el.getAttribute("src") ?? "").split("/").pop()!.split("?")[0]! : "";
+        return el.getAttribute("data-el") ?? (el.getAttribute("data-protect") ? `${el.getAttribute("data-protect")}${file ? `:${file}` : ""}` : file ? `imagem:${file}` : el.tagName.toLowerCase());
+      };
+      const frameArea = WIDTH * HEIGHT;
+      const objects = Array.from(host.querySelectorAll("img, svg, [data-el], [data-protect]")).filter((el) => {
+        if (el.tagName.toLowerCase() === "svg" && el.parentElement?.closest("svg")) return false;
+        const b = rel(el.getBoundingClientRect());
+        const area = b.w * b.h;
+        if (area < 600 || effectiveOpacity(el, host) < 0.05) return false;
+        return area <= 0.55 * frameArea || el.hasAttribute("data-protect");
+      }).slice(0, 40);
+      const inside = (list: Element[], el: Element) => list.findIndex((item) => item === el || el.contains(item));
+      const collisions: { text: string; object: string; kind: string; ratio: number; image: boolean; intentional: boolean }[] = [];
+      for (const t of textNodes) {
+        const okText = overlapOk(t.el);
+        for (const obj of objects) {
+          if (obj.contains(t.el) || t.el.contains(obj)) continue;
+          const ob = obj.getBoundingClientRect();
+          let tested = 0, hits = 0, above = 0;
+          for (const line of t.lines) {
+            const x0 = Math.max(line.left, ob.left), x1 = Math.min(line.right, ob.right), y0 = Math.max(line.top, ob.top), y1 = Math.min(line.bottom, ob.bottom);
+            if (x1 - x0 < 3 || y1 - y0 < 3) continue;
+            for (let gx = 0; gx < 4; gx += 1) for (let gy = 0; gy < 3; gy += 1) {
+              const stack = document.elementsFromPoint(x0 + ((gx + 0.5) / 4) * (x1 - x0), y0 + ((gy + 0.5) / 3) * (y1 - y0));
+              tested += 1;
+              const io = inside(stack, obj);
+              if (io < 0) continue;
+              hits += 1;
+              const it = inside(stack, t.el);
+              if (it < 0 || io < it) above += 1;
+            }
+          }
+          if (!tested || hits / tested < 0.25) continue;
+          const name = nameOf(obj);
+          const okObj = overlapOk(obj);
+          collisions.push({ text: texts[t.index]!.text.slice(0, 60), object: name, kind: above > hits / 2 ? "objeto_sobre_texto" : "texto_sobre_objeto", ratio: Math.round((hits / tested) * 100) / 100,
+            image: obj instanceof HTMLImageElement, intentional: okText.includes("*") || okText.includes(name) || okObj.includes("*") || okObj.includes("texto") });
+          if (collisions.length >= 30) break;
+        }
+      }
+      // Área protegida (produto, rosto, tela, logo) coberta por outro objeto que não é texto (texto já foi medido acima).
+      const occlusions: { area: string; by: string; ratio: number; intentional: boolean }[] = [];
+      for (const area of Array.from(host.querySelectorAll("[data-protect]"))) {
+        const ab = area.getBoundingClientRect();
+        if (ab.width < 8 || ab.height < 8) continue;
+        const by = new Map<string, number>();
+        let present = 0;
+        for (let gx = 0; gx < 6; gx += 1) for (let gy = 0; gy < 6; gy += 1) {
+          const stack = document.elementsFromPoint(ab.left + ((gx + 0.5) / 6) * ab.width, ab.top + ((gy + 0.5) / 6) * ab.height);
+          const ia = inside(stack, area);
+          if (ia < 0) continue;
+          present += 1;
+          const top = stack.slice(0, ia).find((el) => host.contains(el) && !area.contains(el) && !el.contains(area) && !textNodes.some((t) => t.el === el || t.el.contains(el)));
+          if (!top) continue;
+          const owner = objects.find((obj) => obj === top || obj.contains(top));
+          const name = owner ? nameOf(owner) : (top.getAttribute("data-el") ?? top.tagName.toLowerCase());
+          by.set(name, (by.get(name) ?? 0) + 1);
+        }
+        const okArea = overlapOk(area);
+        for (const [name, count] of by) if (present && count / present >= 0.12) occlusions.push({ area: nameOf(area), by: name, ratio: Math.round((count / present) * 100) / 100, intentional: okArea.includes("*") || okArea.includes(name) || objects.some((obj) => nameOf(obj) === name && (overlapOk(obj).includes("*") || overlapOk(obj).includes(nameOf(area)))) });
+      }
+      console.log(`VORIX_ART ${JSON.stringify({ frame, texts, images, protectedAreas, objects: objects.map((el) => ({ name: nameOf(el), box: rel(el.getBoundingClientRect()) })).slice(0, 30), collisions, occlusions })}`);
     };
     Promise.all(Array.from(host.querySelectorAll("img")).map((img) => (img.complete ? Promise.resolve() : new Promise((ok) => { img.onload = ok; img.onerror = ok; }))))
       .then(() => { try { measure(); } finally { finish(); } });

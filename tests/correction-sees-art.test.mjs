@@ -64,7 +64,7 @@ test("refação: o texto atual é o que estava NA ARTE (texto do Diretor), e as 
 
 test("refação localizada na composição livre: só com a chave, sem novo conceito; vê a reprovada e as alternativas", () => {
   assert.match(schedule, /const FREE_LAYOUT_REDO = FREE_LAYOUT && process\.env\.VORIX_FREE_LAYOUT_REDO === "on";/);
-  assert.match(schedule, /const freeRedo = FREE_LAYOUT_REDO && redo && !redo\.reconsiderConcept && singleImage && i === 0 && redoJob\?\.previousLayouts\?\.length/);
+  assert.match(schedule, /const freeRedo = FREE_LAYOUT_REDO && redo && !redoDesign && !redo\.reconsiderConcept && singleImage && i === 0 && redoJob\?\.previousLayouts\?\.length/);
   assert.match(schedule, /versão \$\{version\.id\} — a arte REPROVADA, exatamente como o cliente viu/);
   assert.match(schedule, /previewOnly: true \}\)\.catch\(\(\) => undefined\);\n        const file = probe\?\.preview \? await writeArtImage\(`refacao-/);
   assert.match(schedule, /MOTIVO DO CLIENTE \(literal\)/);

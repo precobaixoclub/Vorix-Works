@@ -5,8 +5,6 @@
 // imagem ampliada. Sempre termina com UMA linha JSON: { ok, screens, problems } ou { ok:false, kind, error }.
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { bundle } from "/app/motion-graphics/node_modules/@remotion/bundler/dist/index.js";
-import { openBrowser, renderStill, selectComposition } from "/app/motion-graphics/node_modules/@remotion/renderer/dist/index.js";
 
 const W = 1080, H = 1350;
 const MARGIN = 40;            // nenhum texto a menos de 40 px da borda
@@ -16,7 +14,7 @@ const INFRA = /ENOSPC|ENOMEM|Failed to launch|Target closed|SIGKILL|out of memor
 const norm = (s) => String(s ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9%$,.]+/g, " ").trim();
 const inter = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
 
-function checkScreen(probe, must, logoFile) {
+export function checkScreen(probe, must, logoFile) {
   const problems = [];
   const texts = probe?.texts ?? [], images = probe?.images ?? [], prot = probe?.protectedAreas ?? [];
   if (!probe) problems.push("medição do layout indisponível");
@@ -30,7 +28,22 @@ function checkScreen(probe, must, logoFile) {
     const a = texts[i].box, b = texts[j].box;
     if (inter(a, b) > 0.12 * Math.min(a.w * a.h, b.w * b.h)) problems.push(`textos sobrepostos: "${texts[i].text.slice(0, 30)}" × "${texts[j].text.slice(0, 30)}"`);
   }
-  for (const p of prot.filter((p) => p.kind !== "logo")) for (const t of texts) if (inter(p.box, t.box) > 0.15 * t.box.w * t.box.h) problems.push(`texto sobre área protegida (${p.kind}): "${t.text.slice(0, 40)}"`);
+  // Texto sobre área protegida: a sobreposição DECLARADA intencional (data-overlap-ok na área) não é defeito.
+  for (const p of prot.filter((p) => p.kind !== "logo" && !(p.overlapOk ?? []).some((name) => name === "*" || name === "texto"))) for (const t of texts) if (inter(p.box, t.box) > 0.15 * t.box.w * t.box.h) problems.push(`texto sobre área protegida (${p.kind}): "${t.text.slice(0, 40)}"`);
+  // COLISÕES medidas por pontos (hit-test do Chromium): objeto desenhado (SVG/forma nomeada) × texto não declarado = defeito
+  // objetivo; com IMAGEM a transparência do arquivo pode enganar o hit-test → vai à revisão visual para confirmar.
+  const toConfirm = [], intentional = [];
+  for (const c of probe?.collisions ?? []) {
+    const label = `${c.kind === "objeto_sobre_texto" ? "objeto cobre texto" : "texto passa sobre objeto"}: "${String(c.text).slice(0, 40)}" × ${c.object} (${Math.round(c.ratio * 100)}% dos pontos)`;
+    if (c.intentional) intentional.push(label);
+    else if (c.image) toConfirm.push(label);
+    else problems.push(`colisão — ${label}`);
+  }
+  for (const o of probe?.occlusions ?? []) {
+    const label = `${o.area} coberto por ${o.by} (${Math.round(o.ratio * 100)}% da área)`;
+    if (o.intentional) intentional.push(label);
+    else problems.push(`área protegida coberta — ${label}`);
+  }
   const all = norm(texts.map((t) => t.text).join(" "));
   for (const [k, v] of Object.entries(must ?? {})) if (v && !all.includes(norm(v))) problems.push(`texto obrigatório ausente ou alterado (${k}): "${String(v).slice(0, 60)}"`);
   if (logoFile) {
@@ -42,10 +55,12 @@ function checkScreen(probe, must, logoFile) {
     }
   }
   for (const i of images) if (i.upscale > 1.6 && i.box.w * i.box.h > 0.08 * W * H) problems.push(`imagem ampliada ${i.upscale}x além do arquivo original: ${i.src}`);
-  return { problems, minFont: texts.length ? Math.min(...texts.map((t) => t.fontSize)) : null, texts: texts.length };
+  return { problems, minFont: texts.length ? Math.min(...texts.map((t) => t.fontSize)) : null, texts: texts.length, toConfirm, intentional };
 }
 
-try {
+async function main() {
+  const { bundle } = await import("/app/motion-graphics/node_modules/@remotion/bundler/dist/index.js");
+  const { openBrowser, renderStill, selectComposition } = await import("/app/motion-graphics/node_modules/@remotion/renderer/dist/index.js");
   const brief = JSON.parse(readFileSync("/kit/src/brief.json", "utf8"));
   const serveUrl = await bundle({ entryPoint: "/kit/src/index.tsx", outDir: "/tmp/bundle", publicDir: "/kit/public", enableCaching: false,
     webpackOverride: (c) => ({ ...c, resolve: { ...c.resolve, modules: ["/app/motion-graphics/node_modules", "node_modules"] }, resolveLoader: { ...c.resolveLoader, modules: ["/app/motion-graphics/node_modules", "node_modules"] } }) });
@@ -74,9 +89,20 @@ try {
     screens.push({ screen: f + 1, ...c });
     for (const p of c.problems) problems.push(`tela ${f + 1}: ${p}`);
   }
+  // PRÉVIA PARA OLHAR (07/12/2026, eficiência do designer): 720×900 em JPEG — cada imagem aberta fica no contexto de todos os
+  // turnos seguintes; a arte inteira (1080×1350) só para conferir detalhe fino.
+  await sharp("/out/arte-1.png").resize(720, 900).jpeg({ quality: 82 }).toFile("/out/previa.jpg").catch(() => undefined);
   writeFileSync("/out/checks.json", JSON.stringify({ screens, problems, probes: [...probes.values()] }, null, 1));
-  done({ ok: true, screens: screens.map(({ screen, minFont, texts, problems: p }) => ({ screen, minFont, texts, problems: p.length })), problems });
-} catch (error) {
-  const message = String(error?.stack ?? error).slice(0, 4000);
-  done({ ok: false, kind: INFRA.test(message) ? "infra" : "code", error: message }, 2);
+  const confirm = screens.flatMap((s) => s.toConfirm.map((item) => `tela ${s.screen}: ${item}`));
+  const declared = screens.flatMap((s) => s.intentional.map((item) => `tela ${s.screen}: ${item}`));
+  done({ ok: true, screens: screens.map(({ screen, minFont, texts, problems: p }) => ({ screen, minFont, texts, problems: p.length })), problems, ...(confirm.length ? { toConfirm: confirm } : {}), ...(declared.length ? { intentional: declared } : {}) });
+}
+
+// Executa sempre (node /kit/render-art.mjs ou importado pelo render.mjs do designer); nos testes (VORIX_ART_CHECKS_ONLY=1)
+// só expõe checkScreen.
+if (process.env.VORIX_ART_CHECKS_ONLY !== "1") {
+  main().catch((error) => {
+    const message = String(error?.stack ?? error).slice(0, 4000);
+    done({ ok: false, kind: INFRA.test(message) ? "infra" : "code", error: message }, 2);
+  });
 }

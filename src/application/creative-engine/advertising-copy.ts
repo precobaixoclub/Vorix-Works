@@ -59,11 +59,29 @@ const norm = (value: string) => value.normalize("NFD").replace(/\p{M}/gu, "").to
 const URL_RE = /\bhttps?:\/\/|\bwww\.|\b[a-z0-9-]+\.(?:com|com\.br|br|net|org|io|app|site|store|shop)\b/i;
 /** Números, preços, percentuais e prazos — conferidos contra o texto-fonte (pauta + fatos). */
 const NUMBER_RE = /(?:r\$\s?)?\d+(?:[.,]\d+)*\s?(?:%|x\b|vezes\b|dias?\b|horas?\b|min(?:utos)?\b|reais\b)?/gi;
-/** Promessas que só podem aparecer se a pauta disser. */
-const PROMISE_RE = /\b(garantid\w*|garante\w*|100\s?%|gratis|gratuit\w*|sem custo|o melhor do (?:brasil|mercado)|lider\w* de mercado|resultado certo|aumente suas vendas em)\b/gi;
+/**
+ * FIDELIDADE COMERCIAL POR SENTIDO (07/12/2026, prova RA-NOVA-2026-038): a promessa era conferida pela PALAVRA — o objetivo
+ * da pauta dizia "criação gratuita" e o Diretor escreveu "Criem grátis": o apoio e a chamada foram descartados ("promessa
+ * 'gratis' não está na pauta"), enquanto a legenda, com "gratuita", passou. Agora cada promessa pertence a uma FAMÍLIA de
+ * mesmo sentido; ela pode aparecer quando a fonte (pauta + fatos verificados) afirma QUALQUER forma da mesma família.
+ * Continua proibido o que a fonte não diz (nenhuma família nova é liberada por equivalência).
+ */
+const PROMISE_FAMILIES: Array<{ name: string; re: RegExp }> = [
+  { name: "gratuidade", re: /\b(gratis|gratuit\w*|sem custo\w*|custo zero|de graca|sem pagar nada|nao paga(?:m)? nada)\b/g },
+  { name: "garantia", re: /\b(garantid\w*|garante\w*|garantia\w*)\b/g },
+  { name: "totalidade", re: /\b100\s?%/g },
+  { name: "liderança", re: /\b(o melhor do (?:brasil|mercado)|lider\w* de mercado|numero 1 do (?:brasil|mercado))\b/g },
+  { name: "resultado", re: /\b(resultado certo|resultado garantido|aumente suas vendas em)\b/g },
+];
 
 /** Afirmação sem respaldo na fonte (número, preço, prazo, promessa, URL…) — usada também nos rótulos da composição livre. */
 export const unsupportedClaim = (text: string, source: string): string | undefined => unsupported(text, source);
+
+/** Famílias de promessa que a FONTE afirma (pauta + fatos verificados): o que o texto pode dizer com qualquer palavra da família. */
+export function supportedPromiseFamilies(source: string): string[] {
+  const src = norm(source);
+  return PROMISE_FAMILIES.filter((family) => (src.match(family.re) ?? []).length > 0).map((family) => family.name);
+}
 
 function unsupported(text: string, source: string): string | undefined {
   const src = norm(source);
@@ -71,7 +89,11 @@ function unsupported(text: string, source: string): string | undefined {
     const token = match[0].replace(/\s+/g, " ").trim();
     if (token && /\d/.test(token) && !src.includes(token.replace(/^r\$\s?/, ""))) return `número/preço/prazo "${match[0].trim()}" não está na pauta nem nos fatos`;
   }
-  for (const match of norm(text).matchAll(PROMISE_RE)) if (!src.includes(match[0])) return `promessa "${match[0]}" não está na pauta`;
+  const allowed = new Set(supportedPromiseFamilies(source));
+  for (const family of PROMISE_FAMILIES) {
+    const found = norm(text).match(family.re);
+    if (found?.length && !allowed.has(family.name)) return `promessa "${found[0]}" (${family.name}) não está na pauta nem nos fatos verificados`;
+  }
   return undefined;
 }
 

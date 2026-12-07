@@ -65,6 +65,22 @@ export const forbidsUrl = (idea, ideaBrief) => ideaBrief?.noUrl === true || NO_U
 /** Restrições comerciais da pauta (cada uma com até 220 caracteres; no máximo 8): valem sempre, a revisão confere. */
 const pautaRestrictions = (ideaBrief) => (ideaBrief?.restrictions ?? []).map((text) => String(text).replace(/\s+/g, " ").trim().replace(/[.;]+$/, "").slice(0, 220)).filter(Boolean).slice(0, 8);
 
+/**
+ * FIDELIDADE COMERCIAL — UMA regra para todas as etapas (07/12/2026, prova RA-NOVA-2026-038: o filtro do texto descartou
+ * "grátis" que o objetivo da pauta dizia como "gratuita"; a revisão só via os fatos quando havia legenda proposta, e o
+ * designer lia os fatos como "as únicas afirmações permitidas"). Direção, texto da arte, designer, legenda e revisão
+ * recebem a MESMA formulação: o que pode ser dito (pauta + fatos verificados, em qualquer palavra de mesmo sentido),
+ * que nenhum fato é obrigatório e o que continua proibido. O filtro por código (advertising-copy.ts) usa as mesmas
+ * famílias de sentido.
+ */
+export function commercialFidelityLines(facts = [], { max = 12 } = {}) {
+  const list = [...new Set(facts.map((fact) => String(fact).replace(/\s+/g, " ").trim()).filter(Boolean))].slice(0, max);
+  return [
+    `FIDELIDADE COMERCIAL (vale para a arte, o texto e a legenda): pode ser afirmado o que está na PAUTA (objetivo, mensagem, público, chamada, legenda) e nos FATOS VERIFICADOS DA EMPRESA${list.length ? " abaixo" : ""} — com qualquer palavra de mesmo sentido (ex.: "gratuita" = "grátis" = "sem custo"). Nenhum fato é obrigatório: use só os que fortalecem esta pauta. Continua proibido número, preço, prazo, promessa, função, depoimento ou resultado que não esteja em nenhum dos dois.`,
+    ...(list.length ? [`FATOS VERIFICADOS DA EMPRESA (com origem): ${list.map((fact) => fact.slice(0, 220)).join(" | ")}`] : []),
+  ];
+}
+
 export function buildCreativeContract({ idea, mode, format, direction, screens = [], screensAvailable = false, palette = [], typography, degradations = [], ideaBrief }) {
   const d = direction?.direction;
   const record = direction?.record;

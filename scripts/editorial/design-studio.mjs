@@ -11,10 +11,12 @@
 // JavaScript puro (host). As operações de imagem rodam no contêiner (art-studio/imgtool.mjs, com sharp).
 
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { copyFile, cp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { copyFile, cp, lstat, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { commercialFidelityLines } from "./creative-contract.mjs";
 
 const here = (path) => fileURLToPath(new URL(path, import.meta.url));
 
@@ -27,9 +29,48 @@ export const IMGTOOL = here("art-studio/imgtool.mjs");
 const FONT_DIRS = [here("video-kit/public/fonts"), "/opt/vorix-editorial/video-kit/public/fonts", "/opt/zuno/src/infrastructure/rendering/assets"];
 const STATIC_FONTS = ["barlow-condensed-bold.ttf", "dm-serif-display-regular.ttf"];
 
-/** Arquivos que o designer pode devolver (código, dados e imagens que ele preparou). Nada executável fora do kit. */
-export const RETURN_FILES = /^(src\/[\w./-]+\.(tsx|ts|json|css|svg)|public\/[\w.-]+\.(png|jpe?g|webp|svg))$/i;
+/**
+ * Arquivos que o designer pode devolver: o código dele (só em src/art/) e as imagens que ele preparou (public/, nome novo).
+ * A raiz de medição (src/index.tsx, render-art.mjs), o briefing (brief.*), o texto aprovado (texto.json), os ativos
+ * oficiais (logo-*, M*, P*, R*, G*) e os arquivos do motor (_*) NUNCA vêm do retorno (07/12/2026, segurança do designer).
+ */
+export const RETURN_FILES = /^(src\/art\/[\w./-]+\.(tsx|ts|json|css|svg)|public\/[\w.-]+\.(png|jpe?g|webp|svg))$/i;
+export const OFFICIAL_PUBLIC = /^public\/(logo-[\w-]+|[MPRG]\d+|_[\w.-]*)\.\w+$/i;
 const SAFE_NAME = /^[\w.-]+$/;
+export const RETURN_LIMITS = { fileBytes: 12 * 1024 * 1024, totalBytes: 60 * 1024 * 1024, files: 120 };
+// Credenciais conhecidas por forma (Anthropic, OpenAI, AWS, chave privada, JWT, tokens OAuth, GitHub, Slack).
+const SECRET_PATTERNS = [/sk-ant-[\w-]{10,}/, /\bsk-(?:proj-)?[A-Za-z0-9_-]{24,}/, /-----BEGIN [A-Z ]*PRIVATE KEY-----/, /\bAKIA[0-9A-Z]{16}\b/, /\beyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]{8,}/, /"(?:access|refresh|id)_token"\s*:/, /\bghp_[A-Za-z0-9]{30,}/, /\bxox[abp]-[\w-]{10,}/];
+// O código do designer roda na MESMA página que mede a arte: nada de mexer no ambiente (console, DOM, protótipos), rede,
+// processo ou importação dinâmica. Importa só React, Remotion e arquivos do próprio src/art/.
+const CODE_FORBIDDEN = [["console.", /\bconsole\s*\./], ["globalThis", /\bglobalThis\b/], ["window.", /\bwindow\s*\./], ["document.", /\bdocument\s*\./], ["prototype", /\.prototype\b|__proto__/],
+  ["defineProperty", /\bdefineProperty\b/], ["eval", /\beval\s*\(|\bnew\s+Function\b/], ["rede", /\bfetch\s*\(|XMLHttpRequest|WebSocket|EventSource|sendBeacon/], ["require", /\brequire\s*\(/],
+  ["import dinâmico", /\bimport\s*\(/], ["process", /\bprocess\s*\./], ["armazenamento", /\b(?:localStorage|sessionStorage|indexedDB)\b/], ["Reflect/Proxy", /\bReflect\s*\.|\bnew\s+Proxy\b/]];
+const ALLOWED_IMPORT = /^(react|react\/jsx-runtime|remotion|@remotion\/[\w-]+|\.\/[\w./-]+|\.\.\/[\w.-]+(?:\/[\w.-]+)*)$/;
+const SVG_FORBIDDEN = /<script|<foreignObject|\son[a-z]+\s*=|javascript:|(?:xlink:)?href\s*=\s*["'](?!#|data:image\/)|@import|url\(\s*["']?(?:https?:|\/\/)/i;
+const CSS_FORBIDDEN = /@import|url\(\s*["']?(?:https?:|\/\/)|expression\s*\(|behavior\s*:/i;
+const magicOk = (bytes) => (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) || (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) || (bytes.slice(0, 4).toString() === "RIFF" && bytes.slice(8, 12).toString() === "WEBP");
+
+/** Motivo de recusa de UM arquivo do retorno (ou undefined se aceito). `secrets`: valores exatos que nunca podem aparecer. */
+export function returnFileProblem(rel, bytes, { secrets = [] } = {}) {
+  if (!RETURN_FILES.test(rel) || rel.split("/").some((part) => !SAFE_NAME.test(part) || part === "." || part === "..")) return "caminho fora do permitido";
+  if (OFFICIAL_PUBLIC.test(rel)) return "ativo oficial ou arquivo do motor não é substituído pelo designer";
+  const ext = extname(rel).toLowerCase();
+  if ([".png", ".jpg", ".jpeg", ".webp"].includes(ext)) return magicOk(bytes) ? undefined : "imagem inválida (conteúdo não é PNG/JPEG/WebP)";
+  const text = bytes.toString("utf8");
+  for (const value of secrets.filter((item) => typeof item === "string" && item.length >= 12)) if (text.includes(value)) return "contém credencial";
+  if (SECRET_PATTERNS.some((re) => re.test(text))) return "contém o que parece credencial";
+  if (ext === ".svg") return SVG_FORBIDDEN.test(text) ? "SVG com script, objeto externo ou endereço de rede" : undefined;
+  if (ext === ".css") return CSS_FORBIDDEN.test(text) ? "CSS com importação ou endereço de rede" : undefined;
+  if (ext === ".json") { try { JSON.parse(text); return undefined; } catch { return "JSON inválido"; } }
+  // .ts/.tsx: importações permitidas e nenhuma manipulação do ambiente de medição.
+  const code = text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
+  for (const match of code.matchAll(/(?:\bimport|\bexport)\s[^;'"]*?\bfrom\s*["']([^"']+)["']|\bimport\s*["']([^"']+)["']/g)) {
+    const spec = match[1] ?? match[2];
+    if (!ALLOWED_IMPORT.test(spec) || spec.includes("../../")) return `importação não permitida: ${spec.slice(0, 60)}`;
+  }
+  for (const [name, re] of CODE_FORBIDDEN) if (re.test(code)) return `código mexe no ambiente da medição (${name})`;
+  return undefined;
+}
 
 const list = (items) => items.filter((item) => item !== undefined && item !== null && item !== "").join("\n");
 const sniff = (buffer) => (buffer[0] === 0x89 && buffer[1] === 0x50 ? ".png" : buffer[0] === 0xff && buffer[1] === 0xd8 ? ".jpg" : buffer.slice(8, 12).toString() === "WEBP" ? ".webp" : ".png");
@@ -105,13 +146,14 @@ export function designPackage({ contractText, concept, layoutIntent, strategyRea
     layoutIntent ? `INTENÇÃO DE COMPOSIÇÃO DO DIRETOR (ponto de partida, não molde — execute a ideia com a SUA composição): ${layoutIntent}` : "",
     strategyReason ? `POR QUE ESTA ESTRATÉGIA: ${strategyReason}` : "",
     copy ? `TEXTO APROVADO (já conferido contra os fatos; use EXATAMENTE estas palavras — pode quebrar linhas, mudar a caixa e destacar palavras): título "${copy.headline}"${copy.support ? `; apoio "${copy.support}"` : ""}${copy.cta ? `; chamada "${copy.cta}"` : ""}. Nenhuma outra frase de venda.` : "",
-    facts.length ? `FATOS VERIFICADOS DA EMPRESA (com origem — as únicas afirmações permitidas):\n${facts.slice(0, 14).map((fact) => `- ${String(fact).slice(0, 220)}`).join("\n")}` : "",
+    // Mesma regra de fidelidade comercial da direção, do texto, da legenda e da revisão (creative-contract.mjs).
+    ...commercialFidelityLines(facts, { max: 14 }),
     restrictions.length ? `RESTRIÇÕES (valem sempre): ${restrictions.slice(0, 10).join(" | ")}` : "",
     `IDENTIDADE: cores ${colors.join(", ") || "do Perfil da Marca"}${identity.typography ? `; tipografia da marca ${JSON.stringify(identity.typography)}` : ""}${identity.toneOfVoice ? `; tom ${identity.toneOfVoice}` : ""}${identity.preferredPatterns?.length ? `; preferir ${identity.preferredPatterns.join(", ")}` : ""}${identity.forbiddenPatterns?.length ? `; evitar ${identity.forbiddenPatterns.join(", ")}` : ""}.`,
     identity.notes ? `DIRETRIZES DA MARCA: ${String(identity.notes).replace(/\s+/g, " ").slice(0, 1200)}` : "",
     memory.length ? `MEMÓRIA CRIATIVA DESTA MARCA (o que o cliente já aprovou ou reprovou — repetir uma reprovação é defeito):\n${memory.slice(0, 8).map((line) => `- ${String(line).slice(0, 240)}`).join("\n")}` : "",
     inventory ? assetsText(inventory) : "",
-    `REGRAS DE CONTEÚDO: português do Brasil; sem URL, endereço ou QR code; nada de função, número, preço, depoimento, prazo ou resultado fora dos fatos; tela real é sempre a captura (pode recortar, ampliar com nitidez, emoldurar, pôr em perspectiva) — nunca interface inventada ou redesenhada; logo oficial nunca redesenhado, distorcido ou recolorido (fora a versão negativa fornecida).`,
+    `REGRAS DE CONTEÚDO: português do Brasil; sem URL, endereço ou QR code; nada de função, número, preço, depoimento, prazo ou resultado fora da pauta e dos fatos verificados; tela real é sempre a captura (pode recortar, ampliar com nitidez, emoldurar, pôr em perspectiva) — nunca interface inventada ou redesenhada; logo oficial nunca redesenhado, distorcido ou recolorido (fora a versão negativa fornecida).`,
   ]);
 }
 
@@ -126,17 +168,27 @@ function assetsText(inventory) {
   ]);
 }
 
+/** Ativos da folha de contato, na ordem em que aparecem nela (o prompt diz a mesma ordem). */
+export const contactSheetFiles = (inventory) => [...inventory.captures, ...inventory.products, ...inventory.generated, ...inventory.references, ...inventory.logos.filter((item) => !item.derived)].map((item) => item.file).slice(0, 16);
+
+/** Orçamento da sessão do designer (turnos do agente e renders) — vale no contêiner e no operador do relay. */
+export const DESIGNER_BUDGET = { turns: 30, renders: 4 };
+
 /** Pedido ao designer programático (Claude ou GPT). `render`/`look`: como ele renderiza e vê o resultado no ambiente dele. */
-export function designerPrompt({ pkgText, workdir = "/kit", render = "node /kit/render.mjs", look = "Abra /out/arte-1.png com Read", fixes = [], round = 1, tools = "" }) {
+export function designerPrompt({ pkgText, workdir = "/kit", render = "node /kit/render.mjs", look = "Abra /out/previa.jpg com Read", fixes = [], round = 1, tools = "", mode, budget = DESIGNER_BUDGET, contact = [], redo }) {
+  const kind = mode ?? (fixes.length ? "correcao" : "criacao");
   return list([
     `Você é DIRETOR DE ARTE e DESIGNER SÊNIOR de uma grande agência. Crie UM anúncio de feed (1080×1350, 4:5) em código React/CSS/SVG (Remotion, Chromium), como um designer no computador: componha, renderize, OLHE e corrija até estar no nível de campanha de grande agência que vende — não uma apresentação de software, um slide ou um template.`,
     pkgText,
-    `AUTONOMIA: a linguagem visual, a composição, a tipografia, o uso das cores, dos ativos e dos recursos gráficos são decisão sua. Nada é obrigatório quanto à forma (foto, tela, recorte, metáfora, tipografia pura, profundidade, máscaras, gradientes, blend modes, grid quebrado, perspectiva). Use o que servir à ideia.`,
-    `ONDE ESTÁ TUDO: escreva ${workdir}/src/art/Art.tsx (pode criar ${workdir}/src/art/*.tsx). Arquivos em ${workdir}/public (staticFile("nome")). Fontes por nome: Inter, Archivo (wdth 62–125%), Bricolage Grotesque, Space Grotesk, Manrope, Sora, DM Sans, Fraunces, Playfair Display, Barlow Condensed (700), DM Serif Display (400).${tools ? ` ${tools}` : ""}`,
-    `MARCAÇÕES: logo com <Img src={staticFile("logo-N.png")} data-protect="logo">; cada tela real com data-protect="screen"; produto/rosto com data-protect="product"/"face". O texto aprovado está em ${workdir}/src/texto.json (não altere as palavras).`,
-    `RENDERIZAR: ${render} → arte-1.png e checks.json; a última linha mostra os "problems" medidos (margem 40 px, texto cortado, corpo mínimo 26 px, textos sobrepostos, texto sobre área protegida, logo, texto aprovado presente, imagem ampliada). ${look} a cada rodada e julgue como diretor de arte: impacto, originalidade, sofisticação, clareza comercial, legibilidade no celular, fidelidade à marca e aos ativos.`,
-    fixes.length ? `CORREÇÃO OBRIGATÓRIA desta rodada ${round} (revisão da versão anterior): ${fixes.slice(0, 8).join(" | ")} — corrija sem desmontar o que está bom.` : "",
-    `ECONOMIA SEM SACRIFICAR A ARTE: leia só o necessário, escreva arquivos inteiros de uma vez, não renderize sem mudar algo; no máximo 5 renders. Termine com o render final sem "problems".`,
+    `AUTONOMIA: a linguagem visual, a composição, a tipografia, o uso das cores, dos ativos e dos recursos gráficos são decisão sua. Nada é obrigatório quanto à forma (foto, tela, recorte, metáfora, tipografia pura, profundidade, máscaras, gradientes, blend modes, grid quebrado, perspectiva). Use o que servir à ideia — inclusive quantos e quais ativos usar (nenhum ativo listado é obrigatório; não repita a composição de outra peça só porque os ativos são os mesmos).`,
+    `ONDE ESTÁ TUDO: escreva ${workdir}/src/art/Art.tsx (pode criar ${workdir}/src/art/*.tsx). Arquivos em ${workdir}/public (staticFile("nome")).${contact.length ? ` ${workdir}/public/_contato.jpg mostra os ativos numa imagem só, nesta ordem (esquerda→direita, cima→baixo): ${contact.join(", ")} — veja os ativos por ela e abra um arquivo individual só se for usá-lo e precisar do detalhe.` : ""} Fontes por nome: Inter, Archivo (wdth 62–125%), Bricolage Grotesque, Space Grotesk, Manrope, Sora, DM Sans, Fraunces, Playfair Display, Barlow Condensed (700), DM Serif Display (400).${tools ? ` ${tools}` : ""}`,
+    `MARCAÇÕES: logo com <Img src={staticFile("logo-N.png")} data-protect="logo">; cada tela real com data-protect="screen"; produto/rosto com data-protect="product"/"face". Dê nome aos objetos da cena com data-el="nome" (ex.: data-el="calendario"). SOBREPOSIÇÃO INTENCIONAL (texto ou objeto sobre outro, de propósito) é declarada no elemento de cima ou no de baixo: data-overlap-ok="nome-do-outro" (texto = "texto"; "*" = qualquer) — sem declaração, a medição acusa texto encostado ou sobre objeto, objeto cobrindo texto e produto/tela/logo coberto. O texto aprovado está em ${workdir}/src/texto.json (não altere as palavras).`,
+    `LIMITES DO CÓDIGO: importe só react, remotion, @remotion/* e arquivos seus de src/art/; sem console, window, document, rede, require ou import dinâmico (o código roda na página que mede a arte e seria recusado). Imagens que você preparar ganham NOME NOVO em public/ (ex.: recorte-P1.png) — os arquivos oficiais (logo-*, M*, P*, R*, G*) e os _* não são substituídos.`,
+    `RENDERIZAR: ${render} → a última linha mostra os "problems" medidos (margem 40 px, texto cortado, corpo mínimo 26 px, textos sobrepostos, colisão de texto com objeto, área protegida coberta, logo, texto aprovado presente, imagem ampliada) e, quando houver, "toConfirm" (contato com imagem que você confere olhando) e "intentional" (o que você declarou). ${look} (prévia 720×900) a cada rodada e julgue como diretor de arte: impacto, originalidade, sofisticação, clareza comercial, legibilidade no celular, fidelidade à marca e aos ativos. A arte inteira (arte-1.png) só para conferir detalhe fino.`,
+    kind === "melhoria" ? `MELHORIA ARTÍSTICA (rodada ${round}): a sua versão anterior foi APROVADA tecnicamente, mas a direção de arte ficou abaixo do alvo. O código dela já está em ${workdir}/src/art/Art.tsx e a arte em ${workdir}/public/_anterior.jpg — parta dela (não recomece do zero) e eleve o que a revisão apontou: ${fixes.slice(0, 9).join(" | ")}. Uma mudança que piore a leitura ou o produto será descartada (a melhor versão é preservada).` : "",
+    kind === "refacao" ? `REFAÇÃO — o cliente REPROVOU a versão anterior. Motivo literal: "${String(redo?.reason ?? "").slice(0, 500)}".${redo?.criteria?.length ? ` Critérios verificáveis que a nova arte precisa cumprir: ${redo.criteria.slice(0, 6).join(" | ")}.` : ""}${redo?.keep ? ` Manter igual: ${redo.keep}.` : ""}${redo?.change ? ` Mudar: ${redo.change}.` : ""}${redo?.code === false ? ` O código da versão reprovada não está disponível; a arte reprovada está em ${workdir}/public/_anterior.jpg —` : ` O código da versão reprovada está em ${workdir}/src/art/Art.tsx e a arte reprovada em ${workdir}/public/_anterior.jpg:`} corrija a CAUSA do motivo no nível que ele exige (ajuste pontual, nova composição ou nova ideia visual) e preserve o que o cliente não criticou.${fixes.length ? ` Também: ${fixes.slice(0, 6).join(" | ")}.` : ""}` : "",
+    kind === "correcao" ? `CORREÇÃO OBRIGATÓRIA desta rodada ${round} (revisão da versão anterior, cujo código já está em ${workdir}/src/art/Art.tsx): ${fixes.slice(0, 8).join(" | ")} — corrija sem desmontar o que está bom.` : "",
+    `PLANO DE TRABALHO (orçamento desta sessão: até ${budget.turns} turnos e ${budget.renders} renders): 1) entenda o pedido e os ativos (inventário acima${contact.length ? " + _contato.jpg" : ""}) — não releia o que já leu; 2) escreva o Art.tsx inteiro de uma vez; 3) renderize e olhe a prévia; 4) corrija com Edit pontual (reescreva o arquivo inteiro só se a composição mudar); prepare várias imagens numa chamada só. Não renderize sem mudar algo. Termine com o render final sem "problems".`,
     `No fim devolva: concept (name, idea, why_it_sells), copy (o texto exato da arte), summary (2 frases), decisions, fixes (o que viu no render e corrigiu), renders, done (true se o último render saiu sem problems).`,
   ]);
 }
@@ -193,26 +245,224 @@ export function designEvidence(checks, inventory) {
     logo: { ok: Boolean(logoImage) && !logoProblems.length, ...(logoImage ? { rect: logoImage.box, file: logoImage.src } : {}), ...(logoProblems.length ? { detail: logoProblems.join("; ") } : {}) },
     text: { overflow, marginOk: !margin, issues },
     texts: (probe.texts ?? []).map((item) => ({ text: item.text, size: item.fontSize, family: item.family, box: item.box })).slice(0, 20),
+    // Fotos oficiais que o DOM mostrou (a revisão confere a fidelidade de cada uma contra a miniatura do catálogo).
+    productsShown: inventory.products.filter((item) => images.some((image) => image.src === item.file)).map((item) => item.id),
+    // Colisões que a medição não decide sozinha (imagem com transparência) e as declaradas intencionais pelo designer:
+    // vão à revisão visual — a primeira para confirmar, a segunda para julgar se está bem resolvida.
+    overlaps: { toConfirm: (checks?.screens?.[0]?.toConfirm ?? []).map(String).slice(0, 8), intentional: (checks?.screens?.[0]?.intentional ?? []).map(String).slice(0, 8) },
     problems,
   };
 }
 
-/** Copia para o kit só o que o designer pode devolver (código e imagens dele), de `from` (pasta de retorno). */
-export async function adoptReturn(from, kit) {
+/**
+ * Copia para o kit só o que o designer pode devolver, de `from` (pasta de retorno ou cópia de trabalho). Recusa link
+ * simbólico, arquivo especial, caminho/nome fora do permitido, ativo oficial, imagem inválida, SVG/CSS/código perigoso,
+ * credencial e excesso de tamanho/quantidade. Arquivo idêntico ao do kit é ignorado (cópia de trabalho inteira).
+ * Devolve { adopted, rejected: [{ file, reason }] }.
+ */
+export async function adoptReturn(from, kit, { secrets = [], limits = RETURN_LIMITS } = {}) {
   const adopted = [];
-  const walk = async (dir, prefix = "") => {
+  const rejected = [];
+  const accepted = [];
+  let total = 0;
+  let seen = 0;
+  const walk = async (dir, prefix = "", depth = 0) => {
     for (const entry of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
       const rel = `${prefix}${entry.name}`;
-      if (entry.isDirectory()) { if (SAFE_NAME.test(entry.name) && entry.name !== "fonts" && entry.name !== "node_modules") await walk(join(dir, entry.name), `${rel}/`); continue; }
-      if (!RETURN_FILES.test(rel) || rel.split("/").some((part) => !SAFE_NAME.test(part) || part === "..")) continue;
-      if (/^src\/(brief\.(json|ts)|index\.tsx)$/.test(rel)) continue; // raiz de medição e briefing são da Vorix
-      await mkdir(join(kit, ...rel.split("/").slice(0, -1)), { recursive: true });
-      await copyFile(join(dir, entry.name), join(kit, ...rel.split("/")));
-      adopted.push(rel);
+      if (entry.isSymbolicLink()) { rejected.push({ file: rel, reason: "link simbólico" }); continue; }
+      if (entry.isDirectory()) {
+        if (depth < 4 && SAFE_NAME.test(entry.name) && !["fonts", "node_modules", "out", ".git"].includes(entry.name)) await walk(join(dir, entry.name), `${rel}/`, depth + 1);
+        continue;
+      }
+      if (!entry.isFile()) { rejected.push({ file: rel, reason: "arquivo especial" }); continue; }
+      if (!/^(src|public)\//.test(rel)) continue; // render.mjs, inventario.json etc.: do motor, nunca do retorno
+      seen += 1;
+      if (seen > limits.files * 4) break;
+      const path = join(dir, entry.name);
+      const info = await lstat(path);
+      if (!info.isFile()) { rejected.push({ file: rel, reason: "não é arquivo regular" }); continue; }
+      if (info.size > limits.fileBytes) { rejected.push({ file: rel, reason: `arquivo grande demais (${Math.round(info.size / 1048576)} MB)` }); continue; }
+      const bytes = await readFile(path);
+      const current = await readFile(join(kit, ...rel.split("/"))).catch(() => undefined);
+      if (current && current.equals(bytes)) continue; // inalterado
+      if (/^src\/(texto\.json|brief\.(json|ts)|index\.tsx)$/.test(rel)) { rejected.push({ file: rel, reason: "arquivo protegido (texto aprovado, briefing ou raiz de medição)" }); continue; }
+      const problem = returnFileProblem(rel, bytes, { secrets });
+      if (problem) { rejected.push({ file: rel, reason: problem }); continue; }
+      if (accepted.length >= limits.files) { rejected.push({ file: rel, reason: `mais de ${limits.files} arquivos` }); continue; }
+      if (total + bytes.length > limits.totalBytes) { rejected.push({ file: rel, reason: `retorno acima de ${Math.round(limits.totalBytes / 1048576)} MB` }); continue; }
+      total += bytes.length;
+      accepted.push({ rel, bytes });
     }
   };
   await walk(from);
-  return adopted;
+  for (const { rel, bytes } of accepted) {
+    await mkdir(join(kit, ...rel.split("/").slice(0, -1)), { recursive: true });
+    await writeFile(join(kit, ...rel.split("/")), bytes);
+    adopted.push(rel);
+  }
+  return { adopted, rejected };
+}
+
+/** Arquivos do motor no kit que o render usa e o designer nunca altera (código de medição, briefing, texto aprovado). */
+const PROTECTED_CODE = ["render-art.mjs", "src/index.tsx", "src/brief.json", "src/brief.ts", "src/texto.json"];
+const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
+
+/** Fotografia do que é protegido no kit (bytes do código e hash dos ativos oficiais), logo depois do preparo. */
+export async function snapshotProtected(kit) {
+  const code = {};
+  for (const rel of PROTECTED_CODE) code[rel] = await readFile(join(kit, ...rel.split("/"))).catch(() => undefined);
+  const assets = {};
+  for (const file of await readdir(join(kit, "public")).catch(() => [])) {
+    if (OFFICIAL_PUBLIC.test(`public/${file}`) && !file.startsWith("_")) assets[file] = sha(await readFile(join(kit, "public", file)));
+  }
+  return { code, assets };
+}
+
+/**
+ * Antes de TODO render do piloto: devolve ao kit o código protegido exatamente como no preparo e confere os ativos oficiais.
+ * Ativo oficial alterado = erro (a rodada falha; nunca se renderiza com logo, tela ou produto trocado).
+ */
+export async function restoreProtected(kit, snapshot) {
+  const restored = [];
+  for (const [rel, bytes] of Object.entries(snapshot.code)) {
+    if (!bytes) continue;
+    const path = join(kit, ...rel.split("/"));
+    const current = await readFile(path).catch(() => undefined);
+    if (current && current.equals(bytes)) continue;
+    await writeFile(path, bytes);
+    restored.push(rel);
+  }
+  const altered = [];
+  for (const [file, digest] of Object.entries(snapshot.assets)) {
+    const current = await readFile(join(kit, "public", file)).catch(() => undefined);
+    if (!current || sha(current) !== digest) altered.push(file);
+  }
+  if (altered.length) throw new Error(`ativo oficial alterado no kit: ${altered.join(", ")}`);
+  return restored;
+}
+
+/**
+ * RASTRO DA SESSÃO DO DESIGNER (07/12/2026, item de eficiência): a partir do stream-json do Claude Code — turnos, contexto
+ * por turno (entrada nova + cache lido + cache gravado), ferramentas usadas, arquivos lidos mais de uma vez, imagens
+ * abertas e renders. Mede onde o consumo vai; não muda nada na sessão.
+ */
+export function designerTrace(stdout) {
+  const turns = new Map();
+  const tools = {};
+  const reads = {};
+  let renders = 0;
+  let thinkingEstimate = 0;
+  let result;
+  for (const line of String(stdout ?? "").split("\n")) {
+    if (!line.startsWith("{")) continue;
+    let event; try { event = JSON.parse(line); } catch { continue; }
+    if (event.type === "result") { result = event; continue; }
+    if (event.type === "system" && event.subtype === "thinking_tokens") { thinkingEstimate = Math.max(thinkingEstimate, Number(event.estimated_tokens ?? 0)); continue; }
+    if (event.type !== "assistant" || !event.message) continue;
+    const id = event.message.id ?? `t${turns.size}`;
+    const usage = event.message.usage ?? {};
+    const turn = turns.get(id) ?? { newInput: 0, cacheRead: 0, cacheWrite: 0, tools: [] };
+    turn.newInput = Number(usage.input_tokens ?? turn.newInput);
+    turn.cacheRead = Number(usage.cache_read_input_tokens ?? turn.cacheRead);
+    turn.cacheWrite = Number(usage.cache_creation_input_tokens ?? turn.cacheWrite);
+    for (const block of event.message.content ?? []) {
+      if (block.type !== "tool_use") continue;
+      tools[block.name] = (tools[block.name] ?? 0) + 1;
+      turn.tools.push(block.name);
+      const file = block.input?.file_path ?? block.input?.path;
+      if (block.name === "Read" && file) reads[file] = (reads[file] ?? 0) + 1;
+      if (block.name === "Bash" && /render/i.test(String(block.input?.command ?? ""))) renders += 1;
+    }
+    turns.set(id, turn);
+  }
+  const perTurn = [...turns.values()].map((turn) => ({ context: turn.newInput + turn.cacheRead + turn.cacheWrite, newInput: turn.newInput, cacheRead: turn.cacheRead, cacheWrite: turn.cacheWrite, tools: turn.tools }));
+  const images = Object.keys(reads).filter((file) => /\.(png|jpe?g|webp)$/i.test(file));
+  return {
+    turns: perTurn.length, tools, renders,
+    reads: Object.keys(reads).length, repeatedReads: Object.entries(reads).filter(([, count]) => count > 1).map(([file, count]) => ({ file: file.replace(/^.*[\\/](src|public|out)[\\/]/, "$1/"), count })),
+    imagesOpened: images.reduce((sum, file) => sum + reads[file], 0),
+    contextFirst: perTurn[0]?.context ?? null, contextLast: perTurn.at(-1)?.context ?? null, contextMax: perTurn.reduce((max, turn) => Math.max(max, turn.context), 0) || null,
+    thinkingEstimate: thinkingEstimate || null,
+    result: result ? { subtype: result.subtype, isError: Boolean(result.is_error), numTurns: result.num_turns ?? null, durationMs: result.duration_ms ?? null, usage: result.usage ?? null, modelUsage: result.modelUsage ?? null } : null,
+    perTurn: perTurn.slice(0, 60),
+  };
+}
+
+// ------------------------------------------------------------------------------------------------ fonte do design (refação)
+
+/** Arquivos do DESIGNER no kit: o código (src/art/**) e as imagens que ele preparou em public/ (nunca oficiais nem _*). */
+export async function copyDesignFiles(kit, dest) {
+  const files = [];
+  await rm(dest, { recursive: true, force: true });
+  const walk = async (dir, rel) => {
+    for (const entry of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
+      const next = `${rel}/${entry.name}`;
+      if (entry.isSymbolicLink()) continue;
+      if (entry.isDirectory()) { if (rel.startsWith("src/art") && SAFE_NAME.test(entry.name)) await walk(join(dir, entry.name), next); continue; }
+      if (!entry.isFile() || !RETURN_FILES.test(next) || OFFICIAL_PUBLIC.test(next)) continue;
+      await mkdir(join(dest, ...next.split("/").slice(0, -1)), { recursive: true });
+      await copyFile(join(dir, entry.name), join(dest, ...next.split("/")));
+      files.push(next);
+    }
+  };
+  await walk(join(kit, "src", "art"), "src/art");
+  await walk(join(kit, "public"), "public");
+  return files;
+}
+
+const KEY_PART = /^[\w.-]{1,80}$/;
+/** Chave da fonte guardada: <workspace>/<pauta>/<hash do código> — só caracteres seguros (vira caminho no disco). */
+export function designSourceKey({ workspaceId, ideaId, digest }) {
+  const parts = [workspaceId, ideaId, String(digest ?? "").slice(0, 16)].map((part) => String(part ?? "").replace(/[^\w.-]+/g, "-").slice(0, 80));
+  if (parts.some((part) => !KEY_PART.test(part) || part === "." || part === "..")) throw new Error("chave da fonte do design inválida");
+  return parts.join("/");
+}
+
+/**
+ * Guarda a fonte da versão USADA (código + imagens do designer + meta) em <base>/<chave>, para a refação partir dela.
+ * Mantém as 4 mais recentes por pauta. Devolve { key, files }.
+ */
+export async function saveDesignSource({ from, base, workspaceId, ideaId, meta = {} }) {
+  const hash = createHash("sha256");
+  const files = [];
+  const collect = async (dir, rel) => {
+    for (const entry of (await readdir(dir, { withFileTypes: true }).catch(() => [])).sort((a, b) => a.name.localeCompare(b.name))) {
+      const next = rel ? `${rel}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) await collect(join(dir, entry.name), next);
+      else if (entry.isFile()) { hash.update(next).update(await readFile(join(dir, entry.name))); files.push(next); }
+    }
+  };
+  await collect(from, "");
+  if (!files.some((file) => file.startsWith("src/art/"))) throw new Error("sem código do designer para guardar");
+  const key = designSourceKey({ workspaceId, ideaId, digest: hash.digest("hex") });
+  const dest = join(base, ...key.split("/"));
+  await rm(dest, { recursive: true, force: true });
+  await mkdir(dest, { recursive: true });
+  await cp(from, dest, { recursive: true });
+  await writeFile(join(dest, "meta.json"), JSON.stringify({ ...meta, files, savedAt: new Date().toISOString() }, null, 1));
+  // Poda: as 4 fontes mais recentes desta pauta.
+  const ideaDir = join(dest, "..");
+  const entries = [];
+  for (const name of await readdir(ideaDir).catch(() => [])) {
+    const info = await lstat(join(ideaDir, name)).catch(() => undefined);
+    if (info?.isDirectory()) entries.push({ name, at: info.mtimeMs });
+  }
+  for (const old of entries.sort((a, b) => b.at - a.at).slice(4)) await rm(join(ideaDir, old.name), { recursive: true, force: true });
+  return { key, files };
+}
+
+/**
+ * Carrega no kit a fonte guardada (refação): passa pela MESMA adoção segura do retorno do designer. Devolve
+ * { found, adopted, rejected, meta }.
+ */
+export async function loadDesignSource({ base, key, kit }) {
+  const parts = String(key ?? "").split("/");
+  if (parts.length !== 3 || parts.some((part) => !KEY_PART.test(part) || part === "." || part === "..")) return { found: false, adopted: [], rejected: [{ file: String(key).slice(0, 80), reason: "chave inválida" }] };
+  const dir = join(base, ...parts);
+  if (!existsSync(join(dir, "meta.json"))) return { found: false, adopted: [], rejected: [] };
+  const meta = JSON.parse(await readFile(join(dir, "meta.json"), "utf8").catch(() => "{}"));
+  const { adopted, rejected } = await adoptReturn(dir, kit);
+  return { found: true, adopted, rejected, meta };
 }
 
 /** Texto aprovado que o designer manteve (texto.json do retorno) — palavras iguais às do Diretor? */
@@ -305,19 +555,23 @@ export function ocrTextGaps(approved, ocrText) {
  * apagada no fim. Devolve a resposta do designer e o consumo medido. `deps` injeta processo, caminhos e credenciais.
  */
 export async function designerContainerSession({ agent, kit, out, prompt, deps }) {
-  const { run, image = "zuno-video-worker:latest", minutes = 30, turns = 60, claude, codex } = deps;
-  const studioOut = join(out, "estudio"), home = join(out, `home-${agent}`);
+  const { run, image = "zuno-video-worker:latest", minutes = 30, turns = DESIGNER_BUDGET.turns + 10, claude, codex } = deps;
+  const studioOut = join(out, "estudio"), home = join(out, `home-${agent}`), work = join(out, "kit-trabalho");
   for (const dir of [studioOut, home]) await mkdir(dir, { recursive: true });
+  // CÓPIA DE TRABALHO (07/12/2026): o designer edita uma cópia; o kit que o piloto renderiza só recebe o que passa pela
+  // adoção (adoptReturn) e o código protegido é restaurado antes do render. Antes o kit era montado com escrita.
+  await rm(work, { recursive: true, force: true });
+  await cp(kit, work, { recursive: true });
   const id = `vorix-sbx-design-${agent}-${Date.now()}`;
   const common = ["run", "--rm", "-i", "--name", id, "--read-only", "--tmpfs", "/tmp:rw,exec,size=3g", "--shm-size", "1g", "--cpus", "4", "--memory", "5g", "--memory-swap", "5g", "--pids-limit", "1024",
-    "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--user", "1000:1000", "-w", "/kit", "-v", `${kit}:/kit:rw`, "-v", `${studioOut}:/out:rw`, "-e", "NO_PROXY=localhost,127.0.0.1"];
+    "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--user", "1000:1000", "-w", "/kit", "-v", `${work}:/kit:rw`, "-v", `${studioOut}:/out:rw`, "-e", "NO_PROXY=localhost,127.0.0.1"];
   const env = { PATH: process.env.PATH ?? "/usr/bin:/bin" };
   let args;
   if (agent === "claude") {
     env.CLAUDE_CODE_OAUTH_TOKEN = (await readFile(claude.token, "utf8")).trim();
     args = [...common, "--network", claude.network, "-e", `HTTPS_PROXY=${claude.proxy}`, "-e", `HTTP_PROXY=${claude.proxy}`, "-e", "HOME=/home/estudio", "-e", "CLAUDE_CONFIG_DIR=/home/estudio/.claude",
       "-e", "DISABLE_AUTOUPDATER=1", "-e", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "-e", "CLAUDE_CODE_OAUTH_TOKEN", "-v", `${home}:/home/estudio:rw`, "-v", `${claude.tools}:/opt/claude-tools:ro`,
-      "--entrypoint", "/opt/claude-tools/node_modules/.bin/claude", image, "-p", "--output-format", "json", "--json-schema", JSON.stringify(designerSchema), "--permission-mode", "bypassPermissions",
+      "--entrypoint", "/opt/claude-tools/node_modules/.bin/claude", image, "-p", "--output-format", "stream-json", "--verbose", "--json-schema", JSON.stringify(designerSchema), "--permission-mode", "bypassPermissions",
       "--no-session-persistence", "--strict-mcp-config", "--max-turns", String(turns), "--disallowedTools", "WebSearch,WebFetch,Task,Agent", "--model", claude.model];
   } else {
     await copyFile(codex.auth, join(home, "auth.json"));
@@ -326,15 +580,20 @@ export async function designerContainerSession({ agent, kit, out, prompt, deps }
       "-v", `${codex.tools}:/opt/codex-tools:ro`, "--entrypoint", "/opt/codex-tools/node_modules/.bin/codex", image,
       "--ask-for-approval", "never", "exec", "-c", `model_reasoning_effort="${codex.effort ?? "medium"}"`, "--model", codex.model, "--sandbox", "danger-full-access", "--skip-git-repo-check", "--cd", "/kit", "--json", "--output-schema", "/out/schema.json", "-"];
   }
-  await run("chown", ["-R", "1000:1000", out, kit]);
+  await run("chown", ["-R", "1000:1000", out]);
   const started = Date.now();
+  let result;
   try {
-    const result = await run("timeout", [String(minutes * 60), "docker", ...args], { input: prompt, timeoutMs: minutes * 60_000 + 60_000, env });
-    return { stdout: result.stdout, stderr: result.stderr, code: result.code, ms: Date.now() - started };
+    result = await run("timeout", [String(minutes * 60), "docker", ...args], { input: prompt, timeoutMs: minutes * 60_000 + 60_000, env });
   } finally {
     await run("docker", ["rm", "-f", id]);
     await rm(join(home, "auth.json"), { force: true });
   }
+  const ms = Date.now() - started;
+  const returnedText = JSON.parse(await readFile(join(work, "src", "texto.json"), "utf8").catch(() => "null"));
+  const adoption = await adoptReturn(work, kit, { secrets: [env.CLAUDE_CODE_OAUTH_TOKEN].filter(Boolean) });
+  await rm(work, { recursive: true, force: true });
+  return { stdout: result.stdout, stderr: result.stderr, code: result.code, ms, ...adoption, returnedText, ...(agent === "claude" ? { trace: designerTrace(result.stdout) } : {}) };
 }
 
 /** Processo com saída capturada (nunca rejeita): { code, stdout, stderr }. */

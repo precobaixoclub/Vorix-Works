@@ -33,6 +33,8 @@ export function createRelay({ dir, timeoutMs = 45 * 60_000, pollMs = 3000, budge
   const log = [];
   return {
     get calls() { return calls; },
+    /** Chamadas que ainda cabem no orçamento da execução (a rodada de melhoria só roda se couber designer + revisão). */
+    get remaining() { return Math.max(0, budget.maxCalls - calls); },
     log,
     // `attach` (07/12/2026, designer programático): pasta copiada para <pedido>/kit — o agente trabalha nela e devolve o que
     // produziu em <pedido>/retorno antes da resposta. O piloto lê só o retorno (e renderiza ele mesmo, no contêiner isolado).

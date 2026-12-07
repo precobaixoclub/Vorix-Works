@@ -62,7 +62,7 @@ const on = (value) => ["1", "on", "true", "yes", "sim"].includes(String(value ??
  * única; refação usa a estratégia da versão reprovada). Devolve também as recusadas, com o motivo (vai ao registro).
  * `freeLayout`: a composição livre está disponível nesta pauta (senão só os arquétipos).
  */
-export function availableStrategies({ env = process.env, capabilities = {}, singleImage = true, redo = false, freeLayout = true, quotaBlocked = false } = {}) {
+export function availableStrategies({ env = process.env, capabilities = {}, singleImage = true, redo = false, redoStrategy, freeLayout = true, quotaBlocked = false } = {}) {
   const offered = [];
   const refused = [];
   for (const [id, item] of Object.entries(STRATEGIES)) {
@@ -70,7 +70,9 @@ export function availableStrategies({ env = process.env, capabilities = {}, sing
     if (!item.flag) { offered.push(id); continue; }
     if (!on(env[item.flag])) { refused.push({ id, reason: `desligada (${item.flag})` }); continue; }
     if (!singleImage) { refused.push({ id, reason: "carrossel usa a série do compositor" }); continue; }
-    if (redo) { refused.push({ id, reason: "refação segue a estratégia da versão reprovada" }); continue; }
+    // REFAÇÃO (07/12/2026): a versão reprovada feita por uma estratégia nova volta para ELA (com o código, a arte e o motivo);
+    // as outras estratégias novas não entram na refação. Antes toda estratégia nova era recusada e a peça caía no compositor.
+    if (redo && id !== redoStrategy) { refused.push({ id, reason: "refação segue a estratégia da versão reprovada" }); continue; }
     const missing = item.needs.filter((need) => capabilities[need] !== true);
     if (missing.length) { refused.push({ id, reason: `o provedor não tem ${missing.join(", ")}` }); continue; }
     if (quotaBlocked && item.needs.includes("imageGeneration")) { refused.push({ id, reason: "cota de geração de imagem esgotada" }); continue; }
@@ -112,3 +114,39 @@ export function pickStrategy(raw, offered, { freeLayout = true } = {}) {
 
 /** Uma estratégia nova (fora do compositor)? */
 export const usesOwnProduction = (id) => NEW_STRATEGIES.includes(id);
+
+/**
+ * RODADA DE MELHORIA ARTÍSTICA (07/12/2026, prova RA-NOVA-2026-038: aprovada com arte 6,5 < alvo 7,5, e a rodada de
+ * correção disponível não rodou porque o laço parava na aprovação técnica). Quatro coisas separadas:
+ *   - aprovação técnica (Quality Gate + revisão sem defeito grave nem erro objetivo) — condição para PUBLICAR;
+ *   - fidelidade comercial (erro objetivo de informação ou restrição) — reprova, não é "melhoria";
+ *   - qualidade artística (notas de arte contra o alvo);
+ *   - potencial de melhoria: só existe com apontamento CONCRETO e verificável (elemento + problema visto na arte, ou a
+ *     crítica de arte) — nota baixa sem o que mudar não abre rodada (nada de revisão repetida por nota).
+ * Uma rodada no máximo, dentro do orçamento; a melhor versão é preservada por quem chama.
+ */
+export function artImprovement(review, { target, round, maxRounds, budgetLeft = true, improvedAlready = false } = {}) {
+  const art = review?.art;
+  const base = { improve: false, technical: review?.verdict === "approve", art: art?.mean ?? null, target };
+  if (review?.verdict !== "approve") return { ...base, why: "sem aprovação técnica — a correção segue o caminho de reprovação" };
+  if (!art || !Number.isFinite(art.mean)) return { ...base, why: "revisão sem notas de arte" };
+  if (art.mean >= target) return { ...base, why: `arte ${art.mean} já no alvo (${target})` };
+  if (improvedAlready) return { ...base, why: "a rodada de melhoria já foi usada (uma por peça)" };
+  if (round >= maxRounds) return { ...base, why: `sem rodada disponível (${round}/${maxRounds})` };
+  if (!budgetLeft) return { ...base, why: "orçamento de chamadas da execução não cobre designer + revisão" };
+  const concrete = (review.diagnosis ?? []).filter((item) => item?.element && item?.problem && item.evidence !== "nao_verificavel" && item.severity !== "grave");
+  const critique = String(review.artCritique ?? art.critique ?? "").trim();
+  if (!concrete.length && !critique) return { ...base, why: `arte ${art.mean} abaixo do alvo, mas a revisão não apontou o que mudar — sem rodada às cegas` };
+  const weakest = Object.entries(art.scores ?? {}).filter(([, value]) => Number.isFinite(value)).sort((a, b) => a[1] - b[1]).slice(0, 3);
+  const strong = Object.entries(review.scores ?? {}).filter(([, value]) => Number.isFinite(value) && value >= 8).map(([key]) => key);
+  return {
+    ...base, improve: true,
+    why: `aprovada tecnicamente, arte ${art.mean} < alvo ${target}, ${concrete.length} apontamento(s) concreto(s)${critique ? " + crítica de arte" : ""}`,
+    fixes: [
+      `[melhoria artística] arte ${art.mean}/10, alvo ${target}${weakest.length ? `; mais fracos: ${weakest.map(([key, value]) => `${key} ${value}`).join(", ")}` : ""}`,
+      ...concrete.slice(0, 6).map((item) => `[revisão·${item.severity ?? "leve"}·${item.stage ?? "arte"}] ${item.element}: ${item.problem}`),
+      ...(critique ? [`[direção de arte] ${critique.slice(0, 400)}`] : []),
+    ].slice(0, 8),
+    preserve: ["o conceito aprovado", "o texto aprovado (palavra por palavra)", "a fidelidade dos ativos reais e do logo", ...(strong.length ? [`o que a revisão aprovou bem (${strong.join(", ")})`] : []), "tudo que a revisão não criticou"],
+  };
+}

@@ -55,6 +55,26 @@ test("texto publicitário: sem URL proibida, sem número/promessa fora da pauta,
   assert.ok(long.rejected.some((item) => /longo/.test(item.reason)));
 });
 
+test("fidelidade comercial por sentido (prova RA-NOVA-2026-038): 'grátis' vale quando a fonte diz 'gratuita'; sem a família na fonte continua barrado", async () => {
+  const { supportedPromiseFamilies } = await import("../dist/application/creative-engine/advertising-copy.js");
+  // Caso real: objetivo da pauta "conduzir à criação gratuita" + fato verificado "criar é grátis, paga ao publicar".
+  const source = ["A data está marcada. Falta a página.", "Despertar interesse em casais que ainda não conhecem a marca e conduzir à criação gratuita."].join("\n");
+  const copy = sanitizeAdvertisingCopy({ headline: "A data vocês já têm. E o site?", support: "Criem e personalizem grátis. Vocês só pagam quando decidirem publicar.", cta: "Comecem grátis pelo link na bio", caption: "", rationale: "" }, { source, originalCaption: "" });
+  assert.equal(copy.support, "Criem e personalizem grátis. Vocês só pagam quando decidirem publicar.", JSON.stringify(copy.rejected));
+  assert.equal(copy.cta, "Comecem grátis pelo link na bio");
+  assert.deepEqual(supportedPromiseFamilies(source), ["gratuidade"]);
+  // Mesma frase sem a gratuidade na fonte: descartada (nada é liberado por equivalência a partir do nada).
+  const without = sanitizeAdvertisingCopy({ headline: "A data vocês já têm. E o site?", support: "Criem e personalizem grátis.", caption: "", rationale: "" }, { source: "A data está marcada. Falta a página.", originalCaption: "" });
+  assert.equal(without.support, undefined);
+  assert.match(without.rejected[0].reason, /gratuidade/);
+  // Outra família na mesma fonte não é liberada pela gratuidade.
+  const other = sanitizeAdvertisingCopy({ headline: "Site garantido em 1 minuto", support: "", caption: "", rationale: "" }, { source, originalCaption: "" });
+  assert.equal(other.headline, undefined);
+  // Fato verificado da empresa (não só a pauta) também libera a família: "sem custo" ↔ "grátis".
+  const fact = sanitizeAdvertisingCopy({ headline: "Monte o site grátis", support: "", caption: "", rationale: "" }, { source: "Pauta sem preço.\nO casal cria o site sem custo e só paga ao publicar.", originalCaption: "" });
+  assert.equal(fact.headline, "Monte o site grátis");
+});
+
 test("contrato: tela real obrigatória vem da pauta (frase afirmativa), do mustShow ou da encenação — nunca da frase condicional", () => {
   const fromPauta = mandatoryAssets({ idea: ideaSoftware, mode: "software", direction: { staging: { screenUse: "none" } }, screensAvailable: true });
   const screen = fromPauta.find((item) => item.kind === "real_capture");

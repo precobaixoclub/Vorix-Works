@@ -90,7 +90,10 @@ test("revisão de arte: recebe texto e tipografia atuais; montagem barrada passa
   assert.match(schedule, /const repairArt = async \(spec, failed, issues\) => \{\n\s+if \(artRepairs >= 1/);
   assert.match(schedule, /if \(!second\.ok && \(second\.layoutBlocked \|\| second\.needsLayout\)\) \{/);
   // Revisão da legenda com os fatos verificados.
-  assert.match(schedule, /FATOS VERIFICADOS DA EMPRESA \(com origem; a legenda PODE afirmá-los/);
+  // 07/12/2026: a legenda segue a MESMA regra de fidelidade comercial da direção, da arte e da revisão (fatos verificados
+  // com origem, por sentido, nenhum obrigatório) — creative-contract.mjs commercialFidelityLines.
+  assert.match(schedule, /a FIDELIDADE COMERCIAL acima vale também para a legenda/);
+  assert.match(schedule, /\.\.\.commercialFidelityLines\(verifiedFacts\)/);
 });
 
 test("frase exigida cortada pela sangria: a medida traz o deslocamento e o ajuste é determinístico (sem modelo)", () => {

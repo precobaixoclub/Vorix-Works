@@ -73,7 +73,9 @@ test("piloto: produto na composição livre só com VORIX_FREE_LAYOUT_PRODUCTS=o
 
 test("backend: catálogo P1… só quando o piloto pede, peça única de produto físico; produtos conferidos na composição", () => {
   const backend = read("scripts/editorial/codex-social-backend.mjs");
-  assert.match(backend, /request\.freeLayout === true && request\.freeLayoutProducts === true && planned\.plan\.mode === "physical_product" && idea\.format !== "carousel"/);
+  // Peça única de produto físico; composição livre pedida pelo piloto OU estratégia com kit próprio (07/12, CMKV-020).
+  assert.match(backend, /const singleProduct = planned\.plan\.mode === "physical_product" && idea\.format !== "carousel" && planned\.plan\.screens\.length === 1;/);
+  assert.match(backend, /singleProduct && \(\(request\.freeLayout === true && request\.freeLayoutProducts === true && \(!request\.textOverride \|\| request\.freeLayoutRedo === true\)\) \|\| request\.strategyProducts === true\)/);
   assert.match(backend, /\(planned\.plan\.mode === "physical_product" && products\.length > 0\)/);
   assert.match(backend, /async function productCatalogFor\(planned\)/);
   // creative_direction e layout_check repassam os produtos ao sanitizador (o mesmo do dist).

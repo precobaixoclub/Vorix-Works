@@ -126,3 +126,21 @@ test("piloto: guarda cada versão aprovada (Gate + revisão) e escolhe o formato
   const backend = source("scripts/editorial/codex-social-backend.mjs");
   assert.match(backend, /&& \(!format \|\| item\.format === format\) && \(only \?/);
 });
+
+// CMKV-020 (07/12/2026): o kit do designer saiu SEM a foto da camiseta (o catálogo só vinha com as chaves da composição
+// livre e só voltava se o briefing do Diretor listasse produtos); o designer desenhou uma costura vetorial.
+test("estratégia com kit próprio pede as fotos oficiais do produto; sem elas, nenhuma sessão do designer", async () => {
+  const { ownKitStrategiesOn } = await import("../scripts/editorial/creative-strategies.mjs");
+  assert.equal(ownKitStrategiesOn({}), false);
+  assert.equal(ownKitStrategiesOn({ VORIX_STRATEGY_DESIGNER: "on" }), true);
+  assert.equal(ownKitStrategiesOn({ VORIX_STRATEGY_HYBRID: "1" }), true);
+  assert.equal(ownKitStrategiesOn({ VORIX_FREE_LAYOUT: "on" }), false);
+  const schedule = source("scripts/editorial/codex-social-schedule.mjs");
+  assert.match(schedule, /\.\.\.\(ownKitStrategiesOn\(\) \? \{ strategyProducts: true \} : \{\}\),/);
+  const guard = schedule.indexOf('if (plan.mode === "physical_product" && !(inventory.products ?? []).length) throw new Error("PREFLIGHT:');
+  assert.ok(guard > 0 && guard < schedule.indexOf("const pre = await designerPreflight("), "a falta do produto barra ANTES da verificação prévia e da sessão");
+  const backend = source("scripts/editorial/codex-social-backend.mjs");
+  assert.match(backend, /\|\| request\.strategyProducts === true\)/);
+  assert.match(backend, /\.\.\.\(productCatalog\.length \? \{ productCatalog \} : \{\}\), calendar,/);
+  assert.doesNotMatch(backend, /creativeBrief\?\.products\?\.length \? \{ productCatalog \}/);
+});

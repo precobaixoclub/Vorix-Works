@@ -22,7 +22,7 @@ import { loadCreativeReferences, referenceLines } from "./creative-references.mj
 import { createRelay, NO_PHOTO_LINE, relayModelFor, relayUsageRow } from "./ai-relay.mjs";
 import { capabilitiesForBrief, describeProvider, directorSchemaFor } from "./ai-providers.mjs";
 import { saveVersion } from "./version-store.mjs";
-import { artImprovement, availableStrategies, commercialProblems, pickStrategy, STRATEGIES, strategyBriefLines, usesOwnProduction, versionChoice, withStrategy } from "./creative-strategies.mjs";
+import { artImprovement, availableStrategies, commercialProblems, ownKitStrategiesOn, pickStrategy, STRATEGIES, strategyBriefLines, usesOwnProduction, versionChoice, withStrategy } from "./creative-strategies.mjs";
 import { adoptReturn, contactSheetFiles, copyDesignFiles, designEvidence, designerContainerSession, designerLimits, designerPreflight, designerPrompt, designerSmokeRender, designerSchema, designPackage, fullAdEvidence, fullAdOps, fullAdPrompt, fullAdSchema, IMGTOOL, keepRejectedImages, keptApprovedText, loadDesignSource, missingReferences, ocrTextGaps, prepareDesignKit, referenceProblems, renderDesignKit, repairLogoReferences, restoreProtected, runCapture, sansMarginName, saveDesignSource, snapshotProtected } from "./design-studio.mjs";
 
 const basedir = new URL("./", import.meta.url);
@@ -796,7 +796,7 @@ async function runWorkspace(workspaceId) {
   if (redo) console.error(JSON.stringify({ workspace: workspaceId, redoPlan: { headline: redo.text.headline, body: redo.text.body, changeProduct: redo.changeProduct, imageCorrection: redo.imageCorrection, captionChanged: Boolean(redo.caption), criteria: redo.criteria, reconsiderConcept: redo.reconsiderConcept } }));
   // Refação direcionada: o backend cruza o motivo com a leitura do Codex e devolve o escopo (o que muda, o que fica).
   const redoRequest = redo ? { textOverride: redo.text, ...(redoJob.previousCopy?.headline ? { previousCopy: redoJob.previousCopy } : {}), redoReason: redoJob.reason, redoCodex: redo.codex, previousProducts: redoJob.previousProducts ?? [], previousVersionProducts: redoJob.previousVersionProducts ?? [] } : {};
-  const selection = await callContainer(backend, { ...key, action: "select", allowCreate: submitting && !onlyIdea && !onlyFormat, ...(onlyFormat ? { format: onlyFormat } : {}), skipIdeaIds: onlyIdea ? [] : reviewSkipIds(await readReviewQueue(), workspaceId), ...(FREE_LAYOUT ? { freeLayout: true } : {}), ...(FREE_LAYOUT_PRODUCTS ? { freeLayoutProducts: true } : {}), ...(FREE_LAYOUT_REDO && redoJob?.previousLayouts?.length ? { freeLayoutRedo: true } : {}), ...(BRIEF_LAYERS ? { briefLayers: true } : {}), ...(capabilitiesForBrief(provider) ? { capabilities: capabilitiesForBrief(provider) } : {}), ...redoRequest });
+  const selection = await callContainer(backend, { ...key, action: "select", allowCreate: submitting && !onlyIdea && !onlyFormat, ...(onlyFormat ? { format: onlyFormat } : {}), ...(ownKitStrategiesOn() ? { strategyProducts: true } : {}), skipIdeaIds: onlyIdea ? [] : reviewSkipIds(await readReviewQueue(), workspaceId), ...(FREE_LAYOUT ? { freeLayout: true } : {}), ...(FREE_LAYOUT_PRODUCTS ? { freeLayoutProducts: true } : {}), ...(FREE_LAYOUT_REDO && redoJob?.previousLayouts?.length ? { freeLayoutRedo: true } : {}), ...(BRIEF_LAYERS ? { briefLayers: true } : {}), ...(capabilitiesForBrief(provider) ? { capabilities: capabilitiesForBrief(provider) } : {}), ...redoRequest });
   // Pautas bloqueadas (sem material obrigatório ou referência que não carrega): revisão manual, sem gerar.
   for (const item of selection.blocked ?? []) {
     if (item.ideaId) await sendToReview(workspaceId, { ideaId: item.ideaId, idea: item.idea, reason: `${item.reason}: ${(item.guidance ?? []).join(" ")}` });
@@ -1565,6 +1565,9 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
             const limits = designerLimits({ inventory, mode });
             // VERIFICAÇÃO PRÉVIA (sem IA): kit, ativos, nomes reservados, escrita, dependências, limites, provedor e um render
             // mínimo (cache do dia). Barrou → a rodada para AQUI, sem sessão criativa e sem nova tentativa.
+            // ATIVO ANTES DA SESSÃO (07/12/2026, CMKV-020): pauta de produto físico com o kit SEM a foto oficial do produto — o
+            // designer desenhou uma costura vetorial e escreveu que ela vinha "da mesma foto". Sem o ativo, nenhuma sessão.
+            if (plan.mode === "physical_product" && !(inventory.products ?? []).length) throw new Error("PREFLIGHT: pauta de produto físico sem a foto oficial do produto no kit do designer — a peça não teria como mostrar o produto real (nenhuma sessão criativa)");
             const pre = await designerPreflight({ kit, out, inventory, limits,
               provider: async () => relay ? (relay.remaining < 1 ? "orçamento de chamadas da execução esgotado" : undefined)
                 : process.env.VORIX_DESIGNER_AGENT === "claude" ? undefined : codexQuota || undefined,

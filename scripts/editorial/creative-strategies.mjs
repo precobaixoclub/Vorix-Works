@@ -64,6 +64,13 @@ const on = (value) => ["1", "on", "true", "yes", "sim"].includes(String(value ??
  * única; refação usa a estratégia da versão reprovada). Devolve também as recusadas, com o motivo (vai ao registro).
  * `freeLayout`: a composição livre está disponível nesta pauta (senão só os arquétipos).
  */
+/**
+ * Alguma estratégia que monta o PRÓPRIO kit (designer, peça completa, híbrida) está ligada? Então a seleção precisa trazer
+ * as fotos oficiais do produto para o kit (07/12/2026, CMKV-020: o catálogo só vinha com as chaves do layout livre e o
+ * designer recebeu o kit sem a camiseta).
+ */
+export const ownKitStrategiesOn = (env = process.env) => Object.values(STRATEGIES).some((item) => item.flag && on(env[item.flag]));
+
 export function availableStrategies({ env = process.env, capabilities = {}, singleImage = true, redo = false, redoStrategy, freeLayout = true, quotaBlocked = false } = {}) {
   const offered = [];
   const refused = [];

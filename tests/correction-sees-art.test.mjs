@@ -73,7 +73,8 @@ test("refação localizada na composição livre: só com a chave, sem novo conc
   assert.match(schedule, /if \(!fresh && base\.sent && !applied\.length\)/);
   assert.match(schedule, /runFree\(i, planned, screenHistory, checked\.layout, undefined, \{ tag: "-refacao" \}\)/);
   // Backend: catálogo de produtos e composição livre também na refação, só quando o piloto pede.
-  assert.match(backend, /\(!request\.textOverride \|\| request\.freeLayoutRedo === true\)\n        \? await productCatalogFor/);
+  // (07/12/2026: estratégia com kit próprio também recebe o catálogo — strategyProducts.)
+  assert.match(backend, /\(!request\.textOverride \|\| request\.freeLayoutRedo === true\)\) \|\| request\.strategyProducts === true\)\r?\n        \? await productCatalogFor/);
   assert.match(schedule, /FREE_LAYOUT_REDO && redoJob\?\.previousLayouts\?\.length \? \{ freeLayoutRedo: true \}/);
   // Refação localizada reprovada NÃO cai no resgate conceitual (que pede fotografia nova e refaz a peça): para com o motivo.
   assert.match(schedule, /if \(!result\.ok && planned\.rescue && \(!redoJob \|\| imageMayChange\) && !direction && rescueKeepsContract && !freeRedo\) \{/);

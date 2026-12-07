@@ -1648,7 +1648,10 @@ async function run() {
       const offerScreens = planned.plan.mode === "software" || (briefLayers && request.freeLayout === true && creative.businessKind === "software" && planned.plan.mode === "conceptual" && idea.format !== "carousel");
       const screenCatalog = context.captures.length && offerScreens ? await screenCatalogFor(context.captures, planned, idea).catch(() => []) : [];
       // Produto físico na composição livre: só quando o piloto pede (VORIX_FREE_LAYOUT_PRODUCTS) e a pauta é peça única.
-      const productCatalog = request.freeLayout === true && request.freeLayoutProducts === true && planned.plan.mode === "physical_product" && idea.format !== "carousel" && planned.plan.screens.length === 1 && (!request.textOverride || request.freeLayoutRedo === true)
+      // Estratégias com kit próprio (designer, peça completa, híbrida): as fotos oficiais vão para o KIT — sem elas o designer
+      // compõe sem o produto (07/12/2026, CMKV-020). O briefing do Diretor só muda com a composição livre (imageBrief).
+      const singleProduct = planned.plan.mode === "physical_product" && idea.format !== "carousel" && planned.plan.screens.length === 1;
+      const productCatalog = singleProduct && ((request.freeLayout === true && request.freeLayoutProducts === true && (!request.textOverride || request.freeLayoutRedo === true)) || request.strategyProducts === true)
         ? await productCatalogFor(planned).catch(() => []) : [];
       const creativeBrief = await imageBrief(idea, planned, context, await brandLibrary().catch(() => ({ references: [], videos: [] })), screenCatalog, productCatalog).catch(() => undefined);
       const productFacts = planned.plan.mode === "physical_product" ? await productFactsFor(planned.productCodes ?? planned.plan.screens.flatMap((screen) => screen.transmitted.map((ref) => ref.productCode))).catch(() => ({})) : {};
@@ -1659,7 +1662,7 @@ async function run() {
         requirements: layers.requirements.map(({ kind, text }) => ({ kind, text })), ctaLiteral: layers.ctaLiteral, ctaDestination: layers.ctaDestination, noUrl: forbidsUrl(idea), layered: briefLayers, summary: briefSummary(layers) } : undefined;
       return { idea, brand: await brandFor(workspace, brandConfig, context.profile), plan: planned.plan, ...(registeredFacts.length ? { registeredFacts } : {}), ...(ideaBrief ? { ideaBrief } : {}), assets: planned.assets, trace: { references: planned.traced }, productCodes: planned.productCodes, history: context.history, archetypes: ARCHETYPES, blocked,
         ...(Object.keys(productFacts).length ? { productFacts } : {}),
-        ...(creativeBrief ? { creativeBrief } : {}), ...(screenCatalog.length ? { screenCatalog } : {}), ...(creativeBrief?.products?.length ? { productCatalog } : {}), calendar, ...(brandConfig?.site ? { site: brandConfig.site } : {}),
+        ...(creativeBrief ? { creativeBrief } : {}), ...(screenCatalog.length ? { screenCatalog } : {}), ...(productCatalog.length ? { productCatalog } : {}), calendar, ...(brandConfig?.site ? { site: brandConfig.site } : {}),
         ...(redoScope ? { redoScope: { text: redoScope.text, image: redoScope.image, caption: redoScope.caption, product: redoScope.product, logo: redoScope.logo, changed: redoScope.changed, kept: redoScope.kept } } : {}),
         ...(context.memory ? { memory: memorySummary(context.memory) } : {}) };
     };

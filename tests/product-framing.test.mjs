@@ -102,3 +102,17 @@ test("motivo de CORTE/enquadramento do produto corrige a composição com o MESM
   // Sem queixa de corte, citar o produto continua como antes.
   assert.equal(product("mantenha a mesma camiseta"), false);
 });
+
+test("motivo de direção de arte (CMKV, 06/12): muda a IMAGEM; mantém produto (estampas preservadas), texto e legenda", async () => {
+  const { resolveRedoScope } = await import("../dist/application/creative-engine/redo-scope.js");
+  const reason = "A arte está muito genérica, parece um template pronto. Quero algo mais sofisticado, com estilo editorial de moda, maior destaque para as camisetas, menos espaços vazios e melhor integração entre fotografia e texto. Preserve as estampas originais.";
+  const scope = resolveRedoScope({ reason, screenCount: 1 });
+  assert.deepEqual({ text: scope.text, image: scope.image, product: scope.product, caption: scope.caption }, { text: [], image: [1], product: false, caption: false });
+  const { interpretRejection } = await import("../dist/application/creative-engine/feedback-interpretation.js");
+  assert.equal(interpretRejection("preserve a camisa e troque o fundo").changes.product, false);
+  assert.equal(interpretRejection("a camiseta aparece pouco, dê mais destaque ao produto").changes.product, false);
+  // O texto como ALVO continua mudando; como referência da composição, não.
+  assert.equal(interpretRejection("o texto tem erro de português").changes.text, true);
+  assert.equal(interpretRejection("melhore a integração entre a foto e o texto").changes.text, false);
+  assert.equal(interpretRejection("troque a camisa por outra estampa").changes.product, true);
+});

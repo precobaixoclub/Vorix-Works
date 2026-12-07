@@ -158,12 +158,16 @@ const NO_REDO = /\b(nao (quero|vou|precisa|e para|e pra|da para|da pra) (mais )?
 // A peça foi elogiada ou mandada manter ("mantenha a mesma camiseta", "a peça está certa", "não troque a estampa"):
 // citar o produto não é queixa dele — a refação corrige a imagem com a MESMA peça (29/11: a refação trocou a
 // camiseta de borboletas por outra porque o motivo dizia "estampa"). Pedido explícito de troca continua valendo.
-const KEEP_PRODUCT = /\b(?:mant(?:em|enha|enham|er|ive)|nao (?:troque|troca|trocar|troquem|mude|muda|mudar|mudem|altere|altera|alterar))\b[^.;!?]{0,40}\b(?:camis\w*|peca|pecas|estampa\w*|produto\w*|modelo|roupa\w*)\b|\b(?:camis\w*|peca|pecas|estampa\w*|produto\w*|modelo|roupa\w*)\b[^.;!?]{0,30}\b(?:esta|ta|ficou|e) (?:muito )?(?:cert[ao]|bo[ma]|otim[ao]|perfeit[ao]|lind[ao]|corret[ao])\b/;
+const KEEP_PRODUCT = /\b(?:mant(?:em|enha|enham|er|ive)|preserv\w*|conserv\w*|nao (?:troque|troca|trocar|troquem|mude|muda|mudar|mudem|altere|altera|alterar))\b[^.;!?]{0,40}\b(?:camis\w*|peca|pecas|estampa\w*|produto\w*|modelo|roupa\w*)\b|\b(?:camis\w*|peca|pecas|estampa\w*|produto\w*|modelo|roupa\w*)\b[^.;!?]{0,30}\b(?:esta|ta|ficou|e) (?:muito )?(?:cert[ao]|bo[ma]|otim[ao]|perfeit[ao]|lind[ao]|corret[ao])\b/;
 const CHANGE_PRODUCT = /(?<!nao )\b(?:troqu\w*|troca|trocar|mude|mudem|mudar|substitu\w*|outr[ao]s?)\b[^.;!?]{0,30}\b(?:camis\w*|peca|pecas|estampa\w*|produto\w*|modelo|roupa\w*)\b/;
 // Produto CORTADO/mal enquadrado ("as camisas ficaram cortadas", "a estampa aparece pela metade", "o rótulo saiu do
 // quadro") é queixa de ENQUADRAMENTO, não da peça escolhida: a refação corrige a composição com o MESMO produto (06/12/2026,
 // prova CMKV-030). Troca pedida ou produto criticado em si ("estampa errada", "não gostei da camisa") continua trocando.
 const FRAMING_COMPLAINT = /\b(?:cortad\w*|cortou|cortaram|pela metade|fora do quadro|saindo do quadro|saiu do quadro|sangr\w*|enquadr\w*|escondid\w*|tampad\w*)\b/;
+// "maior destaque para as camisetas", "o produto aparece pouco": pedido de composição, com o MESMO produto (06/12/2026).
+const PRODUCT_EMPHASIS = /\b(?:destaque|destacar|evidencia\w*|maior\w*|maiores|aparec\w* (?:mais|pouco)|mais visive\w*|pequen\w*)\b[^.;!?]{0,25}\b(?:camis\w*|peca|pecas|estampa\w*|produto\w*|roupa\w*)\b/;
+// "integração entre fotografia e texto": o texto é REFERÊNCIA da queixa de composição, não o alvo — a frase fica.
+const TEXT_AS_REFERENCE = /\b(?:integrac\w*|integrar|relac\w*|harmoni\w*|equilibri\w*|conversa\w*|dialog\w*)\b[^.;!?]{0,40}\btexto\b/;
 const WRONG_PRODUCT = /\b(?:estampa\w*|produto\w*|camis\w*|peca|pecas|roupa\w*|modelo)\b[^.;!?]{0,20}\b(?:errad\w*|feia\w*|feio\w*|horrivel|nao combina\w*)\b|\bnao gostei d[aeo]s? (?:estampa|camis|peca|produto|roupa|modelo)/;
 // "nesse post a imagem ficou vazia" é queixa, não pedido pontual (05/12/2026): só a vez/hoje explícitos contam.
 const ONE_OFF = /\b(hoje|so (dessa|desta|nessa|nesta) vez|dessa vez|desta vez|nessa vez|nesta vez|so (hoje|agora)|excepcionalmente|por enquanto)\b/;
@@ -175,7 +179,7 @@ export function interpretRejection(reason: string | undefined, options: { screen
   const categoryText = PATTERNS.find(([category]) => category === "imagem_vazia")![1].test(text) ? text.replace(EMPTY_DESCRIPTION, " ") : text;
   const matched = PATTERNS.filter(([category, pattern]) => pattern.test(category === "texto" ? categoryText : text)).map(([category]) => category);
   // "o print não faz sentido com o TEXTO": o texto é a referência da queixa, não o alvo dela.
-  const categories = (matched.includes("tela_errada") || matched.includes("sem_relacao_texto")) && !/\b(?:mud|troc|corrig|reescrev|ajust)\w*[^.;!?]{0,20}\b(?:texto|frase|titulo)/.test(text) ? matched.filter((category) => category !== "texto") : matched;
+  const categories = (matched.includes("tela_errada") || matched.includes("sem_relacao_texto") || TEXT_AS_REFERENCE.test(text)) && !/\b(?:mud|troc|corrig|reescrev|ajust)\w*[^.;!?]{0,20}\b(?:texto|frase|titulo)/.test(text) ? matched.filter((category) => category !== "texto") : matched;
   // "imagem" genérica junto de uma queixa visual específica é redundante.
   const specific = categories.filter((category) => category !== "imagem" || !categories.some((other) => other !== "imagem" && IMAGE_CATEGORIES.includes(other)));
   const has = (...wanted: FeedbackCategory[]) => specific.some((category) => wanted.includes(category));
@@ -186,7 +190,7 @@ export function interpretRejection(reason: string | undefined, options: { screen
       text: has("texto", "informacao", "tipografia"),
       caption: has("legenda", "informacao"),
       image: has(...IMAGE_CATEGORIES) || has("produto"),
-      product: has("produto") && (CHANGE_PRODUCT.test(text) || WRONG_PRODUCT.test(text) || (!KEEP_PRODUCT.test(text) && !FRAMING_COMPLAINT.test(text))),
+      product: has("produto") && (CHANGE_PRODUCT.test(text) || WRONG_PRODUCT.test(text) || (!KEEP_PRODUCT.test(text) && !FRAMING_COMPLAINT.test(text) && !PRODUCT_EMPHASIS.test(text))),
       logo: has("logo"),
       audio: has("audio", "voz", "trilha"),
     };

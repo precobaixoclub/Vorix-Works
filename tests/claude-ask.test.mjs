@@ -20,18 +20,20 @@ test("claudeArgs: saída por schema, só leitura, sem comandos/escrita/rede/MCP/
   assert.throws(() => claudeArgs({}), /schema/);
 });
 
-test("claudeArgs: contexto fixo enxuto por padrão — só as ferramentas usadas e prompt de sistema do papel; off volta ao padrão", () => {
-  const args = claudeArgs({ schema });
+test("claudeArgs: contexto fixo enxuto só quando pedido (opt-in) — vídeo e pesquisa ficam no padrão", () => {
+  const plain = claudeArgs({ schema });
+  for (const flag of ["--tools", "--system-prompt", "--disable-slash-commands"]) assert.ok(!plain.includes(flag), "padrão inalterado");
+  const args = claudeArgs({ schema, lean: true });
   assert.equal(args[args.indexOf("--tools") + 1], "Read");
   assert.ok(args.includes("--disable-slash-commands"));
   assert.match(args[args.indexOf("--system-prompt") + 1], /formato estruturado pedido/);
-  assert.equal(claudeArgs({ schema, research: true })[claudeArgs({ schema, research: true }).indexOf("--tools") + 1], "Read,WebSearch,WebFetch");
-  assert.equal(claudeArgs({ schema, webDomains: ["exemplo.com.br"] })[claudeArgs({ schema, webDomains: ["exemplo.com.br"] }).indexOf("--tools") + 1], "Read,WebFetch");
-  const full = claudeArgs({ schema, lean: false });
-  for (const flag of ["--tools", "--system-prompt", "--disable-slash-commands"]) assert.ok(!full.includes(flag));
-  // A trava de segurança continua igual nos dois modos.
-  assert.equal(args[args.indexOf("--allowedTools") + 1], full[full.indexOf("--allowedTools") + 1]);
-  assert.equal(args[args.indexOf("--disallowedTools") + 1], full[full.indexOf("--disallowedTools") + 1]);
+  const research = claudeArgs({ schema, research: true, lean: true });
+  assert.equal(research[research.indexOf("--tools") + 1], "Read,WebSearch,WebFetch");
+  const site = claudeArgs({ schema, webDomains: ["exemplo.com.br"], lean: true });
+  assert.equal(site[site.indexOf("--tools") + 1], "Read,WebFetch");
+  // A trava de segurança é a mesma nos dois modos.
+  assert.equal(args[args.indexOf("--allowedTools") + 1], plain[plain.indexOf("--allowedTools") + 1]);
+  assert.equal(args[args.indexOf("--disallowedTools") + 1], plain[plain.indexOf("--disallowedTools") + 1]);
 });
 
 test("claudePrompt: imagens viram arquivos a abrir com a leitura; sem imagens, sem lista", () => {

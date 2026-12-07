@@ -1050,6 +1050,23 @@ export function deterministicLayoutFix(spec, issues = []) {
   }
   for (const issue of issues) {
     if (issue?.code === "MUST_SHOW_OFF_CANVAS" && issue.shift && issue.element) continue;
+    // Texto da tela pequeno na arte MONTADA ("texto da tela com 12.0 px na arte (mínimo 12,5)", 07/12/2026, prova PBC):
+    // o trecho não pode encolher (as frases exigidas precisam caber) — a CAIXA cresce na proporção que falta (+4% de folga),
+    // em torno do mesmo centro, sem sair do quadro (ou da sangria que já tinha). Acima de 25% fica para o editor.
+    const small = issue?.code === "INTERFACE_ILLEGIBLE" ? /texto da tela com ([\d.]+) px na arte \(mínimo ([\d.,]+)\)/.exec(String(issue.message ?? "")) : null;
+    const grow = small && raw.elements.find((item) => item.id === issue.element && item.role === "interface" && item.rect);
+    if (grow) {
+      const ratio = (Number(small[2].replace(",", ".")) / Number(small[1])) * 1.04;
+      const r = grow.rect;
+      if (!(ratio > 1) || ratio > 1.25) { remaining.push(issue); continue; }
+      const w = Math.round(r.w * ratio), h = Math.round(r.h * ratio);
+      const minX = Math.min(0, r.x), maxX = Math.max(1080, r.x + r.w), minY = Math.min(0, r.y), maxY = Math.max(1350, r.y + r.h);
+      if (w > maxX - minX || h > maxY - minY) { remaining.push(issue); continue; }
+      const x = Math.round(Math.min(Math.max(r.x - (w - r.w) / 2, minX), maxX - w)), y = Math.round(Math.min(Math.max(r.y - (h - r.h) / 2, minY), maxY - h));
+      grow.rect = { x, y, w, h };
+      fixes.push(`${grow.id}: caixa ${r.w}×${r.h} → ${w}×${h} px (texto da tela ${small[1]} → ≥ ${small[2]} px)`);
+      continue;
+    }
     const match = issue?.code === "INTERFACE_ILLEGIBLE" ? /até (\d+) px de largura \(([\d.]+) da captura\)/.exec(String(issue.message ?? "")) : null;
     const element = match && raw.elements.find((item) => item.id === issue.element && item.role === "interface");
     if (!element) { remaining.push(issue); continue; }

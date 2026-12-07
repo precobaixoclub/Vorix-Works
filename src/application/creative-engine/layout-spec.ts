@@ -581,18 +581,26 @@ export function applyMustShow(spec: LayoutSpec, located: Record<string, Readonly
     if (placed.length && (item.rect.x < 0 || item.rect.y < 0 || item.rect.x + item.rect.w > W || item.rect.y + item.rect.h > H)) {
       const viewport = interfaceViewport(moved.rect, moved.frame);
       const fit = fitInterfaceRegion(moved.region, { width: screen.width, height: screen.height, devicePixelRatio: screen.devicePixelRatio }, viewport, { center: moved.frame === "circle" });
-      for (const entry of placed) {
+      const boxes = placed.map((entry) => {
         const b = entry.box!;
         const x0 = viewport.x + (b.x - fit.crop.x) * fit.zoom, y0 = viewport.y + (b.y - fit.crop.y) * fit.zoom;
-        const x1 = x0 + b.w * fit.zoom, y1 = y0 + b.h * fit.zoom;
-        if (x0 < 0 || y0 < 0 || x1 > W || y1 > H) {
-          // 06/12/2026 (prova com o Claude): a revisão de arte perdeu a versão nova por uma palavra cortada pela sangria — a
-          // medida já diz quanto a caixa precisa andar para a frase entrar no quadro (com 24 px de respiro).
-          const margin = 24;
-          const dx = x0 < 0 ? Math.ceil(-x0 + margin) : x1 > W ? -Math.ceil(x1 - W + margin) : 0;
-          const dy = y0 < 0 ? Math.ceil(-y0 + margin) : y1 > H ? -Math.ceil(y1 - H + margin) : 0;
-          issues.push({ code: "MUST_SHOW_OFF_CANVAS", element: item.id, blocking: true, shift: { dx, dy }, message: `${item.id}: "${entry.text}" fica fora do quadro por causa da sangria — mova a caixa ou o trecho para que ele apareça` });
-        }
+        return { text: entry.text, x0, y0, x1: x0 + b.w * fit.zoom, y1: y0 + b.h * fit.zoom };
+      });
+      const outside = boxes.filter((b) => b.x0 < 0 || b.y0 < 0 || b.x1 > W || b.y1 > H);
+      if (outside.length) {
+        // 06/12/2026 (prova com o Claude): a medida diz quanto a caixa precisa andar (24 px de respiro). 07/12/2026 (prova
+        // PBC): o deslocamento era por frase, sem olhar as que JÁ estavam dentro — a caixa andou −297 px, a frase do outro
+        // lado saiu, andou +203 px, e assim por diante. Agora UM deslocamento para TODAS as frases exigidas caberem; se elas
+        // ocupam mais que o quadro, não há deslocamento possível (o trecho ou a caixa precisa mudar — editor).
+        const margin = 24;
+        const axis = (lo: number, hi: number, size: number) => {
+          const low = margin - lo, high = size - margin - hi;
+          return low > high ? undefined : low > 0 ? Math.ceil(low) : high < 0 ? Math.floor(high) : 0;
+        };
+        const dx = axis(Math.min(...boxes.map((b) => b.x0)), Math.max(...boxes.map((b) => b.x1)), W);
+        const dy = axis(Math.min(...boxes.map((b) => b.y0)), Math.max(...boxes.map((b) => b.y1)), H);
+        const shift = dx === undefined || dy === undefined ? undefined : { dx, dy };
+        for (const entry of outside) issues.push({ code: "MUST_SHOW_OFF_CANVAS", element: item.id, blocking: true, ...(shift ? { shift } : {}), message: `${item.id}: "${entry.text}" fica fora do quadro por causa da sangria — ${shift ? "mova a caixa ou o trecho para que ele apareça" : "as frases exigidas ocupam mais que o quadro: reduza a caixa ou o trecho"}` });
       }
     }
     return moved;

@@ -126,6 +126,8 @@ const FREE_LAYOUT_REDO = FREE_LAYOUT && process.env.VORIX_FREE_LAYOUT_REDO === "
 const BRIEF_LAYERS = process.env.VORIX_BRIEF_LAYERS === "on";
 // Revisões da COMPOSIÇÃO pelo Diretor por peça (bloqueio antes de gerar ou defeito de montagem na revisão).
 const MAX_LAYOUT_REVISIONS = 2;
+// Ajustes determinísticos (sem modelo) depois do orçamento de revisões: medida exata, custo zero, limite próprio por peça.
+const MAX_FREE_FIXES = 3;
 /** Fatos verificados mais novos que isto dispensam a pesquisa na internet da peça (VORIX_RESEARCH_FRESH_DAYS). */
 const RESEARCH_FRESH_DAYS = Number(process.env.VORIX_RESEARCH_FRESH_DAYS) || 14;
 /**
@@ -1292,6 +1294,7 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
       return out;
     };
     let layoutRevisions = 0;
+    let freeFixes = 0;
     const orientationOf = (spec) => { const p = spec?.background?.kind === "photo" ? spec.background.photo : undefined; if (!p) return undefined; const r = p.w / p.h; return r > 1.15 ? "paisagem" : r < 0.87 ? "retrato" : "quadrada"; };
     /**
      * Uma tela pela composição livre, com as revisões da COMPOSIÇÃO pelo Diretor (no máximo MAX_LAYOUT_REVISIONS por peça):
@@ -1479,12 +1482,17 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
         const version = versionOf(result, { result, state: directionState(), generation: generation ?? result.generation });
         const previousBest = best;
         best = betterVersion(best, version);
-        if (!(result.layoutBlocked || result.needsLayout) || layoutRevisions >= MAX_LAYOUT_REVISIONS || codexQuota || !selection.creativeBrief) return result;
-        layoutRevisions += 1;
+        // 07/12/2026 (prova PBC): depois da reformulação, a composição nova parou por 0,5 px de texto da tela SEM nenhum
+        // ajuste — o orçamento de revisões já tinha ido na encenação anterior. Ajuste determinístico (sem modelo, medida
+        // exata) não gasta esse orçamento; o editor de layout (modelo) continua limitado.
+        const overBudget = layoutRevisions >= MAX_LAYOUT_REVISIONS;
+        const freeFix = overBudget && (result.layoutBlocked || result.needsLayout) && freeFixes < MAX_FREE_FIXES ? deterministicLayoutFix(result.layoutSpec ?? layout?.spec, (result.issues ?? []).slice(0, 8)) : undefined;
+        if (!(result.layoutBlocked || result.needsLayout) || (overBudget && !(freeFix && !freeFix.remaining.length)) || codexQuota || !selection.creativeBrief) return result;
+        if (overBudget) freeFixes += 1; else layoutRevisions += 1;
         const started = Date.now();
         // A correção PIOROU a peça (mais defeitos graves ou nota menor): volta à versão anterior e muda a estratégia a partir dela.
         let base = version;
-        if (previousBest && compareVersions(version, previousBest) < 0) {
+        if (!overBudget && previousBest && compareVersions(version, previousBest) < 0) {
           base = previousBest;
           adoptDirection(previousBest.state);
           operations.push({ step: `tela ${i + 1}`, operation: "best_version_restored", engine: "piloto", outcome: "ok",

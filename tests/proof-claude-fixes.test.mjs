@@ -107,7 +107,7 @@ test("frase exigida cortada pela sangria: a medida traz o deslocamento e o ajust
     { code: "MUST_SHOW_OFF_CANVAS", element: "tela", shift: { dx: 64, dy: 0 }, message: "a" },
     { code: "MUST_SHOW_OFF_CANVAS", element: "tela", shift: { dx: -30, dy: 0 }, message: "b" }]);
   assert.equal(conflict, undefined);
-  assert.match(read("src/application/creative-engine/layout-spec.ts"), /code: "MUST_SHOW_OFF_CANVAS", element: item\.id, blocking: true, shift: \{ dx, dy \}/);
+  assert.match(read("src/application/creative-engine/layout-spec.ts"), /code: "MUST_SHOW_OFF_CANVAS", element: item\.id, blocking: true, \.\.\.\(shift \? \{ shift \} : \{\}\)/);
 });
 
 test("inventário: preço vigente não ocupa o lugar das restrições; vai ao Diretor só em pauta de preço", async () => {

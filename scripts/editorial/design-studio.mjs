@@ -48,12 +48,34 @@ const CODE_FORBIDDEN = [["console.", /\bconsole\s*\./], ["globalThis", /\bglobal
 const ALLOWED_IMPORT = /^(react|react\/jsx-runtime|remotion|@remotion\/[\w-]+|\.\/[\w./-]+|\.\.\/[\w.-]+(?:\/[\w.-]+)*)$/;
 const SVG_FORBIDDEN = /<script|<foreignObject|\son[a-z]+\s*=|javascript:|(?:xlink:)?href\s*=\s*["'](?!#|data:image\/)|@import|url\(\s*["']?(?:https?:|\/\/)/i;
 const CSS_FORBIDDEN = /@import|url\(\s*["']?(?:https?:|\/\/)|expression\s*\(|behavior\s*:/i;
+/** Motivo de um nome RESERVADO em public/ — a mesma frase vai ao designer no render dele, na adoção e na correção. */
+export const reservedNameReason = (name) => (/^logo/i.test(name)
+  ? `"${name}": derivado do logo não é aceito — o logo entra SEMPRE pelo arquivo oficial (logo-N.png ou logo-negativo.png), sem recorte nem edição; tamanho e respiro por CSS`
+  : `"${name}": nome reservado do motor (logo*, M1…, P1…, R1…, G1…, _*) — dê outro nome à imagem que você preparou (ex.: recorte-P1.png)`);
+
+/** Arquivos que o código do designer referencia por staticFile("…") e que não existem em public/ do kit. */
+export async function missingReferences(kit) {
+  const missing = new Set();
+  const walk = async (dir) => {
+    for (const entry of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
+      if (entry.isDirectory()) { await walk(join(dir, entry.name)); continue; }
+      if (!/[.](tsx?|css)$/.test(entry.name)) continue;
+      const code = await readFile(join(dir, entry.name), "utf8").catch(() => "");
+      for (const match of code.matchAll(/staticFile[(]\s*["'`]([^"'`$]+)["'`]\s*[)]/g)) {
+        if (!existsSync(join(kit, "public", ...match[1].replace(/^[/]+/, "").split("/")))) missing.add(match[1]);
+      }
+    }
+  };
+  await walk(join(kit, "src", "art"));
+  return [...missing];
+}
+
 const magicOk = (bytes) => (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) || (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) || (bytes.slice(0, 4).toString() === "RIFF" && bytes.slice(8, 12).toString() === "WEBP");
 
 /** Motivo de recusa de UM arquivo do retorno (ou undefined se aceito). `secrets`: valores exatos que nunca podem aparecer. */
 export function returnFileProblem(rel, bytes, { secrets = [] } = {}) {
   if (!RETURN_FILES.test(rel) || rel.split("/").some((part) => !SAFE_NAME.test(part) || part === "." || part === "..")) return "caminho fora do permitido";
-  if (OFFICIAL_PUBLIC.test(rel)) return "ativo oficial ou arquivo do motor não é substituído pelo designer";
+  if (OFFICIAL_PUBLIC.test(rel)) return reservedNameReason(rel.slice("public/".length));
   const ext = extname(rel).toLowerCase();
   if ([".png", ".jpg", ".jpeg", ".webp"].includes(ext)) return magicOk(bytes) ? undefined : "imagem inválida (conteúdo não é PNG/JPEG/WebP)";
   const text = bytes.toString("utf8");
@@ -132,10 +154,19 @@ export async function prepareDesignKit({ kit, brandName, palette = [], logos = [
   await writeFile(join(kit, "src", "texto.json"), JSON.stringify(text, null, 1));
   await writeFile(join(kit, "src", "art", "Art.tsx"), `import React from "react";\nimport { AbsoluteFill } from "remotion";\n// Ponto de partida vazio: o designer escreve este arquivo inteiro.\nexport const Art: React.FC = () => <AbsoluteFill style={{ background: "#ffffff" }} />;\n`);
   // Render do designer: o texto aprovado (texto.json) vira o texto obrigatório conferido no render.
-  await writeFile(join(kit, "render.mjs"), `import { existsSync, readFileSync, writeFileSync } from "node:fs";\nconst b = JSON.parse(readFileSync("/kit/src/brief.json", "utf8"));\nif (existsSync("/kit/src/texto.json")) { try { const t = JSON.parse(readFileSync("/kit/src/texto.json", "utf8")); b.screens = [{ mustInclude: Object.fromEntries(["headline", "support", "cta"].filter((k) => t[k]).map((k) => [k, t[k]])) }]; writeFileSync("/kit/src/brief.json", JSON.stringify(b)); } catch (e) { console.error("texto.json ilegível: " + e.message); } }\nawait import("/kit/render-art.mjs");\n`);
+  await writeFile(join(kit, "render.mjs"), `import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";\n${RESERVED_CHECK}const b = JSON.parse(readFileSync("/kit/src/brief.json", "utf8"));\nif (existsSync("/kit/src/texto.json")) { try { const t = JSON.parse(readFileSync("/kit/src/texto.json", "utf8")); b.screens = [{ mustInclude: Object.fromEntries(["headline", "support", "cta"].filter((k) => t[k]).map((k) => [k, t[k]])) }]; writeFileSync("/kit/src/brief.json", JSON.stringify(b)); } catch (e) { console.error("texto.json ilegível: " + e.message); } }\nawait import("/kit/render-art.mjs");\n`);
   await writeFile(join(kit, "inventario.json"), JSON.stringify(inventory, null, 1));
   return inventory;
 }
+
+// No render do DESIGNER, a mesma regra da adoção do piloto: imagem nova com nome reservado é recusada ali, com o motivo,
+// para ele corrigir na própria sessão (prova CMKV-030b: o render dele aceitava e só o do piloto falhava, com 404 e sem
+// explicação).
+const RESERVED_CHECK = `const inv = JSON.parse(readFileSync("/kit/inventario.json", "utf8"));
+const own = new Set([...inv.logos, ...inv.captures, ...inv.products, ...inv.references, ...inv.generated].map((i) => i.file).concat(["_contato.jpg", "_anterior.jpg"]));
+const bad = readdirSync("/kit/public").filter((f) => f !== "fonts" && !own.has(f) && /^(logo|[MPRG][0-9]+[.]|_)/i.test(f));
+if (bad.length) { console.log(JSON.stringify({ ok: false, kind: "code", error: "imagem com nome reservado em public/: " + bad.join(", ") + " — o motor recusa: o logo entra só pelo arquivo oficial (sem recorte nem edição; tamanho por CSS) e as outras imagens precisam de outro nome (ex.: recorte-P1.png)" })); process.exit(0); }
+`;
 
 /** Pacote comum (texto) de uma peça: contrato, intenção do Diretor, marca, fatos, memória, ativos e referências. */
 export function designPackage({ contractText, concept, layoutIntent, strategyReason, copy, identity = {}, facts = [], restrictions = [], memory = [], inventory }) {
@@ -183,7 +214,7 @@ export function designerPrompt({ pkgText, workdir = "/kit", render = "node /kit/
     `AUTONOMIA: a linguagem visual, a composição, a tipografia, o uso das cores, dos ativos e dos recursos gráficos são decisão sua. Nada é obrigatório quanto à forma (foto, tela, recorte, metáfora, tipografia pura, profundidade, máscaras, gradientes, blend modes, grid quebrado, perspectiva). Use o que servir à ideia — inclusive quantos e quais ativos usar (nenhum ativo listado é obrigatório; não repita a composição de outra peça só porque os ativos são os mesmos).`,
     `ONDE ESTÁ TUDO: escreva ${workdir}/src/art/Art.tsx (pode criar ${workdir}/src/art/*.tsx). Arquivos em ${workdir}/public (staticFile("nome")).${contact.length ? ` ${workdir}/public/_contato.jpg mostra os ativos numa imagem só, nesta ordem (esquerda→direita, cima→baixo): ${contact.join(", ")} — veja os ativos por ela e abra um arquivo individual só se for usá-lo e precisar do detalhe.` : ""} Fontes por nome: Inter, Archivo (wdth 62–125%), Bricolage Grotesque, Space Grotesk, Manrope, Sora, DM Sans, Fraunces, Playfair Display, Barlow Condensed (700), DM Serif Display (400).${tools ? ` ${tools}` : ""}`,
     `MARCAÇÕES: logo com <Img src={staticFile("logo-N.png")} data-protect="logo">; cada tela real com data-protect="screen"; produto/rosto com data-protect="product"/"face". Dê nome aos objetos da cena com data-el="nome" (ex.: data-el="calendario"). SOBREPOSIÇÃO INTENCIONAL (texto ou objeto sobre outro, de propósito) é declarada no elemento de cima ou no de baixo: data-overlap-ok="nome-do-outro" (texto = "texto"; "*" = qualquer) — sem declaração, a medição acusa texto encostado ou sobre objeto, objeto cobrindo texto e produto/tela/logo coberto. O texto aprovado está em ${workdir}/src/texto.json (não altere as palavras).`,
-    `LIMITES DO CÓDIGO: importe só react, remotion, @remotion/* e arquivos seus de src/art/; sem console, window, document, rede, require ou import dinâmico (o código roda na página que mede a arte e seria recusado). Imagens que você preparar ganham NOME NOVO em public/ (ex.: recorte-P1.png) — os arquivos oficiais (logo-*, M*, P*, R*, G*) e os _* não são substituídos.`,
+    `LIMITES DO CÓDIGO: importe só react, remotion, @remotion/* e arquivos seus de src/art/; sem console, window, document, rede, require ou import dinâmico (o código roda na página que mede a arte e seria recusado). Imagens que você preparar ganham NOME NOVO em public/ (ex.: recorte-P1.png); nomes começando por logo, M1…, P1…, R1…, G1… ou _ são reservados do motor e recusados. O LOGO entra sempre pelo arquivo oficial (logo-N.png ou logo-negativo.png), sem recorte nem edição — tamanho e respiro por CSS.`,
     `RENDERIZAR: ${render} → a última linha mostra os "problems" medidos (margem 40 px, texto cortado, corpo mínimo 26 px, textos sobrepostos, colisão de texto com objeto, área protegida coberta, logo, texto aprovado presente, imagem ampliada) e, quando houver, "toConfirm" (contato com imagem que você confere olhando) e "intentional" (o que você declarou). ${look} (prévia 720×900) a cada rodada e julgue como diretor de arte: impacto, originalidade, sofisticação, clareza comercial, legibilidade no celular, fidelidade à marca e aos ativos. A arte inteira (arte-1.png) só para conferir detalhe fino.`,
     kind === "melhoria" ? `MELHORIA ARTÍSTICA (rodada ${round}): a sua versão anterior foi APROVADA tecnicamente, mas a direção de arte ficou abaixo do alvo. O código dela já está em ${workdir}/src/art/Art.tsx e a arte em ${workdir}/public/_anterior.jpg — parta dela (não recomece do zero) e eleve o que a revisão apontou: ${fixes.slice(0, 9).join(" | ")}. Uma mudança que piore a leitura ou o produto será descartada (a melhor versão é preservada).` : "",
     kind === "refacao" ? `REFAÇÃO — o cliente REPROVOU a versão anterior. Motivo literal: "${String(redo?.reason ?? "").slice(0, 500)}".${redo?.criteria?.length ? ` Critérios verificáveis que a nova arte precisa cumprir: ${redo.criteria.slice(0, 6).join(" | ")}.` : ""}${redo?.keep ? ` Manter igual: ${redo.keep}.` : ""}${redo?.change ? ` Mudar: ${redo.change}.` : ""}${redo?.code === false ? ` O código da versão reprovada não está disponível; a arte reprovada está em ${workdir}/public/_anterior.jpg —` : ` O código da versão reprovada está em ${workdir}/src/art/Art.tsx e a arte reprovada em ${workdir}/public/_anterior.jpg:`} corrija a CAUSA do motivo no nível que ele exige (ajuste pontual, nova composição ou nova ideia visual) e preserve o que o cliente não criticou.${fixes.length ? ` Também: ${fixes.slice(0, 6).join(" | ")}.` : ""}` : "",

@@ -20,7 +20,7 @@ import { loadCreativeReferences, referenceLines } from "./creative-references.mj
 import { createRelay, NO_PHOTO_LINE, relayModelFor, relayUsageRow } from "./ai-relay.mjs";
 import { capabilitiesForBrief, describeProvider, directorSchemaFor } from "./ai-providers.mjs";
 import { artImprovement, availableStrategies, pickStrategy, STRATEGIES, strategyBriefLines, usesOwnProduction, withStrategy } from "./creative-strategies.mjs";
-import { adoptReturn, contactSheetFiles, copyDesignFiles, designEvidence, designerContainerSession, designerPrompt, designerSchema, designPackage, fullAdEvidence, fullAdOps, fullAdPrompt, fullAdSchema, IMGTOOL, keptApprovedText, loadDesignSource, ocrTextGaps, prepareDesignKit, renderDesignKit, restoreProtected, runCapture, saveDesignSource, snapshotProtected } from "./design-studio.mjs";
+import { adoptReturn, contactSheetFiles, copyDesignFiles, designEvidence, designerContainerSession, designerPrompt, designerSchema, designPackage, fullAdEvidence, fullAdOps, fullAdPrompt, fullAdSchema, IMGTOOL, keptApprovedText, loadDesignSource, missingReferences, ocrTextGaps, prepareDesignKit, renderDesignKit, restoreProtected, runCapture, saveDesignSource, snapshotProtected } from "./design-studio.mjs";
 
 const basedir = new URL("./", import.meta.url);
 const agentHome = "/var/lib/vorix-codex";
@@ -1545,6 +1545,10 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
             const refusedCode = adoption.rejected.filter((item) => item.file.startsWith("src/art/"));
             if (adoption.rejected.length) note(refusedCode.length ? "rejected" : "kept", `retorno do designer: recusados ${adoption.rejected.map((item) => `${item.file} (${item.reason})`).join("; ")}`);
             if (refusedCode.length) throw new Error(`código do designer recusado: ${refusedCode.map((item) => `${item.file} — ${item.reason}`).join("; ")}`);
+            // Arte que aponta para imagem ausente no kit (recusada na adoção ou não devolvida): a rodada falha AQUI, com o
+            // arquivo e o motivo — antes o render do piloto falhava com 404 e o designer não via a causa (prova CMKV-030b).
+            const missing = await missingReferences(kit);
+            if (missing.length) throw new Error(`a arte usa arquivo(s) que não entraram no kit: ${missing.map((name) => { const refused = adoption.rejected.find((item) => item.file === `public/${name}`); return refused ? refused.reason : `"${name}" não foi devolvido`; }).join("; ")}`);
             if (returnedText && !keptApprovedText(copy, returnedText)) note("kept", "o designer alterou o texto aprovado — vale o texto do Diretor (o render confere este)");
             // Código de medição, briefing e texto aprovado exatamente como no preparo; ativo oficial alterado = rodada falha.
             const restored = await restoreProtected(kit, protectedKit);

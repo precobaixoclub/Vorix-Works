@@ -97,9 +97,9 @@ test("retorno do designer: código que mexe na medição, rede, credencial, SVG/
   assert.equal(returnFileProblem("public/f.svg", code('<svg><use href="#a"/></svg>')), undefined);
   assert.match(returnFileProblem("src/art/a.css", code("@import url(https://x.y/a.css);")), /CSS/);
   assert.match(returnFileProblem("public/recorte.png", code("não é imagem")), /imagem inválida/);
-  assert.match(returnFileProblem("public/M1.png", code("x")), /ativo oficial/);
-  assert.match(returnFileProblem("public/logo-1.png", code("x")), /ativo oficial/);
-  assert.match(returnFileProblem("public/_contato.jpg", code("x")), /ativo oficial ou arquivo do motor/);
+  assert.match(returnFileProblem("public/M1.png", code("x")), /nome reservado do motor/);
+  assert.match(returnFileProblem("public/logo-1.png", code("x")), /derivado do logo não é aceito/);
+  assert.match(returnFileProblem("public/_contato.jpg", code("x")), /nome reservado do motor/);
   assert.match(returnFileProblem("src/outro.tsx", code(ok)), /caminho fora/);
   assert.match(returnFileProblem("src/art/../index.tsx", code(ok)), /caminho fora/);
 });
@@ -230,4 +230,34 @@ test("refação só reabre a estratégia da versão reprovada, e só se ela esti
   assert.ok(availableStrategies({ env, capabilities: caps, redo: true, redoStrategy: "designer_programatico" }).offered.includes("designer_programatico"));
   assert.ok(!availableStrategies({ env: {}, capabilities: caps, redo: true, redoStrategy: "designer_programatico" }).offered.includes("designer_programatico"), "desligada em produção: não volta");
   assert.ok(!availableStrategies({ env: { ...env, VORIX_STRATEGY_HYBRID: "on" }, capabilities: caps, redo: true, redoStrategy: "designer_programatico" }).offered.includes("producao_hibrida"));
+});
+
+test("prova CMKV-030b: logo aparado com nome reservado — o designer vê a recusa no render dele e o piloto falha com o motivo", async () => {
+  const { prepareDesignKit, missingReferences, reservedNameReason } = await import("../scripts/editorial/design-studio.mjs");
+  const { execFileSync } = await import("node:child_process");
+  const dir = await tmp();
+  try {
+    const kit = join(dir, "kit"), from = join(dir, "retorno");
+    const logo = (await sharp({ create: { width: 40, height: 20, channels: 4, background: "#000000ff" } }).png().toBuffer()).toString("base64");
+    await prepareDesignKit({ kit, brandName: "Marca", logos: [{ data: logo, variant: "PRIMARY", backgrounds: [] }], copy: { headline: "Título", support: "", cta: "" } });
+    // Retorno real da prova: código usando o logo aparado + o arquivo novo com nome começando por "logo".
+    await mkdir(join(from, "src", "art"), { recursive: true });
+    await mkdir(join(from, "public"), { recursive: true });
+    await writeFile(join(from, "src", "art", "Art.tsx"), 'import React from "react";\nimport { Img, staticFile } from "remotion";\nexport const Art = () => <Img src={staticFile("logo-neg-trim.png")} data-protect="logo" />;');
+    await writeFile(join(from, "public", "logo-neg-trim.png"), await png());
+    const { adopted, rejected } = await adoptReturn(from, kit);
+    assert.deepEqual(adopted, ["src/art/Art.tsx"]);
+    assert.match(rejected[0].reason, /derivado do logo não é aceito — o logo entra SEMPRE pelo arquivo oficial/);
+    assert.deepEqual(await missingReferences(kit), ["logo-neg-trim.png"], "o piloto vê a referência quebrada antes do render");
+    assert.match(reservedNameReason("M7.png"), /nome reservado do motor/);
+    // O render do designer (render.mjs do kit) aplica a mesma regra e explica a recusa na sessão dele.
+    await writeFile(join(kit, "public", "logo-neg-trim.png"), await png());
+    const source = (await readFile(join(kit, "render.mjs"), "utf8")).split("const b =")[0].replaceAll('"/kit/', `"${kit.split(String.fromCharCode(92)).join("/")}/`);
+    await writeFile(join(dir, "checagem.mjs"), source);
+    const line = JSON.parse(execFileSync(process.execPath, [join(dir, "checagem.mjs")], { encoding: "utf8" }).trim());
+    assert.equal(line.ok, false);
+    assert.match(line.error, /nome reservado em public\/: logo-neg-trim\.png .* logo entra só pelo arquivo oficial/);
+    await rm(join(kit, "public", "logo-neg-trim.png"));
+    assert.equal(execFileSync(process.execPath, [join(dir, "checagem.mjs")], { encoding: "utf8" }).trim(), "", "sem nome reservado, segue para o render");
+  } finally { await rm(dir, { recursive: true, force: true }); }
 });

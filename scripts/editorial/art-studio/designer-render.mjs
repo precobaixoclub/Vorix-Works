@@ -70,6 +70,16 @@ const lines = String(run.stdout ?? "").trim().split("\n");
 let result;
 try { result = JSON.parse(lines.at(-1)); } catch { result = { ok: false, error: `${lines.slice(-3).join(" ")} ${String(run.stderr ?? "").slice(-300)}`.trim().slice(-600) || "render sem resultado" }; }
 if (!result.ok && result.error) result.error = String(result.error).slice(-900);
+// PRODUTO PEQUENO (07/12/2026, CMKV-020): o Quality Gate só reconhece o produto pela foto oficial (P1.png…) e barra abaixo
+// de 12% da arte (FIDELITY_LIMITS.minProductCoverage). Na r1 o designer recortou a foto num arquivo novo, o render não
+// acusou nada e a peça caiu numa rodada de correção inteira. Agora o próprio render dele acusa, com a mesma conta do Gate.
+const productFiles = new Set(inv.products.map((item) => item.file));
+if (result.ok && productFiles.size) {
+  const shown = (result.screens?.[0]?.images ?? []).map((line) => String(line).match(/^(\S+) @-?\d+,-?\d+ (\d+)x(\d+)/))
+    .filter((match) => match && productFiles.has(match[1])).map((match) => ({ file: match[1], share: (Number(match[2]) * Number(match[3])) / (1080 * 1350) }))
+    .sort((a, b) => b.share - a.share)[0];
+  if (!shown || shown.share < 0.12) result.problems = [...(result.problems ?? []), `produto oficial pequeno: ${shown ? `${shown.file} ocupa ${Math.round(shown.share * 100)}% da arte` : "nenhuma foto oficial (P1.png…) na arte"} — o Quality Gate exige 12% e só reconhece o produto pela foto oficial; amplie/recorte o próprio arquivo P… por CSS (overflow hidden + escala/objectPosition), não por arquivo novo`];
+}
 if (result.ok && !(result.problems ?? []).length) {
   rmSync(join(O, "valida"), { recursive: true, force: true });
   cpSync(join(K, "src", "art"), join(O, "valida", "src", "art"), { recursive: true });

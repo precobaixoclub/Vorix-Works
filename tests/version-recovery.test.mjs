@@ -144,3 +144,45 @@ test("estratégia com kit próprio pede as fotos oficiais do produto; sem elas, 
   assert.match(backend, /\.\.\.\(productCatalog\.length \? \{ productCatalog \} : \{\}\), calendar,/);
   assert.doesNotMatch(backend, /creativeBrief\?\.products\?\.length \? \{ productCatalog \}/);
 });
+
+// CMKV-020 r1 (07/12/2026): o designer recortou a foto oficial num arquivo novo (recorte-gola-manga.png); o render dele não
+// acusou nada e o Quality Gate barrou PRODUCT_TOO_SMALL (3%, só a miniatura P1) — uma rodada de correção inteira. Agora o
+// render do designer acusa com a mesma conta do Gate, e o briefing manda recortar o próprio P… por CSS.
+test("render do designer acusa produto oficial abaixo de 12% (recorte em arquivo novo não conta); briefing orienta o recorte por CSS", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const { existsSync } = await import("node:fs");
+  const { mkdir } = await import("node:fs/promises");
+  const { prepareDesignKit } = await import("../scripts/editorial/design-studio.mjs");
+  const sharp = (await import("sharp")).default;
+  const dir = await mkdtemp(join(tmpdir(), "produto-"));
+  try {
+    const kit = join(dir, "kit");
+    const png = (w, h) => sharp({ create: { width: w, height: h, channels: 3, background: "#d8c0a0" } }).png().toBuffer();
+    const inventory = await prepareDesignKit({ kit, brandName: "Marca", logos: [{ data: (await png(60, 24)).toString("base64"), variant: "PRIMARY", backgrounds: [] }],
+      products: [{ id: "produto:038:Bege", data: (await png(128, 160)).toString("base64"), productCode: "038", variantLabel: "Bege", label: "camiseta bege" }], copy: { headline: "Título", support: "", cta: "" } });
+    assert.deepEqual(inventory.products.map((item) => item.file), ["P1.png"]);
+    await writeFile(join(kit, "src", "art", "Art.tsx"), "export const Art = () => null;\n");
+    const out = join(dir, "out");
+    await mkdir(out, { recursive: true });
+    const render = async (images) => {
+      await writeFile(join(kit, "render-art.mjs"), `console.log(JSON.stringify({ ok: true, problems: [], screens: [{ screen: 1, images: ${JSON.stringify(images)} }] }));\n`);
+      await writeFile(join(kit, "src", "art", "Art.tsx"), `export const Art = () => null;\n// ${images.join(" ")}\n`);
+      return JSON.parse(execFileSync(process.execPath, [join(kit, "render.mjs")], { encoding: "utf8", env: { ...process.env, VORIX_KIT_DIR: kit, VORIX_OUT_DIR: out } }).trim().split("\n").at(-1));
+    };
+    // r1 real: o close veio de um arquivo derivado; a foto oficial só na miniatura (≈ 3%).
+    const r1 = await render(["recorte-gola-manga.png @0,0 1080x1350 ×1.05", "P1.png @836,1040 200x250", "logo-negativo-sem-margem.png @44,54 178x66"]);
+    assert.equal(r1.problems.length, 1);
+    assert.match(r1.problems[0], /produto oficial pequeno: P1\.png ocupa 3% da arte — o Quality Gate exige 12%/);
+    assert.equal(r1.preserved, undefined, "com o problema, não vira versão válida");
+    const none = await render(["recorte-gola-manga.png @0,0 1080x1350"]);
+    assert.match(none.problems[0], /nenhuma foto oficial \(P1\.png…\) na arte/);
+    // r2 real: o próprio P1.png ampliado por CSS (caixa maior que o quadro) — passa e vira versão válida.
+    const r2 = await render(["P1.png @-120,-60 1300x1624 ×1.05", "P1.png @836,1040 200x250"]);
+    assert.deepEqual(r2.problems, []);
+    assert.match(r2.preserved, /versão válida guardada/);
+    assert.ok(existsSync(join(out, "valida", "src", "art", "Art.tsx")));
+  } finally { await rm(dir, { recursive: true, force: true }); }
+  const studio = source("scripts/editorial/design-studio.mjs");
+  assert.match(studio, /use o PRÓPRIO arquivo P… e recorte por CSS/);
+  assert.doesNotMatch(studio, /ganham NOME NOVO em public\/ \(ex\.: recorte-P1\.png\)/, "o briefing não sugere mais recorte do produto em arquivo novo");
+});

@@ -49,6 +49,9 @@ export function copyBriefLines(input: { slides: number; keyMessage?: string; cap
     `TEXTO DA PEÇA (em copy): a "Mensagem" da pauta${input.keyMessage ? ` ("${input.keyMessage.slice(0, 200)}")` : ""} é O QUE a peça precisa comunicar, não o texto pronto — pode estar escrita como instrução interna. ${single
       ? `Escreva para o conceito escolhido: headline = título do anúncio (até ~9 palavras, no máximo 70 caracteres), falando com o público da pauta sobre o benefício dele, no tom da marca, coerente com o conceito e com a imagem; support = uma linha de apoio opcional (até 110 caracteres, "" se o título basta). ${ctaLine}`
       : `Carrossel: o texto dos slides é o da pauta — headline e support ficam "".`}`,
+    // LINGUAGEM DE BASTIDOR (07/12/2026, CMKV-020: apoio "direto da foto real do catálogo" falava da produção da peça, não
+    // do cliente). Orientação de contexto, não proibição: autenticidade pode ser o argumento quando a pauta pede.
+    `Fale com quem compra, não sobre como a peça foi feita: evite linguagem de bastidor (foto do catálogo, arquivo, captura, recorte, "imagem real", nomes internos) quando ela não acrescenta valor ao consumidor — troque pelo benefício real do produto ou da empresa. Use-a só se a prova de autenticidade for o próprio argumento de venda desta pauta.`,
     // LEGENDA ORIGINAL (07/12/2026): o Diretor era instruído a refinar a legenda sem nunca vê-la.
     ...(input.caption?.trim() ? [`LEGENDA ORIGINAL DA PAUTA (base para o refinamento): "${input.caption.trim().slice(0, 1200)}"`] : []),
     `caption = a legenda da pauta refinada para publicidade, SÓ se houver ganho real (mesmo conteúdo e intenção, mesma chamada; "" para manter a original). Nunca acrescente URL/endereço se a legenda original não tem, nem benefício, função, número, preço, prazo ou promessa que não estejam na pauta ou nos fatos comprovados. rationale = por que esse texto vende para este público.`,

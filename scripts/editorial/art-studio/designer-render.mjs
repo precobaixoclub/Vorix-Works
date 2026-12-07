@@ -78,7 +78,12 @@ if (result.ok && productFiles.size) {
   const shown = (result.screens?.[0]?.images ?? []).map((line) => String(line).match(/^(\S+) @-?\d+,-?\d+ (\d+)x(\d+)/))
     .filter((match) => match && productFiles.has(match[1])).map((match) => ({ file: match[1], share: (Number(match[2]) * Number(match[3])) / (1080 * 1350) }))
     .sort((a, b) => b.share - a.share)[0];
-  if (!shown || shown.share < 0.12) result.problems = [...(result.problems ?? []), `produto oficial pequeno: ${shown ? `${shown.file} ocupa ${Math.round(shown.share * 100)}% da arte` : "nenhuma foto oficial (P1.png…) na arte"} — o Quality Gate exige 12% e só reconhece o produto pela foto oficial; amplie/recorte o próprio arquivo P… por CSS (overflow hidden + escala/objectPosition), não por arquivo novo`];
+  // Recorte salvo em arquivo novo: o motor confere pixel a pixel se é recorte EXATO da foto oficial (aí conta como o
+  // produto). Aqui não há como conferir — vai como lembrete, não como problema.
+  const derived = (result.screens?.[0]?.images ?? []).map((line) => String(line).match(/^(\S+) @-?\d+,-?\d+ (\d+)x(\d+)/))
+    .filter((match) => match && !own.has(match[1]) && (Number(match[2]) * Number(match[3])) / (1080 * 1350) >= 0.12).map((match) => match[1]);
+  if ((!shown || shown.share < 0.12) && derived.length) result.toConfirm = [...(result.toConfirm ?? []), `${derived[0]} só conta como o produto se for recorte EXATO de uma foto P… (sem redimensionar, recolorir, retocar nem tirar o fundo) — o motor confere pixel a pixel; se não for, o Quality Gate barra produto abaixo de 12%`];
+  else if (!shown || shown.share < 0.12) result.problems = [...(result.problems ?? []), `produto oficial pequeno: ${shown ? `${shown.file} ocupa ${Math.round(shown.share * 100)}% da arte` : "nenhuma foto oficial (P1.png…) na arte"} — o Quality Gate exige 12%; amplie/recorte o próprio arquivo P… por CSS (overflow hidden + escala/objectPosition) ou use um recorte EXATO dele em arquivo novo`];
 }
 if (result.ok && !(result.problems ?? []).length) {
   rmSync(join(O, "valida"), { recursive: true, force: true });

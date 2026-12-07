@@ -56,6 +56,61 @@ async function cutout(o) {
   return { background: bg.map(Math.round), cleared: Math.round((cleared / (width * height)) * 1000) / 1000 };
 }
 
+/**
+ * DERIVAÇÃO COMPROVADA (07/12/2026, CMKV-020: o designer recortou a foto oficial P1 num arquivo novo e o Quality Gate não
+ * reconheceu o produto). Localiza a imagem `a` DENTRO da foto oficial `s` (recorte na mesma escala, sem redimensionar,
+ * recolorir nem editar) e confere pixel a pixel. Só "verified" quando a diferença média e a fração de pixels alterados
+ * ficam nos limites — qualquer retoque, troca de cor, desenho ou ampliação falha e a imagem continua não sendo produto.
+ * Buffers RGBA crus ({ data, width, height }).
+ */
+export const DERIVATION = { meanDiff: 0.012, changedLevel: 24, changedShare: 0.005, minSide: 48 };
+export function locateCrop(a, s) {
+  if (a.width > s.width || a.height > s.height) return { verified: false, reason: "maior que a foto oficial (ampliada ou de outra origem)" };
+  if (Math.min(a.width, a.height) < DERIVATION.minSide) return { verified: false, reason: "pequena demais para conferir" };
+  const k = Math.max(1, Math.min(8, Math.floor(Math.min(a.width, a.height) / 48)));
+  const gray = (img) => { const n = img.width * img.height, g = new Float32Array(n); for (let i = 0; i < n; i += 1) g[i] = (img.data[i * 4] + img.data[i * 4 + 1] + img.data[i * 4 + 2]) / 3; return g; };
+  const pool = (g, w, h) => {
+    const pw = Math.floor(w / k), ph = Math.floor(h / k), out = new Float32Array(pw * ph);
+    for (let y = 0; y < ph * k; y += 1) for (let x = 0; x < pw * k; x += 1) out[Math.floor(y / k) * pw + Math.floor(x / k)] += g[y * w + x];
+    for (let i = 0; i < out.length; i += 1) out[i] /= k * k;
+    return { g: out, w: pw, h: ph };
+  };
+  const ga = gray(a), gs = gray(s);
+  const pa = pool(ga, a.width, a.height), ps = pool(gs, s.width, s.height);
+  // 1) busca grossa na grade k×k (as 5 melhores posições)
+  const best = [];
+  const step = Math.max(1, Math.floor(Math.min(pa.w, pa.h) / 24));
+  for (let oy = 0; oy + pa.h <= ps.h; oy += 1) for (let ox = 0; ox + pa.w <= ps.w; ox += 1) {
+    let sum = 0, n = 0;
+    for (let y = 0; y < pa.h; y += step) for (let x = 0; x < pa.w; x += step) { sum += Math.abs(pa.g[y * pa.w + x] - ps.g[(oy + y) * ps.w + ox + x]); n += 1; }
+    const score = sum / n;
+    if (best.length < 5 || score < best[best.length - 1].score) { best.push({ ox, oy, score }); best.sort((p, q) => p.score - q.score); if (best.length > 5) best.pop(); }
+  }
+  // 2) refinamento em resolução cheia (±k px em volta de cada candidata, pixels amostrados)
+  const stride = Math.max(1, Math.floor(Math.min(a.width, a.height) / 96));
+  let pick;
+  for (const cand of best) for (let y0 = Math.max(0, cand.oy * k - k); y0 <= Math.min(s.height - a.height, cand.oy * k + k); y0 += 1) for (let x0 = Math.max(0, cand.ox * k - k); x0 <= Math.min(s.width - a.width, cand.ox * k + k); x0 += 1) {
+    let sum = 0, n = 0;
+    for (let y = 0; y < a.height; y += stride) for (let x = 0; x < a.width; x += stride) { sum += Math.abs(ga[y * a.width + x] - gs[(y0 + y) * s.width + x0 + x]); n += 1; }
+    const score = sum / n;
+    if (!pick || score < pick.score) pick = { x: x0, y: y0, score };
+  }
+  if (!pick) return { verified: false, reason: "sem posição candidata" };
+  // 3) conferência completa: cada pixel, cada canal
+  let total = 0, changed = 0;
+  for (let y = 0; y < a.height; y += 1) for (let x = 0; x < a.width; x += 1) {
+    const i = (y * a.width + x) * 4, j = ((pick.y + y) * s.width + pick.x + x) * 4;
+    const d = [0, 1, 2].map((c) => Math.abs(a.data[i + c] - s.data[j + c]));
+    total += d[0] + d[1] + d[2];
+    if (Math.max(...d) > DERIVATION.changedLevel) changed += 1;
+  }
+  const pixels = a.width * a.height;
+  const mean = Math.round((total / (pixels * 3 * 255)) * 10000) / 10000;
+  const changedShare = Math.round((changed / pixels) * 10000) / 10000;
+  const verified = mean <= DERIVATION.meanDiff && changedShare <= DERIVATION.changedShare;
+  return { verified, region: { x: pick.x, y: pick.y, w: a.width, h: a.height }, mean, changedShare, ...(verified ? {} : { reason: `não é recorte fiel (diferença média ${mean}, pixels alterados ${Math.round(changedShare * 1000) / 10}%)` }) };
+}
+
 const isMain = Boolean(process.argv[1]) && import.meta.url.endsWith(`/${process.argv[1].replace(/^.*[\\/]/, "")}`);
 if (isMain) try {
   sharp = createRequire(process.env.IMGTOOL_SHARP_FROM || "/app/package.json")("sharp");
@@ -138,6 +193,23 @@ if (isMain) try {
       for (let i = 0; i < pa.length; i += 1) sum += Math.abs(pa[i] - pb[i]);
       extra = { a: { w: ma.width, h: ma.height }, b: { w: mb.width, h: mb.height }, sameSize: ma.width === mb.width && ma.height === mb.height, diff: Math.round((sum / pa.length / 255) * 10000) / 10000 };
       results.push({ file: o.a, ...extra });
+      continue;
+    }
+    // Derivação comprovada (ver locateCrop): a imagem do designer é recorte exato de qual foto oficial, e onde.
+    if (o.op === "derivation") {
+      const load = async (p) => { const { data, info } = await sharp(at(p)).rotate().ensureAlpha().raw().toBuffer({ resolveWithObject: true }); return { data, width: info.width, height: info.height }; };
+      const a = await load(o.a);
+      let transparent = 0;
+      for (let i = 3; i < a.data.length; i += 4) if (a.data[i] < 250) transparent += 1;
+      // Recorte de fundo (transparência) não é comprovável pixel a pixel aqui: fica não verificado (segurança primeiro).
+      if (transparent > a.width * a.height * 0.001) { results.push({ file: o.a, width: a.width, height: a.height, match: null, reason: "imagem com transparência (recorte de fundo não comprovável)" }); continue; }
+      let match = null, reasons = [];
+      for (const src of (o.sources ?? []).slice(0, 6)) {
+        const found = locateCrop(a, await load(src));
+        if (found.verified) { match = { source: src, region: found.region, mean: found.mean, changedShare: found.changedShare }; break; }
+        reasons.push(`${src.split("/").pop()}: ${found.reason}`);
+      }
+      results.push({ file: o.a, width: a.width, height: a.height, match, ...(match ? {} : { reason: reasons.join("; ").slice(0, 300) }) });
       continue;
     }
     if (o.op === "jpeg" && o.size) await sharp(at(o.in)).rotate().flatten({ background: "#ffffff" }).resize(o.size.w, o.size.h, { fit: "cover" }).jpeg({ quality: o.quality ?? 92 }).toFile(at(o.out));

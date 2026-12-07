@@ -1645,7 +1645,11 @@ async function run() {
       if (planned.blocked) { blocked.push({ ideaId: idea.id, idea: idea.externalId, mode: planned.plan.mode, reason: "REFERENCE_MISSING", guidance: planned.plan.blockers.filter(item => item.blocking).map(item => item.message) }); return undefined; }
       // Pauta em camadas: na peça única de software que ficou conceitual, as telas reais continuam DISPONÍVEIS ao Diretor
       // (composição livre) — usar ou não é decisão da estratégia dele, nunca obrigação da palavra "sistema" na pauta.
-      const offerScreens = planned.plan.mode === "software" || (briefLayers && request.freeLayout === true && creative.businessKind === "software" && planned.plan.mode === "conceptual" && idea.format !== "carousel");
+      // Estratégias com kit próprio (designer, peça completa, híbrida; o piloto manda `ownKit`/`strategyProducts`): as telas
+      // também vão ao KIT — antes só iam com a composição livre ligada, e uma pauta de software que o plano tornou
+      // conceitual chegava ao designer sem nenhuma tela real (auditoria de 07/12/2026, após a CMKV-020 sem o produto).
+      const ownKit = request.ownKit === true || request.strategyProducts === true;
+      const offerScreens = planned.plan.mode === "software" || (creative.businessKind === "software" && planned.plan.mode === "conceptual" && idea.format !== "carousel" && ((briefLayers && request.freeLayout === true) || ownKit));
       const screenCatalog = context.captures.length && offerScreens ? await screenCatalogFor(context.captures, planned, idea).catch(() => []) : [];
       // Produto físico na composição livre: só quando o piloto pede (VORIX_FREE_LAYOUT_PRODUCTS) e a pauta é peça única.
       // Estratégias com kit próprio (designer, peça completa, híbrida): as fotos oficiais vão para o KIT — sem elas o designer

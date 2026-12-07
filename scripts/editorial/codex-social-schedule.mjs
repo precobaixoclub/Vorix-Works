@@ -22,8 +22,8 @@ import { loadCreativeReferences, referenceLines } from "./creative-references.mj
 import { createRelay, NO_PHOTO_LINE, relayModelFor, relayUsageRow } from "./ai-relay.mjs";
 import { capabilitiesForBrief, describeProvider, directorSchemaFor } from "./ai-providers.mjs";
 import { saveVersion } from "./version-store.mjs";
-import { artImprovement, availableStrategies, commercialProblems, ownKitStrategiesOn, pickStrategy, STRATEGIES, strategyBriefLines, usesOwnProduction, versionChoice, withStrategy } from "./creative-strategies.mjs";
-import { adoptReturn, contactSheetFiles, copyDesignFiles, designEvidence, designerContainerSession, designerLimits, designerPreflight, designerPrompt, designerSmokeRender, designerSchema, designPackage, fullAdEvidence, fullAdOps, fullAdPrompt, fullAdSchema, IMGTOOL, keepRejectedImages, keptApprovedText, loadDesignSource, missingReferences, ocrTextGaps, prepareDesignKit, referenceProblems, renderDesignKit, repairLogoReferences, restoreProtected, runCapture, sansMarginName, saveDesignSource, snapshotProtected } from "./design-studio.mjs";
+import { artImprovement, assetCapacityLines, availableStrategies, commercialProblems, kitAssetGaps, ownKitStrategiesOn, pickStrategy, STRATEGIES, strategyBriefLines, usesOwnProduction, versionChoice, withStrategy } from "./creative-strategies.mjs";
+import { adoptReturn, contactSheetFiles, verifyDerivedProducts, copyDesignFiles, designEvidence, designerContainerSession, designerLimits, designerPreflight, designerPrompt, designerSmokeRender, designerSchema, designPackage, fullAdEvidence, fullAdOps, fullAdPrompt, fullAdSchema, IMGTOOL, keepRejectedImages, keptApprovedText, loadDesignSource, missingReferences, ocrTextGaps, prepareDesignKit, referenceProblems, renderDesignKit, repairLogoReferences, restoreProtected, runCapture, sansMarginName, saveDesignSource, snapshotProtected } from "./design-studio.mjs";
 
 const basedir = new URL("./", import.meta.url);
 const agentHome = "/var/lib/vorix-codex";
@@ -796,7 +796,7 @@ async function runWorkspace(workspaceId) {
   if (redo) console.error(JSON.stringify({ workspace: workspaceId, redoPlan: { headline: redo.text.headline, body: redo.text.body, changeProduct: redo.changeProduct, imageCorrection: redo.imageCorrection, captionChanged: Boolean(redo.caption), criteria: redo.criteria, reconsiderConcept: redo.reconsiderConcept } }));
   // Refação direcionada: o backend cruza o motivo com a leitura do Codex e devolve o escopo (o que muda, o que fica).
   const redoRequest = redo ? { textOverride: redo.text, ...(redoJob.previousCopy?.headline ? { previousCopy: redoJob.previousCopy } : {}), redoReason: redoJob.reason, redoCodex: redo.codex, previousProducts: redoJob.previousProducts ?? [], previousVersionProducts: redoJob.previousVersionProducts ?? [] } : {};
-  const selection = await callContainer(backend, { ...key, action: "select", allowCreate: submitting && !onlyIdea && !onlyFormat, ...(onlyFormat ? { format: onlyFormat } : {}), ...(ownKitStrategiesOn() ? { strategyProducts: true } : {}), skipIdeaIds: onlyIdea ? [] : reviewSkipIds(await readReviewQueue(), workspaceId), ...(FREE_LAYOUT ? { freeLayout: true } : {}), ...(FREE_LAYOUT_PRODUCTS ? { freeLayoutProducts: true } : {}), ...(FREE_LAYOUT_REDO && redoJob?.previousLayouts?.length ? { freeLayoutRedo: true } : {}), ...(BRIEF_LAYERS ? { briefLayers: true } : {}), ...(capabilitiesForBrief(provider) ? { capabilities: capabilitiesForBrief(provider) } : {}), ...redoRequest });
+  const selection = await callContainer(backend, { ...key, action: "select", allowCreate: submitting && !onlyIdea && !onlyFormat, ...(onlyFormat ? { format: onlyFormat } : {}), ...(ownKitStrategiesOn() ? { strategyProducts: true, ownKit: true } : {}), skipIdeaIds: onlyIdea ? [] : reviewSkipIds(await readReviewQueue(), workspaceId), ...(FREE_LAYOUT ? { freeLayout: true } : {}), ...(FREE_LAYOUT_PRODUCTS ? { freeLayoutProducts: true } : {}), ...(FREE_LAYOUT_REDO && redoJob?.previousLayouts?.length ? { freeLayoutRedo: true } : {}), ...(BRIEF_LAYERS ? { briefLayers: true } : {}), ...(capabilitiesForBrief(provider) ? { capabilities: capabilitiesForBrief(provider) } : {}), ...redoRequest });
   // Pautas bloqueadas (sem material obrigatório ou referência que não carrega): revisão manual, sem gerar.
   for (const item of selection.blocked ?? []) {
     if (item.ideaId) await sendToReview(workspaceId, { ideaId: item.ideaId, idea: item.idea, reason: `${item.reason}: ${(item.guidance ?? []).join(" ")}` });
@@ -810,6 +810,10 @@ async function runWorkspace(workspaceId) {
   // COTA JÁ SABIDA ESGOTADA (estado gravado ou descoberta nesta execução): a peça pausa ANTES de começar — sem pesquisa
   // (Claude) nem Diretor. Produto físico segue (a composição controlada com a foto do catálogo não depende do Codex).
   if (codexQuota && mode !== "select" && plan.mode !== "physical_product" && !pendingRedo) throw new Error(`COTA_CODEX: ${codexQuota} — peça pausada antes de começar (nenhuma chamada ao Codex).`);
+  // KIT COMPLETO ANTES DE QUALQUER SESSÃO CRIATIVA (07/12/2026, CMKV-020): ativo real exigido que não chegou da seleção
+  // para aqui — antes do Diretor, da pesquisa e do designer (nenhum token gasto).
+  const kitGaps = mode !== "select" && !pendingRedo ? kitAssetGaps(selection) : [];
+  if (kitGaps.length) throw new Error(`PREFLIGHT: kit incompleto antes de qualquer sessão criativa — ${kitGaps.join(" · ")}`);
   if (mode === "select") {
     return { brand: brand.name, idea: idea.externalId, title: idea.title, mode: plan.mode, modeReasons: plan.modeReasons, autoSelected: plan.autoSelected,
       screens: plan.screens.map(item => ({ archetype: item.spec.composition.archetype, operation: item.spec.composition.operation, references: item.transmitted.map(ref => `${ref.role}:${ref.id}`) })),
@@ -1041,6 +1045,10 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
         }
         directionPrompt = `${directionPrompt}\nFOTOS OFICIAIS DO PRODUTO anexadas (imagens ${productShots.map((_, index) => first + index).join(", ")}): ${productShots.map((item) => `${item.key} = ${item.label} (${item.width}×${item.height})`).join("; ")}. São as fotos reais do catálogo: entram na arte pelo arquivo (elemento "product", recorte ou moldura), sem redesenho — a camiseta, a cor e a estampa são exatamente estas.`;
       }
+      // CAPACIDADE VISUAL DOS ATIVOS (07/12/2026, CMKV-020): antes de escolher o conceito, o Diretor sabe até onde cada foto
+      // ou tela anexada pode ser ampliada com nitidez — a promessa visual precisa caber no material.
+      const capacity = assetCapacityLines({ products: productShots, screens: selection.creativeBrief.screens?.length ? (selection.screenCatalog ?? []) : [] });
+      if (capacity.length) directionPrompt = [directionPrompt, ...capacity].join(String.fromCharCode(10));
       // REFERÊNCIAS DE EXCELÊNCIA (experimental, só com VORIX_ART_REFERENCES): nível de acabamento, nunca molde.
       if (excellence.length) {
         const first = screenImages.length + 1;
@@ -1646,7 +1654,18 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
             // Com o relay, piloto e operador usam a MESMA pasta da execução (renders sequenciais, nunca simultâneos).
             const render = await renderDesignKit({ kit, out, isolatedRun: host.isolatedRun, chown: (paths) => own(...paths), cacheDir: renderCacheDir });
             if (!render.ok) throw new Error(`${/^imagem public\//.test(render.error) || render.kind === "code" ? "MECANICO: " : ""}render do designer: ${render.error}`);
-            evidence = designEvidence(render.checks, inventory);
+            // DERIVAÇÃO COMPROVADA (07/12/2026, CMKV-020): recorte EXATO da foto oficial em arquivo novo vale como o produto
+            // (conferido pixel a pixel no contêiner, sem IA); o que não for recorte fiel continua imagem decorativa.
+            let measured = inventory;
+            if (inventory.products?.length) {
+              const derivationStarted = Date.now();
+              const derivation = await verifyDerivedProducts({ kit, inventory, locate: (requests) => imgOps(requests.map((item) => ({ op: "derivation", a: `kit/public/${item.a}`, sources: item.sources.map((file) => `kit/public/${file}`) }))) })
+                .catch((error) => ({ derived: [], unverified: [{ file: "*", reason: `conferência indisponível: ${String(error?.message ?? error).slice(0, 160)}` }] }));
+              if (derivation.derived.length) measured = { ...inventory, products: [...inventory.products, ...derivation.derived] };
+              if (derivation.derived.length || derivation.unverified.length) operations.push({ step: `tela ${i + 1}`, operation: "asset_derivation", engine: "local:conferência pixel a pixel (sem IA)", outcome: derivation.derived.length ? "ok" : "kept", durationMs: Date.now() - derivationStarted,
+                detail: [...derivation.derived.map((item) => `${item.file} = recorte exato de ${item.derivedFrom} (${item.region.x},${item.region.y} ${item.region.w}×${item.region.h}, diferença ${item.mean}) — vale como o produto`), ...derivation.unverified.map((item) => `${item.file}: não comprovado (${item.reason})`)].join(" | ").slice(0, 600) });
+            }
+            evidence = designEvidence(render.checks, measured);
             image = (await readFile(render.file)).toString("base64");
             // Fonte desta rodada (código + imagens do designer): a versão USADA é guardada no fim, para a refação.
             await copyDesignFiles(kit, join(out, "fonte")).catch(() => undefined);

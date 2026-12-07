@@ -299,6 +299,8 @@ export function creativeBriefLines(input: CreativeBriefInput): string[] {
     ...list("O QUE A VORIX PRODUZ SOZINHA:", inventory.produceLocally),
     ...list("O QUE O MOTOR DE IMAGEM GERA:", inventory.imageEngine),
     ...list("NÃO DISPONÍVEL (troque por outra execução, nunca finja):", inventory.unavailable),
+    // 07/12/2026 (CMKV-020): FOTOGRAFIA existente ≠ FILMAGEM inexistente — a foto do catálogo não torna o conceito inviável.
+    `usesRealisticFootage: fotografia, filmagem e vídeo são materiais diferentes — marque true só quando o conceito depende de FILMAGEM ou VÍDEO realista de pessoas, gestos ou processo que não está em MATERIAIS QUE JÁ EXISTEM; usar a foto oficial do produto, uma captura de tela ou outra imagem existente é false.`,
     ...list("REFERÊNCIAS DA MARCA (inspiram direção, ritmo e acabamento; não copie):", (input.references ?? []).map((item) => `${item.name}${item.guidance ? `: ${item.guidance}` : ""}`)),
     ...list("CONCEITOS RECENTES DESTA MARCA (não repita nem faça quase igual):", (input.recentConcepts ?? []).map((item) => `${item.name}${item.language ? ` (${item.language})` : ""}${item.idea ? ` — ${item.idea}` : ""}`)),
     ...list("APRENDIZADO DA MARCA (reprovações recorrentes — não repita):", (input.lessons ?? []).filter((item) => !isPositiveLesson(item))),
@@ -406,7 +408,10 @@ export const creativeDirectionSchema = {
         required: ["id", "name", "language", "idea", "hook", "story", "reveal", "closing", "visualDevice", "resources", "usesRealisticFootage", "impact", "originality", "feasibility", "brandFit", "clarity"],
         properties: {
           id: { type: "string", enum: ["A", "B", "C"] }, name: text, language: text, idea: text, hook: text, story: text, reveal: text, closing: text, visualDevice: text,
-          resources: { type: "array", items: text }, usesRealisticFootage: { type: "boolean" },
+          resources: { type: "array", items: text },
+          // 07/12/2026 (CMKV-020): sem descrição, o Diretor marcou "true" nos 3 conceitos por usarem a FOTO oficial do
+          // catálogo — todos foram descartados como "filmagem inexistente" e a escolha virou "fallback".
+          usesRealisticFootage: { type: "boolean", description: "true SOMENTE se o conceito depende de FILMAGEM/VÍDEO realista de pessoas, gestos ou processo (material que não existe). Usar foto oficial do produto, captura de tela ou outra imagem listada em MATERIAIS QUE JÁ EXISTEM é false." },
           impact: int15, originality: int15, feasibility: int15, brandFit: int15, clarity: int15,
         },
       },

@@ -133,6 +133,32 @@ export async function repairLogoReferences({ kit, missing, inventory, rejectedDi
   return { repaired, unresolved };
 }
 
+/**
+ * PRODUTO POR DERIVAÇÃO COMPROVADA (07/12/2026, CMKV-020): o designer pode preparar o close do produto num arquivo novo
+ * (recorte da foto oficial). Cada imagem nova que a arte usa é localizada DENTRO das fotos oficiais e conferida pixel a
+ * pixel no contêiner (imgtool "derivation"); só o recorte fiel (mesma escala, sem retoque, cor ou desenho) passa a valer
+ * como aquela foto oficial — mesmo produto, código e variante — para a medição e o Quality Gate. O resto segue como imagem
+ * decorativa, exatamente como antes. `locate(pedidos)` → resultados do imgtool. Devolve { derived, unverified }.
+ */
+export async function verifyDerivedProducts({ kit, inventory, locate }) {
+  const products = inventory?.products ?? [];
+  if (!products.length) return { derived: [], unverified: [] };
+  const own = new Set([...(inventory.logos ?? []), ...(inventory.captures ?? []), ...products, ...(inventory.references ?? []), ...(inventory.generated ?? [])].map((item) => item.file));
+  const used = [...new Set((await staticReferences(kit)).map((item) => item.name))]
+    .filter((name) => !own.has(name) && SAFE_NAME.test(name) && /\.(png|jpe?g|webp)$/i.test(name) && existsSync(join(kit, "public", name)));
+  if (!used.length) return { derived: [], unverified: [] };
+  const results = await locate(used.map((name) => ({ a: name, sources: products.map((item) => item.file) })));
+  const derived = [], unverified = [];
+  for (const [index, name] of used.entries()) {
+    const result = results?.[index];
+    const from = result?.match?.source ? String(result.match.source).split("/").pop() : undefined;
+    const product = from && products.find((item) => item.file === from);
+    if (product && result.match.region) derived.push({ ...product, file: name, derivedFrom: product.file, region: result.match.region, mean: result.match.mean });
+    else unverified.push({ file: name, reason: result?.reason ?? "sem resultado da conferência" });
+  }
+  return { derived, unverified };
+}
+
 /** Troca staticFile("de") por staticFile("para") no código de src/art (só essa string). Devolve os arquivos alterados. */
 async function replaceStaticFile(kit, from, to) {
   const changed = [];
@@ -289,7 +315,7 @@ function assetsText(inventory) {
   return list([
     `LOGO OFICIAL: ${logos.join(" | ")}.`,
     inventory.captures.length ? `TELAS REAIS DO PRODUTO (capturas, ambiente de demonstração): ${inventory.captures.map((item) => `${item.file} = ${item.label ?? item.key} (${item.width}×${item.height}${item.devicePixelRatio > 1 ? `, densidade ${item.devicePixelRatio}×` : ""})${item.reading?.length ? ` — leitura: ${item.reading.slice(0, 6).join(" · ")}` : ""}`).join(" | ")}. Usar tela NÃO é obrigatório.` : "",
-    inventory.products.length ? `FOTOS OFICIAIS DO PRODUTO: ${inventory.products.map((item) => `${item.file} = ${item.label ?? item.key} (${item.width}×${item.height})`).join(" | ")}. A peça mostrada é esta foto (sem redesenho). Close, recorte ou ampliação do produto: use o PRÓPRIO arquivo P… e recorte por CSS (contêiner com overflow hidden + escala/objectPosition) — o Quality Gate só reconhece o produto pela foto oficial e barra abaixo de 12% da arte; recorte salvo em arquivo novo não conta como produto.` : "",
+    inventory.products.length ? `FOTOS OFICIAIS DO PRODUTO: ${inventory.products.map((item) => `${item.file} = ${item.label ?? item.key} (${item.width}×${item.height})`).join(" | ")}. A peça mostrada é esta foto (sem redesenho). Close, recorte ou ampliação do produto: recorte o PRÓPRIO arquivo P… por CSS (contêiner com overflow hidden + escala/objectPosition) ou salve um recorte EXATO dele em arquivo novo (crop, sem redimensionar, recolorir, retocar nem tirar o fundo) — o motor confere pixel a pixel que o arquivo novo é recorte da foto oficial e o conta como o produto; qualquer outra transformação não conta. O Quality Gate barra produto abaixo de 12% da arte.` : "",
     inventory.generated.length ? `IMAGENS GERADAS PARA ESTA PEÇA: ${inventory.generated.map((item) => `${item.file} = ${item.label}`).join(" | ")}.` : "",
     inventory.references.length ? `REFERÊNCIAS DE EXCELÊNCIA (nível de acabamento esperado, de OUTRAS pautas — nunca molde: não repita conceito, composição, título nem estrutura): ${inventory.references.map((item) => `${item.file} = ${item.label}`).join(" | ")}.` : "",
   ]);
@@ -418,7 +444,7 @@ export function designerPrompt({ pkgText, workdir = "/kit", render = "node /kit/
     `AUTONOMIA: a linguagem visual, a composição, a tipografia, o uso das cores, dos ativos e dos recursos gráficos são decisão sua. Nada é obrigatório quanto à forma (foto, tela, recorte, metáfora, tipografia pura, profundidade, máscaras, gradientes, blend modes, grid quebrado, perspectiva). Use o que servir à ideia — inclusive quantos e quais ativos usar (nenhum ativo listado é obrigatório; não repita a composição de outra peça só porque os ativos são os mesmos).`,
     `ONDE ESTÁ TUDO: escreva ${workdir}/src/art/Art.tsx (pode criar ${workdir}/src/art/*.tsx). Arquivos em ${workdir}/public (staticFile("nome")) — os nomes estão no inventário acima.${contact.length ? ` ${workdir}/public/_contato.jpg mostra os ativos numa imagem só, nesta ordem (esquerda→direita, cima→baixo): ${contact.join(", ")}.` : ""} Fontes por nome: Inter, Archivo (wdth 62–125%), Bricolage Grotesque, Space Grotesk, Manrope, Sora, DM Sans, Fraunces, Playfair Display, Barlow Condensed (700), DM Serif Display (400).${tools ? ` ${tools}` : ""}`,
     `MARCAÇÕES: logo com <Img src={staticFile("logo-N.png")} data-protect="logo">; cada tela real com data-protect="screen"; produto/rosto com data-protect="product"/"face". Dê nome aos objetos da cena com data-el="nome" (ex.: data-el="calendario"). SOBREPOSIÇÃO INTENCIONAL (texto ou objeto sobre outro, de propósito) é declarada no elemento de cima ou no de baixo: data-overlap-ok="nome-do-outro" (texto = "texto"; "*" = qualquer) — sem declaração, a medição acusa texto encostado ou sobre objeto, objeto cobrindo texto e produto/tela/logo coberto. Use EXATAMENTE as palavras do texto aprovado acima.`,
-    `LIMITES DO CÓDIGO: importe só react, remotion, @remotion/* e arquivos seus de src/art/; sem console, window, document, rede, require ou import dinâmico (o código roda na página que mede a arte e seria recusado). Imagens que você preparar (textura, máscara, fundo) ganham NOME NOVO em public/ (ex.: textura-fundo.png); nomes começando por logo, M1…, P1…, R1…, G1… ou _ são reservados do motor e recusados. O LOGO entra sempre por um arquivo do motor (logo-N.png, logo-negativo.png ou as versões "-sem-margem" já recortadas pelo motor), sem recorte nem edição sua — tamanho e respiro por CSS.`,
+    `LIMITES DO CÓDIGO: importe só react, remotion, @remotion/* e arquivos seus de src/art/; sem console, window, document, rede, require ou import dinâmico (o código roda na página que mede a arte e seria recusado). Imagens que você preparar ganham NOME NOVO em public/ (ex.: recorte-gola.png); nomes começando por logo, M1…, P1…, R1…, G1… ou _ são reservados do motor e recusados. O LOGO entra sempre por um arquivo do motor (logo-N.png, logo-negativo.png ou as versões "-sem-margem" já recortadas pelo motor), sem recorte nem edição sua — tamanho e respiro por CSS.`,
     `RENDERIZAR: \`${render}\` → a linha final traz os "problems" medidos (margem 40 px, texto cortado, corpo mínimo 26 px, textos sobrepostos, colisão de texto com objeto, área protegida coberta, logo, texto aprovado presente, imagem ampliada), as MEDIDAS de cada tela (cada texto: início, corpo, caixa x,y largura×altura; cada imagem: arquivo, caixa, ampliação) e, quando houver, "toConfirm" (contato com imagem que você confere olhando) e "intentional" (o que você declarou). ${look} (prévia 720×900) a cada rodada e julgue como diretor de arte: impacto, originalidade, sofisticação, clareza comercial, legibilidade no celular, fidelidade à marca e aos ativos. A arte inteira (arte-1.png) só para conferir detalhe fino.`,
     kind === "melhoria" ? `MELHORIA ARTÍSTICA (rodada ${round}): a sua versão anterior foi APROVADA tecnicamente, mas a direção de arte ficou abaixo do alvo. O código dela já está em ${workdir}/src/art/Art.tsx e a arte em ${workdir}/public/_anterior.jpg — parta dela (não recomece do zero) e eleve o que a revisão apontou: ${fixes.slice(0, 9).join(" | ")}. Uma mudança que piore a leitura ou o produto será descartada (a melhor versão é preservada).` : "",
     kind === "refacao" ? `REFAÇÃO — o cliente REPROVOU a versão anterior. Motivo literal: "${String(redo?.reason ?? "").slice(0, 500)}".${redo?.criteria?.length ? ` Critérios verificáveis que a nova arte precisa cumprir: ${redo.criteria.slice(0, 6).join(" | ")}.` : ""}${redo?.keep ? ` Manter igual: ${redo.keep}.` : ""}${redo?.change ? ` Mudar: ${redo.change}.` : ""}${redo?.code === false ? ` O código da versão reprovada não está disponível; a arte reprovada está em ${workdir}/public/_anterior.jpg —` : ` O código da versão reprovada está em ${workdir}/src/art/Art.tsx e a arte reprovada em ${workdir}/public/_anterior.jpg:`} corrija a CAUSA do motivo no nível que ele exige (ajuste pontual, nova composição ou nova ideia visual) e preserve o que o cliente não criticou.${fixes.length ? ` Também: ${fixes.slice(0, 6).join(" | ")}.` : ""}` : "",
@@ -491,7 +517,10 @@ export function designEvidence(checks, inventory) {
     if (!shown) continue;
     screens.push({ captureId: item.id, key: item.key, rect: shown.box, scale: shown.upscale, devicePixelRatio: item.devicePixelRatio ?? 1, feature: item.feature, sourceRegion: { x: 0, y: 0, w: shown.natural?.w ?? item.width, h: shown.natural?.h ?? item.height } });
   }
-  const productShown = inventory.products.map((item) => ({ item, image: images.filter((image) => image.src === item.file).sort((a, b) => b.box.w * b.box.h - a.box.w * a.box.h)[0] })).find((entry) => entry.image);
+  // O MAIOR produto mostrado (foto oficial ou recorte comprovado dela) — antes valia o primeiro da lista, e a miniatura
+  // da P1 escondia o close em tela cheia.
+  const productShown = inventory.products.map((item) => ({ item, image: images.filter((image) => image.src === item.file).sort((a, b) => b.box.w * b.box.h - a.box.w * a.box.h)[0] }))
+    .filter((entry) => entry.image).sort((a, b) => b.image.box.w * b.image.box.h - a.image.box.w * a.image.box.h)[0];
   const logoFiles = new Set(inventory.logos.map((item) => item.file));
   const logoImage = images.find((image) => logoFiles.has(image.src));
   const logoProblems = problems.filter((item) => /logo/i.test(item));
@@ -505,7 +534,7 @@ export function designEvidence(checks, inventory) {
     text: { overflow, marginOk: !margin, issues },
     texts: (probe.texts ?? []).map((item) => ({ text: item.text, size: item.fontSize, family: item.family, box: item.box })).slice(0, 20),
     // Fotos oficiais que o DOM mostrou (a revisão confere a fidelidade de cada uma contra a miniatura do catálogo).
-    productsShown: inventory.products.filter((item) => images.some((image) => image.src === item.file)).map((item) => item.id),
+    productsShown: [...new Set(inventory.products.filter((item) => images.some((image) => image.src === item.file)).map((item) => item.id))],
     // Colisões que a medição não decide sozinha (imagem com transparência) e as declaradas intencionais pelo designer:
     // vão à revisão visual — a primeira para confirmar, a segunda para julgar se está bem resolvida.
     overlaps: { toConfirm: (checks?.screens?.[0]?.toConfirm ?? []).map(String).slice(0, 8), intentional: (checks?.screens?.[0]?.intentional ?? []).map(String).slice(0, 8) },

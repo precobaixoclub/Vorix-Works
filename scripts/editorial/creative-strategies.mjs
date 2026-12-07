@@ -71,6 +71,65 @@ const on = (value) => ["1", "on", "true", "yes", "sim"].includes(String(value ??
  */
 export const ownKitStrategiesOn = (env = process.env) => Object.values(STRATEGIES).some((item) => item.flag && on(env[item.flag]));
 
+/**
+ * KIT COMPLETO ANTES DE QUALQUER SESSÃO CRIATIVA (07/12/2026, CMKV-020: o Diretor e o designer r1 rodaram — US$ 0,52 — antes
+ * de se descobrir que o kit não tinha a camiseta). Com estratégia de kit próprio numa peça única, os ativos REAIS que a
+ * pauta exige precisam ter chegado da seleção: fotos oficiais do produto (com o arquivo) e telas reais do sistema. Devolve
+ * a lista do que falta (vazia = pode seguir). Determinístico, sem IA.
+ */
+export function kitAssetGaps(selection, { env = process.env } = {}) {
+  const plan = selection?.plan;
+  if (!plan || !ownKitStrategiesOn(env)) return [];
+  if (selection.idea?.format === "carousel" || (plan.screens?.length ?? 0) !== 1) return [];
+  const refs = plan.screens.flatMap((screen) => [...(screen.spec?.requiredReferences ?? []), ...(screen.transmitted ?? [])]);
+  const gaps = [];
+  if (plan.mode === "physical_product") {
+    const loaded = (selection.productCatalog ?? []).filter((item) => selection.assets?.[item.id]?.data);
+    if (!loaded.length) gaps.push("foto oficial do produto ausente no catálogo do kit (a peça de produto físico não pode ser composta sem ela)");
+    const wanted = [...new Set(refs.filter((ref) => ref.role === "product_photo" || ref.role === "product_variant").map((ref) => ref.id))];
+    const missing = loaded.length ? wanted.filter((id) => !loaded.some((item) => item.id === id)) : [];
+    if (missing.length && missing.length === wanted.length) gaps.push(`nenhuma das fotos exigidas pela pauta chegou ao kit (${missing.join(", ")})`);
+  }
+  if (plan.mode === "software") {
+    const catalog = selection.screenCatalog ?? [];
+    if (!catalog.length) gaps.push("tela real do sistema ausente no catálogo do kit (pauta de software)");
+    const wanted = [...new Set(refs.filter((ref) => ref.role === "software_capture").map((ref) => ref.id))];
+    const missing = wanted.filter((id) => !catalog.some((item) => item.id === id));
+    if (catalog.length && missing.length) gaps.push(`tela exigida pela pauta fora do catálogo do kit (${missing.join(", ")})`);
+  }
+  return gaps;
+}
+
+/**
+ * CAPACIDADE VISUAL DOS ATIVOS (07/12/2026, CMKV-020: o conceito prometia mostrar a costura "de perto" e a foto oficial,
+ * 1281×1600, não sustenta um macro — a peça saiu com ampliação de 1,05× e a promessa sem prova). O Diretor conhece, antes de
+ * escolher o conceito, até onde cada foto/tela pode ser ampliada com nitidez (a medição acusa acima de 1,6× do arquivo).
+ */
+export const MAX_ASSET_UPSCALE = 1.6;
+export function assetCapacityLines({ products = [], screens = [], canvas = { w: 1080, h: 1350 } } = {}) {
+  const fill = (item) => {
+    const w = Math.ceil(canvas.w / MAX_ASSET_UPSCALE), h = Math.ceil(canvas.h / MAX_ASSET_UPSCALE);
+    const share = Math.min(1, Math.max(w / item.width, h / item.height));
+    return { w, h, share };
+  };
+  const lines = [];
+  const sized = (list) => list.filter((item) => Number(item.width) > 0 && Number(item.height) > 0);
+  for (const item of sized(products)) {
+    const { w, h, share } = fill(item);
+    lines.push(`- ${item.key} (${item.width}×${item.height}): ${share >= 0.95 ? "a foto inteira já é o limite — não há close nítido além dela" : `o maior close nítido em arte inteira é um trecho de ${w}×${h} px da foto (≈ ${Math.round(share * 100)}% da largura)`}; num quadro menor, o trecho pode ser proporcionalmente menor. Detalhe que ocupa menos do que isso na foto (costura, textura do tecido, etiqueta, acabamento fino) NÃO aparece com nitidez.`);
+  }
+  for (const item of sized(screens)) {
+    const dpr = Number(item.devicePixelRatio) > 1 ? item.devicePixelRatio : 1;
+    lines.push(`- ${item.key} (${item.width}×${item.height}${dpr > 1 ? `, densidade ${dpr}×` : ""}): textos pequenos da interface só ficam legíveis com ampliação de até ${MAX_ASSET_UPSCALE}× do arquivo — um trecho estreito esticado para a arte inteira fica borrado.`);
+  }
+  if (!lines.length) return [];
+  return [
+    "CAPACIDADE VISUAL DOS ATIVOS (o que cada um consegue provar com nitidez; ampliação máxima " + `${MAX_ASSET_UPSCALE}× do arquivo):`,
+    ...lines,
+    "A PROMESSA VISUAL CABE NO MATERIAL: se a mensagem depende de um detalhe que nenhum ativo mostra com nitidez nessa escala, escolha outro ativo ou outra abordagem comercial (benefício, uso, estilo, resultado). Nunca amplie além disso, nunca desenhe o detalhe que a foto não tem e nunca prometa mostrar o que a imagem não sustenta.",
+  ];
+}
+
 export function availableStrategies({ env = process.env, capabilities = {}, singleImage = true, redo = false, redoStrategy, freeLayout = true, quotaBlocked = false } = {}) {
   const offered = [];
   const refused = [];

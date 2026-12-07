@@ -136,7 +136,7 @@ test("estratégia com kit próprio pede as fotos oficiais do produto; sem elas, 
   assert.equal(ownKitStrategiesOn({ VORIX_STRATEGY_HYBRID: "1" }), true);
   assert.equal(ownKitStrategiesOn({ VORIX_FREE_LAYOUT: "on" }), false);
   const schedule = source("scripts/editorial/codex-social-schedule.mjs");
-  assert.match(schedule, /\.\.\.\(ownKitStrategiesOn\(\) \? \{ strategyProducts: true \} : \{\}\),/);
+  assert.match(schedule, /\.\.\.\(ownKitStrategiesOn\(\) \? \{ strategyProducts: true, ownKit: true \} : \{\}\),/);
   const guard = schedule.indexOf('if (plan.mode === "physical_product" && !(inventory.products ?? []).length) throw new Error("PREFLIGHT:');
   assert.ok(guard > 0 && guard < schedule.indexOf("const pre = await designerPreflight("), "a falta do produto barra ANTES da verificação prévia e da sessão");
   const backend = source("scripts/editorial/codex-social-backend.mjs");
@@ -169,12 +169,12 @@ test("render do designer acusa produto oficial abaixo de 12% (recorte em arquivo
       await writeFile(join(kit, "src", "art", "Art.tsx"), `export const Art = () => null;\n// ${images.join(" ")}\n`);
       return JSON.parse(execFileSync(process.execPath, [join(kit, "render.mjs")], { encoding: "utf8", env: { ...process.env, VORIX_KIT_DIR: kit, VORIX_OUT_DIR: out } }).trim().split("\n").at(-1));
     };
-    // r1 real: o close veio de um arquivo derivado; a foto oficial só na miniatura (≈ 3%).
-    const r1 = await render(["recorte-gola-manga.png @0,0 1080x1350 ×1.05", "P1.png @836,1040 200x250", "logo-negativo-sem-margem.png @44,54 178x66"]);
+    // Foto oficial só na miniatura (≈ 3%) e nenhum recorte grande: problema no próprio render do designer.
+    const r1 = await render(["P1.png @836,1040 200x250", "logo-negativo-sem-margem.png @44,54 178x66"]);
     assert.equal(r1.problems.length, 1);
     assert.match(r1.problems[0], /produto oficial pequeno: P1\.png ocupa 3% da arte — o Quality Gate exige 12%/);
     assert.equal(r1.preserved, undefined, "com o problema, não vira versão válida");
-    const none = await render(["recorte-gola-manga.png @0,0 1080x1350"]);
+    const none = await render(["selo.png @0,0 200x200"]);
     assert.match(none.problems[0], /nenhuma foto oficial \(P1\.png…\) na arte/);
     // r2 real: o próprio P1.png ampliado por CSS (caixa maior que o quadro) — passa e vira versão válida.
     const r2 = await render(["P1.png @-120,-60 1300x1624 ×1.05", "P1.png @836,1040 200x250"]);
@@ -183,6 +183,6 @@ test("render do designer acusa produto oficial abaixo de 12% (recorte em arquivo
     assert.ok(existsSync(join(out, "valida", "src", "art", "Art.tsx")));
   } finally { await rm(dir, { recursive: true, force: true }); }
   const studio = source("scripts/editorial/design-studio.mjs");
-  assert.match(studio, /use o PRÓPRIO arquivo P… e recorte por CSS/);
-  assert.doesNotMatch(studio, /ganham NOME NOVO em public\/ \(ex\.: recorte-P1\.png\)/, "o briefing não sugere mais recorte do produto em arquivo novo");
+  assert.match(studio, /recorte o PRÓPRIO arquivo P… por CSS .* ou salve um recorte EXATO dele em arquivo novo/);
+  assert.match(studio, /o motor confere pixel a pixel que o arquivo novo é recorte da foto oficial/);
 });

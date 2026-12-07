@@ -8,9 +8,10 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { parseCodexEvents } from "./codex-events.mjs";
 import { keptTextDivergence, PENDING_VALIDATION_MAX_MS, previousReasonsOf, reasonIsRepetition, redoCriteria, redoDecision, redoPairs, redoVerdict, redoVerifyMode, redoVerifyPrompt, redoVerifySchema } from "./redo-verification.mjs";
 import { BLOCKING_CODES, finalReviewDecision, finalReviewMode, finalReviewPrompt, finalReviewSchema, parseFinalReview, requiredTextsCheck } from "./final-review.mjs";
+import { codexLoginFailure, essentialToolProblems } from "./essential-tools.mjs";
 import { assetReadingLines, factLines, locatePhrase, ocrCheck, ocrLines, ocrWordBoxes, pricesIn, wordsInRegion } from "./ocr-check.mjs";
 import { createAudit, createLedger, findInterrupted, interruptionKind, pruneAudit, pruneLedger, tokenBreakdown } from "./run-ledger.mjs";
-import { addToReviewQueue, aiReviewFromVerdict, applyLayoutPatch, ART_CRITERIA, changedParts, explainIssues, outcomeText, repeatedFailure, strategyOutcome, ART_TARGET, betterVersion, compareVersions, deterministicLayoutFix, layoutFingerprint, logoAdjustment, produceFreeScreen, produceScreen, productReviewPrompt, REVIEW_CRITERIA, REVIEW_EVIDENCE, REVIEW_STAGES, reviewSkipIds, sceneReviewFromVerdict, screenApprovals, strategyKey, versionOf } from "./creative-pipeline.mjs";
+import { addToReviewQueue, aiReviewFromVerdict, applyLayoutPatch, ART_CRITERIA, changedParts, explainIssues, outcomeText, repeatedFailure, strategyOutcome, ART_TARGET, betterVersion, compareVersions, deterministicLayoutFix, layoutFingerprint, logoAdjustment, produceFreeScreen, produceScreen, productReviewPrompt, causeOf, REVIEW_CAUSES, REVIEW_CRITERIA, REVIEW_EVIDENCE, REVIEW_STAGES, reviewSkipIds, sceneReviewFromVerdict, screenApprovals, strategyKey, versionOf } from "./creative-pipeline.mjs";
 import { buildCreativeContract, commercialFidelityLines, contractBrief, requiresRealScreen } from "./creative-contract.mjs";
 import { imageLeanArgs, leanArgs } from "./codex-lean.mjs";
 import { imageSize, resolveGeneratedImage } from "./generated-image.mjs";
@@ -20,7 +21,7 @@ import { knowledgeForIdea, knowledgeLines, loadBrandKnowledge } from "./brand-kn
 import { loadCreativeReferences, referenceLines } from "./creative-references.mjs";
 import { createRelay, NO_PHOTO_LINE, relayModelFor, relayUsageRow } from "./ai-relay.mjs";
 import { capabilitiesForBrief, describeProvider, directorSchemaFor } from "./ai-providers.mjs";
-import { artImprovement, availableStrategies, pickStrategy, STRATEGIES, strategyBriefLines, usesOwnProduction, withStrategy } from "./creative-strategies.mjs";
+import { artImprovement, availableStrategies, commercialProblems, pickStrategy, STRATEGIES, strategyBriefLines, usesOwnProduction, versionChoice, withStrategy } from "./creative-strategies.mjs";
 import { adoptReturn, contactSheetFiles, copyDesignFiles, designEvidence, designerContainerSession, designerLimits, designerPreflight, designerPrompt, designerSmokeRender, designerSchema, designPackage, fullAdEvidence, fullAdOps, fullAdPrompt, fullAdSchema, IMGTOOL, keepRejectedImages, keptApprovedText, loadDesignSource, missingReferences, ocrTextGaps, prepareDesignKit, referenceProblems, renderDesignKit, repairLogoReferences, restoreProtected, runCapture, sansMarginName, saveDesignSource, snapshotProtected } from "./design-studio.mjs";
 
 const basedir = new URL("./", import.meta.url);
@@ -351,8 +352,8 @@ const sceneReviewSchemaV2 = {
   type: "object", additionalProperties: false, required: ["criteria", "elements", "objective", "verdict", "summary"],
   properties: {
     criteria: { type: "object", additionalProperties: false, required: Object.keys(REVIEW_CRITERIA), properties: Object.fromEntries(Object.keys(REVIEW_CRITERIA).map((key) => [key, SCORE])) },
-    elements: { type: "array", items: { type: "object", additionalProperties: false, required: ["element", "problem", "severity", "stage", "evidence"],
-      properties: { element: { type: "string" }, problem: { type: "string" }, severity: { type: "string", enum: ["grave", "media", "leve"] }, stage: { type: "string", enum: REVIEW_STAGES }, evidence: { type: "string", enum: REVIEW_EVIDENCE } } } },
+    elements: { type: "array", items: { type: "object", additionalProperties: false, required: ["element", "problem", "severity", "stage", "cause", "evidence"],
+      properties: { element: { type: "string" }, problem: { type: "string" }, severity: { type: "string", enum: ["grave", "media", "leve"] }, stage: { type: "string", enum: REVIEW_STAGES }, cause: { type: "string", enum: REVIEW_CAUSES }, evidence: { type: "string", enum: REVIEW_EVIDENCE } } } },
     objective: { type: "array", items: { type: "object", additionalProperties: false, required: ["code", "detail", "evidence"],
       properties: { code: { type: "string", enum: ["informacao_falsa", "obrigatorio_ausente", "texto_cortado", "sobreposicao_leitura", "sobreposicao_objeto", "restricao_violada"] }, detail: { type: "string" }, evidence: { type: "string", enum: REVIEW_EVIDENCE } } } },
     verdict: { type: "string", enum: ["approve", "reject"] }, summary: { type: "string" },
@@ -978,24 +979,41 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
       // o que cada tela afirma (valores, rótulos) antes de escolher a que prova a mensagem. Captura baixada fica em `assets`.
       if (selection.creativeBrief.screens?.length && (selection.screenCatalog ?? []).length) {
         const readStarted = Date.now();
-        const readings = await Promise.all((selection.screenCatalog ?? []).map(async (item) => {
+        const catalog = selection.screenCatalog ?? [];
+        const readOne = async (item) => {
+          if (!assets[item.id]?.data) {
+            const fetched = await callContainer(backend, { ...key, action: "capture_asset", id: item.id }).catch(() => undefined);
+            if (fetched?.data) assets[item.id] = { data: fetched.data, devicePixelRatio: fetched.devicePixelRatio, ...(fetched.focus ? { focus: fetched.focus } : {}), feature: fetched.feature, form: fetched.form };
+          }
+          if (!assets[item.id]?.data) return { key: item.key, status: "sem_imagem" };
           try {
-            if (!assets[item.id]?.data) {
-              const fetched = await callContainer(backend, { ...key, action: "capture_asset", id: item.id }).catch(() => undefined);
-              if (fetched?.data) assets[item.id] = { data: fetched.data, devicePixelRatio: fetched.devicePixelRatio, ...(fetched.focus ? { focus: fetched.focus } : {}), feature: fetched.feature, form: fetched.form };
-            }
-            if (!assets[item.id]?.data) return undefined;
             const file = join(jobDir, `leitura-${item.key}.png`);
             await writeFile(file, Buffer.from(assets[item.id].data, "base64"), { mode: 0o644 });
             const lines = await ocrLines(file);
-            if (lines) assetReadings.set(item.key, factLines(lines));
-            return lines ? { key: item.key, lines: factLines(lines) } : undefined;
-          } catch { return undefined; }
-        }));
-        const lines = assetReadingLines(readings.filter(Boolean));
+            if (!lines) return { key: item.key, status: "indisponivel" };
+            return { key: item.key, status: "ok", lines: factLines(lines) };
+          } catch (error) { return { key: item.key, status: "falhou", error: String(error?.message ?? error).slice(0, 120) }; }
+        };
+        // DUAS POR VEZ + UMA NOVA TENTATIVA (07/12/2026, PBC-020): as dez leituras em paralelo estouravam o tempo sob carga e
+        // a etapa virava "sem leitura" em silêncio — o Diretor escolheu uma tela que contradizia a mensagem.
+        const readings = new Array(catalog.length);
+        for (let start = 0; start < catalog.length; start += 2) {
+          const part = await Promise.all(catalog.slice(start, start + 2).map(readOne));
+          part.forEach((reading, offset) => { readings[start + offset] = reading; });
+        }
+        for (const [index, reading] of readings.entries()) if (reading.status === "falhou") readings[index] = await readOne(catalog[index]);
+        for (const reading of readings) if (reading.status === "ok") assetReadings.set(reading.key, reading.lines);
+        // A tela real é a PROVA da mensagem: sem nenhuma leitura (OCR ausente ou todas falharam) a produção para aqui, antes
+        // do Diretor — nada de escolher às cegas uma tela que pode contradizer o texto.
+        if (!readings.some((reading) => reading.status === "ok")) {
+          const why = readings.map((reading) => `${reading.key}: ${reading.status}${reading.error ? ` (${reading.error})` : ""}`).join(" · ").slice(0, 300);
+          operations.push({ step: "ativos reais", operation: "asset_reading", engine: "piloto", durationMs: Date.now() - readStarted, outcome: "failed", detail: `nenhuma tela lida — ${why}` });
+          throw new Error(`PREFLIGHT: leitura das telas reais indisponível (${why})`);
+        }
+        const lines = assetReadingLines(readings);
         if (lines.length) directionPrompt = [directionPrompt, ...lines].join(String.fromCharCode(10));
-        operations.push({ step: "ativos reais", operation: "asset_reading", engine: "piloto", durationMs: Date.now() - readStarted, outcome: lines.length ? "ok" : "skipped",
-          detail: lines.length ? `${readings.filter((item) => item?.lines?.length).map((item) => `${item.key}: ${item.lines.length} linha(s) com números`).join(" · ")}`.slice(0, 300) : "sem leitura (OCR indisponível ou telas sem números)" });
+        operations.push({ step: "ativos reais", operation: "asset_reading", engine: "piloto", durationMs: Date.now() - readStarted, outcome: "ok",
+          detail: readings.map((reading) => `${reading.key}: ${reading.status === "ok" ? `${reading.lines.length} linha(s)` : reading.status}`).join(" · ").slice(0, 300) });
       }
       // GRADE (06/12/2026, prova 028d): as miniaturas trazem linhas a cada 10% — o trecho pedido é lido nelas, não adivinhado.
       if (screenImages.length && selection.creativeBrief.screens?.length) directionPrompt = `${directionPrompt}\nAs miniaturas das telas reais (S1, S2…) têm uma GRADE rosa a cada 10% com os valores nas bordas: leia nela o trecho (region) que você pede e confira o que fica DENTRO dele (barra escura, cabeçalho, menu cortado na borda) — o trecho entra na arte exatamente assim.`;
@@ -1243,6 +1261,8 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
         `- marca: cores e clima desta marca;`,
         `- naturalidade: cada elemento da cena é atual e trabalha pela mensagem — nada datado, decorativo, aleatório ou de banco de imagem.`,
         `DEFEITOS em elements: cada problema concreto com o ELEMENTO (o que na imagem), o problema, a severidade (grave = impede publicar; media = baixa a qualidade; leve = detalhe) e a ETAPA que corrige: texto (frase do título/apoio), tipografia (fonte, tamanho, peso), layout (posição, respiro, véu, corte), logo (aplicação da logo), ativo_real (trecho ou inserção da tela/produto real), fotografia (a imagem gerada: luz, objeto, pessoa, cenário), conceito (a ideia não funciona ou não é a aprovada). Não liste como defeito o estilo escolhido pelo conceito.`,
+        `CAUSA de cada defeito (cause) — o que está errado, não quem corrige: ativo (o arquivo/trecho escolhido não prova ou contradiz a mensagem — outra tela ou outro trecho resolveria), conceito (a ideia não funciona com o que a tela real mostra), comunicacao_comercial (o texto afirma o que a peça não demonstra, ou demonstra outra coisa), composicao (escala, posição, hierarquia, respiro, recorte pequeno), acabamento (tipografia, logo, detalhes de execução). Print pequeno ou ilegível é composicao, não ativo.`,
+        `DEMONSTRAÇÃO COMERCIAL (condição para aprovar): o que a tela/produto real MOSTRA tem de provar o que o texto afirma. Se os valores ou rótulos visíveis demonstram o contrário da mensagem, um caso neutro ou outra coisa (ex.: o texto fala de diferença e a tela mostra valores iguais), é defeito GRAVE (cause ativo, conceito ou comunicacao_comercial) e o veredito é reject — mesmo com a arte bonita.`,
         `EVIDÊNCIA de cada defeito e erro (evidence): "visto_na_arte" = está na arte e está inadequado (cortado, ilegível, mal posicionado…); "ausente_comprovado" = você conferiu a arte E os trechos originais e o item não está lá; "nao_verificavel" = as imagens não permitem confirmar (resolução da prévia, trecho não anexado). Falta de evidência NÃO é defeito: item não verificável não reprova a peça — antes de marcar, confira a Imagem 2.`,
         `ERROS OBJETIVOS em objective: informacao_falsa (número, preço, gráfico, depoimento, promessa ou função que não vem da pauta, dos FATOS VERIFICADOS nem da tela real — dizer com outra palavra o que a fonte diz não é informação falsa), obrigatorio_ausente, texto_cortado, sobreposicao_leitura (algo cobre o texto), sobreposicao_objeto (título, apoio, chamada ou logo passando por cima de pessoa, rosto, produto ou objeto importante da cena — uma cadeira, um bule — sem que isso seja um efeito intencional e bem resolvido), restricao_violada (o texto ou a imagem afirma ou mostra o que uma RESTRIÇÃO do contrato proíbe — em detail, a restrição e o trecho). Lista vazia se não houver.`,
         `NOTAS DE ARTE em art (inteiros 1–10) — régua de AGÊNCIA, independente das técnicas: uma peça pode ser 9 em correção e 6 em arte. Âncoras: 9–10 = peça de campanha premiável, ideia visual própria e memorável; 8 = anúncio de agência forte (protagonista dominante, tipografia trabalhada, tensão ou profundidade, nada sobrando); 6–7 = correta e limpa, mas previsível — estrutura de apresentação de sistema (título + imagem + rodapé empilhados), protagonista tímido, espaço sobrando sem função, pouco impacto; 4–5 = amadora; 1–3 = quebrada. Não dê 8+ sem apontar o que a torna de agência.`,
@@ -1606,7 +1626,7 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
             // Código de medição, briefing e texto aprovado exatamente como no preparo; ativo oficial alterado = rodada falha.
             const restored = await restoreProtected(kit, protectedKit);
             if (restored.length) note("kept", `arquivos do motor restaurados antes do render: ${restored.join(", ")}`);
-            const render = await renderDesignKit({ kit, out, isolatedRun: host.isolatedRun, chown: (paths) => own(...paths) });
+            const render = await renderDesignKit({ kit, out, isolatedRun: host.isolatedRun, chown: (paths) => own(...paths), cacheDir: join(jobDir, "cache-render") });
             if (!render.ok) throw new Error(`${/^imagem public\//.test(render.error) || render.kind === "code" ? "MECANICO: " : ""}render do designer: ${render.error}`);
             evidence = designEvidence(render.checks, inventory);
             image = (await readFile(render.file)).toString("base64");
@@ -1641,11 +1661,12 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
         operations.push({ step: `tela ${i + 1}`, operation: "quality_gate", engine: "local:Quality Gate (arte pronta)", outcome: gated.gate?.approved ? "ok" : "rejected",
           detail: `${id} r${round}: ${(gated.gate?.failures ?? []).map((item) => `${item.code} (${String(item.message ?? "").slice(0, 140)})`).join(", ") || "aprovada"}${sceneReview ? ` · revisão ${sceneReview.verdict}${sceneReview.mean !== undefined ? ` média ${sceneReview.mean}` : ""}${sceneReview.art ? ` arte ${sceneReview.art.mean}` : ""}` : ""}`.slice(0, 600) });
         await audit.composition({ label: `tela${i + 1}-estrategia-${id}-r${round}`, image: gated.image, preview: gated.preview, meta: { screen: i + 1, stage: `estrategia ${id}`, attempt: round, archetype: id, technicalGate: !technical.length, reviewVerdict: sceneReview?.verdict ?? null, failures: (gated.gate?.failures ?? []).map((item) => item.code) } }).catch(() => undefined);
-        const score = (item) => (item?.gate?.approved ? 1000 : 0) + (item?.sceneReview?.art?.mean ?? 0) * 10 + (item?.sceneReview?.mean ?? 0);
-        // MELHOR VERSÃO: a rodada de melhoria só substitui a anterior se também for aprovada E tiver arte maior.
-        if (!best || score(version) > score(best)) best = version;
+        // MELHOR VERSÃO (07/12/2026): fidelidade comercial e resolução dos problemas são CONDIÇÕES; a arte só desempata com
+        // ganho real (ver creative-strategies.mjs#versionChoice) — antes arte × 10 adotava 5,8→6,0 com a média 7,9→7,0.
+        const choice = versionChoice(best, version);
+        if (choice.adopt) best = version;
         if (improving) operations.push({ step: `tela ${i + 1}`, operation: "art_improvement", engine: "piloto", outcome: best === version ? "ok" : "kept",
-          detail: `rodada de melhoria: arte ${version.sceneReview?.art?.mean ?? "?"} (antes ${previousArt ?? "?"}) — ${best === version ? "versão nova adotada" : "a anterior era melhor e foi preservada (as duas registradas)"}` });
+          detail: `rodada de melhoria: arte ${version.sceneReview?.art?.mean ?? "?"} (antes ${previousArt ?? "?"}) — ${best === version ? "versão nova adotada" : "a anterior foi preservada (as duas registradas)"}: ${choice.why}`.slice(0, 400) });
         if (round >= STRATEGY_ROUNDS) break;
         if (gated.gate?.approved) {
           // APROVADA TECNICAMENTE ≠ PRONTA ARTISTICAMENTE (07/12/2026): com arte abaixo do alvo e apontamento concreto, UMA
@@ -1658,6 +1679,14 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
           fixes = [...plan.fixes, `PRESERVAR: ${plan.preserve.join("; ")}`];
           await writeFile(join(kit, "public", "_anterior.jpg"), Buffer.from(gated.preview ?? gated.image, "base64")).catch(() => undefined);
           continue;
+        }
+        // CAUSA ANTES DA CORREÇÃO (07/12/2026): reprovada porque o ativo escolhido, o conceito ou o texto não provam a mensagem
+        // → outra rodada de designer só mexeria no layout. Para aqui (sem gastar a sessão) e o motivo segue registrado.
+        const commercialCause = commercialProblems(sceneReview).filter((item) => item.severity === "grave");
+        if (commercialCause.length) {
+          operations.push({ step: `tela ${i + 1}`, operation: "art_improvement", engine: "piloto", outcome: "skipped",
+            detail: `reprovada por causa ${commercialCause.map((item) => causeOf(item)).join("/")}: ${commercialCause[0].element} — ${commercialCause[0].problem}; layout não resolve (sem rodada de designer)`.slice(0, 400) });
+          break;
         }
         // CORREÇÃO FUNDAMENTADA: o que o Gate mediu e o que a revisão apontou (graves e médios) + a crítica de arte.
         fixes = [...(gated.gate?.failures ?? []).map((item) => `[Quality Gate] ${item.code}: ${String(item.message ?? "").slice(0, 200)}`),
@@ -2485,16 +2514,23 @@ const targets = workspace ? [workspace] : workspaces;
 const QUOTA_FILE = join(agentHome, "codex-quota.json");
 const storedQuota = probeImage ? undefined : quotaBlocked(await readQuotaState(QUOTA_FILE));
 if (storedQuota && !relay) { codexQuota = storedQuota; console.error(JSON.stringify({ time: new Date().toISOString(), slot, quota: storedQuota })); }
+// FERRAMENTAS ESSENCIAIS (07/12/2026): ferramenta do servidor ausente é falha de PREPARAÇÃO com o nome dela — antes um
+// "spawn runuser ENOENT" (PATH sem /usr/sbin) virava o e-mail "O Codex precisa ser autorizado novamente".
+const toolProblems = submitting && !probeImage ? await essentialToolProblems({ codex: !relay }) : [];
+const toolError = toolProblems.length ? new Error(`PREFLIGHT: ferramenta essencial indisponível — ${toolProblems.join("; ")}`) : undefined;
 let loginError;
-if (mode === "schedule" && targets.some(workspaceId => workspaceId !== cmkvWorkspaceId)) {
+// Login do Codex: só quando o Codex vai trabalhar (o relay usa o Claude) e só se o runuser existe; AUTENTICAÇÃO é só a
+// resposta do próprio Codex dizendo que não está logado — falha ao iniciar ou tempo esgotado não é login.
+if (mode === "schedule" && !relay && !toolError && targets.some(workspaceId => workspaceId !== cmkvWorkspaceId)) {
   try { await processOutput("runuser", [...agent, "login", "status"], "", 15000); }
-  catch (error) { loginError = error; }
+  catch (error) { if (codexLoginFailure(error)) loginError = error; else console.error(JSON.stringify({ time: new Date().toISOString(), slot, warning: `login do Codex não conferido: ${String(error?.message ?? error).slice(0, 200)}` })); }
 }
 for (const pair of [targets.slice(0,2), targets.slice(2)]) {
   await Promise.all(pair.map(async workspaceId => {
     const values = { slot, workspace: workspaceId };
     const authError = workspaceId === cmkvWorkspaceId ? undefined : loginError;
     try {
+      if (toolError) throw toolError;
       if (authError) throw authError;
       let output;
       const codexUsage = {};
@@ -2521,7 +2557,7 @@ for (const pair of [targets.slice(0,2), targets.slice(2)]) {
       process.exitCode = 1;
       // Reprovação do Quality Gate já gerou o alerta de revisão (único por pauta).
       if (submitting && !/^(?:QUALITY_GATE|REFACAO_NAO_COMPROVADA|REFACAO_VALIDACAO_PENDENTE):/.test(error.message)) {
-        await callContainer(backend, { workspaceId, slot, action: "report_failure", code: authError ? "codex_auth" : "preparation" })
+        await callContainer(backend, { workspaceId, slot, action: "report_failure", code: authError ? "codex_auth" : "preparation", ...(/^PREFLIGHT:/.test(error.message) ? { detail: error.message.replace(/^PREFLIGHT:\s*/, "") } : {}) })
           .catch(() => console.error(JSON.stringify({ ...values, error: "Falha ao registrar o alerta por e-mail" })));
       }
     }

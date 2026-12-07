@@ -228,7 +228,9 @@ test("eco das mensagens do sistema ao aprovador não entra nas Conversas; o que 
 test("ideia do Bolsão só fica 'feita' se aprovada: reprovada ou sem resposta, volta a ficar disponível", async () => {
   const { service, repository, posts } = setup();
   const returned = [];
+  const approvedIdeas = [];
   service.deps.onNotApproved = async (input) => { returned.push(input.publicationId); };
+  service.deps.onApproved = async (input) => { approvedIdeas.push(input.publicationId); };
   await configure(service);
   posts.set("pub-2", { ...posts.get("pub-1") });
   posts.set("pub-3", { ...posts.get("pub-1"), scheduledAt: "2026-11-25T18:01:00Z" });
@@ -239,6 +241,7 @@ test("ideia do Bolsão só fica 'feita' se aprovada: reprovada ou sem resposta, 
   await captureApprovalReply(repository, { connectionId: "conn-vorix", fromPhone: "+5511988887777", text: `2 ${second.code} não gostei`, isGroup: false, fromMe: false });
   await service.applyDecisions();
   assert.deepEqual(returned, ["pub-2"], "aprovada não volta; reprovada volta");
+  assert.deepEqual(approvedIdeas, ["pub-1"], "só a aprovada passa de Produzida a Aprovada (07/12/2026)");
   await service.expireDue();
   assert.deepEqual(returned, ["pub-2", "pub-3"], "sem resposta com 'não publica' também volta");
 });

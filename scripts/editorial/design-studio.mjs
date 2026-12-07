@@ -454,7 +454,11 @@ export const designerSchema = {
 };
 
 /** Render final no contêiner isolado (sem rede, kit só leitura). `isolatedRun` de programmatic-video-host.mjs. */
-export async function renderDesignKit({ kit, out, isolatedRun, chown }) {
+/**
+ * `cacheDir`: pasta do cache do empacotador DESTA execução (montada em /cache; criada aqui). Só o render do piloto da mesma
+ * execução a reaproveita — a sessão do designer não a monta. Sem ela, o render compila tudo (comportamento anterior).
+ */
+export async function renderDesignKit({ kit, out, isolatedRun, chown, cacheDir }) {
   await mkdir(out, { recursive: true });
   // texto.json → texto obrigatório conferido (o mesmo que o render.mjs do designer faz).
   const brief = JSON.parse(await readFile(join(kit, "src", "brief.json"), "utf8"));
@@ -463,9 +467,11 @@ export async function renderDesignKit({ kit, out, isolatedRun, chown }) {
     brief.screens = [{ mustInclude: Object.fromEntries(["headline", "support", "cta"].filter((key) => text[key]).map((key) => [key, text[key]])) }];
     await writeFile(join(kit, "src", "brief.json"), JSON.stringify(brief));
   } catch { /* sem texto.json: fica o do preparo */ }
-  if (chown) await chown([kit, out]);
+  if (cacheDir) await mkdir(cacheDir, { recursive: true });
+  if (chown) await chown([kit, out, ...(cacheDir ? [cacheDir] : [])]);
   const started = Date.now();
-  const run = await isolatedRun({ name: "arte", mounts: [{ host: kit, at: "/kit" }, { host: out, at: "/out", rw: true }], args: ["/kit/render-art.mjs"], memory: "4g", timeoutMs: 600_000 });
+  const run = await isolatedRun({ name: "arte", mounts: [{ host: kit, at: "/kit" }, { host: out, at: "/out", rw: true }, ...(cacheDir ? [{ host: cacheDir, at: "/cache", rw: true }] : [])], args: ["/kit/render-art.mjs"],
+    ...(cacheDir ? { env: { VORIX_RENDER_CACHE: "/cache" } } : {}), memory: "4g", timeoutMs: 600_000 });
   if (!run.result?.ok) return { ok: false, ms: Date.now() - started, error: renderErrorDetail(run.result?.error ?? run.stderr ?? "render sem resultado"), kind: run.result?.kind };
   const checks = JSON.parse(await readFile(join(out, "checks.json"), "utf8").catch(() => "{}"));
   return { ok: true, ms: Date.now() - started, file: join(out, "arte-1.png"), problems: run.result.problems ?? [], screens: run.result.screens ?? [], checks };
@@ -941,7 +947,9 @@ export async function designerContainerSession({ agent, kit, out, prompt, deps, 
   if (!pre.ok) throw new Error(`PREFLIGHT: ${pre.problems.join(" | ").slice(0, 900)}`);
   const id = `vorix-sbx-design-${agent}-${Date.now()}`;
   const common = ["run", "--rm", "-i", "--name", id, "--read-only", "--tmpfs", "/tmp:rw,exec,size=3g", "--shm-size", "1g", "--cpus", "4", "--memory", "5g", "--memory-swap", "5g", "--pids-limit", "1024",
-    "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--user", "1000:1000", "-w", "/kit", "-v", `${work}:/kit:rw`, "-v", `${studioOut}:/out:rw`, "-v", `${hooks}:/opt/ganchos:ro`, "-e", "NO_PROXY=localhost,127.0.0.1"];
+    "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--user", "1000:1000", "-w", "/kit", "-v", `${work}:/kit:rw`, "-v", `${studioOut}:/out:rw`, "-v", `${hooks}:/opt/ganchos:ro`, "-e", "NO_PROXY=localhost,127.0.0.1",
+    // Cache do empacotador DESTA sessão (tmpfs do contêiner: some com ele) — ver render-art.mjs#bundleCacheConfig.
+    "-e", "VORIX_RENDER_CACHE=/tmp/render-cache"];
   const env = { PATH: process.env.PATH ?? "/usr/bin:/bin" };
   let args;
   if (agent === "claude") {

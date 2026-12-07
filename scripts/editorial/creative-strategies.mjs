@@ -9,6 +9,8 @@
 // produzem a arte inteira e passam pelo MESMO Quality Gate, pelas mesmas revisões, OCR, refação e aprovação.
 // JavaScript puro (host), sem chamada de IA.
 
+import { causeOf, COMMERCIAL_CAUSES } from "./creative-pipeline.mjs";
+
 export const STRATEGIES = {
   composicao_ativos: {
     label: "Composição livre com os ativos reais",
@@ -125,6 +127,46 @@ export const usesOwnProduction = (id) => NEW_STRATEGIES.includes(id);
  *     crítica de arte) — nota baixa sem o que mudar não abre rodada (nada de revisão repetida por nota).
  * Uma rodada no máximo, dentro do orçamento; a melhor versão é preservada por quem chama.
  */
+/** Defeitos (média ou grave) cuja causa é o ativo, o conceito ou a comunicação comercial. */
+export function commercialProblems(review) {
+  return (review?.diagnosis ?? []).filter((item) => item && item.severity !== "leve" && COMMERCIAL_CAUSES.includes(causeOf(item)));
+}
+
+/** Critérios de FIDELIDADE (a peça diz e prova a coisa certa) — uma melhoria estética não pode piorá-los. */
+export const FIDELITY_CRITERIA = ["pauta", "obrigatorios", "produto", "ativo_real", "conceito", "comunicacao"];
+
+/**
+ * MELHOR VERSÃO (07/12/2026, PBC-020): a escolha somava arte × 10 + média — a rodada de melhoria foi adotada com arte
+ * 5,8→6,0 e média técnica 7,9→7,0. Agora, em ordem, como CONDIÇÕES (não pesos):
+ *   1. aprovada vence reprovada;
+ *   2. menos defeitos graves e menos problemas comerciais (ativo/conceito/comunicação) vence — fidelidade antes de estética;
+ *   3. a nova não pode piorar um critério de fidelidade em 1 ponto ou mais, nem a média técnica em mais de `maxMeanDrop`;
+ *   4. a nova precisa resolver: não pode manter mais problemas (média/grave) do que a anterior;
+ *   5. só então a arte decide, e com ganho mínimo `minArtGain` (ganho menor = ruído do revisor, mantém a anterior).
+ * Devolve { adopt, why }. `before`/`after` = { gate, sceneReview }.
+ */
+export function versionChoice(before, after, { minArtGain = 0.3, maxMeanDrop = 0.3 } = {}) {
+  if (!before) return { adopt: true, why: "primeira versão" };
+  if (!after) return { adopt: false, why: "sem versão nova" };
+  const approved = (item) => Boolean(item?.gate?.approved);
+  if (approved(before) !== approved(after)) return { adopt: approved(after), why: approved(after) ? "a nova foi aprovada e a anterior não" : "a anterior foi aprovada e a nova não" };
+  const graves = (item) => (item?.sceneReview?.diagnosis ?? []).filter((entry) => entry.severity === "grave").length + (item?.sceneReview?.objective ?? []).length;
+  if (graves(before) !== graves(after)) return { adopt: graves(after) < graves(before), why: `defeitos graves: ${graves(before)} → ${graves(after)}` };
+  const commercial = (item) => commercialProblems(item?.sceneReview).length;
+  if (commercial(before) !== commercial(after)) return { adopt: commercial(after) < commercial(before), why: `problemas comerciais (ativo/conceito/comunicação): ${commercial(before)} → ${commercial(after)}` };
+  const scoresBefore = before.sceneReview?.scores ?? {}, scoresAfter = after.sceneReview?.scores ?? {};
+  const worse = FIDELITY_CRITERIA.filter((key) => Number.isFinite(scoresBefore[key]) && Number.isFinite(scoresAfter[key]) && scoresAfter[key] <= scoresBefore[key] - 1);
+  if (worse.length) return { adopt: false, why: `a nova piora a fidelidade em ${worse.map((key) => `${key} ${scoresBefore[key]}→${scoresAfter[key]}`).join(", ")}` };
+  const meanBefore = before.sceneReview?.mean, meanAfter = after.sceneReview?.mean;
+  if (Number.isFinite(meanBefore) && Number.isFinite(meanAfter) && meanAfter < meanBefore - maxMeanDrop) return { adopt: false, why: `a nova piora a média técnica ${meanBefore}→${meanAfter}` };
+  const open = (item) => (item?.sceneReview?.diagnosis ?? []).filter((entry) => entry.severity !== "leve").length;
+  if (open(after) > open(before)) return { adopt: false, why: `a nova tem mais problemas abertos (${open(before)}→${open(after)})` };
+  const artBefore = before.sceneReview?.art?.mean ?? 0, artAfter = after.sceneReview?.art?.mean ?? 0;
+  if (artAfter >= artBefore + minArtGain) return { adopt: true, why: `arte ${artBefore}→${artAfter}, sem piora de fidelidade nem da média` };
+  if (open(after) < open(before) && artAfter >= artBefore) return { adopt: true, why: `resolve problemas (${open(before)}→${open(after)}) sem perder arte` };
+  return { adopt: false, why: `ganho insuficiente (arte ${artBefore}→${artAfter}, problemas ${open(before)}→${open(after)})` };
+}
+
 export function artImprovement(review, { target, round, maxRounds, budgetLeft = true, improvedAlready = false } = {}) {
   const art = review?.art;
   const base = { improve: false, technical: review?.verdict === "approve", art: art?.mean ?? null, target };
@@ -134,6 +176,11 @@ export function artImprovement(review, { target, round, maxRounds, budgetLeft = 
   if (improvedAlready) return { ...base, why: "a rodada de melhoria já foi usada (uma por peça)" };
   if (round >= maxRounds) return { ...base, why: `sem rodada disponível (${round}/${maxRounds})` };
   if (!budgetLeft) return { ...base, why: "orçamento de chamadas da execução não cobre designer + revisão" };
+  // CAUSA ANTES DA MELHORIA (07/12/2026, PBC-020): a revisão apontou que a tela escolhida contradizia a mensagem e a rodada
+  // de melhoria mexeu só no layout — arte 5,8→6,0, o problema comercial ficou. Defeito de ativo, conceito ou comunicação
+  // comercial não se resolve no layout: sem rodada de designer, a causa volta para quem a resolve.
+  const commercial = commercialProblems(review);
+  if (commercial.length) return { ...base, cause: causeOf(commercial[0]), why: `causa ${commercial.map((item) => causeOf(item)).join("/")} (${commercial[0].element}: ${commercial[0].problem}) — melhoria de layout não resolve; volta para a escolha do ativo/conceito`.slice(0, 400) };
   const concrete = (review.diagnosis ?? []).filter((item) => item?.element && item?.problem && item.evidence !== "nao_verificavel" && item.severity !== "grave");
   const critique = String(review.artCritique ?? art.critique ?? "").trim();
   if (!concrete.length && !critique) return { ...base, why: `arte ${art.mean} abaixo do alvo, mas a revisão não apontou o que mudar — sem rodada às cegas` };

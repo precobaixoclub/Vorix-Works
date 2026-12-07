@@ -87,6 +87,8 @@ export type WhatsappApprovalServiceDeps = {
   provider?: MessagingProvider;
   /** Publicação não aprovada (reprovada ou sem resposta): a ideia de origem volta para o Bolsão. */
   onNotApproved?: (input: { tenantId: string; workspaceId: string; publicationId: string }) => Promise<void>;
+  /** Publicação aprovada (decisão no WhatsApp ou tempo esgotado com publicação): a ideia de origem passa de "Produzida" a "Aprovada". */
+  onApproved?: (input: { tenantId: string; workspaceId: string; publicationId: string }) => Promise<void>;
   /**
    * Reprovada com motivo numa marca que refaz: agenda a refação (o piloto refaz e reenvia para aprovação).
    * Devolve `queued: false` quando o limite de refações da ideia foi atingido (a ideia volta ao Bolsão).
@@ -324,6 +326,11 @@ export class WhatsappApprovalService {
   }
 
   /** Aplica as decisões recebidas pelo WhatsApp na publicação da marca certa. */
+  private async markIdeaApproved(request: ApprovalRequest) {
+    await this.deps.onApproved?.({ tenantId: request.tenantId, workspaceId: request.workspaceId, publicationId: request.publicationId })
+      .catch((error) => this.deps.log?.(`ideia não marcada como aprovada (${request.publicationId}): ${error instanceof Error ? error.message : error}`));
+  }
+
   private async returnIdea(request: ApprovalRequest) {
     await this.deps.onNotApproved?.({ tenantId: request.tenantId, workspaceId: request.workspaceId, publicationId: request.publicationId })
       .catch((error) => this.deps.log?.(`ideia não voltou ao Bolsão (${request.publicationId}): ${error instanceof Error ? error.message : error}`));
@@ -387,6 +394,7 @@ export class WhatsappApprovalService {
         }
         if (request.decision === "approve") {
           await this.deps.posts.approve({ ...key, actor });
+          await this.markIdeaApproved(request);
           await this.sendText(request.connectionId, request.approverPhone, approvalAckText.approved(brand, formatWhen(post.scheduledAt, post.timezone))).catch(() => undefined);
         } else {
           await this.deps.posts.cancel({ ...key, actor });
@@ -427,6 +435,7 @@ export class WhatsappApprovalService {
         const actor = await this.actorFor(request);
         if (rule?.onTimeout === "publish") {
           await this.deps.posts.approve({ ...key, actor });
+          await this.markIdeaApproved(request);
           await this.sendText(request.connectionId, request.approverPhone, approvalAckText.expiredPublish(brand, when)).catch(() => undefined);
         } else {
           await this.deps.posts.cancel({ ...key, actor });

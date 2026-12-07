@@ -119,9 +119,10 @@ test("viabilidade por tela ANTES de compor: densidade, caixa mínima para a tela
 
 test("qualificação dos ativos: linhas com números lidas da tela + regra genérica (demonstra a mensagem, nada inventado)", () => {
   const lines = factLines(["Histórico de preços", "Hoje R$ 1.299,00", "Menor preço R$ 1.299,00", "Hoje R$ 1.299,00", "Média R$ 1.452,10", "12", "Atualizado em 06/12"]);
-  assert.deepEqual(lines, ["Hoje R$ 1.299,00", "Menor preço R$ 1.299,00", "Média R$ 1.452,10", "Atualizado em 06/12"]);
+  // 07/12/2026: o rótulo colado ao número ("Histórico de preços") também entra — é ele que diz o que o número é.
+  assert.deepEqual(lines, ["Histórico de preços", "Hoje R$ 1.299,00", "Menor preço R$ 1.299,00", "Média R$ 1.452,10", "Atualizado em 06/12"]);
   const block = assetReadingLines([{ key: "S1", lines }, { key: "S2", lines: [] }]).join("\n");
-  assert.match(block, /- S1: "Hoje R\$ 1\.299,00" · "Menor preço R\$ 1\.299,00"/);
+  assert.match(block, /- S1: "Histórico de preços" · "Hoje R\$ 1\.299,00" · "Menor preço R\$ 1\.299,00"/);
   assert.doesNotMatch(block, /- S2/);
   assert.match(block, /só prova a mensagem se o que ela MOSTRA demonstra o que o texto afirma/);
   assert.match(block, /nunca invente número, preço, percentual ou resultado/);

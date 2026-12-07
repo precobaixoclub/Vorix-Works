@@ -68,21 +68,47 @@ export function measures(probe, { maxTexts = 16, maxImages = 8 } = {}) {
   return { texts, images };
 }
 
+/**
+ * CACHE DO EMPACOTADOR POR SESSÃO (07/12/2026, eficiência: 4 renders = 354 s na PBC-020, cada um recompilando React +
+ * Remotion do zero). `VORIX_RENDER_CACHE` = diretório da SESSÃO (tmpfs do contêiner do designer, ou pasta da execução no
+ * render do piloto) — nunca compartilhado entre sessões, marcas ou execuções. A validade de cada módulo é decidida pelo
+ * HASH DO CONTEÚDO (não pela data do arquivo): Art.tsx, brief e a raiz do kit alterados sempre recompilam; só o que não
+ * mudou (bibliotecas) é reaproveitado. As imagens de public/ são copiadas de novo a cada render (nada de imagem velha).
+ * Sem a variável (ou caminho inválido): o comportamento antigo, sem cache.
+ */
+export function bundleCacheConfig(dir = process.env.VORIX_RENDER_CACHE) {
+  if (typeof dir !== "string" || !dir.startsWith("/") || /(^|\/)\.\.(\/|$)/.test(dir)) return {};
+  return {
+    cache: { type: "filesystem", cacheDirectory: dir, name: "arte", compression: false, buildDependencies: {} },
+    snapshot: { module: { hash: true, timestamp: false }, resolve: { hash: true, timestamp: false }, resolveBuildDependencies: { hash: true, timestamp: false }, buildDependencies: { hash: true, timestamp: false } },
+  };
+}
+
 async function main() {
+  const t0 = Date.now();
+  const timings = {};
+  const lap = (name, since) => { timings[name] = Date.now() - since; return Date.now(); };
   const { bundle } = await import("/app/motion-graphics/node_modules/@remotion/bundler/dist/index.js");
   const { openBrowser, renderStill, selectComposition } = await import("/app/motion-graphics/node_modules/@remotion/renderer/dist/index.js");
   const brief = JSON.parse(readFileSync("/kit/src/brief.json", "utf8"));
+  const cacheConfig = bundleCacheConfig();
+  let t = Date.now();
   const serveUrl = await bundle({ entryPoint: "/kit/src/index.tsx", outDir: "/tmp/bundle", publicDir: "/kit/public", enableCaching: false,
-    webpackOverride: (c) => ({ ...c, resolve: { ...c.resolve, modules: ["/app/motion-graphics/node_modules", "node_modules"] }, resolveLoader: { ...c.resolveLoader, modules: ["/app/motion-graphics/node_modules", "node_modules"] } }) });
+    webpackOverride: (c) => ({ ...c, resolve: { ...c.resolve, modules: ["/app/motion-graphics/node_modules", "node_modules"] }, resolveLoader: { ...c.resolveLoader, modules: ["/app/motion-graphics/node_modules", "node_modules"] }, ...cacheConfig }) });
+  t = lap("bundle", t);
+  timings.cache = Boolean(cacheConfig.cache);
   const CHROME_ROOT = "/app/motion-graphics/node_modules/.remotion/chrome-headless-shell";
   const browserExecutable = existsSync(CHROME_ROOT) ? readdirSync(CHROME_ROOT).map((v) => `${CHROME_ROOT}/${v}/linux64/chrome-headless-shell-linux64/chrome-headless-shell`).find((p) => existsSync(p)) : undefined;
   const chromiumOptions = { gl: "swangle" };
   const probes = new Map();
   const onBrowserLog = (log) => { const t = String(log?.text ?? ""); if (t.startsWith("VORIX_ART ")) { try { const p = JSON.parse(t.slice(10)); probes.set(p.frame ?? 0, p); } catch { /* ilegível */ } } };
   const browser = await openBrowser("chrome", { browserExecutable, chromiumOptions });
+  t = lap("browser", t);
   const composition = await selectComposition({ serveUrl, id: "Art", chromiumOptions, browserExecutable, puppeteerInstance: browser });
+  t = lap("select", t);
   const n = composition.durationInFrames;
   for (let f = 0; f < n; f += 1) await renderStill({ serveUrl, composition, frame: f, output: `/out/arte-${f + 1}.png`, imageFormat: "png", scale: 1, chromiumOptions, browserExecutable, puppeteerInstance: browser, onBrowserLog });
+  t = lap("frames", t);
   await browser.close({ silent: true }).catch(() => undefined);
   const sharp = createRequire("/app/package.json")("sharp");
   // Prancha da série (como o carrossel é visto, tela a tela) para o designer e a revisão olharem de uma vez.
@@ -103,6 +129,10 @@ async function main() {
   // turnos seguintes; a arte inteira (1080×1350) só para conferir detalhe fino.
   await sharp("/out/arte-1.png").resize(720, 900).jpeg({ quality: 82 }).toFile("/out/previa.jpg").catch(() => undefined);
   writeFileSync("/out/checks.json", JSON.stringify({ screens, problems, probes: [...probes.values()] }, null, 1));
+  lap("post", t);
+  timings.total = Date.now() - t0;
+  // Tempos por fase no arquivo (medição), fora da linha que volta ao designer (cada caractere dela fica no contexto).
+  writeFileSync("/out/_tempos.json", JSON.stringify(timings));
   const confirm = screens.flatMap((s) => s.toConfirm.map((item) => `tela ${s.screen}: ${item}`));
   const declared = screens.flatMap((s) => s.intentional.map((item) => `tela ${s.screen}: ${item}`));
   done({ ok: true, screens: screens.map(({ screen, minFont, texts, problems: p }) => ({ screen, minFont, texts, problems: p.length, ...measures(probes.get(screen - 1)) })), problems, ...(confirm.length ? { toConfirm: confirm } : {}), ...(declared.length ? { intentional: declared } : {}) });

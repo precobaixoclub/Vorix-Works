@@ -615,6 +615,20 @@ export const ART_TARGET = 7.5;
 /** Etapa que corrige cada critério quando a nota é baixa e a revisão não apontou o elemento. */
 export const CRITERION_STAGE = { pauta: "conceito", obrigatorios: "ativo_real", produto: "fotografia", ativo_real: "ativo_real", conceito: "conceito", comunicacao: "texto", headline: "texto", persuasao: "conceito", fotografia: "fotografia", composicao: "layout", marca: "fotografia", naturalidade: "fotografia" };
 export const REVIEW_STAGES = ["texto", "tipografia", "layout", "logo", "ativo_real", "fotografia", "conceito"];
+/**
+ * CAUSA DO DEFEITO (07/12/2026, PBC-020): a etapa diz QUEM corrige; a causa diz O QUE está errado — e decide se uma rodada
+ * de melhoria de layout adianta. "ativo_real" cobria tanto "a tela escolhida contradiz a mensagem" (seleção do ativo)
+ * quanto "o print está pequeno" (composição): a peça foi refeita no layout e o problema comercial continuou.
+ * ativo = o arquivo/trecho escolhido não prova ou contradiz a mensagem; conceito = a ideia não funciona com a verdade da
+ * tela; comunicacao_comercial = o texto afirma o que a peça não demonstra (ou demonstra outra coisa); composicao =
+ * escala, posição, hierarquia, respiro; acabamento = tipografia, logo, detalhes de execução.
+ */
+export const REVIEW_CAUSES = ["ativo", "conceito", "comunicacao_comercial", "composicao", "acabamento"];
+/** Causas que uma rodada de layout/acabamento NÃO resolve: voltam para a escolha do ativo, o conceito ou o texto. */
+export const COMMERCIAL_CAUSES = ["ativo", "conceito", "comunicacao_comercial"];
+const STAGE_CAUSE = { texto: "comunicacao_comercial", tipografia: "acabamento", layout: "composicao", logo: "acabamento", ativo_real: "ativo", fotografia: "acabamento", conceito: "conceito" };
+/** Causa de um defeito: a declarada pelo revisor; sem ela, a da etapa. */
+export const causeOf = (item) => (REVIEW_CAUSES.includes(item?.cause) ? item.cause : STAGE_CAUSE[item?.stage] ?? "composicao");
 
 /** Notas de arte (média, a mais baixa e a crítica do revisor). */
 export function artScores(review) {
@@ -644,7 +658,7 @@ export function sceneReviewV2(review, { skip = [] } = {}) {
   const unverified = [...(Array.isArray(review.elements) ? review.elements : []), ...(Array.isArray(review.objective) ? review.objective : [])].filter(unverifiable)
     .map((item) => `${String(item.element ?? item.code ?? "").slice(0, 80)}: ${String(item.problem ?? item.detail ?? "").slice(0, 200)}`).slice(0, 6);
   const elements = (Array.isArray(review.elements) ? review.elements : []).filter((item) => item && REVIEW_STAGES.includes(item.stage) && !unverifiable(item))
-    .map((item) => ({ element: String(item.element ?? "").slice(0, 80), problem: String(item.problem ?? "").slice(0, 220), severity: ["grave", "media", "leve"].includes(item.severity) ? item.severity : "media", stage: item.stage })).slice(0, 8);
+    .map((item) => ({ element: String(item.element ?? "").slice(0, 80), problem: String(item.problem ?? "").slice(0, 220), severity: ["grave", "media", "leve"].includes(item.severity) ? item.severity : "media", stage: item.stage, cause: causeOf(item) })).slice(0, 8);
   const objective = (Array.isArray(review.objective) ? review.objective : []).filter((item) => item && typeof item.code === "string" && !unverifiable(item)).map((item) => ({ code: item.code, detail: String(item.detail ?? "").slice(0, 200) })).slice(0, 6);
   const mean = values.reduce((sum, item) => sum + item.value, 0) / values.length;
   const low = values.filter((item) => item.value < 6);

@@ -11,9 +11,17 @@
 
 import { execFile } from "node:child_process";
 
-const run = (file, psm) => new Promise((resolve) => {
-  execFile("tesseract", [file, "stdout", "-l", "por+eng", "--psm", String(psm)], { timeout: 25000, maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => resolve(error ? "" : String(stdout)));
+// UMA THREAD POR LEITURA (07/12/2026): cada Tesseract abria uma thread por núcleo; dez leituras em paralelo sob carga
+// estouravam o limite de tempo e a leitura das telas virava "sem leitura" em silêncio. Com uma thread o tempo de cada
+// leitura fica previsível (~3–6 s por captura) e o paralelismo é decidido por quem chama.
+const OCR_ENV = { ...process.env, OMP_THREAD_LIMIT: "1" };
+const runStrict = (file, psm, timeout = 25000) => new Promise((resolve, reject) => {
+  execFile("tesseract", [file, "stdout", "-l", "por+eng", "--psm", String(psm)], { timeout, maxBuffer: 4 * 1024 * 1024, env: OCR_ENV }, (error, stdout) => {
+    if (error) reject(new Error(`OCR falhou (${error.killed ? "tempo limite" : error.code ?? "erro"})`));
+    else resolve(String(stdout));
+  });
 });
+const run = (file, psm) => runStrict(file, psm).catch(() => "");
 
 export const normalizeWords = (text) => String(text ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase()
   .replace(/[^a-z0-9$,.\s-]/g, " ").split(/\s+/).map((word) => word.replace(/^[^a-z0-9$]+|[^a-z0-9]+$/g, "")).filter(Boolean);
@@ -21,7 +29,7 @@ export const normalizeWords = (text) => String(text ?? "").normalize("NFD").repl
 let available;
 /** Tesseract presente no host (o piloto segue sem OCR se não estiver: a corroboração fica "indisponível"). */
 export async function ocrAvailable() {
-  if (available === undefined) available = await new Promise((resolve) => execFile("tesseract", ["--list-langs"], { timeout: 8000 }, (error, stdout, stderr) => resolve(!error && /\bpor\b/.test(`${stdout}${stderr}`))));
+  if (available === undefined) available = await new Promise((resolve) => execFile("tesseract", ["--list-langs"], { timeout: 8000, env: OCR_ENV },(error, stdout, stderr) => resolve(!error && /\bpor\b/.test(`${stdout}${stderr}`))));
   return available;
 }
 
@@ -154,17 +162,27 @@ export async function ocrCheck(file, { title, body, priceCents, quote, extra = [
  * "hoje" era igual ao menor preço para perguntar "quanto acima do menor?" — a tela não demonstrava a mensagem). Linhas
  * como o OCR as lê (segmentação automática), sem interpretação.
  */
-export async function ocrLines(file) {
+export async function ocrLines(file, { timeout = 60000 } = {}) {
   if (!(await ocrAvailable())) return undefined;
-  const text = await run(file, 3);
+  // Falha da leitura (tempo, erro) LANÇA: quem chama distingue "não leu" de "leu e não há números" (07/12/2026).
+  const text = await runStrict(file, 3, timeout);
   return text.split("\n").map((line) => line.replace(/\s+/g, " ").trim()).filter((line) => line.length >= 2);
 }
 
-/** Linhas com número (preço, %, data, quantidade): onde está o que a tela afirma. Até `max`, sem repetir. */
-export function factLines(lines, max = 14) {
+const numericLine = (line) => /\d/.test(line ?? "") && /[\p{L}$%]/u.test(line ?? "");
+// Rótulo curto sem número ("hoje · menor", "MENOR MÉDIA MAIOR"): é ele que diz O QUE o número ao lado é.
+const labelLine = (line) => typeof line === "string" && line.length <= 40 && !/\d/.test(line) && /\p{L}{3,}/u.test(line);
+
+/**
+ * Linhas com número (preço, %, data, quantidade) e os RÓTULOS colados a elas (linha anterior/seguinte curta, sem número).
+ * Prova PBC-020 (07/12/2026): "hoje · menor" ficava de fora por não ter dígito — e era exatamente o que a tela afirmava.
+ * Até `max`, sem repetir, na ordem da tela.
+ */
+export function factLines(lines, max = 18) {
+  const list = lines ?? [];
   const out = [];
-  for (const line of lines ?? []) {
-    if (!/\d/.test(line) || !/[\p{L}$%]/u.test(line)) continue;
+  for (const [index, line] of list.entries()) {
+    if (!numericLine(line) && !(labelLine(line) && (numericLine(list[index - 1]) || numericLine(list[index + 1])))) continue;
     const clean = line.slice(0, 90);
     if (!out.includes(clean)) out.push(clean);
     if (out.length >= max) break;
@@ -179,10 +197,13 @@ export function factLines(lines, max = 14) {
  */
 export function assetReadingLines(readings) {
   const useful = (readings ?? []).filter((item) => item.lines?.length);
-  if (!useful.length) return [];
+  // Tela que NÃO foi lida (falha da leitura, não "sem números"): o Diretor sabe que ela não tem leitura conferida.
+  const unread = (readings ?? []).filter((item) => item.status === "falhou" || item.status === "sem_imagem");
+  if (!useful.length && !unread.length) return [];
   return [
-    `O QUE CADA TELA REAL MOSTRA DE FATO (leitura automática da captura INTEIRA, linhas com números como aparecem na tela; o OCR pode errar letras — confira na imagem):`,
+    `O QUE CADA TELA REAL MOSTRA DE FATO (leitura automática da captura INTEIRA: linhas com números e os rótulos junto deles, como aparecem na tela; o OCR pode errar letras — confira na imagem):`,
     ...useful.map((item) => `- ${item.key}: ${item.lines.map((line) => `"${line}"`).join(" · ")}`),
+    ...unread.map((item) => `- ${item.key}: NÃO LIDA (${item.status === "sem_imagem" ? "captura indisponível" : "a leitura falhou"}) — só use esta tela para provar um valor ou rótulo que você mesmo leia, nítido, na miniatura.`),
     `QUALIFIQUE O ATIVO ANTES DE USÁ-LO: uma tela (ou o trecho escolhido) só prova a mensagem se o que ela MOSTRA demonstra o que o texto afirma — se o texto fala de diferença, economia, queda, alta, ranking ou resultado, os valores e rótulos visíveis no trecho precisam mostrar exatamente isso (não o contrário, nem um caso neutro). Se nenhuma tela anexada demonstra a afirmação, mude a abordagem (outra tela, outro ângulo verdadeiro da mesma pauta, ou tipografia sem a prova) e diga em layout.rationale qual valor/rótulo da tela sustenta o texto. Nunca afirme o que a tela não mostra e nunca invente número, preço, percentual ou resultado que não esteja lido aqui ou nos fatos verificados.`,
   ];
 }

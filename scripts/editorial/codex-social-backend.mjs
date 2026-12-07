@@ -697,13 +697,17 @@ async function reconcile() {
   const { rows } = await db.query(`select p.id, a.editorial_idea_id from publication_plans p
     cross join lateral (select p.source_artifacts->0->'payload'->>'editorialIdeaId' as editorial_idea_id) a
     join editorial_ideas e on e.id=a.editorial_idea_id and e.workspace_id=p.workspace_id
-    where p.tenant_id=$1 and p.workspace_id=$2 and p.idempotency_key like $3 and e.status in ('available','approved')`,
+    where p.tenant_id=$1 and p.workspace_id=$2 and p.idempotency_key like $3 and e.status in ('available','produced','approved')`,
   [tenantId, workspaceId, `social:${prefix}:%`]);
   for (const row of rows) {
     const post = await c.social.posts.get({ ...scope, postId: row.id });
     if (publishedOnBoth(post)) {
       await db.query(`update editorial_ideas set status='published',status_changed_at=now(),updated_at=now()
-        where id=$1 and workspace_id=$2 and tenant_id=$3 and status in ('available','approved')`, [row.editorial_idea_id, workspaceId, tenantId]);
+        where id=$1 and workspace_id=$2 and tenant_id=$3 and status in ('available','produced','approved')`, [row.editorial_idea_id, workspaceId, tenantId]);
+    } else if (["SCHEDULED", "PUBLISHING"].includes(post.state)) {
+      // Aprovada por qualquer caminho (WhatsApp, tela, tempo esgotado com publicação): "Produzida" vira "Aprovada".
+      await db.query(`update editorial_ideas set status='approved',status_changed_at=now(),updated_at=now()
+        where id=$1 and workspace_id=$2 and tenant_id=$3 and status='produced'`, [row.editorial_idea_id, workspaceId, tenantId]);
     }
   }
 }
@@ -747,7 +751,7 @@ function withTextOverride(idea) {
 }
 
 /** Pega a próxima refação pendente desta marca (com o contexto que o Codex precisa para refazer). */
-async function claimRedo() {
+async function claimRedo(onlyId) {
   await db.query(`update publication_redo_requests set status='failed', detail='A refação foi interrompida.', updated_at=now()
     where workspace_id=$1 and status='running' and updated_at < now() - interval '40 minutes'`, [workspaceId]);
   // Duas reprovações seguidas da mesma ideia: vale a mais recente (o último motivo do cliente); a anterior sai sem
@@ -756,9 +760,9 @@ async function claimRedo() {
     where r.tenant_id=$1 and r.workspace_id=$2 and r.status='pending' and exists (select 1 from publication_redo_requests n
       where n.tenant_id=r.tenant_id and n.workspace_id=r.workspace_id and n.idea_id=r.idea_id and n.status='pending' and n.created_at > r.created_at)`, [tenantId, workspaceId]);
   const { rows: [job] } = await db.query(`update publication_redo_requests set status='running', updated_at=now() where id = (
-      select id from publication_redo_requests where tenant_id=$1 and workspace_id=$2 and status='pending'
+      select id from publication_redo_requests where tenant_id=$1 and workspace_id=$2 and status='pending' and ($3::text is null or id=$3)
         and not ((coalesce(detail, '') like 'COTA_CODEX%' or coalesce(detail, '') like 'VALIDACAO_PENDENTE%') and updated_at > now() - interval '30 minutes') order by created_at limit 1 for update skip locked)
-    returning id, publication_id, idea_id, reason, attempt, slot`, [tenantId, workspaceId]);
+    returning id, publication_id, idea_id, reason, attempt, slot`, [tenantId, workspaceId, typeof onlyId === "string" ? onlyId : null]);
   if (!job) return { job: null };
   const idea = await c.editorialIdeaRepository.get(workspaceId, job.idea_id);
   // Reprovada com motivo = refazer a MESMA ideia (29/11: a refação desistia porque a pauta estava "aprovada"/"em
@@ -1425,6 +1429,28 @@ async function run() {
     return { brand: workspace.name, reconciled: true };
   }
   if (mode === "claim_redo") return claimRedo();
+  if (mode === "operator_reject") {
+    // REPROVAÇÃO PELO OPERADOR (07/12/2026): o cliente avaliou a peça fora do WhatsApp ("não quero publicar uma arte cuja
+    // demonstração contradiz a mensagem") depois de já ter aprovado. Mesmo efeito da reprovação com motivo no WhatsApp:
+    // cancela a publicação (nada sai no horário), abre a refação da MESMA ideia com o motivo e devolve a ideia ao Bolsão
+    // sem perdê-la. `claim: true` já reivindica ESTA refação (o timer de refação não a disputa).
+    const reason = typeof request.reason === "string" ? request.reason.trim() : "";
+    requireCondition(typeof request.publicationId === "string" && reason.length >= 10, "Reprovação do operador inválida");
+    const { rows: [plan] } = await db.query(`select id, idempotency_key, source_artifacts->0->'payload'->>'editorialIdeaId' as idea_id from publication_plans
+      where id=$1 and tenant_id=$2 and workspace_id=$3`, [request.publicationId, tenantId, workspaceId]);
+    requireCondition(Boolean(plan?.idea_id), "Publicação editorial não encontrada nesta marca");
+    const post = await c.social.posts.get({ ...scope, postId: plan.id });
+    requireCondition(["AWAITING_APPROVAL", "SCHEDULED"].includes(post.state), `A publicação não pode ser reprovada no estado ${post.state}`);
+    await c.social.posts.cancel({ ...scope, postId: plan.id, actor: await actorForPublish() });
+    const { rows: [count] } = await db.query(`select count(*)::int as total from publication_redo_requests where idea_id=$1 and created_at > now() - interval '2 days' and status <> 'failed'`, [plan.idea_id]);
+    const slotOf = String(plan.idempotency_key ?? "").match(/\d{4}-\d{2}-\d{2}T(?:12|19):00/)?.[0] ?? null;
+    const id = `redo-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    await db.query(`insert into publication_redo_requests (id, tenant_id, workspace_id, publication_id, idea_id, reason, attempt, slot)
+      values ($1,$2,$3,$4,$5,$6,$7,$8) on conflict (publication_id) do nothing`, [id, tenantId, workspaceId, plan.id, plan.idea_id, reason.slice(0, 1000), (count?.total ?? 0) + 1, slotOf]);
+    await db.query(`update editorial_ideas set status='available', status_changed_at=now(), updated_at=now()
+      where id=$1 and tenant_id=$2 and workspace_id=$3 and status in ('approved','produced')`, [plan.idea_id, tenantId, workspaceId]);
+    return { cancelled: plan.id, redoId: id, ...(request.claim === true ? await claimRedo(id) : {}) };
+  }
   // Vídeo (Reels) a partir de pauta "video" do Bolsão: ramo próprio, sem tocar no fluxo de imagem/carrossel.
   if (typeof mode === "string" && mode.startsWith("video_")) return videoAction(workspace, brandConfig);
   // Consulta (só leitura): o que a marca já ensinou ao piloto.
@@ -1473,7 +1499,7 @@ async function run() {
     const detail = typeof request.detail === "string" ? redactSecrets(request.detail).replace(/[\u0000-\u001f]+/g, " ").slice(0, 600) : "";
     const cause = request.code === "codex_auth" ? "O Codex do servidor precisa ser autorizado novamente."
       : request.code === "quality_review" ? `Uma pauta foi encaminhada para revisão manual e não será publicada automaticamente.${detail ? `\n${detail}` : ""}`
-      : "A automação não conseguiu preparar ou agendar a pauta para esse horário.";
+      : `A automação não conseguiu preparar ou agendar a pauta para esse horário.${detail ? `\nMotivo: ${detail}` : ""}`;
     const localDate = slot.slice(0, 10).split("-").reverse().join("/");
     const body = `Marca: ${workspace.name}\nHorário: ${localDate} às ${slot.slice(11)} (Brasília)\n${cause}`;
     const dedupe = request.code === "quality_review" && request.ideaId ? `editorial-review:${workspaceId}:${String(request.ideaId).slice(0, 80)}` : `editorial:${workspaceId}:${slot}`;
@@ -1710,7 +1736,9 @@ async function run() {
   }
   await db.query(`update editorial_ideas set status=$4,status_changed_at=now(),updated_at=now()
     where id=$1 and workspace_id=$2 and tenant_id=$3 and status='available'`,
-  [idea.id, workspaceId, tenantId, publishedOnBoth(post) ? "published" : "approved"]);
+  // AGUARDANDO APROVAÇÃO = "Produzida" (07/12/2026): antes a pauta já aparecia "Aprovada" no Bolsão antes da decisão do
+  // cliente no WhatsApp. "Aprovada" só depois da aprovação (API) ou quando não há regra de aprovação.
+  [idea.id, workspaceId, tenantId, publishedOnBoth(post) ? "published" : post.state === "AWAITING_APPROVAL" ? "produced" : "approved"]);
   // Refação que deu certo: o texto reescrito pelo Codex fica gravado na pauta do Bolsão — se esta versão também
   // for cancelada, a pauta não volta com a frase reprovada (26/11/2026: "Peito ou costas?" voltaria às 19h).
   if (typeof request.redoJobId === "string" && request.textOverride) {

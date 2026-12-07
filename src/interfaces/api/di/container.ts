@@ -1697,12 +1697,19 @@ export function buildApiContainer(config?: ApiConfig): ApiContainer {
       },
       // Vídeo grande para anexar: link assinado (vale até a publicação, como o das plataformas).
       mediaLink: (url) => signForExternalPublication(url),
+      // Aprovada: a pauta deixa de ser "Produzida" (aguardando a decisão) e passa a "Aprovada" (07/12/2026).
+      onApproved: async ({ tenantId, workspaceId, publicationId }) => {
+        await repositories.pool!.query(`update editorial_ideas i set status='approved', status_changed_at=now(), updated_at=now()
+          from publication_plans p where p.id=$1 and p.tenant_id=$2 and p.workspace_id=$3
+            and i.tenant_id=p.tenant_id and i.workspace_id=p.workspace_id and i.id = p.source_artifacts->0->'payload'->>'editorialIdeaId'
+            and i.status='produced'`, [publicationId, tenantId, workspaceId]);
+      },
       // Ideia do Bolsão só vira "feita" se aprovada: reprovada/sem resposta, volta a ficar disponível.
       onNotApproved: async ({ tenantId, workspaceId, publicationId }) => {
         await repositories.pool!.query(`update editorial_ideas i set status='available', status_changed_at=now(), updated_at=now()
           from publication_plans p where p.id=$1 and p.tenant_id=$2 and p.workspace_id=$3
             and i.tenant_id=p.tenant_id and i.workspace_id=p.workspace_id and i.id = p.source_artifacts->0->'payload'->>'editorialIdeaId'
-            and i.status='approved'`, [publicationId, tenantId, workspaceId]);
+            and i.status in ('approved','produced')`, [publicationId, tenantId, workspaceId]);
       },
       // Somente aprovação: a decisão humana vai para a versão do vídeo (aprovada, ou reprovada com o motivo que
       // orienta a refação direcionada) pelo MESMO caminho da avaliação na tela — nada é agendado nem publicado.
@@ -1732,7 +1739,7 @@ export function buildApiContainer(config?: ApiConfig): ApiContainer {
         [`redo-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, tenantId, workspaceId, publicationId, plan.idea_id, reason.slice(0, 1000), attempt, slot]);
         // A pauta fica disponível para o piloto refazer (o rodízio normal não a escolhe enquanto a refação estiver aberta).
         await pool.query(`update editorial_ideas set status='available', status_changed_at=now(), updated_at=now()
-          where id=$1 and tenant_id=$2 and workspace_id=$3 and status='approved'`, [plan.idea_id, tenantId, workspaceId]);
+          where id=$1 and tenant_id=$2 and workspace_id=$3 and status in ('approved','produced')`, [plan.idea_id, tenantId, workspaceId]);
         return { queued: true, attempt };
       },
       // Publicada em todas as redes (nenhum destino pendente/falho): a ideia do Bolsão vira "publicada" na hora.
@@ -1740,7 +1747,7 @@ export function buildApiContainer(config?: ApiConfig): ApiContainer {
         const { rowCount } = await repositories.pool!.query(`update editorial_ideas i set status='published', status_changed_at=now(), updated_at=now()
           from publication_plans p where p.state='published' and p.published_at > now() - interval '2 days'
             and i.tenant_id=p.tenant_id and i.workspace_id=p.workspace_id and i.id = p.source_artifacts->0->'payload'->>'editorialIdeaId'
-            and i.status in ('available','approved')
+            and i.status in ('available','produced','approved')
             and exists (select 1 from publication_targets t where t.publication_id=p.id)
             and not exists (select 1 from publication_targets t where t.publication_id=p.id and t.status <> 'published')`);
         return rowCount ?? 0;

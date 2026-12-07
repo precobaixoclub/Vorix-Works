@@ -19,7 +19,7 @@ import { loadCalibration as loadCalibrationFrom, recordResearchAttempt, research
 import { quotaBlocked, readQuotaState, readRateLimits, recordQuotaExhausted } from "./codex-quota.mjs";
 import { knowledgeForIdea, knowledgeLines, loadBrandKnowledge } from "./brand-knowledge.mjs";
 import { loadCreativeReferences, referenceLines } from "./creative-references.mjs";
-import { createRelay, NO_PHOTO_LINE, relayModelFor, relayUsageRow } from "./ai-relay.mjs";
+import { createRelay, createServerClaude, NO_PHOTO_LINE, relayModelFor, relayUsageRow } from "./ai-relay.mjs";
 import { capabilitiesForBrief, describeProvider, directorSchemaFor } from "./ai-providers.mjs";
 import { saveVersion } from "./version-store.mjs";
 import { artImprovement, assetCapacityLines, availableStrategies, commercialProblems, kitAssetGaps, ownKitStrategiesOn, pickStrategy, STRATEGIES, strategyBriefLines, usesOwnProduction, versionChoice, withStrategy } from "./creative-strategies.mjs";
@@ -106,8 +106,11 @@ const engineArgs = ({ model, effort }) => ["-c", `model_reasoning_effort="${effo
  * aprovação no WhatsApp (VORIX_AI_PROVIDER=relay + VORIX_RELAY_DIR; ver ai-relay.mjs). O motor, os contratos, as validações e o
  * registro são os mesmos; muda só quem responde às etapas de julgamento. A foto gerada (GPT Image) fica indisponível.
  */
-const relay = process.env.VORIX_AI_PROVIDER === "relay" ? createRelay({ dir: process.env.VORIX_RELAY_DIR }) : undefined;
-const AI_ENGINE = relay ? "claude-code (relay)" : "codex";
+// 07/12/2026: "claude" = o Claude do SERVIDOR responde as mesmas etapas sem operador (createServerClaude, mesmo contrato do
+// relay) e o designer roda no contêiner isolado com o agente Claude. A cota do Codex não vale para nenhum dos dois.
+const relay = process.env.VORIX_AI_PROVIDER === "relay" ? createRelay({ dir: process.env.VORIX_RELAY_DIR })
+  : process.env.VORIX_AI_PROVIDER === "claude" ? createServerClaude() : undefined;
+const AI_ENGINE = relay?.server ? "claude (servidor)" : relay ? "claude-code (relay)" : "codex";
 // Auditoria (06/12/2026): "codex" no contrato do Diretor quer dizer "a escolha da IA foi mantida" (× override/fallback),
 // não o provedor — no texto da operação mostra o provedor real desta execução.
 const directionDecisionLabel = (decision) => decision === "codex" ? `escolha da IA (${AI_ENGINE}) mantida` : decision === "override" ? "escolha da IA ajustada pelo motor" : decision === "fallback" ? "plano da pauta (sem escolha válida da IA)" : String(decision ?? "");
@@ -115,7 +118,7 @@ const directionDecisionLabel = (decision) => decision === "codex" ? `escolha da 
 // do Diretor, não descoberto no meio da produção. Codex: tudo disponível — pedido e schema idênticos aos de antes.
 const provider = describeProvider();
 const providerCaps = provider.capabilities;
-const providerLabel = (engine) => relay ? `claude-code:${relayModelFor(engine === CODEX_ENGINE.creative ? "creative" : "routine")}` : `${engine.model} (${engine.effort})`;
+const providerLabel = (engine) => relay ? `${relay.server ? "claude" : "claude-code"}:${relayModelFor(engine === CODEX_ENGINE.creative ? "creative" : "routine")}` : `${engine.model} (${engine.effort})`;
 /**
  * Motor da geração da imagem (07/12/2026): o forte só com DIAGNÓSTICO — o mesmo defeito fotográfico voltou depois de uma
  * correção no motor atual (`escalate`, decidido em produceScreen) — ou em refação do cliente. Antes, TODA nova tentativa
@@ -426,10 +429,10 @@ async function reviewWithCodex(jobDir, { images, prompt, schema: outputSchema, s
     try {
       const { output, meta } = await relay.ask({ step, role: engine === CODEX_ENGINE.creative ? "creative" : "routine", prompt: fullPrompt, schema: outputSchema, images });
       recordRelayUsage(step, meta);
-      if (audit && auditName) await audit.record(`${auditName}.json`, { step, provider: "relay", model: meta.model, relayId: meta.id, images: images.length, promptChars: fullPrompt.length, durationMs: Date.now() - started, usage: relayUsageRow(meta), prompt: fullPrompt, response: output });
+      if (audit && auditName) await audit.record(`${auditName}.json`, { step, provider: relay.server ? "claude" : "relay", model: meta.model, relayId: meta.id, images: images.length, promptChars: fullPrompt.length, durationMs: Date.now() - started, usage: relayUsageRow(meta), prompt: fullPrompt, response: output });
       return output;
     } catch (error) {
-      if (audit && auditName) await audit.record(`${auditName}.json`, { step, provider: "relay", failed: String(error?.message ?? error).slice(0, 400), prompt: fullPrompt });
+      if (audit && auditName) await audit.record(`${auditName}.json`, { step, provider: relay.server ? "claude" : "relay", failed: String(error?.message ?? error).slice(0, 400), prompt: fullPrompt });
       console.error(JSON.stringify({ relay: step, error: String(error?.message ?? error).slice(0, 300) }));
       return undefined;
     }
@@ -821,7 +824,7 @@ async function runWorkspace(workspaceId) {
   }
   const jobDir = await mkdtemp(join(agentHome, "jobs", "editorial-"));
   // Uma pasta de cache do render para a execução inteira: a do relay (o operador renderiza o designer nela) ou a do job.
-  const renderCacheDir = relay ? join(process.env.VORIX_RELAY_DIR, "cache-render") : join(jobDir, "cache-render");
+  const renderCacheDir = relay && !relay.server ? join(process.env.VORIX_RELAY_DIR, "cache-render") : join(jobDir, "cache-render");
   const user = (await readFile("/etc/passwd", "utf8")).split("\n").find(line => line.startsWith("vorix-codex:"))?.split(":");
   if (!user) throw new Error("Usuário dedicado do Codex indisponível");
   try {
@@ -1584,7 +1587,7 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
             operations.push({ step: `tela ${i + 1}`, operation: "designer_preflight", engine: "local:verificação prévia (sem IA)", outcome: pre.ok ? "ok" : "blocked", durationMs: pre.ms, detail: pre.ok ? pre.checks.join(", ") : pre.problems.join(" | ").slice(0, 600) });
             if (!pre.ok) throw new Error(`PREFLIGHT: ${pre.problems.join(" | ").slice(0, 900)}`);
             const publicFiles = mode === "mecanico" ? (await readdir(join(kit, "public"), { withFileTypes: true })).filter((entry) => entry.isFile() && !entry.name.startsWith("_")).map((entry) => entry.name) : [];
-            if (relay) {
+            if (relay && !relay.server) {
               const prompt = designerPrompt({ pkgText, workdir: ".", render: "node render-local.mjs", look: "Abra out/previa.jpg com Read", preview: "out/previa.jpg", fixes, round, mode, contact, redo: redoBrief, budget: limits, files: publicFiles, previous: lastAnswer,
                 tools: "Para preparar imagens: node imagem.mjs '<lista JSON de operações>' — crop {in, out, region:{x,y,w,h} em px ou frações}, resize {in, out, width, height}, trim {in, out}, cutout {in, out, threshold} (fundo liso vira transparência); caminhos relativos ao kit (public/...), saída com nome novo em public/; várias operações numa chamada." });
               const asked = await relay.ask({ step: `designer-r${round}`, role: "creative", kind: "design", prompt, schema: designerSchema, attach: kit, limits });
@@ -1596,7 +1599,8 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
               await keepRejectedImages(join(asked.folder, "retorno"), adoption.rejected, join(out, "recusados"));
               await audit.record(`estrategia-designer-r${round}.json`, { provider: "relay", relayId: asked.meta.id, usage: relayUsageRow(asked.meta), ...adoption, limits, budget: asked.meta.budget ?? null, limitHit: asked.meta.limitHit ?? null, source: asked.meta.source ?? null, trace: asked.meta.trace ?? null, prompt, response: answer });
             } else {
-              const agentName = process.env.VORIX_DESIGNER_AGENT === "claude" ? "claude" : "gpt";
+              const agentName = relay?.server || process.env.VORIX_DESIGNER_AGENT === "claude" ? "claude" : "gpt";
+              if (relay?.server) relay.spend(`designer-r${round}`);
               const prompt = designerPrompt({ pkgText, fixes, round, mode, contact, redo: redoBrief, budget: limits, files: publicFiles, previous: lastAnswer, look: agentName === "gpt" ? "Abra /out/previa.jpg com a ferramenta view_image" : "Abra /out/previa.jpg com Read", tools: "sharp disponível em node (createRequire(\"/app/package.json\")(\"sharp\")) para preparar imagens em /kit/public (nome novo)." });
               const claudeAsk = await import(new URL("claude-ask.mjs", basedir).href);
               const studio = await import(new URL("programmatic-studio.mjs", basedir).href);

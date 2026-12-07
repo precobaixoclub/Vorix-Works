@@ -4,7 +4,7 @@ import { mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createRelay, pendingRequests, relayBudget, relayModelFor, relayUsageRow } from "../scripts/editorial/ai-relay.mjs";
+import { createRelay, createServerClaude, pendingRequests, relayBudget, relayModelFor, relayUsageRow } from "../scripts/editorial/ai-relay.mjs";
 import { tokenBreakdown } from "../scripts/editorial/run-ledger.mjs";
 
 test("relay: grava o pedido (instrução, schema, imagens), espera a resposta e devolve o objeto com o consumo", async () => {
@@ -90,6 +90,7 @@ test("resumo da execução: chamadas reais do relay com só o total do agente N�
 test("piloto: relay só com a chave; produção continua no Codex e sem mudança de comportamento", () => {
   const schedule = readFileSync("scripts/editorial/codex-social-schedule.mjs", "utf8").replace(/\r\n/g, "\n");
   assert.match(schedule, /const relay = process\.env\.VORIX_AI_PROVIDER === "relay" \? createRelay\(/);
+  assert.match(schedule, /: process\.env\.VORIX_AI_PROVIDER === "claude" \? createServerClaude\(\) : undefined;/);
   assert.match(schedule, /if \(codexQuota\) return undefined;\n  if \(relay\) \{/);
   assert.match(schedule, /if \(relay\) throw new Error\("GERACAO_INDISPONIVEL:/);
   // Cota do Codex não vale para o relay e o relay nunca grava o estado da cota do Codex.
@@ -143,4 +144,69 @@ test("relay com kit (designer programático): a pasta vai junto do pedido e a re
   const answer = await relay.ask({ step: "designer", role: "creative", kind: "design", prompt: "p", schema: {}, attach: kit });
   assert.equal(answer.output.done, true);
   assert.ok(answer.folder.endsWith("01-designer"));
+});
+
+test("Claude do servidor: mesmo contrato do relay, sem operador, modelo por papel, consumo medido e orçamento comum ao designer", async () => {
+  const calls = [];
+  const ask = async (args) => { calls.push(args); return { output: { ok: true }, ms: 1200, usage: { model: "claude-opus-5-5", inputTokens: 1000, cachedInputTokens: 400, outputTokens: 50 },
+    detail: { model: "claude-opus-5-5", newInputTokens: 600, cacheWriteTokens: 0, thinkingTokens: 10, turns: 2, auxiliary: [] } }; };
+  const claude = createServerClaude({ budget: { maxCalls: 3 }, ask, env: {} });
+  assert.equal(claude.server, true);
+  const { output, meta } = await claude.ask({ step: "direção criativa", role: "creative", prompt: "p", schema: { type: "object" }, images: ["/x/a.jpg"] });
+  assert.deepEqual(output, { ok: true });
+  assert.equal(calls[0].model, "opus");
+  assert.deepEqual(calls[0].images, ["/x/a.jpg"]);
+  const row = relayUsageRow(meta);
+  assert.equal(row.inputTokens, 1000);
+  assert.equal(row.outputTokens, 50);
+  assert.equal(row.totalTokens, 1050);
+  assert.equal(row.toolUses, 1);
+  assert.equal(row.measured, "por tipo");
+  await claude.ask({ step: "revisão", prompt: "p", schema: { type: "object" } });
+  assert.equal(calls[1].model, "sonnet");
+  // O designer roda no contêiner e só desconta o orçamento; além do limite, a etapa falha antes de chamar.
+  claude.spend("designer-r1");
+  assert.equal(claude.remaining, 0);
+  await assert.rejects(claude.ask({ step: "revisão final", prompt: "p", schema: {} }), /ORCAMENTO_IA/);
+  assert.equal(calls.length, 2);
+  await assert.rejects(createServerClaude({ ask }).ask({ step: "designer", kind: "design", prompt: "p", schema: {} }), /contêiner/);
+});
+
+test("provedor claude: só com a chave; mesmas capacidades do relay (sem foto gerada) e automático; padrão segue Codex", async () => {
+  const { describeProvider } = await import("../scripts/editorial/ai-providers.mjs");
+  assert.equal(describeProvider({}).id, "codex");
+  const claude = describeProvider({ VORIX_AI_PROVIDER: "claude" });
+  assert.equal(claude.id, "claude");
+  assert.equal(claude.automated, true);
+  assert.equal(claude.capabilities.imageGeneration, false);
+  assert.equal(claude.capabilities.programmaticDesign, true);
+  assert.equal(describeProvider({ VORIX_AI_PROVIDER: "relay" }).automated, false);
+  const schedule = readFileSync("scripts/editorial/codex-social-schedule.mjs", "utf8").replace(/\r\n/g, "\n");
+  // Designer: com o Claude do servidor vai ao contêiner isolado com o agente Claude e conta no orçamento da execução.
+  assert.match(schedule, /if \(relay && !relay\.server\) \{\n\s+const prompt = designerPrompt/);
+  assert.match(schedule, /const agentName = relay\?\.server \|\| process\.env\.VORIX_DESIGNER_AGENT === "claude" \? "claude" : "gpt";\n\s+if \(relay\?\.server\) relay\.spend\(/);
+  assert.match(schedule, /const renderCacheDir = relay && !relay\.server \? join\(process\.env\.VORIX_RELAY_DIR/);
+  const ask = readFileSync("scripts/editorial/claude-ask.mjs", "utf8");
+  assert.match(ask, /return \{ output, ms, usage: claudeUsage\(res, ms\), detail: claudeUsageDetail\(res\) \};/);
+});
+
+test("executor de refação: horário 12h/19h de outro dia agenda com VORIX_SLOT_DATE; cota do Codex não vale para o Claude do servidor", () => {
+  const source = readFileSync("scripts/editorial/codex-social-redo.mjs", "utf8").replace(/\r\n/g, "\n");
+  const body = source.match(/function plan\(job, today = [^\n]+\n([\s\S]*?)\n\}/);
+  assert.ok(body, "plan() encontrado");
+  const plan = new Function("job", "today", "minutes", body[1]);
+  const at = (now) => (slot) => (Date.parse(`${slot}:00-03:00`) - now) / 60000;
+  const evening = Date.parse("2026-12-07T19:30:00-03:00");
+  // Amanhã 12h (refação da RA-NOVA-2026-049): agenda para o horário dela, não publica na aprovação.
+  assert.deepEqual(plan({ slot: "2026-12-08T12:00" }, "2026-12-07", at(evening)), { hour: "12", mode: "schedule", slotDate: "2026-12-08" });
+  // Hoje com folga: igual a antes (sem data).
+  assert.deepEqual(plan({ slot: "2026-12-07T19:00" }, "2026-12-07", at(Date.parse("2026-12-07T12:00:00-03:00"))), { hour: "19", mode: "schedule" });
+  // Horário passado, fora de 12h/19h ou além de 7 dias: publica quando aprovada (como antes).
+  assert.deepEqual(plan({ slot: "2026-12-07T12:00" }, "2026-12-07", at(evening)), { hour: "12", mode: "publish" });
+  assert.equal(plan({ slot: "2026-12-08T15:00" }, "2026-12-07", at(evening)).mode, "publish");
+  assert.equal(plan({ slot: "2026-12-20T12:00" }, "2026-12-07", at(evening)).mode, "publish");
+  assert.match(source, /const quota = job\.video \|\| serverClaude \? undefined : quotaBlocked\(/);
+  assert.match(source, /const serverClaude = process\.env\.VORIX_AI_PROVIDER === "claude";/);
+  assert.match(source, /VORIX_REDO_JOB: file, \.\.\.\(slotDate \? \{ VORIX_SLOT_DATE: slotDate \} : \{\}\)/);
+  assert.match(source, /for \(const workspaceId of onlyWorkspace \? workspaces\.filter\(\(item\) => item === onlyWorkspace\) : workspaces\) \{/);
 });

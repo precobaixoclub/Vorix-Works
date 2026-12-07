@@ -73,6 +73,48 @@ export function createRelay({ dir, timeoutMs = 45 * 60_000, pollMs = 3000, budge
   };
 }
 
+/**
+ * PROVEDOR "CLAUDE" DO SERVIDOR (07/12/2026, Codex sem cota): mesmo contrato do relay (ask → { output, meta }), mas
+ * respondido SEM operador pelo Claude instalado no servidor (claude-ask.mjs: usuário isolado vorix-claude, só leitura,
+ * schema imposto pelo CLI). O designer programático NÃO passa por aqui: roda no contêiner isolado com o agente Claude
+ * (designerContainerSession) e só desconta o orçamento com `spend`. Liga com VORIX_AI_PROVIDER=claude; a produção não
+ * define a chave (Codex continua o padrão). `ask` injetável nos testes.
+ */
+export function createServerClaude({ budget = relayBudget(), ask, now = () => Date.now(), env = process.env } = {}) {
+  let calls = 0;
+  const log = [];
+  const charge = (step) => {
+    if (calls >= budget.maxCalls) throw new Error(`ORCAMENTO_IA: limite de ${budget.maxCalls} chamadas da execução atingido — etapa "${step}" não executada`);
+    calls += 1;
+    return `${String(calls).padStart(2, "0")}-${slug(step)}`;
+  };
+  return {
+    server: true,
+    get calls() { return calls; },
+    get remaining() { return Math.max(0, budget.maxCalls - calls); },
+    log,
+    /** Sessão do designer no contêiner: conta no mesmo orçamento (a chamada em si é do designerContainerSession). */
+    spend(step) { return charge(step); },
+    async ask({ step, role = "routine", prompt, schema, images = [], kind }) {
+      if (kind === "design") throw new Error("Designer com o Claude do servidor roda no contêiner (designerContainerSession), não pelo ask");
+      const id = charge(step);
+      const model = relayModelFor(role, env);
+      const call = ask ?? (await import("./claude-ask.mjs")).claudeAsk;
+      const started = now();
+      const res = await call({ prompt, schema, images, model, timeout: role === "creative" ? 900000 : 600000, tag: `imagem:${slug(step)}` });
+      const detail = res.detail ?? {};
+      const usage = res.usage ?? {};
+      const meta = { id, step, model: detail.model ?? usage.model ?? model, durationMs: now() - started, agentMs: res.ms ?? null,
+        inputTokens: usage.inputTokens ?? null, cachedInputTokens: usage.cachedInputTokens ?? null, outputTokens: usage.outputTokens ?? null,
+        totalTokens: usage.inputTokens !== undefined && usage.outputTokens !== undefined ? usage.inputTokens + usage.outputTokens : null,
+        toolUses: Number.isFinite(detail.turns) ? Math.max(0, detail.turns - 1) : null, newInputTokens: detail.newInputTokens ?? null, cacheWriteTokens: detail.cacheWriteTokens ?? null,
+        thinkingTokens: detail.thinkingTokens ?? null, turns: detail.turns ?? null, auxiliary: detail.auxiliary ?? null };
+      log.push(meta);
+      return { output: res.output, meta };
+    },
+  };
+}
+
 /** Consumo no formato do registro do piloto (por etapa), a partir do que o agente informou (tokens totais quando só houver isso). */
 export function relayUsageRow(meta) {
   // 06/12/2026 (prova CMKV-030): campo que o operador não informou é null ("indisponível"), nunca 0 — o resumo da execução

@@ -124,7 +124,7 @@ async function userIds() {
 }
 
 /** Uma chamada isolada ao Claude. Pasta própria (apagada no fim), imagens copiadas para entrada/. */
-export async function claudeAsk({ prompt, schema, images = [], timeout = 600000, maxTurns, model = process.env.VORIX_CLAUDE_MODEL || undefined, webDomains = [], research = false }) {
+export async function claudeAsk({ prompt, schema, images = [], timeout = 600000, maxTurns, model = process.env.VORIX_CLAUDE_MODEL || undefined, webDomains = [], research = false, tag = "video" }) {
   const token = (await readFile(CLAUDE.token, "utf8").catch(() => "")).trim();
   if (!token) throw new Error(`Claude sem credencial: ${CLAUDE.token} ausente (rode /opt/vorix-claude/autenticar.sh)`);
   const [uid, gid] = await userIds();
@@ -154,9 +154,9 @@ SITE AO VIVO DA MARCA: você pode abrir páginas de ${webDomains.join(", ")} com
     const { res, output } = claudeOutput(stdout);
     const ms = Date.now() - started;
     outcome = "ok";
-    return { output, ms, usage: claudeUsage(res, ms) };
+    return { output, ms, usage: claudeUsage(res, ms), detail: claudeUsageDetail(res) };
   } finally {
     await rm(dir, { recursive: true, force: true }).catch(() => undefined);
-    await appendFile(CLAUDE.log, `${JSON.stringify({ id: "video", ok: outcome === "ok", s: +((Date.now() - started) / 1000).toFixed(1), imagens: images.length, fim: new Date().toISOString() })}\n`).catch(() => undefined);
+    await appendFile(CLAUDE.log, `${JSON.stringify({ id: tag, ok: outcome === "ok", s: +((Date.now() - started) / 1000).toFixed(1), imagens: images.length, fim: new Date().toISOString() })}\n`).catch(() => undefined);
   }
 }

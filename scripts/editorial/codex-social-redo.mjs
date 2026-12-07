@@ -41,13 +41,22 @@ async function callContainer(request) {
 
 const minutesUntil = (slot) => (Date.parse(`${slot}:00-03:00`) - Date.now()) / 60000;
 
-/** Horário original com pelo menos 15 min de folga hoje: agenda para ele. Senão: publica quando aprovada. */
-function plan(job) {
-  const today = localTime().slice(0, 10);
-  if (job.slot && job.slot.slice(0, 10) === today && minutesUntil(job.slot) > 15) return { hour: job.slot.slice(11, 13), mode: "schedule" };
+/**
+ * Horário original com pelo menos 15 min de folga hoje: agenda para ele. Horário 12h/19h de OUTRO dia ainda por vir (até 7
+ * dias, 07/12/2026): agenda para ele com VORIX_SLOT_DATE — antes caía em "publica quando aprovada" e a peça de amanhã sairia
+ * no momento da aprovação. Senão: publica quando aprovada.
+ */
+function plan(job, today = localTime().slice(0, 10), minutes = minutesUntil) {
+  if (job.slot && job.slot.slice(0, 10) === today && minutes(job.slot) > 15) return { hour: job.slot.slice(11, 13), mode: "schedule" };
   const hour = job.slot?.slice(11, 13);
+  if (job.slot && job.slot.slice(0, 10) > today && (hour === "12" || hour === "19") && minutes(job.slot) > 15 && minutes(job.slot) <= 7 * 24 * 60) return { hour, mode: "schedule", slotDate: job.slot.slice(0, 10) };
   return { hour: hour === "12" || hour === "19" ? hour : "19", mode: "publish" };
 }
+
+// Provedor (07/12/2026): com VORIX_AI_PROVIDER=claude (Claude do servidor, execução avulsa) a cota do Codex não vale e o
+// executor pode ser restrito a uma marca (argumento). O timer não define nada disso: comportamento de produção igual.
+const serverClaude = process.env.VORIX_AI_PROVIDER === "claude";
+const onlyWorkspace = process.argv[2];
 
 // Validação pendente guardada há mais de 3 dias (refação substituída ou cancelada): descartada.
 try {
@@ -58,7 +67,7 @@ try {
   }
 } catch { /* sem pasta de validação pendente */ }
 
-for (const workspaceId of workspaces) {
+for (const workspaceId of onlyWorkspace ? workspaces.filter((item) => item === onlyWorkspace) : workspaces) {
   for (let round = 0; round < 3; round += 1) {
     let job;
     try {
@@ -70,21 +79,21 @@ for (const workspaceId of workspaces) {
     if (!job) break;
     // Cota do Codex sabidamente esgotada (estado gravado, codex-quota.mjs): a refação de imagem volta para a fila SEM abrir
     // o piloto — antes cada retomada (a cada 30 min) abria um processo só para descobrir a cota de novo. Vídeo segue.
-    const quota = job.video ? undefined : quotaBlocked(await readQuotaState(join(agentHome, "codex-quota.json")));
+    const quota = job.video || serverClaude ? undefined : quotaBlocked(await readQuotaState(join(agentHome, "codex-quota.json")));
     if (quota) {
       await callContainer({ workspaceId, action: "finish_redo", jobId: job.id, status: "pending", detail: `COTA_CODEX: ${quota}`.slice(0, 600) })
         .catch((error) => console.error(JSON.stringify({ workspace: workspaceId, redo: job.id, error: `falha ao devolver à fila: ${error.message}`.slice(0, 300) })));
       break;
     }
     const file = join(agentHome, "jobs", `redo-${job.id}.json`);
-    const { hour, mode } = plan(job);
+    const { hour, mode, slotDate } = plan(job);
     let failure;
     try {
       await writeFile(file, JSON.stringify(job), { mode: 0o600 });
       // Vídeo (Reels) reprovado: o orquestrador de vídeo refaz a partir da versão reprovada (mesmo Codex, mesma trava).
       const video = Boolean(job.video);
       const runOnce = () => run("/usr/bin/node", video ? [new URL("codex-social-video.mjs", basedir).pathname, "redo", workspaceId] : [new URL("codex-social-schedule.mjs", basedir).pathname, hour, mode, workspaceId], {
-        timeout: 40 * 60000, env: { ...process.env, VORIX_EDITORIAL_IDEA: job.idea.externalId ?? job.idea.id, VORIX_REDO_JOB: file },
+        timeout: 40 * 60000, env: { ...process.env, VORIX_EDITORIAL_IDEA: job.idea.externalId ?? job.idea.id, VORIX_REDO_JOB: file, ...(slotDate ? { VORIX_SLOT_DATE: slotDate } : {}) },
       });
       let result = await runOnce();
       // PROVA DE CORREÇÃO: a refação não resolveu o motivo (o revisor comparou antes × depois) → UMA nova tentativa com o

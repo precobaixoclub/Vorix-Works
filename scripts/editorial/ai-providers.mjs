@@ -44,10 +44,20 @@ const CATALOG = {
     budget: "VORIX_AI_MAX_CALLS chamadas por execução",
   },
 };
+// Claude do SERVIDOR (07/12/2026, Codex sem cota): mesmas capacidades e limites do relay, mas automático — responde sem
+// operador (claude-ask.mjs) e o designer roda no contêiner isolado com o agente Claude. Só com VORIX_AI_PROVIDER=claude.
+CATALOG.claude = {
+  ...CATALOG.relay,
+  id: "claude",
+  label: "claude (servidor)",
+  automated: true,
+  limitations: CATALOG.relay.limitations.map((item) => item.capability === "strictSchema" ? { ...item, reason: "schema imposto pelo CLI do Claude (--json-schema)", effect: "resposta fora do schema falha a etapa" } : item),
+  budget: "VORIX_AI_MAX_CALLS chamadas por execução (assinatura do Claude do servidor)",
+};
 
 /** Provedor desta execução (padrão: codex — a produção não define VORIX_AI_PROVIDER). */
 export function describeProvider(env = process.env) {
-  const base = CATALOG[env.VORIX_AI_PROVIDER === "relay" ? "relay" : "codex"];
+  const base = CATALOG[env.VORIX_AI_PROVIDER === "relay" || env.VORIX_AI_PROVIDER === "claude" ? env.VORIX_AI_PROVIDER : "codex"];
   return { ...base, capabilities: { ...base.capabilities }, limitations: base.limitations.map((item) => ({ ...item })) };
 }
 

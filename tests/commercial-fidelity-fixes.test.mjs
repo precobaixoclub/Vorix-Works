@@ -201,6 +201,6 @@ test("render: a sessão do designer usa o próprio tmpfs; o render do piloto, a 
   } finally { await rm(dir, { recursive: true, force: true }); }
   // Uma pasta para a EXECUÇÃO inteira: com o relay, a mesma do operador (designer r1, r2 e o render do piloto); sem relay, a do job.
   const schedule = source("scripts/editorial/codex-social-schedule.mjs");
-  assert.match(schedule, /const renderCacheDir = relay \? join\(process\.env\.VORIX_RELAY_DIR, "cache-render"\) : join\(jobDir, "cache-render"\);/);
+  assert.match(schedule, /const renderCacheDir = relay && !relay\.server \? join\(process\.env\.VORIX_RELAY_DIR, "cache-render"\) : join\(jobDir, "cache-render"\);/);
   assert.match(schedule, /cacheDir: renderCacheDir \}\);/);
 });

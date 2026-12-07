@@ -41,8 +41,8 @@ export const STRATEGIES = {
     flag: "VORIX_STRATEGY_DESIGNER",
     needs: ["programmaticDesign"],
     engine: "designer em React/CSS/SVG com os ativos reais, renderizado, visto e corrigido por ele mesmo",
-    strengths: "tipografia e hierarquia de agência, ativos reais exatos (tela, produto, logo), recortes, máscaras, perspectiva e profundidade sem gerar imagem",
-    risks: "sem fotografia gerada a cena depende dos ativos existentes e de formas/tipografia; sessão mais longa (várias renderizações)",
+    strengths: "tipografia e hierarquia de agência, ativos reais exatos (tela, produto, logo), recortes, máscaras, perspectiva e profundidade sem gerar imagem; desenha em SVG/CSS ilustração vetorial, símbolos e objetos simples, tipografia como imagem, colagem, luz, gradientes e texturas",
+    risks: "sem fotografia gerada não há pessoa nem ambiente fotográfico realista — a cena se faz com os ativos reais, desenho vetorial e tipografia; sessão mais longa (várias renderizações)",
   },
   producao_hibrida: {
     label: "Produção híbrida",

@@ -47,7 +47,7 @@ export function copyBriefLines(input: { slides: number; keyMessage?: string; cap
     : "A chamada (CTA) da pauta continua a mesma.";
   return [
     `TEXTO DA PEÇA (em copy): a "Mensagem" da pauta${input.keyMessage ? ` ("${input.keyMessage.slice(0, 200)}")` : ""} é O QUE a peça precisa comunicar, não o texto pronto — pode estar escrita como instrução interna. ${single
-      ? `Escreva para o conceito escolhido: headline = título do anúncio (até ~9 palavras, no máximo 70 caracteres), falando com o público da pauta sobre o benefício dele, no tom da marca, coerente com o conceito e com a imagem; support = uma linha de apoio opcional (até 110 caracteres, "" se o título basta). ${ctaLine}`
+      ? `Escreva para o conceito escolhido: headline = título do anúncio (até ~9 palavras, no máximo 70 caracteres), falando com o público da pauta sobre o benefício dele, no tom da marca, coerente com o conceito e com a imagem; support = linha de apoio OPCIONAL (até 110 caracteres): escreva só se acrescentar algo que título e imagem não dizem (uma prova, uma condição, um detalhe concreto); quando título e imagem bastam, "" — menos texto costuma ser mais forte, e o apoio nunca explica a imagem. ${ctaLine}`
       : `Carrossel: o texto dos slides é o da pauta — headline e support ficam "".`}`,
     // LINGUAGEM DE BASTIDOR (07/12/2026, CMKV-020: apoio "direto da foto real do catálogo" falava da produção da peça, não
     // do cliente). Orientação de contexto, não proibição: autenticidade pode ser o argumento quando a pauta pede.

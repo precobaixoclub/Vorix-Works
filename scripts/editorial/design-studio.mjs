@@ -314,7 +314,7 @@ export function designPackage({ contractText, concept, layoutIntent, strategyRea
     concept?.name || concept?.idea ? `CONCEITO APROVADO PELO DIRETOR CRIATIVO: "${concept.name ?? ""}" — ${concept.idea ?? ""}${concept.hook ? ` Gancho: ${concept.hook}.` : ""}` : "",
     layoutIntent ? `INTENÇÃO DO DIRETOR (hierarquia e peso de cada elemento — ele planejou sem ver a arte; posição, escala exata, recorte, ritmo e grid são decisão SUA, olhando o render): ${compositionIntent(layoutIntent)}` : "",
     strategyReason ? `POR QUE ESTA ESTRATÉGIA: ${strategyReason}` : "",
-    copy ? `TEXTO APROVADO (já conferido contra os fatos; use EXATAMENTE estas palavras — pode quebrar linhas, mudar a caixa e destacar palavras): título "${copy.headline}"${copy.support ? `; apoio "${copy.support}"` : ""}${copy.cta ? `; chamada "${copy.cta}"` : ""}. Nenhuma outra frase de venda.` : "",
+    copy ? `TEXTO APROVADO (já conferido contra os fatos; use EXATAMENTE estas palavras — pode quebrar linhas, mudar a caixa e destacar palavras): título "${copy.headline}"${copy.support ? `; apoio "${copy.support}"` : ""}${copy.cta ? `; chamada "${copy.cta}"` : ""}. Nenhuma outra frase de venda. Eles NÃO precisam virar blocos separados empilhados (título, apoio, chamada, logo): título e apoio podem formar um bloco tipográfico só, a chamada pode ser selo, pílula ou assinatura junto ao logo, um texto pode entrar na cena — desde que cada palavra apareça legível.` : "",
     // Mesma regra de fidelidade comercial da direção, do texto, da legenda e da revisão (creative-contract.mjs).
     ...commercialFidelityLines(facts, { max: 14 }),
     restrictions.length ? `RESTRIÇÕES (valem sempre): ${restrictions.slice(0, 10).join(" | ")}` : "",

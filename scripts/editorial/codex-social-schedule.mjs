@@ -983,7 +983,7 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
           operations.push({ step: "inteligência da empresa", operation: "brand_knowledge", outcome: "ok", detail: `${knowledge.facts.length} fato(s) verificados e ${knowledge.restrictions.length} restrição(ões) do inventário da empresa` });
         }
         // Referências de princípio e capacidades do compositor (texto, sem imagem): inspiração, nunca molde nem aprovação.
-        const references = referenceLines(await loadCreativeReferences(new URL("creative-references/index.json", import.meta.url).pathname), { mode: plan.mode });
+        const references = referenceLines(await loadCreativeReferences(new URL("creative-references/index.json", import.meta.url).pathname), { mode: plan.mode, imageGeneration: providerCaps.imageGeneration, seed: idea.id });
         if (references.length) directionPrompt = `${directionPrompt}\n${references.join("\n")}`;
       }
       // Telas reais da empresa como IMAGEM (S1, S2… na ordem do prompt): o Diretor enxerga a página para escolher tela e região.

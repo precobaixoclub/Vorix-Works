@@ -191,7 +191,9 @@ const GUIDANCE: Record<FeedbackCategory, { text: string; appliesTo: LessonTarget
   texto: { text: "Texto da arte: frase curta e natural, que um brasileiro diria — sem tradução literal nem trocadilho forçado.", appliesTo: ["redo", "video"] },
   legenda: { text: "Legenda: direta, no tom da marca, sem repetir o texto da arte.", appliesTo: ["redo"] },
   imagem: { text: "Imagem: o assunto da pauta precisa estar claro e bem resolvido na cena.", appliesTo: ["image", "video"] },
-  imagem_vazia: { text: "Toda tela precisa de uma imagem com assunto visível ocupando a cena — nunca fundo liso com texto no canto.", appliesTo: ["image", "video"] },
+  // 08/12/2026: "Toda tela precisa de uma imagem com assunto visível" era lido como "sempre mostre a tela/produto". O que o
+  // cliente reprovou ("imagem vazia com um texto no canto… seja mais criativo") foi a falta de imagem com propósito.
+  imagem_vazia: { text: "A peça precisa de imagem com propósito e presença, ligada à mensagem — produto, tela, cena, ilustração ou tipografia trabalhada; nunca fundo liso com texto solto no canto.", appliesTo: ["image", "video"] },
   tela_vazia: { text: "Nunca mostre celular, computador ou tablet com a tela vazia/apagada: ou a tela REAL da marca aparece nele, ou não há aparelho na cena.", appliesTo: ["image", "video"] },
   tela_errada: { text: "Cada slide mostra a tela/print do PRÓPRIO assunto do seu texto (presentes → lista de presentes; planos → planos), legível — nunca a mesma tela em todos.", appliesTo: ["image", "video"] },
   cores: { text: "Cores: siga a paleta da marca com contraste e intenção; nada apagado ou fora da paleta.", appliesTo: ["image", "video"] },
@@ -203,7 +205,7 @@ const GUIDANCE: Record<FeedbackCategory, { text: string; appliesTo: LessonTarget
   repeticao: { text: "Variedade: mude enquadramento e linguagem em relação às peças recentes.", appliesTo: ["image", "video"] },
   informacao: { text: "Informação: nunca invente preço, prazo, promoção ou característica que a pauta não traz.", appliesTo: ["image", "redo", "video"] },
   sem_relacao_texto: { text: "Relação com o texto: quem olha a imagem precisa reconhecer nela o assunto do título daquela tela — cena e texto contam a mesma coisa.", appliesTo: ["image", "video", "redo"] },
-  conceito_confuso: { text: "Clareza: a imagem se entende em um segundo, sem decifrar. Metáfora, desenho ou objeto simbólico só com relação óbvia com a mensagem; na dúvida, mostre o produto/serviço real em uso.", appliesTo: ["image", "video", "redo"] },
+  conceito_confuso: { text: "Clareza: a imagem se entende em um segundo, sem decifrar. Metáfora, desenho ou objeto simbólico funcionam quando a relação com a mensagem é óbvia — o defeito é a imagem que precisa ser decifrada, não a linguagem.", appliesTo: ["image", "video", "redo"] },
   material_real: { text: "Material real: use as telas, fotos e informações REAIS da marca (biblioteca, site) para mostrar o que ela faz, em vez de cena inventada.", appliesTo: ["image", "video", "redo"] },
   tipografia: { text: "Tipografia: título com peso e presença (nada de fonte fina e apagada), legível no celular.", appliesTo: ["image", "redo", "video"] },
   audio: { text: "Áudio: música abaixo da fala, sem estourar, narração clara.", appliesTo: ["video"] },
@@ -216,6 +218,32 @@ const GUIDANCE: Record<FeedbackCategory, { text: string; appliesTo: LessonTarget
   cta: { text: "Encerramento: resposta/benefício + uma ação clara; não repetir a pergunta do gancho.", appliesTo: ["video"] },
 };
 
+/**
+ * TIPO DE FALHA (08/12/2026): a reprovação diz O QUE corrigir. Falha de execução ou de composição se corrige na execução
+ * (a linguagem continua válida); de comunicação, na relação texto↔imagem; de conceito, na ideia; linguagem reprovada e
+ * preferência explícita do cliente são as únicas que falam do estilo. Vai na frente de cada lição.
+ */
+export type FailureKind = "execucao" | "composicao" | "comunicacao" | "conceito" | "linguagem" | "preferencia";
+export const FAILURE_KIND: Record<FeedbackCategory, FailureKind> = {
+  qualidade_imagem: "execucao", pessoas: "execucao", logo: "execucao", tipografia: "execucao", tela_vazia: "execucao",
+  audio: "execucao", voz: "execucao", trilha: "execucao", animacao: "execucao", edicao: "execucao",
+  imagem_vazia: "composicao", repeticao: "composicao", ritmo: "composicao",
+  texto: "comunicacao", legenda: "comunicacao", informacao: "comunicacao", sem_relacao_texto: "comunicacao", tela_errada: "comunicacao",
+  produto: "comunicacao", cta: "comunicacao", abertura: "comunicacao",
+  conceito_confuso: "conceito", imagem: "conceito",
+  estilo_visual: "linguagem",
+  material_real: "preferencia", cores: "preferencia",
+};
+export const FAILURE_KIND_LABEL: Record<FailureKind, string> = {
+  execucao: "falha de execução — corrija o acabamento, a linguagem continua válida",
+  composicao: "falha de composição — corrija a montagem, a linguagem continua válida",
+  comunicacao: "falha de comunicação — texto e imagem precisam contar a mesma coisa",
+  conceito: "falha de conceito — a ideia precisa ser entendida sem decifrar",
+  linguagem: "linguagem visual reprovada",
+  preferencia: "preferência explícita do cliente",
+};
+const kindTag = (category: FeedbackCategory) => `[${FAILURE_KIND_LABEL[FAILURE_KIND[category]]}]`;
+
 const clip = (value: string, max = 150) => (value.length > max ? `${value.slice(0, max - 1).trimEnd()}…` : value);
 const cleanExample = (value: string) => value.replace(/[\r\n]+/g, " ").replace(/["“”]/g, "'").replace(/\s+/g, " ").trim().slice(0, 220);
 
@@ -225,6 +253,12 @@ const cleanExample = (value: string) => value.replace(/[\r\n]+/g, " ").replace(/
  * penalizar a linguagem por elas ensinava o contrário do que o cliente pediu (05/12/2026).
  */
 const COMPOSITION_FAULTS: readonly FeedbackCategory[] = ["imagem_vazia", "tela_vazia", "estilo_visual", "conceito_confuso"];
+/**
+ * Só estas contestam um ACERTO de linguagem do Diretor (08/12/2026): "imagem vazia" e "tela vazia" são defeito daquela
+ * execução — contestar "metáfora" ou "tipografia" por elas penalizava a linguagem inteira por um defeito pontual.
+ * (O arquétipo do compositor continua com COMPOSITION_FAULTS: nele a composição É o arquétipo.)
+ */
+const LANGUAGE_FAULTS: readonly FeedbackCategory[] = ["estilo_visual", "conceito_confuso", "sem_relacao_texto"];
 /** Tipo de pauta em que cada aprendizado faz sentido (sem lista = vale para todas). */
 const RELEVANT_MODES: Partial<Record<FeedbackCategory, readonly string[]>> = {
   tela_errada: ["software", "conceptual"],
@@ -323,7 +357,7 @@ export function buildCreativeMemory(
     if (!event.reason || reading.noRedo || reading.oneOff || reading.unclear) { sample.ignored += 1; continue; }
     sample.rejected += 1;
     // Reprovação por imagem/conceito numa linguagem do Diretor: conferida contra os acertos depois do laço (ver positives).
-    if (languageKey(event) && reading.categories.some((category) => COMPOSITION_FAULTS.includes(category) || category === "sem_relacao_texto")) languageRejections.push({ key: languageKey(event), at: event.at });
+    if (languageKey(event) && reading.categories.some((category) => LANGUAGE_FAULTS.includes(category))) languageRejections.push({ key: languageKey(event), at: event.at });
     // "continua com o mesmo problema", "de novo": a mesma queixa na refação vale como repetição (03/12/2026).
     const repeated = /\b(?:continua|de novo|novamente|outra vez|mesmo problema|mesmo erro|ainda (?:esta|ta|com|tem|ficou|nao))\b/.test(event.reason.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase());
     for (const category of reading.categories) {
@@ -361,7 +395,7 @@ export function buildCreativeMemory(
     const label = FEEDBACK_CATEGORY_LABELS[category];
     if (entry.ideas.size >= minDistinct) {
       // Economia de tokens: no texto que vai aos prompts, até 2 exemplos curtos (a evidência completa fica em learnings).
-      const guidance = `${GUIDANCE[category].text} Já reprovado ${entry.ideas.size}x: ${entry.examples.slice(0, 2).map((example) => `"${clip(example)}"`).join("; ")}.`;
+      const guidance = `${kindTag(category)} ${GUIDANCE[category].text} Já reprovado ${entry.ideas.size}x: ${entry.examples.slice(0, 2).map((example) => `"${clip(example)}"`).join("; ")}.`;
       lessons.push({ category, label, occurrences: entry.ideas.size, lastAt: entry.lastAt, examples: entry.examples, guidance, appliesTo: GUIDANCE[category].appliesTo });
     } else {
       observed.push({ category, label, lastAt: entry.lastAt, ...(entry.examples[0] ? { example: entry.examples[0] } : {}) });
@@ -383,7 +417,8 @@ export function buildCreativeMemory(
     distinctAssets: byCategory.get("repeticao")?.assets === true,
     assetMatchesSlide: seen("tela_errada") || seen("sem_relacao_texto"),
     noEmptyDevices: seen("tela_vazia"),
-    preferRealMaterial: seen("material_real") || seen("tela_vazia"),
+    // 08/12/2026: "tela vazia" ensina "aparelho só com a tela real dentro" (noEmptyDevices), não "material real primeiro".
+    preferRealMaterial: seen("material_real"),
     clarityFirst: seen("conceito_confuso") || seen("sem_relacao_texto") || seen("imagem_vazia"),
   };
   const archetypeBias: Record<string, number> = {};
@@ -439,7 +474,7 @@ export function memoryGuidance(memory: CreativeMemory | undefined, target: Lesso
   const relevant = (category: FeedbackCategory) => GUIDANCE[category].appliesTo.includes(target) && (!options.mode || !RELEVANT_MODES[category] || RELEVANT_MODES[category]!.includes(options.mode));
   const firm = (memory?.lessons ?? []).filter((lesson) => relevant(lesson.category)).slice(0, 5).map((lesson) => lesson.guidance);
   const soft = (memory?.observed ?? []).filter((item) => relevant(item.category)).slice(0, 2)
-    .map((item) => `(Observado 1 vez — considere, sem tratar como regra) ${GUIDANCE[item.category].text}${item.example ? ` Motivo: "${clip(item.example, 140)}".` : ""}`);
+    .map((item) => `(Observado 1 vez — considere, sem tratar como regra) ${kindTag(item.category)} ${GUIDANCE[item.category].text}${item.example ? ` Motivo: "${clip(item.example, 140)}".` : ""}`);
   // Acertos aprovados (memória positiva): só para a criação de imagem, do mesmo tipo de pauta, nunca os contestados.
   const good = target === "image" ? (memory?.positives ?? []).filter((item) => item.status !== "contested" && (!options.mode || !item.modes.length || item.modes.some((mode) => (mode === "physical_product") === (options.mode === "physical_product")))).slice(0, 2)
     .map((item) => `${POSITIVE_LESSON_PREFIX} ${item.approvals}x nesta marca — referência, não modelo para repetir) Linguagem "${clip(item.language, 60)}"${item.examples.length ? `, ex.: ${item.examples.slice(0, 2).map((example) => `"${clip(example, 60)}"`).join(", ")}` : ""}. Aproveite o que funcionou (clareza, tom, tipo de imagem) com outra cena e outra composição.${item.withReservations ? ` Ressalva (revisão automática, ${item.withReservations}x): aprovada com ${item.reservations?.map((code) => code.replace(/_/g, " ")).join(", ")} — a linguagem funcionou, essa execução não; não repita esse defeito.` : ""}${item.rejectionsSince ? ` Atenção: ${item.rejectionsSince} reprovação posterior nesta linguagem (isolada — ainda vale, com cuidado).` : ""}`) : [];

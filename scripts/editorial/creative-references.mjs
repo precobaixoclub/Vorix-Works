@@ -16,11 +16,21 @@ export async function loadCreativeReferences(file) {
   } catch { return []; }
 }
 
-/** Linhas para o Diretor: princípios (todos os escopos que valem para o modo) e capacidades do modo. */
-export function referenceLines(references, { mode, maxPrinciples = 2 } = {}) {
+/**
+ * Linhas para o Diretor: princípios (todos os escopos que valem para o modo) e capacidades do modo.
+ * 08/12/2026 (PBC-023): os 2 únicos princípios pressupunham foto gerada ("cena real do público") e iam também ao provedor
+ * que não gera foto — o caminho parecia inviável e a demonstração vencia. Agora:
+ * - `needs: ["imageGeneration"]` sai quando `imageGeneration === false` (princípio e capacidade);
+ * - RODÍZIO determinístico por `seed` (id da pauta): cada pauta vê outros princípios do mesmo acervo, sem pesquisa nova.
+ */
+export function referenceLines(references, { mode, maxPrinciples = 3, imageGeneration, seed = "" } = {}) {
   const fits = (item) => item.scope === "all" || item.scope === mode || (mode === "conceptual" && item.scope === "software");
-  const principles = references.filter((item) => item.kind === "principle" && fits(item)).slice(0, maxPrinciples);
-  const capabilities = references.filter((item) => item.kind === "capability" && fits(item));
+  const doable = (item) => !(imageGeneration === false && Array.isArray(item.needs) && item.needs.includes("imageGeneration"));
+  const pool = references.filter((item) => item.kind === "principle" && fits(item) && doable(item));
+  let offset = 0;
+  for (const char of String(seed)) offset = (offset * 31 + char.charCodeAt(0)) >>> 0;
+  const principles = pool.length <= maxPrinciples ? pool : Array.from({ length: maxPrinciples }, (_, index) => pool[(offset + index) % pool.length]);
+  const capabilities = references.filter((item) => item.kind === "capability" && fits(item) && doable(item));
   return [
     ...(principles.length ? [`PRINCÍPIOS DE REFERÊNCIA (inspiração de agência — NÃO são modelo nem aprovação; não copie cena, texto ou layout): ${principles.map((item) => `${item.principle}${item.doNotCopy ? ` (${item.doNotCopy})` : ""}`).join(" | ")}`] : []),
     ...(capabilities.length ? [`O QUE O COMPOSITOR SABE FAZER COM O MATERIAL REAL (opções, não obrigação): ${capabilities.map((item) => item.principle).join(" | ")}`] : []),

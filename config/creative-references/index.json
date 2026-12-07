@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "note": "Referências de PRINCÍPIO e de CAPACIDADE do compositor para o Diretor Criativo (só com VORIX_BRIEF_LAYERS=on). Não são modelos de layout, não são aprovações de produção e não entram na memória nem na calibração de notas. Material: só próprio ou autorizado.",
+  "note": "Referências de PRINCÍPIO e de CAPACIDADE do compositor para o Diretor Criativo (só com VORIX_BRIEF_LAYERS=on). Não são modelos de layout, não são aprovações de produção e não entram na memória nem na calibração de notas. Material: só próprio ou autorizado. Princípios com needs=[\"imageGeneration\"] não vão ao provedor que não gera foto; o Diretor recebe até 3 princípios em rodízio pela pauta (sem pesquisa por publicação).",
   "references": [
     {
       "id": "exp-arte-d-028",
@@ -10,7 +10,10 @@
       "evaluation": "avaliação experimental — NÃO é aprovação humana de produção",
       "authorized": true,
       "principle": "Gancho humano antes do produto: uma cena real do público (a mão de quem produz, o momento do negócio) carrega a mensagem; o produto digital não precisa aparecer em tela para a peça vender. Título curto com UMA palavra-chave destacada na cor da marca, no espaço negativo da foto; poucos elementos, luz lateral, paleta coerente com o assunto.",
-      "doNotCopy": "não repita a ceramista, a jarra nem a paleta de argila — é o princípio, não a cena"
+      "doNotCopy": "não repita a ceramista, a jarra nem a paleta de argila — é o princípio, não a cena",
+      "needs": [
+        "imageGeneration"
+      ]
     },
     {
       "id": "exp-arte-a-028",
@@ -20,7 +23,80 @@
       "evaluation": "avaliação experimental — NÃO é aprovação humana de produção",
       "authorized": true,
       "principle": "Título que reproduz a fala do cliente final (entre aspas) cria identificação imediata; foto do objeto do pedido, não do software; hierarquia medida (margens, corpo mínimo, nada cortado).",
-      "doNotCopy": "não repita o bolo, as cerejas nem a frase — é o princípio, não a peça"
+      "doNotCopy": "não repita o bolo, as cerejas nem a frase — é o princípio, não a peça",
+      "needs": [
+        "imageGeneration"
+      ]
+    },
+    {
+      "id": "pr-tipografia-imagem",
+      "kind": "principle",
+      "scope": "all",
+      "origin": "princípio geral de direção de arte publicitária (redação própria da Vorix, 08/12/2026 — sem peça de terceiros)",
+      "evaluation": "princípio geral — NÃO é aprovação humana de produção",
+      "authorized": true,
+      "principle": "Tipografia como imagem: quando a mensagem cabe numa frase forte, o próprio título em escala de cartaz — corte, contraste de peso, uma palavra em cor ou forma que carrega a ideia — é a imagem da peça; respiro largo e um único elemento de apoio.",
+      "doNotCopy": "não repita frase, fonte nem cor de outra peça — é o princípio"
+    },
+    {
+      "id": "pr-simbolo-unico",
+      "kind": "principle",
+      "scope": "all",
+      "origin": "princípio geral de direção de arte publicitária (redação própria da Vorix, 08/12/2026 — sem peça de terceiros)",
+      "evaluation": "princípio geral — NÃO é aprovação humana de produção",
+      "authorized": true,
+      "principle": "Um único símbolo que materializa o benefício, desenhado com simplicidade (forma vetorial, silhueta, objeto do assunto) em grande escala, com relação óbvia com o título; um elemento forte vale mais que vários pequenos.",
+      "doNotCopy": "não use moeda, foguete, lâmpada ou ícone genérico de banco de imagens"
+    },
+    {
+      "id": "pr-contraste",
+      "kind": "principle",
+      "scope": "all",
+      "origin": "princípio geral de direção de arte publicitária (redação própria da Vorix, 08/12/2026 — sem peça de terceiros)",
+      "evaluation": "princípio geral — NÃO é aprovação humana de produção",
+      "authorized": true,
+      "principle": "Contraste no mesmo quadro — antes/depois, problema/solução, desordem/ordem, por divisão, sobreposição ou um risco — torna o benefício visível em um segundo, sem parágrafo explicando.",
+      "doNotCopy": "não repita a divisão ao meio como molde — o contraste pode ser de escala, cor ou ritmo"
+    },
+    {
+      "id": "pr-detalhe-escala",
+      "kind": "principle",
+      "scope": "all",
+      "origin": "princípio geral de direção de arte publicitária (redação própria da Vorix, 08/12/2026 — sem peça de terceiros)",
+      "evaluation": "princípio geral — NÃO é aprovação humana de produção",
+      "authorized": true,
+      "principle": "Escala e corte criam drama sem cena nova: o detalhe do material real (trecho da tela, textura ou costura do produto) ampliado até virar campo dominante, com o título apoiado nele.",
+      "doNotCopy": "só com detalhe que o arquivo sustenta com nitidez; não anote o detalhe por hábito"
+    },
+    {
+      "id": "pr-cor-conceito",
+      "kind": "principle",
+      "scope": "all",
+      "origin": "princípio geral de direção de arte publicitária (redação própria da Vorix, 08/12/2026 — sem peça de terceiros)",
+      "evaluation": "princípio geral — NÃO é aprovação humana de produção",
+      "authorized": true,
+      "principle": "Cor como conceito: um campo de cor da marca dominante, um único elemento em destaque e muito respiro; a peça se reconhece no feed pela cor antes da leitura.",
+      "doNotCopy": "dentro do plano de cores da marca; não troque a paleta"
+    },
+    {
+      "id": "pr-padrao-quebrado",
+      "kind": "principle",
+      "scope": "all",
+      "origin": "princípio geral de direção de arte publicitária (redação própria da Vorix, 08/12/2026 — sem peça de terceiros)",
+      "evaluation": "princípio geral — NÃO é aprovação humana de produção",
+      "authorized": true,
+      "principle": "Ritmo com quebra: uma série de formas ou itens iguais com um diferente — o que quebra o padrão é a mensagem e o olho vai direto a ele.",
+      "doNotCopy": "não use sempre a grade; a série pode ser linha, pilha ou círculo"
+    },
+    {
+      "id": "pr-pergunta-visual",
+      "kind": "principle",
+      "scope": "all",
+      "origin": "princípio geral de direção de arte publicitária (redação própria da Vorix, 08/12/2026 — sem peça de terceiros)",
+      "evaluation": "princípio geral — NÃO é aprovação humana de produção",
+      "authorized": true,
+      "principle": "Pergunta visual: a imagem cria uma pequena tensão (algo fora do lugar, incompleto, inesperado) que o título resolve em seguida; interesse antes da explicação.",
+      "doNotCopy": "a tensão precisa ser resolvida pelo título — nada que dependa de decifrar"
     },
     {
       "id": "cap-interface-window",
@@ -36,7 +112,10 @@
       "scope": "software",
       "origin": "compositor de aparelho (device_scene)",
       "authorized": true,
-      "principle": "Aparelho físico em perspectiva numa foto gerada recebe a tela real encaixada pelo compositor — só quando o aparelho na cena é o argumento."
+      "principle": "Aparelho físico em perspectiva numa foto gerada recebe a tela real encaixada pelo compositor — só quando o aparelho na cena é o argumento.",
+      "needs": [
+        "imageGeneration"
+      ]
     },
     {
       "id": "cap-product-cutout",

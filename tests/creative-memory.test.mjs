@@ -81,8 +81,8 @@ test("memória: linguagem reprovada em pautas diferentes perde pontos (só a da 
   assert.ok(memory.archetypeBias.concept_metaphor > 0 && memory.archetypeBias.concept_metaphor <= 0.5);
   assert.deepEqual(memory.avoidProducts, ["000036"]);
   assert.deepEqual(applyProductMemory(["000036", "000040", "000041"], memory), ["000040", "000041", "000036"]);
-  assert.ok(memoryGuidance(memory, "image").some((line) => /Toda tela precisa de uma imagem/.test(line)));
-  assert.ok(memoryGuidance(memory, "video").some((line) => /Toda tela precisa de uma imagem/.test(line)));
+  assert.ok(memoryGuidance(memory, "image").some((line) => /^\[falha de composição[^\]]*\] A peça precisa de imagem com propósito/.test(line)));
+  assert.ok(memoryGuidance(memory, "video").some((line) => /nunca fundo liso com texto solto no canto/.test(line)));
 });
 
 test("memória → escolha da linguagem: a reprovada de forma recorrente perde a vez, sem ser proibida", () => {

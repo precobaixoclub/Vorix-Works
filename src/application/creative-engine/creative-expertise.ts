@@ -21,11 +21,13 @@ const PRODUCT = [
   "Produto físico: mostre o produto real do catálogo, inteiro e reconhecível; contexto de uso só se ajudar a entender o benefício.",
 ];
 const SOFTWARE = [
-  "Software: o produto real é a prova — a tela verdadeira, legível, no ponto que o texto promete; ampliar o trecho certo vale mais que mostrar a página inteira.",
+  // 08/12/2026: "o produto real é a prova" valia para toda pauta de software e puxava a demonstração mesmo quando a
+  // mensagem era resultado ou emoção. A tela é a prova de FUNÇÃO; o resultado pode ser contado sem ela.
+  "Software: a tela verdadeira prova FUNÇÃO — legível, no trecho que o texto promete; se a mensagem é resultado, ela pode ser coadjuvante ou ficar fora.",
   "Software: a cena mostra o RESULTADO para quem usa (tempo ganho, cliente atendido, venda feita), reconhecível em 1 segundo.",
 ];
 const SOFTWARE_CONCEPTUAL = [
-  "Sem tela nesta peça: a imagem precisa ser uma situação concreta do público (pessoa, lugar, momento) ligada ao texto — não um símbolo que precise de explicação.",
+  "Sem tela nesta peça: a imagem precisa de assunto concreto ligado ao texto — situação do público, objeto do assunto, símbolo de relação óbvia ou tipografia que é a própria ideia — reconhecível sem explicação.",
 ];
 const CAROUSEL = [
   "Carrossel: uma linha visual contínua (mesma paleta, mesma família tipográfica, ritmo de composição) e cada tela com conteúdo próprio — nenhuma imagem repetida entre telas.",

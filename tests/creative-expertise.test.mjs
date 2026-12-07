@@ -11,7 +11,7 @@ test("repertório seletivo: só o segmento, o modo e o formato da pauta (poucas 
   assert.ok(saas.join(" ").length < 320, "repertório curto (economia de tokens)");
   assert.ok(!saas.some((line) => /Moda|Carrossel/.test(line)));
   const conceptual = expertiseFor({ businessKind: "software", mode: "conceptual", format: "carousel", rules: { distinctAssets: true } });
-  assert.ok(conceptual.some((line) => /situação concreta/.test(line)));
+  assert.ok(conceptual.some((line) => /assunto concreto ligado ao texto/.test(line)));
   assert.ok(conceptual.some((line) => /nenhuma imagem repetida/.test(line)));
   assert.ok(conceptual.length <= 5);
   assert.deepEqual(expertiseFor({}), []);

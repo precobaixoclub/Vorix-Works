@@ -187,7 +187,9 @@ export function materialInventory(input: { medium: CreativeMedium; productPhotos
   ];
   const produceLocally = input.medium === "video"
     ? ["tipografia cinética", "relógio/cronômetro animado (clock)", "contagem ou número animado (counter — só número que a pauta traz)", "comparação em tela dividida (versus)", "revelação por máscara com paralaxe (mask_reveal)", "câmera simulada sobre foto (zoom, pan, macro→inteiro)", "callouts e destaque de região", "trilha composta e efeitos sonoros próprios", "narração local quando o fluxo tiver voz"]
-    : ["composição programática com a foto/tela real", "tipografia com hierarquia", "elementos gráficos da marca"];
+    // 08/12/2026: a lista antiga ("composição com a foto/tela real" em primeiro) era o único repertório visível sem foto
+    // gerada — o Diretor lia "sem foto = mostrar a tela". Opções, não obrigação.
+    : ["composição programática com a foto/tela real (recorte, close, perspectiva, máscara, colagem)", "tipografia como imagem (título em escala de cartaz, contraste de peso, palavra que carrega a ideia)", "formas, símbolos e elementos gráficos da marca (cor, luz, gradiente, textura, profundidade)"];
   // 05/12/2026: a descrição antiga ("conceitual/metafórica… 3D") empurrava toda pauta para metáfora e ícone 3D; a seguinte
   // limitava o 3D demais. Agora o repertório é aberto — o que se evita é o uso genérico (ver CLAREZA no pedido do Diretor).
   const imageEngine = input.conceptImages === false ? [] : ["imagem gerada: fotografia com pessoas em situação do público, ambiente, o objeto do assunto em uso, close-up, still life, metáfora visual, 3D estilizado ou composição editorial — a que comunicar melhor esta mensagem", ...(input.productPhotos ? ["produto real em nova cena (edição com a foto oficial como referência)"] : [])];
@@ -254,7 +256,7 @@ const QUESTIONS: Record<CreativeMedium, string[]> = {
   ],
   image: [
     "Qual é o gancho visual que faz parar o scroll?",
-    "O que a pessoa precisa entender em 1 segundo — e qual situação real, produto em uso ou encenação mostra isso sem precisar decifrar?",
+    "O que a pessoa precisa entender em 1 segundo — e qual imagem (produto, tela, situação, símbolo de relação óbvia, tipografia, contraste) mostra isso com mais força, sem precisar decifrar?",
     "Qual emoção a peça quer provocar?",
     "Onde fica o produto/benefício e como o texto completa a imagem?",
   ],
@@ -280,7 +282,9 @@ export function creativeBriefLines(input: CreativeBriefInput): string[] {
     ...list("DIFERENCIAIS REAIS DA MARCA:", input.brand.differentiators ?? []),
     `Pauta: ${input.idea.title}${input.idea.keyMessage ? ` — ${input.idea.keyMessage}` : ""}${input.idea.objective ? ` · objetivo: ${input.idea.objective}` : ""}${input.idea.cta ? ` · chamada: ${input.idea.cta}` : ""}.`,
     // CLAREZA PRIMEIRO (05/12/2026): primeiro O QUE comunicar, depois COMO. Não é proibição de metáfora — é justificativa.
-    `CLAREZA PRIMEIRO: decida o que se entende em 1 segundo, depois a forma; a imagem é reconhecível e ligada ao texto da tela. Moedas, esferas, ícones 3D, balões e objetos soltos só com relação óbvia e justificada. Produto, tela ou foto REAL que prova a mensagem vem antes de cena inventada. clarity (1–5): 5 = entende na hora; ≤2 = precisa decifrar (descartado).`,
+    // 08/12/2026 (PBC-023, 4 de 5 produções em "demonstração com anotação"): "material REAL vem antes de cena inventada"
+    // fazia da clareza um desempate a favor da escolha conservadora. Clareza continua obrigatória — como PISO.
+    `CLAREZA É PISO, NÃO DESEMPATE: decida o que se entende em 1 segundo, depois a forma; a imagem é reconhecível e ligada ao texto da tela. Moedas, esferas, ícones 3D, balões e objetos soltos só com relação óbvia e justificada. Tela ou produto real é a melhor prova quando a mensagem é uma função, um dado ou o próprio produto; quando a mensagem é desejo, emoção, resultado ou transformação, uma imagem construída (símbolo de relação óbvia, tipografia como imagem, contraste, cena desenhada) pode vender mais. clarity (1–5): 5 = entende na hora; ≤2 = precisa decifrar (descartado). Entre conceitos claros (clarity ≥ 4), vence o de mais impacto, interesse e benefício comercial — não o mais literal.`,
     ...list("REGRAS APRENDIDAS COM ESTA MARCA (aplique — vieram de reprovações reais):", input.rules ?? []),
     ...list("REPERTÓRIO ESPECIALIZADO (use o que servir a esta pauta):", input.expertise ?? []),
     `Intenção do cliente: ${briefing.intent}`,
@@ -303,7 +307,7 @@ export function creativeBriefLines(input: CreativeBriefInput): string[] {
     `usesRealisticFootage: fotografia, filmagem e vídeo são materiais diferentes — marque true só quando o conceito depende de FILMAGEM ou VÍDEO realista de pessoas, gestos ou processo que não está em MATERIAIS QUE JÁ EXISTEM; usar a foto oficial do produto, uma captura de tela ou outra imagem existente é false.`,
     ...list("REFERÊNCIAS DA MARCA (inspiram direção, ritmo e acabamento; não copie):", (input.references ?? []).map((item) => `${item.name}${item.guidance ? `: ${item.guidance}` : ""}`)),
     ...list("CONCEITOS RECENTES DESTA MARCA (não repita nem faça quase igual):", (input.recentConcepts ?? []).map((item) => `${item.name}${item.language ? ` (${item.language})` : ""}${item.idea ? ` — ${item.idea}` : ""}`)),
-    ...list("APRENDIZADO DA MARCA (reprovações recorrentes — não repita):", (input.lessons ?? []).filter((item) => !isPositiveLesson(item))),
+    ...list("APRENDIZADO DA MARCA (reprovações recorrentes — não repita o DEFEITO; o tipo indicado diz o que corrigir: falha de execução ou de composição se corrige na execução, sem abandonar a linguagem):", (input.lessons ?? []).filter((item) => !isPositiveLesson(item))),
     ...list("ACERTOS DESTA MARCA (aprovados pelo cliente — referência do que funciona, nunca molde de layout):", (input.lessons ?? []).filter(isPositiveLesson)),
     `LINGUAGENS (repertório aberto — combine ou crie outra; nenhuma é obrigatória): ${ADVERTISING_LANGUAGES.map((item) => `${item.label} (${item.what})`).join("; ")}.`,
     `A ideia decide as ferramentas, não o contrário: não escolha um recurso (relógio, contagem, tela dividida, máscara…) só porque ele existe — ele entra quando é a melhor forma de contar ESTE conceito. Os 3 conceitos não podem depender do mesmo recurso central.`,
@@ -323,7 +327,7 @@ export function creativeBriefLines(input: CreativeBriefInput): string[] {
     // tinha como desenhar preço. O que a peça PRECISA mostrar agora é declarado num vocabulário fechado e conferido.
     `ELEMENTOS OBRIGATÓRIOS (em mustShow): liste só o que a peça PRECISA mostrar como dado real para a ideia funcionar — "preco" (preço público do catálogo), "nome_produto" (nome do produto do catálogo), "dado_real_da_tela" (informação que só a captura real prova). O sistema desenha esses elementos com o dado do catálogo/captura e reprova a arte que não os mostrar; nunca invente preço, número ou estatística. Se o conceito não depende de nenhum, use [].`,
     `Antes de decidir, responda para você: ${QUESTIONS[input.medium].join(" ")}`,
-    `Conceba 3 conceitos REALMENTE DIFERENTES entre si (linguagem, gancho e encenação distintos — não três variações do mesmo). Para cada um dê notas inteiras de 1 a 5, com rigor (5 é excepcional e raro; notas iguais em tudo não ajudam a escolher): impact (para o scroll e lembrança), originality (fora do óbvio do segmento e dos recentes), feasibility (executável com o que existe acima, sem material inexistente), brandFit (tom e posicionamento), clarity (entende-se em 1 segundo, sem decifrar). Escolha o melhor em chosen e justifique em rationale. Evite como padrão "produto centralizado + título + fundo + logo" e "abrir com logotipo"; use só quando for a melhor ideia.`,
+    `Conceba 3 conceitos REALMENTE DIFERENTES entre si (linguagem, gancho e encenação distintos — não três variações do mesmo). Cada um precisa ser um candidato real à escolha — alternativa fraca, só para completar três, não ajuda a decidir. Para cada um dê notas inteiras de 1 a 5, com rigor (5 é excepcional e raro; notas iguais em tudo não ajudam a escolher): impact (para o scroll, desperta interesse, fica na memória e tem qualidade visual de campanha), originality (fora do óbvio do segmento e dos recentes), feasibility (executável com o que existe acima, sem material inexistente — 4 já é plenamente executável), brandFit (tom e posicionamento), clarity (entende-se em 1 segundo, sem decifrar — 4 já é claro). Escolha o melhor em chosen e justifique em rationale pelo que ele faz o público sentir e querer, não só pelo que demonstra. Evite como padrão "produto centralizado + título + fundo + logo", "tela com anotação apontando o detalhe" e "abrir com logotipo"; use só quando for a melhor ideia.`,
   ];
 }
 
@@ -530,12 +534,20 @@ export function conceptSimilarity(a: { name: string; idea?: string; visualDevice
   return shared / (x.size + y.size - shared);
 }
 
+/**
+ * Clareza e viabilidade são PISO (08/12/2026): acima de 4 não somam mais. Com 0,25 + 0,15 do peso, "entende na hora" (5)
+ * e "usa o ativo exato" (5) faziam a demonstração literal ganhar de um conceito igualmente claro (4) e mais forte —
+ * 4 das 5 produções reais de 07/12 foram "tela/produto com anotação". ≤ 2 continua descartado (selectCreativeDirection).
+ */
+export const FLOOR_SCORE = 4;
+const floor = (value: number) => Math.min(FLOOR_SCORE, value);
+
 /** Nota ponderada: impacto e originalidade pesam mais; viabilidade e marca garantem que dá para fazer bem. */
 export const conceptScore = (c: Pick<CreativeConcept, "impact" | "originality" | "feasibility" | "brandFit" | "clarity">) =>
   // CLAREZA (05/12/2026): 58% das telas de 30 dias foram metáfora e o cliente reprovou o que "tem que se esforçar para
   // entender". Com a nota de clareza, ela pesa tanto quanto o impacto — originalidade sozinha não ganha mais a peça.
   typeof c.clarity === "number"
-    ? Math.round((0.3 * c.impact + 0.2 * c.originality + 0.15 * c.feasibility + 0.1 * c.brandFit + 0.25 * c.clarity) * 100) / 100
+    ? Math.round((0.3 * c.impact + 0.2 * c.originality + 0.15 * floor(c.feasibility) + 0.1 * c.brandFit + 0.25 * floor(c.clarity)) * 100) / 100
     : Math.round((0.35 * c.impact + 0.3 * c.originality + 0.2 * c.feasibility + 0.15 * c.brandFit) * 100) / 100;
 
 /**

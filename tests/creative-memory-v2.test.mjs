@@ -38,7 +38,8 @@ const raa = [
 test("Rumo ao Altar (histórico real): repetição de print e imagem sem relação NÃO penalizam as composições com a tela real", () => {
   const memory = buildCreativeMemory(raa, { workspaceId: "raa", now: new Date("2026-12-05T18:00:00Z") });
   for (const id of ["device_laptop", "browser_window", "ui_focus", "software_scene"]) assert.equal(memory.archetypeBias[id], undefined, `${id} não pode perder pontos por print repetido`);
-  assert.deepEqual(memory.planRules, { distinctAssets: true, assetMatchesSlide: true, noEmptyDevices: true, preferRealMaterial: true, clarityFirst: true });
+  // 08/12/2026: "está simplesmente uma tela vazia" ensina aparelho com a tela real dentro (noEmptyDevices), não "material real primeiro".
+  assert.deepEqual(memory.planRules, { distinctAssets: true, assetMatchesSlide: true, noEmptyDevices: true, preferRealMaterial: false, clarityFirst: true });
   const confirmed = memory.learnings.filter((l) => l.status === "confirmed").map((l) => l.category);
   assert.ok(confirmed.includes("sem_relacao_texto") && confirmed.includes("repeticao"), confirmed.join(","));
   assert.ok(memory.learnings.find((l) => l.category === "repeticao").evidence.includes("CG6B"), "rastreável até a peça de origem");

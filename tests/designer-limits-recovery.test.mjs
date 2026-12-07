@@ -103,6 +103,11 @@ test("limites do designer: perfil pela complexidade da pauta e pelo modo; ajuste
   assert.equal(designerLimits({ inventory: { products: [1, 2, 3] }, mode: "refacao", env: {} }).profile, "padrao");
   const tuned = designerLimits({ inventory: {}, env: { VORIX_DESIGNER_PROFILE: "complexa", VORIX_DESIGNER_LIMITS: '{"renders":3,"minutes":"x"}' } });
   assert.deepEqual([tuned.profile, tuned.renders, tuned.minutes], ["complexa", 3, DESIGNER_PROFILES.complexa.minutes]);
+  // Coerência: o teto de tokens nunca corta antes do de chamadas (retomada CMKV-030b: 350 mil para 12 chamadas parou a
+  // melhoria sem nenhum render; a sessão real somou 378 mil em 12 chamadas).
+  for (const [name, profile] of Object.entries(DESIGNER_PROFILES)) assert.ok(profile.inputTokens >= profile.modelCalls * 45_000, name);
+  assert.ok(DESIGNER_PROFILES.ajuste.inputTokens > 378_148, "a sessão de melhoria medida cabe no perfil ajuste");
+  assert.equal(designerLimits({ inventory: {}, env: { VORIX_DESIGNER_LIMITS: '{"modelCalls":40,"inputTokens":100000}' } }).inputTokens, 40 * 45_000, "ajuste fino incoerente é corrigido");
   // A sessão real da prova CMKV-030b (criação) cabe no perfil padrão: o limite não bloqueia a criação.
   const p = DESIGNER_PROFILES.padrao;
   assert.ok(24 <= p.modelCalls && 43 <= p.toolOps && 5 <= p.renders && 11.2 <= p.minutes && 896_062 <= p.inputTokens);

@@ -302,13 +302,17 @@ export const contactSheetFiles = (inventory) => [...inventory.captures, ...inven
  * sessão e adota a última versão renderizada sem problemas (<out>/valida). Perfis por complexidade da pauta; ajuste fino
  * por VORIX_DESIGNER_PROFILE (nome) e VORIX_DESIGNER_LIMITS (JSON com os campos). Prova CMKV-030b (criação, 3 ativos):
  * 24 chamadas, 43 operações, 5 renders, 11 min, 896 mil tokens de entrada — cabe no perfil "padrao".
+ * COERÊNCIA (retomada CMKV-030b, 07/12): o teto de tokens cobre as chamadas permitidas (≥ TOKENS_PER_CALL por chamada; o
+ * contexto medido cresce de ~13 mil para ~45–60 mil). Com 350 mil para 12 chamadas, a rodada de melhoria parou na 12ª
+ * chamada SEM nenhum render — o limite de tokens não pode cortar antes do de chamadas. As chamadas são o controle principal.
  */
+export const TOKENS_PER_CALL = 45_000;
 export const DESIGNER_PROFILES = {
-  simples: { modelCalls: 18, toolOps: 40, renders: 3, minutes: 12, inputTokens: 650_000 },
-  padrao: { modelCalls: 28, toolOps: 56, renders: 5, minutes: 16, inputTokens: 1_000_000 },
-  complexa: { modelCalls: 36, toolOps: 75, renders: 6, minutes: 22, inputTokens: 1_500_000 },
+  simples: { modelCalls: 18, toolOps: 40, renders: 3, minutes: 12, inputTokens: 850_000 },
+  padrao: { modelCalls: 28, toolOps: 56, renders: 5, minutes: 16, inputTokens: 1_300_000 },
+  complexa: { modelCalls: 36, toolOps: 75, renders: 6, minutes: 22, inputTokens: 1_700_000 },
   // Correção pontual e rodada de melhoria: parte do código existente, mudança localizada.
-  ajuste: { modelCalls: 12, toolOps: 26, renders: 2, minutes: 8, inputTokens: 350_000 },
+  ajuste: { modelCalls: 12, toolOps: 26, renders: 2, minutes: 8, inputTokens: 600_000 },
 };
 const LIMIT_KEYS = Object.keys(DESIGNER_PROFILES.padrao);
 
@@ -321,6 +325,7 @@ export function designerLimits({ inventory = {}, mode, env = process.env } = {})
   try { override = JSON.parse(env.VORIX_DESIGNER_LIMITS || "{}") ?? {}; } catch { override = {}; }
   const limits = { profile, ...DESIGNER_PROFILES[profile] };
   for (const key of LIMIT_KEYS) if (Number(override[key]) > 0) limits[key] = Math.round(Number(override[key]));
+  limits.inputTokens = Math.max(limits.inputTokens, limits.modelCalls * TOKENS_PER_CALL);
   return limits;
 }
 /** Compatibilidade (testes/relatórios antigos): o perfil padrão em "turnos" = chamadas ao modelo. */
@@ -396,7 +401,7 @@ export function designerPrompt({ pkgText, workdir = "/kit", render = "node /kit/
     kind === "melhoria" ? `MELHORIA ARTÍSTICA (rodada ${round}): a sua versão anterior foi APROVADA tecnicamente, mas a direção de arte ficou abaixo do alvo. O código dela já está em ${workdir}/src/art/Art.tsx e a arte em ${workdir}/public/_anterior.jpg — parta dela (não recomece do zero) e eleve o que a revisão apontou: ${fixes.slice(0, 9).join(" | ")}. Uma mudança que piore a leitura ou o produto será descartada (a melhor versão é preservada).` : "",
     kind === "refacao" ? `REFAÇÃO — o cliente REPROVOU a versão anterior. Motivo literal: "${String(redo?.reason ?? "").slice(0, 500)}".${redo?.criteria?.length ? ` Critérios verificáveis que a nova arte precisa cumprir: ${redo.criteria.slice(0, 6).join(" | ")}.` : ""}${redo?.keep ? ` Manter igual: ${redo.keep}.` : ""}${redo?.change ? ` Mudar: ${redo.change}.` : ""}${redo?.code === false ? ` O código da versão reprovada não está disponível; a arte reprovada está em ${workdir}/public/_anterior.jpg —` : ` O código da versão reprovada está em ${workdir}/src/art/Art.tsx e a arte reprovada em ${workdir}/public/_anterior.jpg:`} corrija a CAUSA do motivo no nível que ele exige (ajuste pontual, nova composição ou nova ideia visual) e preserve o que o cliente não criticou.${fixes.length ? ` Também: ${fixes.slice(0, 6).join(" | ")}.` : ""}` : "",
     kind === "correcao" ? `CORREÇÃO OBRIGATÓRIA desta rodada ${round} (revisão da versão anterior, cujo código já está em ${workdir}/src/art/Art.tsx): ${fixes.slice(0, 8).join(" | ")} — corrija sem desmontar o que está bom.` : "",
-    `PLANO DE TRABALHO — LIMITES DESTA SESSÃO, impostos pelo executor: ${budgetLine(limits)}. No limite a sessão é ENCERRADA e fica a última versão renderizada sem problems (cada render mostra o orçamento gasto). 1) entenda o pedido e os ativos (inventário acima${contact.length ? " + _contato.jpg" : ""}) — não releia o que já leu (releitura de arquivo inalterado é bloqueada); 2) escreva o Art.tsx inteiro de uma vez; 3) renderize e olhe a prévia; 4) AGRUPE as correções entre renders: todas as mudanças que a prévia pede numa rodada (Edit pontual; reescreva o arquivo só se a composição mudar), várias imagens numa chamada só; render sem mudança é recusado. Termine com o render final sem "problems".`,
+    `PLANO DE TRABALHO — LIMITES DESTA SESSÃO, impostos pelo executor: ${budgetLine(limits)}. No limite a sessão é ENCERRADA e fica a última versão renderizada sem problems (cada render mostra o orçamento gasto) — RENDERIZE CEDO: o primeiro render antes da metade das chamadas; sem render, nada do que você fez é aproveitado. 1) entenda o pedido e os ativos (inventário acima${contact.length ? " + _contato.jpg" : ""}) — não releia o que já leu (releitura de arquivo inalterado é bloqueada); 2) escreva o Art.tsx inteiro de uma vez; 3) renderize e olhe a prévia; 4) AGRUPE as correções entre renders: todas as mudanças que a prévia pede numa rodada (Edit pontual; reescreva o arquivo só se a composição mudar), várias imagens numa chamada só; render sem mudança é recusado. Termine com o render final sem "problems".`,
     `No fim devolva: concept (name, idea, why_it_sells), copy (o texto exato da arte), summary (2 frases), decisions, fixes (o que viu no render e corrigiu), renders, done (true se o último render saiu sem problems).`,
   ]);
 }

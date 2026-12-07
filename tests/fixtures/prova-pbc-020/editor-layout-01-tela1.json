@@ -1,0 +1,102 @@
+{
+ "response": {
+  "strategy": "Recortar a legenda só na linha Hoje · Menor preço · Média, sem o cartão MENOR cortado, e reforçar a chamada e o logo, subindo o rodapé para fechar o vazio.",
+  "conceptProblem": false,
+  "contest": false,
+  "changes": [
+   {
+    "id": "legenda-grafico",
+    "remove": false,
+    "rect": {
+     "x": 60,
+     "y": 905,
+     "w": 560,
+     "h": 64
+    },
+    "source": null,
+    "region": {
+     "x": 0.1,
+     "y": 0.385,
+     "w": 0.19,
+     "h": 0.035
+    },
+    "frame": null,
+    "align": null,
+    "size": null,
+    "layer": null,
+    "opacity": null,
+    "tilt": null,
+    "rotate": null,
+    "style": null,
+    "color": null,
+    "fill": null
+   },
+   {
+    "id": "cta",
+    "remove": false,
+    "rect": {
+     "x": 60,
+     "y": 1090,
+     "w": 640,
+     "h": 110
+    },
+    "source": null,
+    "region": null,
+    "frame": null,
+    "align": null,
+    "size": 38,
+    "layer": null,
+    "opacity": null,
+    "tilt": null,
+    "rotate": null,
+    "style": null,
+    "color": null,
+    "fill": null
+   },
+   {
+    "id": "logo",
+    "remove": false,
+    "rect": {
+     "x": 740,
+     "y": 1070,
+     "w": 300,
+     "h": 150
+    },
+    "source": null,
+    "region": null,
+    "frame": null,
+    "align": null,
+    "size": null,
+    "layer": null,
+    "opacity": null,
+    "tilt": null,
+    "rotate": null,
+    "style": null,
+    "color": null,
+    "fill": null
+   },
+   {
+    "id": "glow",
+    "remove": false,
+    "rect": {
+     "x": 140,
+     "y": 640,
+     "w": 800,
+     "h": 520
+    },
+    "source": null,
+    "region": null,
+    "frame": null,
+    "align": null,
+    "size": null,
+    "layer": null,
+    "opacity": null,
+    "tilt": null,
+    "rotate": null,
+    "style": null,
+    "color": null,
+    "fill": null
+   }
+  ]
+ }
+}

@@ -64,6 +64,6 @@ test("orçamento: ajuste determinístico (sem modelo) continua depois das revis�
   const schedule = read("scripts/editorial/codex-social-schedule.mjs");
   assert.match(schedule, /const MAX_FREE_FIXES = 3;/);
   assert.match(schedule, /const freeFix = overBudget && \(result\.layoutBlocked \|\| result\.needsLayout\) && freeFixes < MAX_FREE_FIXES \? deterministicLayoutFix\(/);
-  assert.match(schedule, /\(overBudget && !\(freeFix && !freeFix\.remaining\.length\)\)/);
+  assert.match(schedule, /\(overBudget && !\(freeFix && freeFix\.fixes\.length && !freeFix\.remaining\.length\)\)/);
   assert.match(schedule, /if \(overBudget\) freeFixes \+= 1; else layoutRevisions \+= 1;/);
 });

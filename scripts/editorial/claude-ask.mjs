@@ -64,6 +64,27 @@ export function claudeUsage(res, ms) {
   return { ms, model, inputTokens: input, cachedInputTokens: cached, outputTokens: Number(u.output_tokens ?? 0) };
 }
 
+/**
+ * CONSUMO DETALHADO (07/12/2026, prova PBC-020): entrada NOVA, gravação e leitura do cache, saída (e raciocínio dentro
+ * dela), turnos e as chamadas AUXILIARES do próprio CLI (outro modelo, ex.: Haiku) — separadas, nunca somadas ao motor.
+ * Modelo principal = o de maior saída (o primeiro da lista podia ser o auxiliar). `claudeUsage` fica como está (vídeo).
+ */
+export function claudeUsageDetail(res) {
+  const models = Object.entries(res?.modelUsage ?? {});
+  const main = [...models].sort((a, b) => Number(b[1]?.outputTokens ?? 0) - Number(a[1]?.outputTokens ?? 0))[0];
+  const u = res?.usage ?? {};
+  return {
+    model: main?.[0] ?? "claude",
+    newInputTokens: Number(u.input_tokens ?? 0),
+    cacheWriteTokens: Number(u.cache_creation_input_tokens ?? 0),
+    cacheReadTokens: Number(u.cache_read_input_tokens ?? 0),
+    outputTokens: Number(u.output_tokens ?? 0),
+    thinkingTokens: Number(u.output_tokens_details?.thinking_tokens ?? main?.[1]?.thinkingTokens ?? 0),
+    turns: Number(res?.num_turns ?? 0),
+    auxiliary: models.filter(([name]) => name !== main?.[0]).map(([name, v]) => ({ model: name, inputTokens: Number(v?.inputTokens ?? 0) + Number(v?.cacheReadInputTokens ?? 0) + Number(v?.cacheCreationInputTokens ?? 0), outputTokens: Number(v?.outputTokens ?? 0) })),
+  };
+}
+
 /** Interpreta a última linha JSON do CLI (pura, testada). Erro explícito: limite de uso, turnos, sem resposta. */
 export function claudeOutput(stdout) {
   let res;

@@ -7,9 +7,9 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { parseCodexEvents } from "./codex-events.mjs";
 import { keptTextDivergence, PENDING_VALIDATION_MAX_MS, previousReasonsOf, reasonIsRepetition, redoCriteria, redoDecision, redoPairs, redoVerdict, redoVerifyMode, redoVerifyPrompt, redoVerifySchema } from "./redo-verification.mjs";
 import { BLOCKING_CODES, finalReviewDecision, finalReviewMode, finalReviewPrompt, finalReviewSchema, parseFinalReview, requiredTextsCheck } from "./final-review.mjs";
-import { locatePhrase, ocrCheck, ocrWordBoxes, pricesIn, wordsInRegion } from "./ocr-check.mjs";
+import { assetReadingLines, factLines, locatePhrase, ocrCheck, ocrLines, ocrWordBoxes, pricesIn, wordsInRegion } from "./ocr-check.mjs";
 import { createAudit, createLedger, findInterrupted, interruptionKind, pruneAudit, pruneLedger, tokenBreakdown } from "./run-ledger.mjs";
-import { addToReviewQueue, aiReviewFromVerdict, applyLayoutPatch, ART_CRITERIA, ART_TARGET, betterVersion, compareVersions, deterministicLayoutFix, layoutFingerprint, logoAdjustment, produceFreeScreen, produceScreen, productReviewPrompt, REVIEW_CRITERIA, REVIEW_EVIDENCE, REVIEW_STAGES, reviewSkipIds, sceneReviewFromVerdict, screenApprovals, strategyKey, versionOf } from "./creative-pipeline.mjs";
+import { addToReviewQueue, aiReviewFromVerdict, applyLayoutPatch, ART_CRITERIA, changedParts, explainIssues, outcomeText, repeatedFailure, strategyOutcome, ART_TARGET, betterVersion, compareVersions, deterministicLayoutFix, layoutFingerprint, logoAdjustment, produceFreeScreen, produceScreen, productReviewPrompt, REVIEW_CRITERIA, REVIEW_EVIDENCE, REVIEW_STAGES, reviewSkipIds, sceneReviewFromVerdict, screenApprovals, strategyKey, versionOf } from "./creative-pipeline.mjs";
 import { buildCreativeContract, contractBrief, requiresRealScreen } from "./creative-contract.mjs";
 import { imageLeanArgs, leanArgs } from "./codex-lean.mjs";
 import { imageSize, resolveGeneratedImage } from "./generated-image.mjs";
@@ -209,9 +209,15 @@ function recordRelayUsage(step, meta) {
   const row = store[step] ??= { calls: 0, model: meta.model, effort: "relay", inputTokens: null, cachedInputTokens: null, outputTokens: null, totalTokens: null, toolUses: null, measured: usage.measured };
   // null = indisponível (não é zero): só soma o que foi medido.
   const add = (key) => { if (usage[key] !== null) row[key] = (row[key] ?? 0) + usage[key]; };
-  row.calls += 1; for (const key of ["inputTokens", "cachedInputTokens", "outputTokens", "totalTokens", "toolUses"]) add(key);
+  row.calls += 1; for (const key of ["inputTokens", "cachedInputTokens", "outputTokens", "totalTokens", "toolUses", "newInputTokens", "cacheWriteTokens", "thinkingTokens", "turns"]) add(key);
+  // Chamadas auxiliares do CLI (outro modelo): registradas à parte, nunca somadas ao motor.
+  for (const item of usage.auxiliary ?? []) {
+    const aux = ((row.auxiliary ??= {})[item.model] ??= { calls: 0, inputTokens: 0, outputTokens: 0 });
+    aux.calls += 1; aux.inputTokens += item.inputTokens ?? 0; aux.outputTokens += item.outputTokens ?? 0;
+  }
   if (row.measured !== usage.measured) row.measured = "misto (ver perCall)";
-  (row.perCall ??= []).length < 20 && row.perCall.push({ id: meta.id, total: usage.totalTokens, input: usage.inputTokens, output: usage.outputTokens, cached: usage.cachedInputTokens, ms: meta.durationMs, agentMs: meta.agentMs, toolUses: meta.toolUses });
+  (row.perCall ??= []).length < 20 && row.perCall.push({ id: meta.id, total: usage.totalTokens, input: usage.inputTokens, output: usage.outputTokens, cached: usage.cachedInputTokens, ms: meta.durationMs, agentMs: meta.agentMs, toolUses: meta.toolUses,
+    ...(usage.newInputTokens !== null ? { newInput: usage.newInputTokens, cacheWrite: usage.cacheWriteTokens, thinking: usage.thinkingTokens, turns: usage.turns } : {}), ...(usage.auxiliary?.length ? { auxiliary: usage.auxiliary } : {}) });
   Object.defineProperty(store, "lastCall", { value: { inputTokens: usage.inputTokens, cachedInputTokens: usage.cachedInputTokens, outputTokens: usage.outputTokens }, writable: true, configurable: true, enumerable: false });
 }
 const agent = ["-u", "vorix-codex", "--", "env", "-i", "PATH=/usr/local/bin:/usr/bin:/bin", `HOME=${agentHome}`, `CODEX_HOME=${agentHome}/.codex`, executable];
@@ -939,6 +945,28 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
         await writeFile(name, Buffer.from(item.thumb, "base64"), { mode: 0o644 });
         screenImages.push(name);
       }
+      // QUALIFICAÇÃO DOS ATIVOS (07/12/2026, prova PBC-020): leitura LOCAL (OCR, sem IA) da captura inteira — o Diretor sabe
+      // o que cada tela afirma (valores, rótulos) antes de escolher a que prova a mensagem. Captura baixada fica em `assets`.
+      if (selection.creativeBrief.screens?.length && (selection.screenCatalog ?? []).length) {
+        const readStarted = Date.now();
+        const readings = await Promise.all((selection.screenCatalog ?? []).map(async (item) => {
+          try {
+            if (!assets[item.id]?.data) {
+              const fetched = await callContainer(backend, { ...key, action: "capture_asset", id: item.id }).catch(() => undefined);
+              if (fetched?.data) assets[item.id] = { data: fetched.data, devicePixelRatio: fetched.devicePixelRatio, ...(fetched.focus ? { focus: fetched.focus } : {}), feature: fetched.feature, form: fetched.form };
+            }
+            if (!assets[item.id]?.data) return undefined;
+            const file = join(jobDir, `leitura-${item.key}.png`);
+            await writeFile(file, Buffer.from(assets[item.id].data, "base64"), { mode: 0o644 });
+            const lines = await ocrLines(file);
+            return lines ? { key: item.key, lines: factLines(lines) } : undefined;
+          } catch { return undefined; }
+        }));
+        const lines = assetReadingLines(readings.filter(Boolean));
+        if (lines.length) directionPrompt = [directionPrompt, ...lines].join(String.fromCharCode(10));
+        operations.push({ step: "ativos reais", operation: "asset_reading", engine: "piloto", durationMs: Date.now() - readStarted, outcome: lines.length ? "ok" : "skipped",
+          detail: lines.length ? `${readings.filter((item) => item?.lines?.length).map((item) => `${item.key}: ${item.lines.length} linha(s) com números`).join(" · ")}`.slice(0, 300) : "sem leitura (OCR indisponível ou telas sem números)" });
+      }
       // GRADE (06/12/2026, prova 028d): as miniaturas trazem linhas a cada 10% — o trecho pedido é lido nelas, não adivinhado.
       if (screenImages.length && selection.creativeBrief.screens?.length) directionPrompt = `${directionPrompt}\nAs miniaturas das telas reais (S1, S2…) têm uma GRADE rosa a cada 10% com os valores nas bordas: leia nela o trecho (region) que você pede e confira o que fica DENTRO dele (barra escura, cabeçalho, menu cortado na borda) — o trecho entra na arte exatamente assim.`;
       // FOTOS OFICIAIS DO PRODUTO (composição livre de produto físico): o Diretor vê P1, P2… — a peça real que a arte mostra.
@@ -1388,7 +1416,7 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
         if (fixed && !fixed.remaining.length) { raw = fixed.raw; how = "determinístico"; strategy = fixed.fixes.join("; "); applied = fixed.fixes; }
         else {
           if (codexQuota) return undefined;
-          const edit = await editLayout({ i, spec, result: failed ?? {}, issues: issues.slice(0, 8), repeated: [], readings: issues.filter((item) => READING_CODES.has(item.code)), tried: [] });
+          const edit = await editLayout({ i, spec, result: failed ?? {}, issues: explainIssues(issues.slice(0, 8), fixed), repeated: [], readings: issues.filter((item) => READING_CODES.has(item.code)), tried: [] });
           if (!edit || edit.conceptProblem === true) {
             operations.push({ step: `tela ${i + 1}`, operation: "layout_edit", kind: "direção de arte", engine: AI_ENGINE, model: providerLabel(LAYOUT_EDITOR_ENGINE), durationMs: Date.now() - repairStarted, outcome: "rejected", detail: `montagem da revisão de arte não corrigida (${edit ? "problema de conceito" : "sem resposta"}) — ${issues.map((item) => item.code).join(", ")}`.slice(0, 300) });
             return undefined;
@@ -1478,6 +1506,9 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
         logAttempts(result, `${label}${layoutRevisions ? ` (composição revisada ${layoutRevisions})` : ""}`);
         for (const fix of result.localFixes ?? []) operations.push({ step: `tela ${i + 1}`, operation: "local_fix", engine: "compositor livre", outcome: "ok", detail: `${fix.code}: ${fix.fix}`.slice(0, 300) });
         if (result.ok) return artRevision(i, planned, screenHistory, logAttempts, result, { tag, label });
+        // O RESULTADO da última estratégia fica com ela (prova PBC-020: depois da volta à melhor versão, o editor só via os
+        // motivos antigos e não sabia que a tentativa dele tinha parado por "pequeno demais" — repetiu a mesma, mais fina).
+        if (tried.length && !tried.at(-1).outcome) tried.at(-1).outcome = strategyOutcome(result);
         built.add(layoutFingerprint(result.layoutSpec ?? layout?.spec));
         const version = versionOf(result, { result, state: directionState(), generation: generation ?? result.generation });
         const previousBest = best;
@@ -1487,7 +1518,7 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
         // exata) não gasta esse orçamento; o editor de layout (modelo) continua limitado.
         const overBudget = layoutRevisions >= MAX_LAYOUT_REVISIONS;
         const freeFix = overBudget && (result.layoutBlocked || result.needsLayout) && freeFixes < MAX_FREE_FIXES ? deterministicLayoutFix(result.layoutSpec ?? layout?.spec, (result.issues ?? []).slice(0, 8)) : undefined;
-        if (!(result.layoutBlocked || result.needsLayout) || (overBudget && !(freeFix && !freeFix.remaining.length)) || codexQuota || !selection.creativeBrief) return result;
+        if (!(result.layoutBlocked || result.needsLayout) || (overBudget && !(freeFix && freeFix.fixes.length && !freeFix.remaining.length)) || codexQuota || !selection.creativeBrief) return result;
         if (overBudget) freeFixes += 1; else layoutRevisions += 1;
         const started = Date.now();
         // A correção PIOROU a peça (mais defeitos graves ou nota menor): volta à versão anterior e muda a estratégia a partir dela.
@@ -1507,13 +1538,15 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
         const readings = issues.filter((item) => READING_CODES.has(item.code));
         // 1) AJUSTE DETERMINÍSTICO (sem modelo) quando a medida já diz a correção.
         const fixed = deterministicLayoutFix(baseSpec, issues);
+        // O ajuste que não coube (cobriria vizinhos) explica por quê: o editor recebe a mensagem com quem seria coberto.
+        const explainedIssues = explainIssues(issues, fixed);
         let raw, how, strategy, strategyId, applied = [], refused = [], contests = false;
         const usageBefore = usageStore.getStore()?.lastCall;
-        if (fixed && !fixed.remaining.length) {
+        if (fixed && fixed.fixes.length && !fixed.remaining.length) {
           raw = fixed.raw; how = "determinístico"; strategy = fixed.fixes.join("; "); strategyId = `det:${fixed.fixes.join("|")}`; applied = fixed.fixes;
         } else {
           // 2) EDITOR DE LAYOUT (modelo econômico): só os parâmetros dos elementos apontados.
-          const edit = await editLayout({ i, spec: baseSpec, result: baseResult, issues, repeated, readings, tried });
+          const edit = await editLayout({ i, spec: baseSpec, result: baseResult, issues: explainedIssues, repeated: repeated.map((item) => explainedIssues[issues.indexOf(item)] ?? item), readings, tried });
           if (!edit) return stop(`editor de layout sem resposta — ${issues.map((item) => item.code).join(", ")}`);
           if (edit.conceptProblem === true) {
             operations.push({ step: `tela ${i + 1}`, operation: "layout_edit", engine: AI_ENGINE, model: providerLabel(LAYOUT_EDITOR_ENGINE), durationMs: Date.now() - started, outcome: "escalated", detail: `o editor indicou problema de CONCEITO (não de montagem): ${String(edit.strategy ?? "").slice(0, 200)}` });
@@ -1534,8 +1567,13 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
         if (!next?.spec) return stop(`composição editada sem conferência (${(next?.issues ?? []).map((item) => item.code).join(", ") || "falha"})`);
         // A MESMA composição não é montada duas vezes (salvo a contestação de uma leitura automática).
         if (built.has(layoutFingerprint(next.spec)) && !contests) return stop(`composição idêntica a uma já montada — recusada (${how}: ${strategy.slice(0, 120)})`, best?.result ?? result);
-        tried.push({ key: strategyId, strategy, issues: issues.map(signature) });
         const nextBlocking = (next.issues ?? []).filter((item) => item.blocking);
+        // REPETIÇÃO SEMÂNTICA: a edição mexe de novo, nos mesmos campos, num elemento cuja edição anterior foi barrada — e é
+        // barrada outra vez pelo MESMO defeito no MESMO elemento. A chave inteira mudava com qualquer elemento a mais na
+        // lista (prova PBC-020: "+ glow: rect") e a mesma estratégia passava; agora a comparação é por elemento.
+        const repeatedBlock = how === "editor" ? repeatedFailure(tried, changedParts(raw, baseSpec), nextBlocking) : undefined;
+        tried.push({ key: strategyId, parts: changedParts(raw, baseSpec), strategy, issues: issues.map(signature), ...(nextBlocking.length ? { outcome: { blocked: nextBlocking.map((item) => ({ code: item.code, element: item.element ?? "", message: String(item.message ?? "").slice(0, 200) })) } } : {}) });
+        if (repeatedBlock) return stop(`estratégia repetida recusada — ${repeatedBlock}`, best?.result ?? result);
         const tokens = usageStore.getStore()?.lastCall;
         operations.push({ step: `tela ${i + 1}`, operation: "layout_edit", kind: how, engine: how === "editor" ? AI_ENGINE : "piloto", ...(how === "editor" ? { model: providerLabel(LAYOUT_EDITOR_ENGINE) } : {}), durationMs: Date.now() - started, outcome: "ok",
           ...(how === "editor" && tokens && tokens !== usageBefore ? { tokens: { input: tokens.inputTokens, cached: tokens.cachedInputTokens, output: tokens.outputTokens } } : {}),
@@ -1569,7 +1607,7 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
       for (const item of selection.screenCatalog ?? []) {
         const file = join(jobDir, `tela-${item.key}.jpg`);
         if (!screenImages.includes(file) || !spec.elements.some((element) => element.sourceKey === item.key)) continue;
-        images.push(file); notes.push(`Imagem ${images.length}: a tela ${item.key} inteira (${item.width}×${item.height} px), com grade a cada 10% — region = trecho em frações lidas nessa grade.`);
+        images.push(file); notes.push(`Imagem ${images.length}: a tela ${item.key} inteira (${item.width}×${item.height} px, densidade ${item.devicePixelRatio ?? 1}×), com grade a cada 10% — region = trecho em frações lidas nessa grade.`);
       }
       const others = (selection.screenCatalog ?? []).filter((item) => !spec.elements.some((element) => element.sourceKey === item.key)).map((item) => `${item.key} (${item.label})`);
       const prompt = [
@@ -1578,13 +1616,13 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
         ``,
         `POR QUE VOLTOU (corrija isto):`,
         ...issues.map((item) => `- ${item.message}${repeated.includes(item) ? " [REPETIDO: a correção anterior não resolveu]" : ""}`),
-        ...(tried.length ? [`ESTRATÉGIAS JÁ TENTADAS (proibido repetir — a nova precisa ser diferente): ${tried.map((item) => `"${item.strategy.slice(0, 160)}"`).join("; ")}`] : []),
+        ...(tried.length ? [`ESTRATÉGIAS JÁ TENTADAS E O QUE ACONTECEU (proibido repetir, nem a mesma ideia com outros números — a nova precisa ser diferente):`, ...tried.map((item) => `- "${item.strategy.slice(0, 160)}" → ${outcomeText(item.outcome)}`)] : []),
         ...(readings.length ? [`Itens de LEITURA AUTOMÁTICA (OCR) podem estar errados: se você vê nos trechos que o texto/a interface está lá, responda contest true (a revisão visual confere) e não mude o que está certo.`] : []),
         ``,
         `COMPOSIÇÃO ATUAL (ids, caixas em px, trechos em frações): ${JSON.stringify(compactLayout(spec))}`,
         ...(others.length ? [`Outras telas reais existem (${others.join(", ")}), mas você não as vê: troque de tela só entre as anexadas.`] : []),
         ``,
-        `REGRAS: rect {x,y,w,h} em px dentro de 1080×1350 (tela, produto e forma podem sangrar; texto e logo ficam a 40 px da borda); region = trecho da captura em frações 0..1 — CONFIRA NA GRADE o que fica dentro dele (barra escura, cabeçalho, menu cortado na borda) antes de pedir; o compositor ajusta o trecho à proporção da caixa; size = corpo do texto em px (0 = o maior que couber); remove só para forma ou rótulo decorativo.`,
+        `REGRAS: rect {x,y,w,h} em px dentro de 1080×1350 (tela, produto e forma podem sangrar; texto e logo ficam a 40 px da borda); region = trecho da captura em frações 0..1 — CONFIRA NA GRADE o que fica dentro dele (barra escura, cabeçalho, menu cortado na borda) antes de pedir; o compositor ajusta o trecho à proporção da caixa; menor lado de cada caixa: tela/produto ≥ 80 px, texto ≥ 18 px, logo ≥ 24 px (trecho fino e largo de tela pede caixa larga na mesma proporção, ou um trecho mais alto); texto da tela ≥ 12,5 px na arte — largura do trecho (px da captura) ≤ largura da caixa × 13 × densidade ÷ 12,5; ao mover ou ampliar, não cubra texto nem logo (sobreposição acima de 4% só declarada); size = corpo do texto em px (0 = o maior que couber); remove só para forma ou rótulo decorativo.`,
         `RESPOSTA: strategy = 1 frase com o que muda e por quê; changes = só os elementos alterados (id existente), com null em todo campo que fica igual; conceptProblem = true SÓ se o defeito não se resolve mexendo em caixa, trecho, tamanho, alinhamento, camada ou sobreposição (a ideia da peça não funciona) — aí changes fica vazio; contest = true só no caso de leitura automática errada.`,
       ].join("\n");
       return reviewWithCodex(jobDir, { images, prompt, schema: layoutEditSchema, step: "editor-layout", engine: LAYOUT_EDITOR_ENGINE, audit, auditName: `editor-layout-${String(editorCalls).padStart(2, "0")}-tela${i + 1}` });
@@ -1663,7 +1701,7 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
         `VERSÕES GUARDADAS:`,
         ...versions.map((version) => `- ${describe(version)}`),
         ``,
-        `REGRAS: rect {x,y,w,h} em px dentro de 1080×1350 (produto e forma podem sangrar quando o corte é intencional e preserva o que vende a peça — estampa, gola, caimento; estampa nunca coberta nem cortada; texto e logo ficam a 40 px da borda); size = corpo do texto em px (0 = o maior que couber); na localizada, remove só para forma ou rótulo decorativo.`,
+        `REGRAS: rect {x,y,w,h} em px dentro de 1080×1350 (produto e forma podem sangrar quando o corte é intencional e preserva o que vende a peça — estampa, gola, caimento; estampa nunca coberta nem cortada; texto e logo ficam a 40 px da borda); menor lado de cada caixa: tela/produto ≥ 80 px, texto ≥ 18 px, logo ≥ 24 px (trecho fino e largo de tela pede caixa larga na mesma proporção, ou um trecho mais alto); texto da tela ≥ 12,5 px na arte — largura do trecho (px da captura) ≤ largura da caixa × 13 × densidade ÷ 12,5; ao mover ou ampliar, não cubra texto nem logo (sobreposição acima de 4% só declarada); size = corpo do texto em px (0 = o maior que couber); na localizada, remove só para forma ou rótulo decorativo.`,
         `RESPOSTA: level = ${levels.join(" | ")}; why = por que este nível e esta solução resolvem a CAUSA do motivo (1 frase); preserve = o que fica exatamente igual (itens curtos); strategy = 1 frase com o que muda e como isso resolve cada critério; base = id da versão guardada usada como base (nos outros níveis, a mais próxima do que fica); changes = (localizada) só os elementos alterados (id existente da base), com null em todo campo que fica igual — nos outros níveis []${layoutSchema ? "; layout = (direcao_arte ou conceito) a composição nova COMPLETA, no formato do briefing — na localizada null" : ""}; conceptProblem = true SÓ se o motivo exige o que esta refação não pode dar (fotografia nova, outro produto) — aí changes [] ${layoutSchema ? "e layout null" : ""}.`,
       ].join("\n");
       const schema = { type: "object", additionalProperties: false, required: ["level", "base", "why", "preserve", "strategy", "conceptProblem", "changes", ...(layoutSchema ? ["layout"] : [])],
@@ -1697,7 +1735,7 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
         const fixed = deterministicLayoutFix(result.layoutSpec, issues);
         let patch = fixed && !fixed.remaining.length ? { raw: fixed.raw, applied: fixed.fixes } : undefined;
         if (!patch && issues.length) {
-          const edit = await editLayout({ i, spec: result.layoutSpec, result, issues: issues.slice(0, 8), repeated: [], readings: [], tried: [] });
+          const edit = await editLayout({ i, spec: result.layoutSpec, result, issues: explainIssues(issues.slice(0, 8), fixed), repeated: [], readings: [], tried: [] });
           if (edit && edit.conceptProblem !== true) patch = applyLayoutPatch(result.layoutSpec, edit.changes, { sources });
         }
         const again = patch?.applied?.length ? await layoutCheck(patch.raw) : undefined;

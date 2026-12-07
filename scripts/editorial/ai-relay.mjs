@@ -76,7 +76,11 @@ export function relayUsageRow(meta) {
   const input = num(meta?.inputTokens), cached = num(meta?.cachedInputTokens), output = num(meta?.outputTokens);
   const total = num(meta?.totalTokens) ?? (input !== null && output !== null ? input + output : null);
   const measured = input !== null || output !== null ? "por tipo" : total !== null ? "total do agente (entrada, cache e saída indisponíveis)" : "indisponível";
-  return { inputTokens: input, cachedInputTokens: cached, outputTokens: output, totalTokens: total, toolUses: num(meta?.toolUses), agentMs: num(meta?.agentMs), measured };
+  // Detalhe por tipo (quando o operador mede — claudeUsageDetail): entrada nova, gravação do cache, raciocínio, turnos e
+  // chamadas auxiliares do CLI, que ficam FORA da soma do motor.
+  const aux = Array.isArray(meta?.auxiliary) ? meta.auxiliary.map((item) => ({ model: String(item?.model ?? ""), inputTokens: num(item?.inputTokens), outputTokens: num(item?.outputTokens) })) : null;
+  return { inputTokens: input, cachedInputTokens: cached, outputTokens: output, totalTokens: total, toolUses: num(meta?.toolUses), agentMs: num(meta?.agentMs), measured,
+    newInputTokens: num(meta?.newInputTokens), cacheWriteTokens: num(meta?.cacheWriteTokens), thinkingTokens: num(meta?.thinkingTokens), turns: num(meta?.turns), auxiliary: aux };
 }
 
 /** Pedidos ainda sem resposta (para o operador do relay). */

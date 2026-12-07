@@ -61,10 +61,10 @@ test("relay: modelo por papel e consumo no formato do registro", () => {
   assert.equal(relayModelFor("routine", {}), "sonnet");
   assert.equal(relayModelFor("routine", { VORIX_RELAY_ROUTINE_MODEL: "haiku" }), "haiku");
   // 06/12/2026: o que não foi medido é null ("indisponível"), nunca 0 nem estimado.
-  assert.deepEqual(relayUsageRow({ totalTokens: 500, toolUses: 3, agentMs: 9000 }), { inputTokens: null, cachedInputTokens: null, outputTokens: null, totalTokens: 500, toolUses: 3, agentMs: 9000, measured: "total do agente (entrada, cache e saída indisponíveis)" });
+  assert.deepEqual(relayUsageRow({ totalTokens: 500, toolUses: 3, agentMs: 9000 }), { inputTokens: null, cachedInputTokens: null, outputTokens: null, totalTokens: 500, toolUses: 3, agentMs: 9000, measured: "total do agente (entrada, cache e saída indisponíveis)", newInputTokens: null, cacheWriteTokens: null, thinkingTokens: null, turns: null, auxiliary: null });
   assert.equal(relayUsageRow({ inputTokens: 10, outputTokens: 5 }).measured, "por tipo");
   assert.equal(relayUsageRow({ inputTokens: 10, outputTokens: 5 }).totalTokens, 15);
-  assert.deepEqual(relayUsageRow({}), { inputTokens: null, cachedInputTokens: null, outputTokens: null, totalTokens: null, toolUses: null, agentMs: null, measured: "indisponível" });
+  assert.deepEqual(relayUsageRow({}), { inputTokens: null, cachedInputTokens: null, outputTokens: null, totalTokens: null, toolUses: null, agentMs: null, measured: "indisponível", newInputTokens: null, cacheWriteTokens: null, thinkingTokens: null, turns: null, auxiliary: null });
 });
 
 test("resumo da execução: chamadas reais do relay com só o total do agente NÃO viram consumo zero", () => {

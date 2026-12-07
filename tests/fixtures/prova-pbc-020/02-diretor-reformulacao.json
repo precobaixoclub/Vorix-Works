@@ -1,0 +1,284 @@
+{
+ "response": {
+  "layout": {
+   "background": {
+    "kind": "brand",
+    "tone": "dark",
+    "photo": {
+     "x": 0,
+     "y": 0,
+     "w": 0,
+     "h": 0
+    },
+    "subject": "",
+    "subjectArea": {
+     "x": 0,
+     "y": 0,
+     "w": 0,
+     "h": 0
+    }
+   },
+   "elements": [
+    {
+     "id": "brilho",
+     "role": "shape",
+     "rect": {
+      "x": 300,
+      "y": 520,
+      "w": 780,
+      "h": 680
+     },
+     "layer": 1,
+     "align": "center",
+     "size": 0,
+     "color": "primary",
+     "source": "",
+     "region": {
+      "x": 0,
+      "y": 0,
+      "w": 0,
+      "h": 0
+     },
+     "frame": "none",
+     "mustShow": [],
+     "shape": "rounded",
+     "opacity": 0.3,
+     "text": "",
+     "treatment": "none",
+     "tilt": "none",
+     "rotate": 0,
+     "style": "plain",
+     "pointTo": {
+      "x": 0,
+      "y": 0
+     },
+     "fill": "glow"
+    },
+    {
+     "id": "historico",
+     "role": "interface",
+     "rect": {
+      "x": 240,
+      "y": 440,
+      "w": 900,
+      "h": 750
+     },
+     "layer": 2,
+     "align": "center",
+     "size": 0,
+     "color": "auto",
+     "source": "S1",
+     "region": {
+      "x": 0.06,
+      "y": 0.18,
+      "w": 0.315,
+      "h": 0.42
+     },
+     "frame": "browser",
+     "mustShow": [
+      "Menor preço",
+      "Hoje",
+      "Média"
+     ],
+     "shape": "none",
+     "opacity": 1,
+     "text": "",
+     "treatment": "framed",
+     "tilt": "none",
+     "rotate": 0,
+     "style": "plain",
+     "pointTo": {
+      "x": 0,
+      "y": 0
+     },
+     "fill": "solid"
+    },
+    {
+     "id": "titulo",
+     "role": "headline",
+     "rect": {
+      "x": 60,
+      "y": 70,
+      "w": 960,
+      "h": 260
+     },
+     "layer": 3,
+     "align": "left",
+     "size": 0,
+     "color": "foreground",
+     "source": "",
+     "region": {
+      "x": 0,
+      "y": 0,
+      "w": 0,
+      "h": 0
+     },
+     "frame": "none",
+     "mustShow": [],
+     "shape": "none",
+     "opacity": 1,
+     "text": "Hoje está quanto acima do menor preço?",
+     "treatment": "none",
+     "tilt": "none",
+     "rotate": 0,
+     "style": "tight",
+     "pointTo": {
+      "x": 0,
+      "y": 0
+     },
+     "fill": "solid"
+    },
+    {
+     "id": "apoio",
+     "role": "support",
+     "rect": {
+      "x": 60,
+      "y": 340,
+      "w": 900,
+      "h": 80
+     },
+     "layer": 3,
+     "align": "left",
+     "size": 30,
+     "color": "muted",
+     "source": "",
+     "region": {
+      "x": 0,
+      "y": 0,
+      "w": 0,
+      "h": 0
+     },
+     "frame": "none",
+     "mustShow": [],
+     "shape": "none",
+     "opacity": 1,
+     "text": "O histórico mostra a distância entre o preço de hoje e o menor valor registrado.",
+     "treatment": "none",
+     "tilt": "none",
+     "rotate": 0,
+     "style": "plain",
+     "pointTo": {
+      "x": 0,
+      "y": 0
+     },
+     "fill": "solid"
+    },
+    {
+     "id": "anotacao",
+     "role": "label",
+     "rect": {
+      "x": 40,
+      "y": 800,
+      "w": 180,
+      "h": 80
+     },
+     "layer": 4,
+     "align": "left",
+     "size": 22,
+     "color": "accent",
+     "source": "",
+     "region": {
+      "x": 0,
+      "y": 0,
+      "w": 0,
+      "h": 0
+     },
+     "frame": "none",
+     "mustShow": [],
+     "shape": "none",
+     "opacity": 1,
+     "text": "Menor preço registrado",
+     "treatment": "none",
+     "tilt": "none",
+     "rotate": 0,
+     "style": "plain",
+     "pointTo": {
+      "x": 360,
+      "y": 886
+     },
+     "fill": "solid"
+    },
+    {
+     "id": "chamada",
+     "role": "cta",
+     "rect": {
+      "x": 40,
+      "y": 1240,
+      "w": 560,
+      "h": 66
+     },
+     "layer": 4,
+     "align": "left",
+     "size": 28,
+     "color": "primary",
+     "source": "",
+     "region": {
+      "x": 0,
+      "y": 0,
+      "w": 0,
+      "h": 0
+     },
+     "frame": "none",
+     "mustShow": [],
+     "shape": "none",
+     "opacity": 1,
+     "text": "Confira o histórico no link da bio",
+     "treatment": "none",
+     "tilt": "none",
+     "rotate": 0,
+     "style": "pill",
+     "pointTo": {
+      "x": 0,
+      "y": 0
+     },
+     "fill": "solid"
+    },
+    {
+     "id": "logo",
+     "role": "logo",
+     "rect": {
+      "x": 820,
+      "y": 1226,
+      "w": 220,
+      "h": 84
+     },
+     "layer": 4,
+     "align": "right",
+     "size": 0,
+     "color": "auto",
+     "source": "",
+     "region": {
+      "x": 0,
+      "y": 0,
+      "w": 0,
+      "h": 0
+     },
+     "frame": "none",
+     "mustShow": [],
+     "shape": "none",
+     "opacity": 1,
+     "text": "",
+     "treatment": "none",
+     "tilt": "none",
+     "rotate": 0,
+     "style": "plain",
+     "pointTo": {
+      "x": 0,
+      "y": 0
+     },
+     "fill": "solid"
+    }
+   ],
+   "focal": "historico",
+   "overlaps": [
+    {
+     "a": "brilho",
+     "b": "historico",
+     "reason": "Brilho difuso da marca atrás da janela, para dar profundidade e destacar a tela real. Fica abaixo dela e não cobre nenhum texto da interface."
+    }
+   ],
+   "scrim": "none",
+   "rationale": "O título em pergunta ocupa o topo com tipografia pesada e apertada. A resposta vem logo abaixo como a peça maior do quadro: a janela real do histórico (900×750) desloca-se para a direita e sangra pela borda, o que cria tensão e escala em vez de um slide centralizado. A coluna livre à esquerda não é sobra: ali fica a anotação em amarelo 'Menor preço registrado', com fio até a legenda real da tela, e o olhar segue a ordem pergunta → prova → referência. O trecho da S1 foi escolhido para caber na regra de legibilidade (806 px da captura numa caixa de 900 px) e para conter a legenda, o eixo, o card do menor valor e a frase de método, sem destacar nenhum valor da captura. A base separa CTA (esquerda) e logo (direita) com 220 px de folga, o que corrige a sobreposição anterior. O fundo escuro predomina, o verde neon aparece no brilho e no CTA, o amarelo só na anotação e o branco no título."
+  }
+ }
+}

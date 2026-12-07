@@ -148,3 +148,41 @@ export async function ocrCheck(file, { title, body, priceCents, quote, extra = [
     ...(extra.length ? { extra: extra.map((text) => coverage(read, text)) } : {}),
   };
 }
+
+/**
+ * LEITURA DA CAPTURA INTEIRA para qualificar o ativo (07/12/2026, prova PBC-020: o Diretor escolheu um gráfico em que
+ * "hoje" era igual ao menor preço para perguntar "quanto acima do menor?" — a tela não demonstrava a mensagem). Linhas
+ * como o OCR as lê (segmentação automática), sem interpretação.
+ */
+export async function ocrLines(file) {
+  if (!(await ocrAvailable())) return undefined;
+  const text = await run(file, 3);
+  return text.split("\n").map((line) => line.replace(/\s+/g, " ").trim()).filter((line) => line.length >= 2);
+}
+
+/** Linhas com número (preço, %, data, quantidade): onde está o que a tela afirma. Até `max`, sem repetir. */
+export function factLines(lines, max = 14) {
+  const out = [];
+  for (const line of lines ?? []) {
+    if (!/\d/.test(line) || !/[\p{L}$%]/u.test(line)) continue;
+    const clean = line.slice(0, 90);
+    if (!out.includes(clean)) out.push(clean);
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
+/**
+ * Bloco do pedido ao Diretor: o que cada tela real MOSTRA (lido), e a regra genérica de qualificação — o ativo só prova a
+ * mensagem se demonstra o que o texto afirma. Nada é inferido nem inventado: são as linhas lidas, com o aviso de que o
+ * OCR erra. `readings` = [{ key, lines, prices }].
+ */
+export function assetReadingLines(readings) {
+  const useful = (readings ?? []).filter((item) => item.lines?.length);
+  if (!useful.length) return [];
+  return [
+    `O QUE CADA TELA REAL MOSTRA DE FATO (leitura automática da captura INTEIRA, linhas com números como aparecem na tela; o OCR pode errar letras — confira na imagem):`,
+    ...useful.map((item) => `- ${item.key}: ${item.lines.map((line) => `"${line}"`).join(" · ")}`),
+    `QUALIFIQUE O ATIVO ANTES DE USÁ-LO: uma tela (ou o trecho escolhido) só prova a mensagem se o que ela MOSTRA demonstra o que o texto afirma — se o texto fala de diferença, economia, queda, alta, ranking ou resultado, os valores e rótulos visíveis no trecho precisam mostrar exatamente isso (não o contrário, nem um caso neutro). Se nenhuma tela anexada demonstra a afirmação, mude a abordagem (outra tela, outro ângulo verdadeiro da mesma pauta, ou tipografia sem a prova) e diga em layout.rationale qual valor/rótulo da tela sustenta o texto. Nunca afirme o que a tela não mostra e nunca invente número, preço, percentual ou resultado que não esteja lido aqui ou nos fatos verificados.`,
+  ];
+}

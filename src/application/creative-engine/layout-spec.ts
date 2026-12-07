@@ -138,8 +138,8 @@ export function layoutBriefLines(input: { screens?: readonly LayoutScreen[]; pro
   return [
     `COMPOSIÇÃO (em layout, decisão sua — o compositor EXECUTA exatamente o que você desenhar; nada de molde fixo): quadro 1080×1350 px (x da esquerda, y do topo). background.kind: "photo" (fotografia gerada para esta peça, só na área background.photo; w = 0 = quadro inteiro), "brand" (superfície da marca com luz suave), "solid" (cor lisa da marca) ou "gradient"; background.tone "dark"/"light" = a superfície do quadro. Com foto: background.subject = o que ela mostra e subjectArea = onde o assunto fica no quadro (o resto da foto fica calmo onde entram texto e tela). Sem foto nenhuma imagem é gerada.`,
     `elements (cada um com id único, rect {x,y,w,h} em px, layer = ordem de empilhamento): "headline" (obrigatório), "support" e "cta" (o texto da peça; ${input.hasCta ? "a chamada da pauta precisa aparecer" : "cta opcional"}), "logo" (uma; a logo oficial cabe dentro do rect, alinhada por align), "interface" (tela real: source = S1, S2…; region = trecho da captura em frações 0..1 — o compositor ajusta o trecho à proporção da caixa SEM cortar o que você pediu; frame = "browser" (janela com barra), "card" (recorte com cantos e sombra), "phone" (celular) ou "none"; mustShow = textos EXATOS que aparecem na captura e precisam estar visíveis — conferidos por leitura da captura), ${products.length ? `"product" (foto real do produto: source = P1…; treatment "cutout" recortado ou "framed" emoldurado), ` : ""}"shape" (forma gráfica da marca: shape, color, opacity) e "label" (rótulo curto em text, sem número nem promessa fora da pauta). align, size (corpo do texto em px; 0 = o maior que couber), color ("auto" escolhe o tom legível sobre o fundo; "accent"/"primary" = cores da marca; "inverse"; "muted"). Campos que não se aplicam: "" , 0, "none", region {0,0,0,0}.`,
-    `REGRAS FÍSICAS (o sistema confere ANTES de gerar e devolve para você corrigir): texto e logo dentro de ${SAFE_MARGIN} px da borda; texto que não cabe na caixa no corpo mínimo é recusado; a tela só é legível se o texto dela ficar com ≥ ${MIN_INTERFACE_TEXT_PX} px na arte — a largura máxima do trecho é ≈ (largura da caixa × ${UI_TEXT_CSS_PX} ÷ ${MIN_INTERFACE_TEXT_PX}) px da captura (ex.: caixa de 600 px mostra até ~${Math.floor((600 * UI_TEXT_CSS_PX) / MIN_INTERFACE_TEXT_PX)} px de largura da captura); texto sobre tela, produto, logo ou outro texto só se declarado em overlaps com o motivo; focal = id do elemento principal (ou "photo") — nenhum outro elemento visual pode ficar maior que ele; scrim = tratamento atrás do texto sobre foto ("none", "soft", "panel").`,
-    ...(screens.length ? [`TAMANHO DAS TELAS (px da captura): ${screens.map((item) => `${item.key} ${item.width ?? "?"}×${item.height ?? "?"}${item.form === "mobile" ? " (celular)" : ""}`).join("; ")}.`] : []),
+    `REGRAS FÍSICAS (o sistema confere ANTES de gerar e devolve para você corrigir): texto e logo dentro de ${SAFE_MARGIN} px da borda; texto que não cabe na caixa no corpo mínimo é recusado; menor lado de cada caixa: tela/produto ≥ 80 px, texto ≥ 18 px, logo ≥ 24 px (trecho fino e largo de tela pede caixa larga na mesma proporção); a tela só é legível se o texto dela ficar com ≥ ${MIN_INTERFACE_TEXT_PX} px na arte — a largura máxima do trecho é ≈ (largura da caixa × ${UI_TEXT_CSS_PX} ÷ ${MIN_INTERFACE_TEXT_PX}) px da captura (ex.: caixa de 600 px mostra até ~${Math.floor((600 * UI_TEXT_CSS_PX) / MIN_INTERFACE_TEXT_PX)} px de largura da captura); texto sobre tela, produto, logo ou outro texto só se declarado em overlaps com o motivo; focal = id do elemento principal (ou "photo") — nenhum outro elemento visual pode ficar maior que ele; scrim = tratamento atrás do texto sobre foto ("none", "soft", "panel").`,
+    ...(screens.length ? [`TAMANHO E VIABILIDADE DAS TELAS (px da captura; legibilidade = texto da tela ≥ ${MIN_INTERFACE_TEXT_PX} px na arte; perspectiva tira ~14%) — planeje caixa e trecho com estas medidas ANTES de compor:`, ...screenFeasibilityLines(screens).map((line) => `- ${line}`), ...screens.filter((item) => !item.width || !item.height).map((item) => `- ${item.key} tamanho desconhecido`)] : []),
     ...(products.length ? [`FOTOS DE PRODUTO DISPONÍVEIS: ${products.map((item) => `${item.key} = ${item.label ?? item.id}`).join("; ")}.`] : []),
     `RECURSOS DE DIREÇÃO DE ARTE (opcionais, por elemento): tela e produto podem SANGRAR (rect passando da borda do quadro — o que sai fica cortado; mantenha dentro o que precisa ser lido), tilt "left"/"right" (perspectiva com profundidade), rotate (−15 a 15 graus), frame "circle" (lupa: um detalhe da tela ampliado num círculo, em geral uma 2ª interface da mesma tela com region menor); texto com style "tight" (título como imagem: entrelinha e espaço apertados), "caps" (caixa alta espaçada), "pill" (texto numa pílula na cor da marca — chamada, etiqueta) ou "marker" (faixa de marca-texto atrás); label com pointTo {x,y} = fio do rótulo até o ponto do quadro que ele comenta (anotação que aponta o detalhe que prova o benefício; {0,0} = sem fio); shape com fill "gradient", "glow" (luz difusa da marca), "outline" ou "solid". Sem uso: tilt "none", rotate 0, style "plain", pointTo {0,0}, fill "solid".`,
     `Desenhe a composição que melhor conta ESTE conceito (assimetria, coluna, sangria, close, só tipografia, foto inteira…); o que você não puser em elements não aparece. Explique em layout.rationale como a composição serve à mensagem.`,
@@ -258,6 +258,20 @@ export function intersectionArea(a: Box, b: Box): number {
 }
 const area = (b: Box) => Math.max(0, b.w) * Math.max(0, b.h);
 
+/** Menor lado aceito por papel (px do quadro): abaixo disso o elemento é recusado (TOO_SMALL). */
+export const minSideFor = (role: LayoutRole) => (role === "shape" ? 2 : role === "logo" ? 24 : isTextRole(role) ? 18 : 80);
+/** Parte de uma caixa coberta por outra acima da qual a sobreposição de texto/logo precisa ser declarada. */
+export const OVERLAP_LIMIT = 0.04;
+/** Fração da MENOR das duas caixas (partes visíveis) que as duas dividem — a mesma medida da regra OVERLAP. */
+export function overlapShare(a: Box, b: Box): number {
+  const va = visibleBox(a), vb = visibleBox(b);
+  const smaller = Math.min(area(va), area(vb));
+  return smaller > 0 ? intersectionArea(va, vb) / smaller : 0;
+}
+/** O par só pode se cobrir se declarado: texto ou logo envolvido (forma nunca conta). */
+export const overlapGuarded = (a: { role: LayoutRole }, b: { role: LayoutRole }) =>
+  a.role !== "shape" && b.role !== "shape" && (isTextRole(a.role) || isTextRole(b.role) || a.role === "logo" || b.role === "logo");
+
 /** Caixa em px dentro do quadro (corta o que sai). */
 function clampBox(raw: unknown): Box | undefined {
   const r = raw as Record<string, unknown> | undefined;
@@ -371,6 +385,35 @@ export type SanitizeLayoutContext = {
 export type SanitizedLayout = { spec?: LayoutSpec; issues: LayoutIssue[]; adjustments: string[] };
 
 /**
+ * Como sair do TOO_SMALL (prova PBC-020, 07/12/2026: o editor recortou uma faixa cada vez mais fina — 560×64, depois
+ * 480×56 — sem saber o mínimo). Tela com trecho conhecido: a caixa na proporção do trecho com o menor lado no mínimo.
+ */
+function tooSmallHint(role: LayoutRole, item: Record<string, unknown>, rect: Box, minSide: number, screens: ReadonlyMap<string, LayoutScreen>): string {
+  if (role !== "interface") return "";
+  const screen = screens.get(String(item.source ?? "").toUpperCase());
+  const region = item.region as Box | undefined;
+  if (!screen?.width || !screen.height || !region || !(region.w > 0) || !(region.h > 0)) return "";
+  const ratio = (region.w * screen.width) / (region.h * screen.height);
+  if (!(ratio > 0) || !Number.isFinite(ratio)) return "";
+  const need = ratio >= 1 ? { w: Math.ceil(minSide * ratio), h: minSide } : { w: minSide, h: Math.ceil(minSide / ratio) };
+  const fits = need.w <= W && need.h <= H;
+  return ` — este trecho (proporção ${Math.round(ratio * 10) / 10}:1) pede caixa de ≥ ${need.w}×${need.h} px${fits ? "" : ", maior que o quadro"}; ou um trecho menos ${ratio >= 1 ? "fino (mais alto)" : "estreito (mais largo)"}`;
+}
+
+/**
+ * VIABILIDADE DE CADA TELA (antes de compor): densidade, a menor caixa em que a captura inteira fica legível e quanto dela
+ * cabe legível em caixas típicas. Medida pura (mesma conta de interfaceIssues), sem molde de posição.
+ */
+export function screenFeasibilityLines(screens: readonly LayoutScreen[]): string[] {
+  return screens.filter((item) => item.width && item.height).map((item) => {
+    const dpr = item.devicePixelRatio ?? 1;
+    const fullBox = Math.ceil((item.width! * MIN_INTERFACE_TEXT_PX) / (UI_TEXT_CSS_PX * dpr));
+    const widths = [1080, 800, 540].map((box) => `caixa ${box} px → trecho até ${Math.min(item.width!, maxLegibleRegionWidth(box, dpr))} px (${Math.min(100, Math.round((maxLegibleRegionWidth(box, dpr) / item.width!) * 100))}%)`);
+    return `${item.key} ${item.width}×${item.height} px, densidade ${dpr}×${item.form === "mobile" ? ", celular" : ""}: inteira legível só numa caixa ≥ ${fullBox} px de largura${fullBox > W ? " (maior que o quadro: use um trecho)" : ""}; ${widths.join("; ")}.`;
+  });
+}
+
+/**
  * Confere e normaliza a especificação do Diretor. Ajustes mecânicos (texto para dentro da margem, logo ausente num canto
  * livre, chamada da pauta encaixada) são feitos e REGISTRADOS; o que muda a decisão criativa vira `issue` bloqueante
  * para o Diretor corrigir — nada é descartado em silêncio.
@@ -414,8 +457,8 @@ export function sanitizeLayoutSpec(raw: unknown, ctx: SanitizeLayoutContext): Sa
       if (safe.x !== rect.x || safe.y !== rect.y || safe.w !== rect.w || safe.h !== rect.h) adjustments.push(`${id}: caixa movida para dentro da margem segura de ${SAFE_MARGIN} px`);
       rect = safe;
     }
-    const minSide = role === "shape" ? 2 : role === "logo" ? 24 : isTextRole(role) ? 18 : 80;
-    if (Math.min(rect.w, rect.h) < minSide) { block("TOO_SMALL", `${id} (${role}) pequeno demais (${rect.w}×${rect.h} px)`, id); continue; }
+    const minSide = minSideFor(role);
+    if (Math.min(rect.w, rect.h) < minSide) { block("TOO_SMALL", `${id} (${role}) pequeno demais (${rect.w}×${rect.h} px; o menor lado precisa de ≥ ${minSide} px)${tooSmallHint(role, item, rect, minSide, screens)}`, id); continue; }
     const element: LayoutElement = {
       id, role, rect, layer: Math.round(num(item.layer, index)), align: item.align === "center" || item.align === "right" ? item.align : "left",
       size: Math.max(0, Math.min(200, Math.round(num(item.size)))), color: ["foreground", "accent", "primary", "inverse", "muted"].includes(String(item.color)) ? (item.color as LayoutColor) : "auto",
@@ -506,10 +549,9 @@ export function sanitizeLayoutSpec(raw: unknown, ctx: SanitizeLayoutContext): Sa
   const solid = elements.filter((item) => item.role !== "shape");
   for (const [i, a] of solid.entries()) {
     for (const b of solid.slice(i + 1)) {
-      if (!(isTextRole(a.role) || isTextRole(b.role) || a.role === "logo" || b.role === "logo")) continue;
-      const va = visibleBox(a.rect), vb = visibleBox(b.rect);
-      const shared = intersectionArea(va, vb);
-      if (shared > 0.04 * Math.min(area(va), area(vb)) && !declared(a.id, b.id)) block("OVERLAP", `${a.id} (${a.role}) e ${b.id} (${b.role}) se sobrepõem em ${Math.round((shared / Math.min(area(va), area(vb))) * 100)}% sem sobreposição declarada`, a.id);
+      if (!overlapGuarded(a, b)) continue;
+      const share = overlapShare(a.rect, b.rect);
+      if (share > OVERLAP_LIMIT && !declared(a.id, b.id)) block("OVERLAP", `${a.id} (${a.role}) e ${b.id} (${b.role}) se sobrepõem em ${Math.round(share * 100)}% sem sobreposição declarada`, a.id);
     }
   }
 

@@ -164,7 +164,7 @@ test("piloto: revisão de direção de arte (1 por peça, mantém a melhor), con
   assert.match(src, /\[REPETIDO: a correção anterior não resolveu\]/);
   // 06/12/2026 (prova 028d): a correção de montagem é do EDITOR DE LAYOUT — estratégias já tentadas são proibidas e a
   // repetição é recusada sem montar; a leitura automática continua contestável (contest).
-  assert.match(src, /ESTRATÉGIAS JÁ TENTADAS \(proibido repetir/);
+  assert.match(src, /ESTRATÉGIAS JÁ TENTADAS E O QUE ACONTECEU \(proibido repetir/);
   assert.match(src, /estratégia repetida recusada/);
   assert.match(src, /contest = true só no caso de leitura automática errada/);
   // Régua do cliente continua na revisão (imagens + nota + comentário), agora com o papel explícito (06/12/2026: a peça

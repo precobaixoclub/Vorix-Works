@@ -1,0 +1,80 @@
+{
+ "response": {
+  "strategy": "Recortar a legenda numa faixa fina (y 0,415–0,451 da S1) que termina antes do cartão MENOR, com caixa na mesma proporção, e aumentar chamada e logo, subindo-os para ocupar o vazio.",
+  "conceptProblem": false,
+  "contest": false,
+  "changes": [
+   {
+    "id": "legenda-grafico",
+    "remove": false,
+    "rect": {
+     "x": 60,
+     "y": 900,
+     "w": 480,
+     "h": 56
+    },
+    "source": null,
+    "region": {
+     "x": 0.098,
+     "y": 0.414,
+     "w": 0.2,
+     "h": 0.037
+    },
+    "frame": null,
+    "align": null,
+    "size": null,
+    "layer": null,
+    "opacity": null,
+    "tilt": null,
+    "rotate": null,
+    "style": null,
+    "color": null,
+    "fill": null
+   },
+   {
+    "id": "cta",
+    "remove": false,
+    "rect": {
+     "x": 60,
+     "y": 1040,
+     "w": 700,
+     "h": 110
+    },
+    "source": null,
+    "region": null,
+    "frame": null,
+    "align": null,
+    "size": 38,
+    "layer": null,
+    "opacity": null,
+    "tilt": null,
+    "rotate": null,
+    "style": null,
+    "color": null,
+    "fill": null
+   },
+   {
+    "id": "logo",
+    "remove": false,
+    "rect": {
+     "x": 680,
+     "y": 1080,
+     "w": 340,
+     "h": 180
+    },
+    "source": null,
+    "region": null,
+    "frame": null,
+    "align": null,
+    "size": null,
+    "layer": null,
+    "opacity": null,
+    "tilt": null,
+    "rotate": null,
+    "style": null,
+    "color": null,
+    "fill": null
+   }
+  ]
+ }
+}

@@ -1012,6 +1012,58 @@ export function strategyKey(changes = []) {
   return (Array.isArray(changes) ? changes : []).map((change) => `${change?.id}:${change?.remove === true ? "remove" : LAYOUT_EDITABLE.filter((key) => change?.[key] !== null && change?.[key] !== undefined && change?.[key] !== "").join("+")}${change?.source ? `@${String(change.source).toUpperCase()}` : ""}`).sort().join("|");
 }
 
+/**
+ * O que uma edição mudou, POR ELEMENTO ("id:campo+campo"; "id:remove"; "id:add"), comparando a forma do Diretor antes e
+ * depois — vale para o editor e para o ajuste determinístico, sem depender da lista de alterações que o modelo mandou.
+ */
+export function changedParts(raw, baseSpec) {
+  const before = rawLayoutFrom(baseSpec);
+  if (!raw?.elements || !before) return [];
+  const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+  const parts = [];
+  for (const element of raw.elements) {
+    const old = before.elements.find((item) => item.id === element.id);
+    if (!old) { parts.push(`${element.id}:add`); continue; }
+    const fields = LAYOUT_EDITABLE.filter((key) => !same(element[key], old[key]));
+    if (fields.length) parts.push(`${element.id}:${fields.join("+")}`);
+  }
+  for (const old of before.elements) if (!raw.elements.some((item) => item.id === old.id)) parts.push(`${old.id}:remove`);
+  return parts;
+}
+
+/** Resultado de uma estratégia já montada (ou barrada na conferência), para o editor saber o que aconteceu com ela. */
+export function strategyOutcome(result) {
+  if (!result) return undefined;
+  const blocking = (result.issues ?? []).filter((item) => item.blocking !== false);
+  if (result.layoutBlocked) return { blocked: blocking.slice(0, 4).map((item) => ({ code: item.code, element: item.element ?? "", message: String(item.message ?? "").slice(0, 200) })) };
+  const review = result.sceneReview;
+  if (review) return { review: { mean: review.mean ?? null, art: review.art?.mean ?? null, reasons: (result.issues ?? []).slice(0, 3).map((item) => String(item.message ?? "").slice(0, 160)) } };
+  return { reason: String(result.reason ?? "").slice(0, 200) };
+}
+export function outcomeText(outcome) {
+  if (!outcome) return "resultado não registrado";
+  if (outcome.blocked?.length) return `barrada antes de montar: ${outcome.blocked.map((item) => item.message).join("; ")}`;
+  if (outcome.review) return `montada e reprovada (média ${outcome.review.mean ?? "-"}, arte ${outcome.review.art ?? "-"})${outcome.review.reasons.length ? `: ${outcome.review.reasons.join("; ")}` : ""}`;
+  return outcome.reason ? `não aprovada: ${outcome.reason}` : "não aprovada";
+}
+
+/**
+ * REPETIÇÃO POR ELEMENTO: a edição nova mexe, nos MESMOS campos, num elemento cuja edição anterior foi barrada — e a
+ * conferência barra de novo pelo MESMO defeito no MESMO elemento. Devolve o motivo (texto) ou undefined.
+ */
+export function repeatedFailure(tried, parts, blocking) {
+  for (const entry of tried ?? []) {
+    for (const failed of entry.outcome?.blocked ?? []) {
+      if (!failed.element) continue;
+      const before = (entry.parts ?? []).find((part) => part.startsWith(`${failed.element}:`));
+      if (!before || !(parts ?? []).includes(before)) continue;
+      const again = (blocking ?? []).find((item) => item.code === failed.code && item.element === failed.element);
+      if (again) return `${failed.element} mexido de novo da mesma forma (${before.split(":")[1]}) e barrado outra vez por ${failed.code}: ${String(again.message ?? "").slice(0, 160)} — a estratégia "${String(entry.strategy ?? "").slice(0, 100)}" já tinha dado nisso`;
+    }
+  }
+  return undefined;
+}
+
 /** Impressão digital da composição (geometria e fontes, arredondadas): a mesma composição não é montada duas vezes. */
 export function layoutFingerprint(spec) {
   if (!spec) return "";
@@ -1045,7 +1097,11 @@ export function deterministicLayoutFix(spec, issues = []) {
     const element = raw.elements.find((item) => item.id === id);
     const dx = pick(entry.dx), dy = pick(entry.dy);
     if (!element?.rect || dx === undefined || dy === undefined || (!dx && !dy) || Math.abs(dx) > 400 || Math.abs(dy) > 400) { remaining.push(...entry.issues); continue; }
-    element.rect = { ...element.rect, x: Math.round(element.rect.x + dx), y: Math.round(element.rect.y + dy) };
+    // O deslocamento também respeita os vizinhos (replay PBC-020: −133 px levava a tela para cima da anotação, 63%).
+    const moved = { ...element.rect, x: Math.round(element.rect.x + dx), y: Math.round(element.rect.y + dy) };
+    const covered = newlyCovered(raw, element, moved);
+    if (covered.length) { remaining.push(...entry.issues.map((item) => ({ ...item, message: `${item.message} — deslocar a caixa ${dx ? `${dx} px na horizontal` : `${dy} px na vertical`} cobriria ${covered.map((other) => `${other.id} (${Math.round(overlapShareOf(moved, other.rect) * 100)}%)`).join(", ")}: mude o trecho, a caixa ou afaste esses elementos` }))); continue; }
+    element.rect = moved;
     fixes.push(`${id}: caixa deslocada ${dx ? `${dx > 0 ? "+" : ""}${dx} px na horizontal` : ""}${dx && dy ? " e " : ""}${dy ? `${dy > 0 ? "+" : ""}${dy} px na vertical` : ""} (frase exigida dentro do quadro)`);
   }
   for (const issue of issues) {
@@ -1062,9 +1118,16 @@ export function deterministicLayoutFix(spec, issues = []) {
       const w = Math.round(r.w * ratio), h = Math.round(r.h * ratio);
       const minX = Math.min(0, r.x), maxX = Math.max(1080, r.x + r.w), minY = Math.min(0, r.y), maxY = Math.max(1350, r.y + r.h);
       if (w > maxX - minX || h > maxY - minY) { remaining.push(issue); continue; }
-      const x = Math.round(Math.min(Math.max(r.x - (w - r.w) / 2, minX), maxX - w)), y = Math.round(Math.min(Math.max(r.y - (h - r.h) / 2, minY), maxY - h));
-      grow.rect = { x, y, w, h };
-      fixes.push(`${grow.id}: caixa ${r.w}×${r.h} → ${w}×${h} px (texto da tela ${small[1]} → ≥ ${small[2]} px)`);
+      // RESPEITA OS VIZINHOS (prova PBC-020, 07/12/2026: a caixa ampliada em torno do centro cobriu apoio 36%, anotação 95% e
+      // logo 15%): a caixa nova contém a antiga e escolhe, entre as posições possíveis, a mais próxima do centro que não
+      // cobre texto nem logo além do limite da regra OVERLAP (sobreposições declaradas e as que já existiam ficam de fora).
+      const placed = growWithoutCovering(raw, grow, { w, h }, { minX, maxX, minY, maxY });
+      if (!placed.rect) {
+        remaining.push({ ...issue, message: `${issue.message} — ampliar a caixa para ${w}×${h} px cobriria ${placed.blockers.join(", ")}: afaste esses elementos, reduza o trecho ou mude a composição` });
+        continue;
+      }
+      grow.rect = placed.rect;
+      fixes.push(`${grow.id}: caixa ${r.w}×${r.h} → ${w}×${h} px (texto da tela ${small[1]} → ≥ ${small[2]} px${placed.moved ? ", deslocada para não cobrir os vizinhos" : ""})`);
       continue;
     }
     const match = issue?.code === "INTERFACE_ILLEGIBLE" ? /até (\d+) px de largura \(([\d.]+) da captura\)/.exec(String(issue.message ?? "")) : null;
@@ -1079,7 +1142,62 @@ export function deterministicLayoutFix(spec, issues = []) {
     if (straight) element.tilt = "none";
     fixes.push(`${element.id}: trecho ${Math.round(region.w * 100)}% → ${Math.round(fraction * 100)}% da largura da captura (texto da tela legível)${straight ? ", tela reta" : ""}`);
   }
-  return fixes.length ? { raw, fixes, remaining } : undefined;
+  // Sem ajuste, mas com o motivo de não ajustar (vizinhos que seriam cobertos): volta sem alteração, com o motivo — o
+  // editor recebe a mensagem enriquecida em vez da original.
+  const explained = remaining.some((item) => / cobriria /.test(String(item.message ?? "")));
+  return fixes.length || explained ? { raw, fixes, remaining } : undefined;
+}
+
+/** Problemas com o motivo do ajuste que não coube (ex.: "cobriria apoio (36%)") no lugar da mensagem original. */
+export function explainIssues(issues, fixed) {
+  return (issues ?? []).map((item) => fixed?.remaining?.find((left) => left.code === item.code && left.element === item.element && left.message !== item.message && String(left.message).startsWith(String(item.message))) ?? item);
+}
+
+/**
+ * Medida da regra OVERLAP de layout-spec.ts (overlapShare/overlapGuarded/OVERLAP_LIMIT), espelhada aqui porque o piloto
+ * no host não carrega o dist/ — tests/layout-fixes-neighbors.test.mjs confere que as duas dão o mesmo resultado. A
+ * conferência que vale continua sendo a do contêiner (layout_check), feita depois de todo ajuste.
+ */
+export const OVERLAP_LIMIT = 0.04;
+const TEXT_ROLES = new Set(["headline", "support", "cta", "label"]);
+const visiblePart = (b) => { const x0 = Math.max(0, b.x), y0 = Math.max(0, b.y), x1 = Math.min(1080, b.x + b.w), y1 = Math.min(1350, b.y + b.h); return { x: x0, y: y0, w: Math.max(0, x1 - x0), h: Math.max(0, y1 - y0) }; };
+export function overlapShareOf(a, b) {
+  const va = visiblePart(a), vb = visiblePart(b);
+  const smaller = Math.min(va.w * va.h, vb.w * vb.h);
+  const w = Math.min(va.x + va.w, vb.x + vb.w) - Math.max(va.x, vb.x), h = Math.min(va.y + va.h, vb.y + vb.h) - Math.max(va.y, vb.y);
+  return smaller > 0 && w > 0 && h > 0 ? (w * h) / smaller : 0;
+}
+export const overlapGuardedOf = (a, b) => a.role !== "shape" && b.role !== "shape" && (TEXT_ROLES.has(a.role) || TEXT_ROLES.has(b.role) || a.role === "logo" || b.role === "logo");
+
+/**
+ * Ampliação que respeita os vizinhos: posições em que a caixa nova (w×h) contém a antiga, dentro dos limites; a escolhida
+ * é a mais próxima da ampliação centrada sem cobrir (acima de OVERLAP_LIMIT) texto ou logo não declarados. Sem posição
+ * possível: `{ blockers }` com quem seria coberto pela ampliação centrada.
+ */
+/** Vizinhos (texto/logo, sobreposição não declarada) que a caixa nova cobriria acima do limite e a atual não cobre. */
+export function newlyCovered(raw, element, box) {
+  const declared = (a, b) => (raw.overlaps ?? []).some((item) => (item?.a === a && item?.b === b) || (item?.a === b && item?.b === a));
+  return (raw.elements ?? []).filter((item) => item !== element && item?.id !== element.id && item?.rect && overlapGuardedOf(element, item) && !declared(element.id, item.id)
+    && overlapShareOf(element.rect, item.rect) <= OVERLAP_LIMIT && overlapShareOf(box, item.rect) > OVERLAP_LIMIT);
+}
+export function growWithoutCovering(raw, element, size, bounds) {
+  const r = element.rect;
+  const covers = (box) => newlyCovered(raw, element, box);
+  const cx = r.x - (size.w - r.w) / 2, cy = r.y - (size.h - r.h) / 2;
+  const lo = { x: Math.max(bounds.minX, r.x + r.w - size.w), y: Math.max(bounds.minY, r.y + r.h - size.h) };
+  const hi = { x: Math.min(bounds.maxX - size.w, r.x), y: Math.min(bounds.maxY - size.h, r.y) };
+  let best;
+  for (let x = lo.x; x <= hi.x; x += 4) {
+    for (let y = lo.y; y <= hi.y; y += 4) {
+      const box = { x: Math.round(x), y: Math.round(y), w: size.w, h: size.h };
+      if (covers(box).length) continue;
+      const distance = Math.hypot(box.x - cx, box.y - cy);
+      if (!best || distance < best.distance) best = { box, distance };
+    }
+  }
+  if (best) return { rect: best.box, moved: best.distance > 3 };
+  const centered = { x: Math.round(Math.min(Math.max(cx, bounds.minX), bounds.maxX - size.w)), y: Math.round(Math.min(Math.max(cy, bounds.minY), bounds.maxY - size.h)), w: size.w, h: size.h };
+  return { blockers: covers(centered).map((item) => `${item.id} (${Math.round(overlapShareOf(centered, item.rect) * 100)}%)`).concat(lo.x > hi.x || lo.y > hi.y ? ["a borda do quadro"] : []) };
 }
 
 /**

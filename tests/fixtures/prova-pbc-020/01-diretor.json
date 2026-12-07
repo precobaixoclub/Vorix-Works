@@ -1,0 +1,289 @@
+{
+ "response": {
+  "layout": {
+   "background": {
+    "kind": "brand",
+    "tone": "dark",
+    "photo": {
+     "x": 0,
+     "y": 0,
+     "w": 0,
+     "h": 0
+    },
+    "subject": "",
+    "subjectArea": {
+     "x": 0,
+     "y": 0,
+     "w": 0,
+     "h": 0
+    }
+   },
+   "elements": [
+    {
+     "id": "glow",
+     "role": "shape",
+     "rect": {
+      "x": 140,
+      "y": 640,
+      "w": 800,
+      "h": 340
+     },
+     "layer": 1,
+     "align": "center",
+     "size": 0,
+     "color": "primary",
+     "source": "",
+     "region": {
+      "x": 0,
+      "y": 0,
+      "w": 0,
+      "h": 0
+     },
+     "frame": "none",
+     "mustShow": [],
+     "shape": "circle",
+     "opacity": 0.22,
+     "text": "",
+     "treatment": "none",
+     "tilt": "none",
+     "rotate": 0,
+     "style": "plain",
+     "pointTo": {
+      "x": 0,
+      "y": 0
+     },
+     "fill": "glow"
+    },
+    {
+     "id": "headline",
+     "role": "headline",
+     "rect": {
+      "x": 60,
+      "y": 90,
+      "w": 960,
+      "h": 320
+     },
+     "layer": 2,
+     "align": "left",
+     "size": 94,
+     "color": "foreground",
+     "source": "",
+     "region": {
+      "x": 0,
+      "y": 0,
+      "w": 0,
+      "h": 0
+     },
+     "frame": "none",
+     "mustShow": [],
+     "shape": "none",
+     "opacity": 1,
+     "text": "Hoje está quanto acima do menor preço?",
+     "treatment": "none",
+     "tilt": "none",
+     "rotate": 0,
+     "style": "tight",
+     "pointTo": {
+      "x": 0,
+      "y": 0
+     },
+     "fill": "solid"
+    },
+    {
+     "id": "support",
+     "role": "support",
+     "rect": {
+      "x": 60,
+      "y": 432,
+      "w": 900,
+      "h": 96
+     },
+     "layer": 2,
+     "align": "left",
+     "size": 32,
+     "color": "muted",
+     "source": "",
+     "region": {
+      "x": 0,
+      "y": 0,
+      "w": 0,
+      "h": 0
+     },
+     "frame": "none",
+     "mustShow": [],
+     "shape": "none",
+     "opacity": 1,
+     "text": "No histórico, você vê a distância entre o preço de hoje e o menor valor registrado.",
+     "treatment": "none",
+     "tilt": "none",
+     "rotate": 0,
+     "style": "plain",
+     "pointTo": {
+      "x": 0,
+      "y": 0
+     },
+     "fill": "solid"
+    },
+    {
+     "id": "grafico",
+     "role": "interface",
+     "rect": {
+      "x": 40,
+      "y": 590,
+      "w": 1000,
+      "h": 330
+     },
+     "layer": 3,
+     "align": "center",
+     "size": 0,
+     "color": "auto",
+     "source": "S1",
+     "region": {
+      "x": 0.6,
+      "y": 0.21,
+      "w": 0.38,
+      "h": 0.19
+     },
+     "frame": "card",
+     "mustShow": [
+      "06/12"
+     ],
+     "shape": "rounded",
+     "opacity": 1,
+     "text": "",
+     "treatment": "framed",
+     "tilt": "none",
+     "rotate": 0,
+     "style": "plain",
+     "pointTo": {
+      "x": 0,
+      "y": 0
+     },
+     "fill": "solid"
+    },
+    {
+     "id": "legenda-grafico",
+     "role": "interface",
+     "rect": {
+      "x": 60,
+      "y": 890,
+      "w": 560,
+      "h": 96
+     },
+     "layer": 4,
+     "align": "left",
+     "size": 0,
+     "color": "auto",
+     "source": "S1",
+     "region": {
+      "x": 0.095,
+      "y": 0.42,
+      "w": 0.205,
+      "h": 0.05
+     },
+     "frame": "card",
+     "mustShow": [
+      "Menor preço"
+     ],
+     "shape": "rounded",
+     "opacity": 1,
+     "text": "",
+     "treatment": "framed",
+     "tilt": "none",
+     "rotate": -3,
+     "style": "plain",
+     "pointTo": {
+      "x": 0,
+      "y": 0
+     },
+     "fill": "solid"
+    },
+    {
+     "id": "cta",
+     "role": "cta",
+     "rect": {
+      "x": 60,
+      "y": 1170,
+      "w": 580,
+      "h": 84
+     },
+     "layer": 2,
+     "align": "left",
+     "size": 30,
+     "color": "inverse",
+     "source": "",
+     "region": {
+      "x": 0,
+      "y": 0,
+      "w": 0,
+      "h": 0
+     },
+     "frame": "none",
+     "mustShow": [],
+     "shape": "rounded",
+     "opacity": 1,
+     "text": "Confira o histórico no link da bio",
+     "treatment": "none",
+     "tilt": "none",
+     "rotate": 0,
+     "style": "pill",
+     "pointTo": {
+      "x": 0,
+      "y": 0
+     },
+     "fill": "solid"
+    },
+    {
+     "id": "logo",
+     "role": "logo",
+     "rect": {
+      "x": 780,
+      "y": 1150,
+      "w": 260,
+      "h": 120
+     },
+     "layer": 2,
+     "align": "right",
+     "size": 0,
+     "color": "auto",
+     "source": "",
+     "region": {
+      "x": 0,
+      "y": 0,
+      "w": 0,
+      "h": 0
+     },
+     "frame": "none",
+     "mustShow": [],
+     "shape": "none",
+     "opacity": 1,
+     "text": "",
+     "treatment": "none",
+     "tilt": "none",
+     "rotate": 0,
+     "style": "plain",
+     "pointTo": {
+      "x": 0,
+      "y": 0
+     },
+     "fill": "solid"
+    }
+   ],
+   "focal": "grafico",
+   "overlaps": [
+    {
+     "a": "legenda-grafico",
+     "b": "grafico",
+     "reason": "Intencional: a legenda real do gráfico (Hoje · Menor preço · Média) encosta no canto inferior esquerdo do cartão como uma etiqueta presa à régua. Ela só cobre a área de margem do recorte, abaixo das datas, sem esconder a linha nem o ponto de hoje."
+    },
+    {
+     "a": "glow",
+     "b": "grafico",
+     "reason": "A luz verde difusa fica atrás do cartão (layer inferior) para destacar a tela real como protagonista, sem cobrir texto."
+    }
+   ],
+   "scrim": "none",
+   "rationale": "A tela real é o protagonista e a prova: ocupa toda a largura útil no centro óptico, com luz verde atrás, e mostra o trecho em que a linha do preço chega a 'hoje' junto da média. Para manter o texto da captura legível (≥12,5 px), o recorte foi limitado a cerca de 970 px da captura em uma caixa de 1000 px. A pergunta em Sora grande e apertada funciona como imagem tipográfica no topo e leva o olhar para baixo, até a linha. A legenda real do gráfico, inclinada e sobreposta ao canto do cartão, quebra a pilha de slide, cria profundidade e ensina a ler a régua sem anotação inventada. O fechamento é enxuto: pílula verde com a chamada à esquerda e a logo oficial à direita, sobre fundo escuro da marca. Nenhum número é ampliado ou citado, porque os preços da captura valem só na data dela. A peça mostra a função, não um resultado."
+  }
+ }
+}

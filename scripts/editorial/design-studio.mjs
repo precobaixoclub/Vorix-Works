@@ -120,10 +120,13 @@ export async function repairLogoReferences({ kit, missing, inventory, rejectedDi
     if (!/^logo/i.test(name) || !SAFE_NAME.test(name) || !existsSync(join(rejectedDir, name))) { unresolved.push({ name, reason: "não é um logo recusado disponível para comparação" }); continue; }
     const results = await compare(logos.map((file) => ({ a: name, b: file }))).catch((error) => { unresolved.push({ name, reason: `comparação indisponível: ${String(error?.message ?? error).slice(0, 160)}` }); return undefined; });
     if (!results) continue;
-    const close = results.map((result, index) => ({ file: logos[index], ...result }))
+    // O resultado do imgtool traz `file` (= a imagem comparada); o nome do logo do motor vem do par, por último.
+    const close = results.map((result, index) => ({ ...result, file: logos[index] }))
       .filter((item) => item.a && item.b && Math.abs(item.a.w - item.b.w) <= LOGO_MATCH.sizePx && Math.abs(item.a.h - item.b.h) <= LOGO_MATCH.sizePx && Number(item.diff) <= LOGO_MATCH.diff)
       .sort((x, y) => x.diff - y.diff);
     if (!close.length) { unresolved.push({ name, reason: "não é idêntico a nenhum logo do motor (oficial, negativo ou sem margem)", nearest: results.map((result, index) => ({ file: logos[index], diff: result?.diff, size: result?.b })).sort((x, y) => x.diff - y.diff)[0] }); continue; }
+    // Trava: o destino é SEMPRE um logo do inventário do motor, com nome simples e presente no kit.
+    if (!logos.includes(close[0].file) || !SAFE_NAME.test(close[0].file) || !existsSync(join(kit, "public", close[0].file))) { unresolved.push({ name, reason: `destino do reparo inválido (${close[0].file})` }); continue; }
     const files = await replaceStaticFile(kit, name, close[0].file);
     repaired.push({ from: name, to: close[0].file, diff: close[0].diff, size: close[0].a, files });
   }

@@ -21,7 +21,9 @@ const compareFiles = async (a, b) => {
   const grid = (p) => sharp(p).resize(96, 96, { fit: "fill" }).flatten({ background: "#808080" }).removeAlpha().raw().toBuffer();
   const [pa, pb] = [await grid(a), await grid(b)];
   let sum = 0; for (let i = 0; i < pa.length; i += 1) sum += Math.abs(pa[i] - pb[i]);
-  return { a: { w: ma.width, h: ma.height }, b: { w: mb.width, h: mb.height }, sameSize: ma.width === mb.width && ma.height === mb.height, diff: Math.round((sum / pa.length / 255) * 10000) / 10000 };
+  // Mesmo formato do imgtool: `file` = a imagem comparada (o reparo não pode confundir com o logo do motor — tentativa 1
+  // da retomada CMKV-030b trocou a referência pelo caminho da imagem recusada).
+  return { file: a, a: { w: ma.width, h: ma.height }, b: { w: mb.width, h: mb.height }, sameSize: ma.width === mb.width && ma.height === mb.height, diff: Math.round((sum / pa.length / 255) * 10000) / 10000 };
 };
 
 async function kitWithLogo(dir) {

@@ -290,13 +290,29 @@ export async function prepareDesignKit({ kit, brandName, palette = [], logos = [
   return inventory;
 }
 
+/**
+ * INTENÇÃO SEM COORDENADAS (07/12/2026, rastros VWX-034, PBC-020, RAA-036, CMKV-020): o designer recebia o plano do
+ * Diretor com a posição de cada bloco ("título em x 5–66%, y 5–24%") e reproduziu a geometria quase ao pixel nas 4
+ * produções (VWX: título 56,64 → 54,48; tela 400,340 → 431,351; PBC: faixa da tela 0,480 → 0,468) — a 1ª composição
+ * ficava presa a um rascunho feito sem ver a arte (na VWX, título à esquerda + coluna de apoio + tela à direita = cara de
+ * apresentação de software). Agora vai a HIERARQUIA (quanto do quadro cada elemento ocupa, sangria, foco, sobreposições)
+ * e a posição fica com quem vê o render. Nada muda para o compositor programático nem para a revisão.
+ */
+export function compositionIntent(summary) {
+  return String(summary ?? "").replace(/ em x (-?\d+)–(-?\d+)%, y (-?\d+)–(-?\d+)%/g, (_, x0, x1, y0, y1) => {
+    const w = Math.max(0, Math.min(100, Number(x1)) - Math.max(0, Number(x0))), h = Math.max(0, Math.min(100, Number(y1)) - Math.max(0, Number(y0)));
+    const bleed = [Number(x0) < 0 && "à esquerda", Number(x1) > 100 && "à direita", Number(y0) < 0 && "no topo", Number(y1) > 100 && "na base"].filter(Boolean);
+    return ` (~${Math.max(1, Math.round((w * h) / 100))}% do quadro${bleed.length ? `, sangrando ${bleed.join(" e ")}` : ""})`;
+  });
+}
+
 /** Pacote comum (texto) de uma peça: contrato, intenção do Diretor, marca, fatos, memória, ativos e referências. */
 export function designPackage({ contractText, concept, layoutIntent, strategyReason, copy, identity = {}, facts = [], restrictions = [], memory = [], inventory }) {
   const colors = (identity.colors ?? []).filter((color) => color?.hex).map((color) => `${color.name ?? color.role ?? "cor"} ${color.hex}${color.role ? ` (${color.role})` : ""}`);
   return list([
     `CONTRATO DA PEÇA (o que ela TEM de entregar — pauta, público, objetivo, obrigatórios, restrições):\n${contractText}`,
     concept?.name || concept?.idea ? `CONCEITO APROVADO PELO DIRETOR CRIATIVO: "${concept.name ?? ""}" — ${concept.idea ?? ""}${concept.hook ? ` Gancho: ${concept.hook}.` : ""}` : "",
-    layoutIntent ? `INTENÇÃO DE COMPOSIÇÃO DO DIRETOR (ponto de partida, não molde — execute a ideia com a SUA composição): ${layoutIntent}` : "",
+    layoutIntent ? `INTENÇÃO DO DIRETOR (hierarquia e peso de cada elemento — ele planejou sem ver a arte; posição, escala exata, recorte, ritmo e grid são decisão SUA, olhando o render): ${compositionIntent(layoutIntent)}` : "",
     strategyReason ? `POR QUE ESTA ESTRATÉGIA: ${strategyReason}` : "",
     copy ? `TEXTO APROVADO (já conferido contra os fatos; use EXATAMENTE estas palavras — pode quebrar linhas, mudar a caixa e destacar palavras): título "${copy.headline}"${copy.support ? `; apoio "${copy.support}"` : ""}${copy.cta ? `; chamada "${copy.cta}"` : ""}. Nenhuma outra frase de venda.` : "",
     // Mesma regra de fidelidade comercial da direção, do texto, da legenda e da revisão (creative-contract.mjs).
@@ -452,7 +468,7 @@ export function designerPrompt({ pkgText, workdir = "/kit", render = "node /kit/
     // FLUXO DE UMA RESPOSTA POR ITERAÇÃO (07/12/2026, rastro da CMKV-030b): cada chamada reenvia o histórico inteiro; na r1
     // "escrever", "renderizar" e "olhar" foram chamadas separadas, e 13 de 24 chamadas não produziram arte. Ferramentas da
     // mesma resposta rodam em ordem (Write → Bash → Read vê o render novo) — testado no CLI.
-    `COMO TRABALHAR — cada resposta sua reenvia o histórico inteiro, então o custo cresce com o NÚMERO DE RESPOSTAS: faça cada passo numa ÚNICA resposta com várias ferramentas (elas rodam em ordem). ${first} Cada rodada seguinte = UMA resposta: TODAS as mudanças que a prévia pede (Edit pontual; reescreva o arquivo só se a composição mudar) + \`${render}\` + Read da prévia. Quando a prévia estiver no nível e o render sem problems → resposta final. Meta: ${fromCode ? "3 a 5" : "4 a 8"} respostas. Tudo de que você precisa está neste pedido e na linha de cada render: não liste pastas nem abra texto.json, brief, inventário, checks.json ou o código do kit (o executor bloqueia), e não releia arquivo que não mudou.`,
+    `COMO TRABALHAR — cada resposta sua reenvia o histórico inteiro, então o custo cresce com o NÚMERO DE RESPOSTAS: faça cada passo numa ÚNICA resposta com várias ferramentas (elas rodam em ordem). ${first} Cada rodada seguinte = UMA resposta: TODAS as mudanças que a prévia pede (Edit pontual; reescreva o arquivo só se a composição mudar) + \`${render}\` + Read da prévia. Uma resposta só com Edit (sem render) é uma resposta perdida: junte todas as edições da rodada e termine no render + Read. Só rodam \`${render}\`${tools ? " e as ferramentas de imagem citadas acima" : ""}; qualquer outro comando (teste, espera, \`node -e\`, listagem) é recusado e gasta uma resposta inteira. Quando a prévia estiver no nível e o render sem problems → resposta final. Meta: ${fromCode ? "3 a 5" : "4 a 8"} respostas. Tudo de que você precisa está neste pedido e na linha de cada render: não liste pastas nem abra texto.json, brief, inventário, checks.json ou o código do kit (o executor bloqueia), e não releia arquivo que não mudou.`,
     `LIMITES DESTA SESSÃO (impostos pelo executor): ${budgetLine(limits)}. Sem nenhum render até a chamada ${Math.ceil(limits.modelCalls * 0.4)}, só escrever o código e renderizar fica liberado; a chamada ${limits.modelCalls} é só para a resposta final; no limite a sessão é encerrada e vale a última versão renderizada sem problems (cada render mostra o orçamento gasto).`,
     `No fim devolva: concept (name, idea, why_it_sells), copy (o texto exato da arte), summary (2 frases), decisions, fixes (o que viu no render e corrigiu), renders, done (true se o último render saiu sem problems).`,
   ]);

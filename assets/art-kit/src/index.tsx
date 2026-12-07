@@ -88,10 +88,21 @@ const Probe: React.FC<{ root: React.RefObject<HTMLDivElement | null> }> = ({ roo
         if (o < 0.05) continue;
         const cs = getComputedStyle(el);
         const scale = el.offsetHeight > 0 ? el.getBoundingClientRect().height / el.offsetHeight : 1;
+        // TEXTO CORTADO = o PRÓPRIO texto sai da caixa que o recorta (07/12/2026, rastros VWX/RAA/PBC/CMKV): antes bastava o
+        // ancestral com overflow ≠ visible ter QUALQUER conteúdo transbordando — fundo com overflow hidden + um elemento
+        // sangrando para fora do quadro acusava TODOS os textos da arte como cortados e custava uma rodada de render em
+        // cada sessão. Agora compara a caixa do texto com a caixa de cada ancestral que recorta, eixo a eixo (2 px de
+        // tolerância no quadro 1080×1350): texto realmente cortado (caixa pequena, reticências, line-clamp) continua acusado.
         let clipped = false;
-        for (let e: HTMLElement | null = el; e && e !== host; e = e.parentElement) {
+        const own = rel(r);
+        for (let e: HTMLElement | null = el; e && e !== host && !clipped; e = e.parentElement) {
           const s = getComputedStyle(e);
-          if (s.overflow !== "visible" && (e.scrollWidth > e.clientWidth + 2 || e.scrollHeight > e.clientHeight + 2)) { clipped = true; break; }
+          const clipX = s.overflowX !== "visible", clipY = s.overflowY !== "visible";
+          if (!clipX && !clipY) continue;
+          const c = rel(e.getBoundingClientRect());
+          if (clipX && (own.x < c.x - 2 || own.x + own.w > c.x + c.w + 2)) clipped = true;
+          if (clipY && (own.y < c.y - 2 || own.y + own.h > c.y + c.h + 2)) clipped = true;
+          if (!clipped && s.textOverflow === "ellipsis" && e.scrollWidth > e.clientWidth + 2) clipped = true;
         }
         texts.push({ text: text.slice(0, 160), box: rel(r), fontSize: Math.round(parseFloat(cs.fontSize || "0") * scale * k), weight: cs.fontWeight, family: cs.fontFamily.split(",")[0]!.replace(/["']/g, ""), color: cs.color, opacity: Math.round(o * 100) / 100, clipped });
         textNodes.push({ index: texts.length - 1, el, lines: Array.from(range.getClientRects()).filter((line) => line.width >= 2 && line.height >= 2) });

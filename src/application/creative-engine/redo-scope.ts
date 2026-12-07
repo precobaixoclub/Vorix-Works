@@ -111,6 +111,20 @@ export function scopedText(original: ArtText, rewritten: ArtText | undefined, sc
 }
 
 /**
+ * Texto da refação a partir do que estava NA ARTE enviada (07/12/2026, prova CB5H): quando o texto veio do Diretor, ele
+ * — e não o da pauta — é o que o cliente viu e o que a refação preserva. Antes, sem mudança de texto pedida, a refação
+ * voltava ao texto da pauta (outro título, sem o apoio). Carrossel segue o roteiro da pauta (não há texto do Diretor).
+ * `undefined` = a pauta já tem o texto certo.
+ */
+export function redoArtText(pauta: ArtText, art: ArtText | undefined, rewritten: ArtText | undefined, scope: Pick<RedoScope, "text" | "screenCount">): ArtText | undefined {
+  const fromArt = !pauta.slides?.length && art?.headline?.trim() ? { headline: art.headline.trim(), body: art.body ?? "", slides: [] } : undefined;
+  const base = fromArt ?? pauta;
+  const scoped = scopedText(base, rewritten, scope);
+  if (scoped) return scoped;
+  return fromArt && (fromArt.headline !== pauta.headline || fromArt.body !== (pauta.body ?? "")) ? fromArt : undefined;
+}
+
+/**
  * Trava contra republicar a peça reprovada: mesma sequência de imagens E mesma legenda de uma versão que o
  * cliente reprovou = a mesma peça. (Legenda nova sobre a mesma arte é outra peça — reprovação de legenda.)
  */

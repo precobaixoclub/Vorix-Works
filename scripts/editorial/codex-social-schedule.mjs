@@ -5,7 +5,7 @@ import { basename, isAbsolute, join, relative, sep } from "node:path";
 import { createHash } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { parseCodexEvents } from "./codex-events.mjs";
-import { PENDING_VALIDATION_MAX_MS, previousReasonsOf, reasonIsRepetition, redoCriteria, redoDecision, redoPairs, redoVerdict, redoVerifyMode, redoVerifyPrompt, redoVerifySchema } from "./redo-verification.mjs";
+import { keptTextDivergence, PENDING_VALIDATION_MAX_MS, previousReasonsOf, reasonIsRepetition, redoCriteria, redoDecision, redoPairs, redoVerdict, redoVerifyMode, redoVerifyPrompt, redoVerifySchema } from "./redo-verification.mjs";
 import { BLOCKING_CODES, finalReviewDecision, finalReviewMode, finalReviewPrompt, finalReviewSchema, parseFinalReview, requiredTextsCheck } from "./final-review.mjs";
 import { locatePhrase, ocrCheck, ocrWordBoxes, pricesIn, wordsInRegion } from "./ocr-check.mjs";
 import { createAudit, createLedger, findInterrupted, interruptionKind, pruneAudit, pruneLedger, tokenBreakdown } from "./run-ledger.mjs";
@@ -752,7 +752,7 @@ async function runWorkspace(workspaceId) {
   const redo = pendingRedo?.redo ?? (redoJob ? await rewriteForRedo(redoJob) : undefined);
   if (redo) console.error(JSON.stringify({ workspace: workspaceId, redoPlan: { headline: redo.text.headline, body: redo.text.body, changeProduct: redo.changeProduct, imageCorrection: redo.imageCorrection, captionChanged: Boolean(redo.caption), criteria: redo.criteria, reconsiderConcept: redo.reconsiderConcept } }));
   // Refação direcionada: o backend cruza o motivo com a leitura do Codex e devolve o escopo (o que muda, o que fica).
-  const redoRequest = redo ? { textOverride: redo.text, redoReason: redoJob.reason, redoCodex: redo.codex, previousProducts: redoJob.previousProducts ?? [], previousVersionProducts: redoJob.previousVersionProducts ?? [] } : {};
+  const redoRequest = redo ? { textOverride: redo.text, ...(redoJob.previousCopy?.headline ? { previousCopy: redoJob.previousCopy } : {}), redoReason: redoJob.reason, redoCodex: redo.codex, previousProducts: redoJob.previousProducts ?? [], previousVersionProducts: redoJob.previousVersionProducts ?? [] } : {};
   const selection = await callContainer(backend, { ...key, action: "select", allowCreate: submitting && !onlyIdea, skipIdeaIds: onlyIdea ? [] : reviewSkipIds(await readReviewQueue(), workspaceId), ...(FREE_LAYOUT ? { freeLayout: true } : {}), ...(FREE_LAYOUT_PRODUCTS ? { freeLayoutProducts: true } : {}), ...(FREE_LAYOUT_REDO && redoJob?.previousLayouts?.length ? { freeLayoutRedo: true } : {}), ...(BRIEF_LAYERS ? { briefLayers: true } : {}), ...(capabilitiesForBrief(provider) ? { capabilities: capabilitiesForBrief(provider) } : {}), ...redoRequest });
   // Pautas bloqueadas (sem material obrigatório ou referência que não carrega): revisão manual, sem gerar.
   for (const item of selection.blocked ?? []) {
@@ -1612,30 +1612,65 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
       }
       const describe = (version) => `${version.id} (${version.sent ? "ENVIADA e reprovada" : "não enviada"}; técnica ${version.technical ? "aprovada" : `barrada${version.failures?.length ? ` por ${version.failures.join(", ")}` : ""}`}; arte ${version.art ?? "sem nota"}${version.mean !== null && version.mean !== undefined ? `, critérios ${version.mean}` : ""}${version.critique ? `; crítica: ${version.critique}` : ""}${version.reason ? `; motivo: ${version.reason}` : ""}) — COMPOSIÇÃO: ${JSON.stringify(compactLayout(version.spec))}`;
       const copy = planned.screen ?? {};
+      // AUTONOMIA DA REFAÇÃO (07/12/2026, prova CB5H; experimental com VORIX_FREE_LAYOUT_REDO): a IA escolhe o NÍVEL de
+      // intervenção pelo motivo — correção localizada (patch numa versão guardada), nova direção de arte ou novo conceito
+      // visual (composição nova completa com os ativos OFICIAIS: pode usar uma, várias ou todas as fotos/telas, outro recorte,
+      // escala e fundo). Sem passagem obrigatória pelos níveis. Texto, logo, produtos e o que o cliente mandou manter ficam.
+      const brief = selection.creativeBrief?.prompt && selection.creativeBrief?.schema ? selection.creativeBrief : undefined;
+      const layoutSchema = brief ? directorSchemaFor(brief.schema, providerCaps).properties?.layout : undefined;
+      const assetShots = [];
+      if (layoutSchema) {
+        // Mesma numeração do briefing do Diretor: telas reais (S1…), fotos oficiais (P1…) e referências de excelência.
+        for (const item of selection.screenCatalog ?? []) {
+          if (!item.thumb) continue;
+          const name = join(jobDir, `refacao-tela-${item.key}.jpg`);
+          await writeFile(name, Buffer.from(item.thumb, "base64"), { mode: 0o644 });
+          assetShots.push({ path: name, label: `tela real ${item.key} (ativo oficial)` });
+        }
+        for (const item of selection.productCatalog ?? []) {
+          if (!item.thumb) continue;
+          const name = join(jobDir, `refacao-produto-${item.key}.jpg`);
+          await writeFile(name, Buffer.from(item.thumb, "base64"), { mode: 0o644 });
+          assetShots.push({ path: name, label: `foto oficial ${item.key} = ${item.label} (${item.width}×${item.height}) — entra pelo arquivo, sem redesenho` });
+        }
+        for (const item of excellence) assetShots.push({ path: item.path, label: "referência de excelência (o NÍVEL de acabamento que o cliente aprova — nunca molde)" });
+      }
+      const images = [...assetShots, ...shots];
+      const levels = layoutSchema ? ["localizada", "direcao_arte", "conceito"] : ["localizada"];
       const prompt = [
-        `Você é o DIRETOR DE ARTE da REFAÇÃO de uma peça de Instagram/Facebook que o cliente REPROVOU. NÃO recomece: o conceito, o texto, a tipografia, os produtos (fotos oficiais) e a logo ficam. Escolha a MELHOR BASE entre as versões guardadas e corrija SÓ o que o cliente apontou, preservando o que está certo.`,
-        ...shots.map((item, index) => `Imagem ${index + 1}: ${item.label}.`),
+        ...(layoutSchema ? [brief.prompt, ...(relay ? [NO_PHOTO_LINE] : []), "", "— — — ESTE PEDIDO É A REFAÇÃO DE UMA PEÇA REPROVADA: o briefing acima descreve a peça e o formato da composição; o que vale é o que está abaixo — — —"] : []),
+        `Você é o DIRETOR DE ARTE da REFAÇÃO de uma peça de Instagram/Facebook que o cliente REPROVOU. Resolva a CAUSA do motivo do cliente, no nível de intervenção que ele exige:`,
+        `- "localizada": o problema é pontual (posição, escala, corte ou cor de um elemento) — escolha a melhor versão guardada (base) e devolva só as mudanças (changes).`,
+        ...(layoutSchema ? [
+          `- "direcao_arte": a composição em si não resolve o motivo (ex.: "genérica", "parece template", "sem integração entre foto e texto") — desenhe uma COMPOSIÇÃO NOVA completa (layout) com liberdade sobre os ativos oficiais: use uma, várias ou todas as fotos/telas, outro recorte (region), escala, fundo e hierarquia. Nada obriga a repetir o número de fotos, a peça central ou o arranjo da versão reprovada.`,
+          `- "conceito": a ideia visual da peça não sustenta o motivo — proponha outra ideia visual (strategy) e desenhe a composição nova completa (layout) com os mesmos ativos oficiais.`,
+          `Escolha o nível pelo motivo, sem passar pelos anteriores: correção localizada que não ataca a causa não é aceitável.`] : []),
+        `FICA SEMPRE: o texto abaixo (palavra por palavra), a logo oficial, os produtos e estampas reais (fotos oficiais, sem redesenho), a identidade da marca e tudo que o cliente pediu para manter. Não existe fotografia nova.`,
+        ...images.map((item, index) => `Imagem ${index + 1}: ${item.label}.`),
         ``,
         `MOTIVO DO CLIENTE (literal): "${String(redoJob.reason ?? "").slice(0, 500)}"`,
         ...(redo.criteria?.length ? [`CRITÉRIOS VERIFICÁVEIS (a nova arte precisa cumprir todos; um revisor confere olhando a arte): ${redo.criteria.map((item) => `- ${item}`).join(" ")}`] : []),
-        `TEXTO DA PEÇA (fica): título "${copy.headline ?? ""}"${copy.body ? ` · apoio "${copy.body}"` : ""}${copy.cta ? ` · chamada "${copy.cta}"` : ""}`,
+        `TEXTO DA PEÇA (fica, palavra por palavra): título "${copy.headline ?? ""}"${copy.body ? ` · apoio "${copy.body}"` : ""}${copy.cta ? ` · chamada "${copy.cta}"` : ""}`,
         ``,
         `VERSÕES GUARDADAS:`,
         ...versions.map((version) => `- ${describe(version)}`),
         ``,
-        `REGRAS: rect {x,y,w,h} em px dentro de 1080×1350 (produto e forma podem sangrar quando o corte é intencional e preserva o que vende a peça — estampa, gola, caimento; texto e logo ficam a 40 px da borda); size = corpo do texto em px (0 = o maior que couber); remove só para forma ou rótulo decorativo; produto não troca de foto.`,
-        `RESPOSTA: base = id da versão escolhida; why = por que ela é a melhor base para ESTE motivo (1 frase); preserve = o que fica exatamente igual (itens curtos); strategy = 1 frase com o que muda e como isso resolve cada critério; changes = só os elementos alterados (id existente da base), com null em todo campo que fica igual; conceptProblem = true SÓ se o motivo não se resolve na composição (a ideia da peça não funciona) — aí changes fica vazio.`,
+        `REGRAS: rect {x,y,w,h} em px dentro de 1080×1350 (produto e forma podem sangrar quando o corte é intencional e preserva o que vende a peça — estampa, gola, caimento; estampa nunca coberta nem cortada; texto e logo ficam a 40 px da borda); size = corpo do texto em px (0 = o maior que couber); na localizada, remove só para forma ou rótulo decorativo.`,
+        `RESPOSTA: level = ${levels.join(" | ")}; why = por que este nível e esta solução resolvem a CAUSA do motivo (1 frase); preserve = o que fica exatamente igual (itens curtos); strategy = 1 frase com o que muda e como isso resolve cada critério; base = id da versão guardada usada como base (nos outros níveis, a mais próxima do que fica); changes = (localizada) só os elementos alterados (id existente da base), com null em todo campo que fica igual — nos outros níveis []${layoutSchema ? "; layout = (direcao_arte ou conceito) a composição nova COMPLETA, no formato do briefing — na localizada null" : ""}; conceptProblem = true SÓ se o motivo exige o que esta refação não pode dar (fotografia nova, outro produto) — aí changes [] ${layoutSchema ? "e layout null" : ""}.`,
       ].join("\n");
-      const schema = { type: "object", additionalProperties: false, required: ["base", "why", "preserve", "strategy", "conceptProblem", "changes"],
-        properties: { base: { type: "string", enum: versions.map((item) => item.id) }, why: { type: "string" }, preserve: { type: "array", items: { type: "string" } }, strategy: { type: "string" }, conceptProblem: { type: "boolean" }, changes: layoutEditSchema.properties.changes } };
-      const answer = await reviewWithCodex(jobDir, { images: shots.map((item) => item.path), prompt, schema, step: "refacao-composicao", engine: CODEX_ENGINE.creative, audit, auditName: `refacao-composicao-tela${i + 1}` });
+      const schema = { type: "object", additionalProperties: false, required: ["level", "base", "why", "preserve", "strategy", "conceptProblem", "changes", ...(layoutSchema ? ["layout"] : [])],
+        properties: { level: { type: "string", enum: levels }, base: { type: "string", enum: versions.map((item) => item.id) }, why: { type: "string" }, preserve: { type: "array", items: { type: "string" } }, strategy: { type: "string" }, conceptProblem: { type: "boolean" }, changes: layoutEditSchema.properties.changes,
+          ...(layoutSchema ? { layout: { anyOf: [layoutSchema, { type: "null" }] } } : {}) } };
+      const answer = await reviewWithCodex(jobDir, { images: images.map((item) => item.path), prompt, schema, step: "refacao-composicao", engine: CODEX_ENGINE.creative, audit, auditName: `refacao-composicao-tela${i + 1}` });
       const log = (outcome, detail) => operations.push({ step: `tela ${i + 1}`, operation: "redo_free_layout", engine: AI_ENGINE, model: providerLabel(CODEX_ENGINE.creative), durationMs: Date.now() - started, outcome, detail: detail.slice(0, 500) });
       if (!answer || answer.conceptProblem === true) { log("failed", answer ? `problema de conceito: ${String(answer.strategy ?? "").slice(0, 200)} — segue a refação anterior` : "sem resposta — segue a refação anterior"); return undefined; }
       const base = versions.find((item) => item.id === answer.base) ?? versions.find((item) => item.sent) ?? versions[0];
       const sources = (selection.creativeBrief?.screens ?? []).map((item) => String(item.key).toUpperCase());
-      const { raw, applied, refused } = applyLayoutPatch(base.spec, answer.changes, { sources });
+      const level = levels.includes(answer.level) ? answer.level : "localizada";
+      const fresh = level !== "localizada" && answer.layout && typeof answer.layout === "object";
+      const { raw, applied, refused } = fresh ? { raw: answer.layout, applied: [level === "conceito" ? "composição nova (novo conceito visual)" : "composição nova (nova direção de arte)"], refused: [] } : applyLayoutPatch(base.spec, answer.changes, { sources });
       // A versão REPROVADA sem nenhuma mudança voltaria igual ao cliente: recusado (registrado).
-      if (base.sent && !applied.length) { log("rejected", `base ${base.id} (a reprovada) sem alteração aplicável${refused.length ? ` — recusado: ${refused.join("; ")}` : ""}`); return undefined; }
+      if (!fresh && base.sent && !applied.length) { log("rejected", `base ${base.id} (a reprovada) sem alteração aplicável${refused.length ? ` — recusado: ${refused.join("; ")}` : ""}`); return undefined; }
       let checked = await layoutCheck(raw);
       let blocking = (checked?.layout?.issues ?? []).filter((item) => item.blocking);
       const fixes = [];
@@ -1645,6 +1680,7 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
       }
       if (!checked?.layout?.spec) { log("rejected", `base ${base.id}: composição corrigida sem conferência`); return undefined; }
       let result = await runFree(i, planned, screenHistory, checked.layout, undefined, { tag: "-refacao" });
+      let earlier;
       logAttempts(result, "refação (composição livre)");
       for (const fix of result.localFixes ?? []) operations.push({ step: `tela ${i + 1}`, operation: "local_fix", engine: "compositor livre", outcome: "ok", detail: `${fix.code}: ${fix.fix}`.slice(0, 300) });
       // Defeito de MONTAGEM na correção: UM conserto (determinístico ou editor de layout, que VÊ a prévia) — não recomeça.
@@ -1659,14 +1695,21 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
         const again = patch?.applied?.length ? await layoutCheck(patch.raw) : undefined;
         if (again?.layout?.spec) {
           fixes.push(...patch.applied);
-          result = await runFree(i, planned, screenHistory, again.layout, undefined, { tag: "-refacao-ajuste" });
-          logAttempts(result, "refação (composição livre, montagem corrigida)");
+          const first = result;
+          const corrected = await runFree(i, planned, screenHistory, again.layout, undefined, { tag: "-refacao-ajuste" });
+          logAttempts(corrected, "refação (composição livre, montagem corrigida)");
+          // MELHOR VERSÃO (07/12/2026, prova CB5H: o ajuste do editor piorou a peça — integração 4 → 3 — e a substituiu).
+          // As duas ficam guardadas; vale a melhor pela régua de versões (aprovada > menos graves > notas). Nenhuma das duas
+          // vai ao cliente sem passar na revisão e na prova de correção.
+          result = betterVersion({ ...versionOf(first), result: first }, { ...versionOf(corrected), result: corrected }).result;
+          earlier = result === first ? corrected : first;
+          if (result === first) operations.push({ step: `tela ${i + 1}`, operation: "redo_best_version", engine: "piloto", outcome: "kept", detail: "a correção da montagem não melhorou a peça — vale a versão anterior (as duas guardadas)" });
         }
       }
-      log(result.ok ? "ok" : "rejected", `base ${base.id} (${String(answer.why ?? "").slice(0, 140)}) · ${String(answer.strategy ?? "").slice(0, 200)} · alterado: ${applied.join("; ") || "nada (alternativa adotada como está)"}${fixes.length ? ` · ajustes: ${fixes.join("; ")}` : ""} · preservado: ${(answer.preserve ?? []).slice(0, 6).join(", ")}`);
-      contract.reformulations.push({ kind: "refação localizada (composição livre)", screen: i + 1, at: new Date().toISOString(), reason: String(redoJob.reason ?? "").slice(0, 400), to: String(answer.strategy ?? "").slice(0, 300), accepted: result.ok === true, base: base.id });
-      return { ...result, redoLayout: { base: base.id, why: answer.why, preserve: answer.preserve, strategy: answer.strategy, applied },
-        layoutVersions: [...versions.map((item) => ({ ...item, sent: false })), layoutVersion(result, `refacao-${(redoJob.attempt ?? 1)}`, true)] };
+      log(result.ok ? "ok" : "rejected", `nível ${level} · base ${base.id} (${String(answer.why ?? "").slice(0, 140)}) · ${String(answer.strategy ?? "").slice(0, 200)} · alterado: ${applied.join("; ") || "nada (alternativa adotada como está)"}${fixes.length ? ` · ajustes: ${fixes.join("; ")}` : ""} · preservado: ${(answer.preserve ?? []).slice(0, 6).join(", ")}`);
+      contract.reformulations.push({ kind: level === "localizada" ? "refação localizada (composição livre)" : level === "conceito" ? "refação: novo conceito visual (composição livre)" : "refação: nova direção de arte (composição livre)", level, screen: i + 1, at: new Date().toISOString(), reason: String(redoJob.reason ?? "").slice(0, 400), to: String(answer.strategy ?? "").slice(0, 300), accepted: result.ok === true, base: base.id });
+      return { ...result, redoLayout: { level, base: base.id, why: answer.why, preserve: answer.preserve, strategy: answer.strategy, applied },
+        layoutVersions: [...versions.map((item) => ({ ...item, sent: false })), ...(earlier?.layoutSpec ? [layoutVersion(earlier, `refacao-${(redoJob.attempt ?? 1)}-alternativa`, false)] : []), layoutVersion(result, `refacao-${(redoJob.attempt ?? 1)}`, true)] };
     };
     const compactLayout = (spec) => spec ? { background: spec.background, focal: spec.focal, scrim: spec.scrim, overlaps: spec.overlaps,
       elements: spec.elements.map((item) => ({ id: item.id, role: item.role, rect: item.rect, ...(item.sourceKey ? { source: item.sourceKey } : {}), ...(item.region ? { region: Object.fromEntries(Object.entries(item.region).map(([k, v]) => [k, Math.round(v * 1000) / 1000])) } : {}), ...(item.frame !== "none" ? { frame: item.frame } : {}), ...(item.mustShow?.length ? { mustShow: item.mustShow } : {}), ...(item.text ? { text: item.text } : {}), align: item.align, size: item.size, color: item.color })) } : null;
@@ -1893,6 +1936,15 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
         result = rescued.ok ? rescued : { ...rescued, reason: `resgate conceitual também barrado (${String(rescued.reason ?? "").slice(0, 200)}) | antes: ${firstReason}` };
       }
       // Reprovada sem correção automática (ou inconclusiva): revisão manual — nunca agenda uma peça rejeitada.
+      // TEXTO PRESERVADO (07/12/2026, prova CB5H): refação que não devia mexer no texto confere o que foi DESENHADO na arte
+      // contra o texto da arte enviada — divergência barra a tela (a refação voltou com o título da pauta e sem o apoio).
+      if (result.ok && redoJob?.previousCopy?.headline && redoScope && !redoScope.text.includes(i + 1) && singleImage) {
+        const divergence = keptTextDivergence(result.quality?.texts, redoJob.previousCopy);
+        if (divergence?.length) {
+          operations.push({ step: `tela ${i + 1}`, operation: "redo_text_kept", engine: "piloto", outcome: "rejected", detail: divergence.join(" · ").slice(0, 400) });
+          result = { ...result, ok: false, reason: `REDO_TEXT_CHANGED: ${divergence.join(" · ")}` };
+        } else if (divergence) operations.push({ step: `tela ${i + 1}`, operation: "redo_text_kept", engine: "piloto", outcome: "ok", detail: "texto desenhado = texto da arte enviada" });
+      }
       if (!result.ok) {
         const reason = `tela ${i + 1} reprovada pelo Quality Gate — ${result.reason}`.slice(0, 600);
         await ledger.checkpoint(`tela ${i + 1} reprovada`, { contract, ...runSnapshot({ operations, usage: usageStore.getStore() ?? {}, results, redo: Boolean(redoJob) }) });

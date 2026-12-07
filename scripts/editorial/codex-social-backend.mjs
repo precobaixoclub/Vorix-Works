@@ -11,7 +11,7 @@ import { PRODUCT_THEME_DEMANDS, instructionScreens, planEditorialCreative, rankP
 import { COMPOSITION_ARCHETYPES, palettePlan, palettePlanLines } from "./dist/application/creative-engine/creative-spec.js";
 import { redactSecrets } from "./dist/application/creative-engine/creative-trace.js";
 import { rankIdeasForSlot } from "./dist/application/creative-engine/editorial-calendar.js";
-import { matchesRejectedPiece, redoScopeViolations, resolveRedoScope, scopedText } from "./dist/application/creative-engine/redo-scope.js";
+import { matchesRejectedPiece, redoArtText, redoScopeViolations, resolveRedoScope, scopedText } from "./dist/application/creative-engine/redo-scope.js";
 import { applyProductMemory, buildCreativeMemory, feedbackEventsFromRows, memoryGuidance } from "./dist/application/creative-engine/creative-memory.js";
 import { expertiseFor } from "./dist/application/creative-engine/creative-expertise.js";
 import { verifyApprovedArt } from "./dist/application/creative-engine/publication-guard.js";
@@ -724,7 +724,10 @@ function effectiveTextOverride(idea) {
   const original = idea.format === "carousel"
     ? { headline: screens[0]?.headline ?? "", body: screens[0]?.body ?? "", slides: (idea.carouselScript ?? []).map(slide => ({ headline: slide.headline, body: slide.body ?? "" })) }
     : { headline: screens[0]?.headline ?? idea.title, body: screens[0]?.body ?? "" };
-  return scopedText(original, request.textOverride, scope);
+  // 07/12/2026 (prova CB5H): o texto que estava NA ARTE (do Diretor) é a base do que se preserva — sem isso, a refação
+  // que não mexia no texto voltava ao título da pauta e perdia o apoio.
+  const art = idea.format !== "carousel" && request.previousCopy && typeof request.previousCopy.headline === "string" ? { headline: request.previousCopy.headline, body: String(request.previousCopy.body ?? "") } : undefined;
+  return art ? redoArtText(original, art, request.textOverride, scope) : scopedText(original, request.textOverride, scope);
 }
 
 /** Texto reescrito na refação (título/subtítulo/telas): aplicado só na pauta refeita, sem alterar o Bolsão. */

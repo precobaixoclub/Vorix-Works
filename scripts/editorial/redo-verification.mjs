@@ -115,3 +115,19 @@ export function redoPairs({ previousImages = [], finalImages = [], imageScreens,
 
 /** O motivo fala de repetição (mesmo print, mesma imagem, repetida, igual)? */
 export const reasonIsRepetition = (reason) => /\b(mesm[oa]s?|repet\w*|igua(?:l|is)|duplicad\w*)\b/i.test(String(reason ?? "").normalize("NFD").replace(/\p{M}/gu, ""));
+
+const drawn = (value) => String(value ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+
+/**
+ * TEXTO PRESERVADO NA REFAÇÃO (07/12/2026, prova CB5H): compara o texto efetivamente DESENHADO pelo renderizador
+ * (evidência `quality.texts[].text`) com o texto da arte enviada — não os campos do plano. Sem caixa, acento e
+ * pontuação. Devolve as divergências (vazio = igual) ou `undefined` quando a arte não traz o texto desenhado.
+ */
+export function keptTextDivergence(rendered, expected) {
+  if (!Array.isArray(rendered) || !rendered.some((item) => typeof item?.text === "string") || !expected?.headline) return undefined;
+  const of = (role) => rendered.filter((item) => item.role === role).map((item) => drawn(item.text)).join(" ").trim();
+  const issues = [];
+  if (of("headline") !== drawn(expected.headline)) issues.push(`título desenhado "${of("headline")}" ≠ o da arte enviada "${drawn(expected.headline)}"`);
+  if (drawn(expected.body) && of("support") !== drawn(expected.body)) issues.push(`apoio desenhado "${of("support") || "(ausente)"}" ≠ o da arte enviada "${drawn(expected.body)}"`);
+  return issues;
+}

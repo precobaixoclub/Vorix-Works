@@ -20,6 +20,20 @@ test("claudeArgs: saída por schema, só leitura, sem comandos/escrita/rede/MCP/
   assert.throws(() => claudeArgs({}), /schema/);
 });
 
+test("claudeArgs: contexto fixo enxuto por padrão — só as ferramentas usadas e prompt de sistema do papel; off volta ao padrão", () => {
+  const args = claudeArgs({ schema });
+  assert.equal(args[args.indexOf("--tools") + 1], "Read");
+  assert.ok(args.includes("--disable-slash-commands"));
+  assert.match(args[args.indexOf("--system-prompt") + 1], /formato estruturado pedido/);
+  assert.equal(claudeArgs({ schema, research: true })[claudeArgs({ schema, research: true }).indexOf("--tools") + 1], "Read,WebSearch,WebFetch");
+  assert.equal(claudeArgs({ schema, webDomains: ["exemplo.com.br"] })[claudeArgs({ schema, webDomains: ["exemplo.com.br"] }).indexOf("--tools") + 1], "Read,WebFetch");
+  const full = claudeArgs({ schema, lean: false });
+  for (const flag of ["--tools", "--system-prompt", "--disable-slash-commands"]) assert.ok(!full.includes(flag));
+  // A trava de segurança continua igual nos dois modos.
+  assert.equal(args[args.indexOf("--allowedTools") + 1], full[full.indexOf("--allowedTools") + 1]);
+  assert.equal(args[args.indexOf("--disallowedTools") + 1], full[full.indexOf("--disallowedTools") + 1]);
+});
+
 test("claudePrompt: imagens viram arquivos a abrir com a leitura; sem imagens, sem lista", () => {
   const withImages = claudePrompt("Avalie.", ["entrada/imagem-1.jpg", "entrada/imagem-2.png"]);
   assert.match(withImages, /^Avalie\./);

@@ -70,7 +70,7 @@ test("refação localizada na composição livre: só com a chave, sem novo conc
   assert.match(schedule, /MOTIVO DO CLIENTE \(literal\)/);
   assert.match(schedule, /CRITÉRIOS VERIFICÁVEIS/);
   // A reprovada sem mudança não volta ao cliente; nada é gerado (sem foto nova).
-  assert.match(schedule, /if \(base\.sent && !applied\.length\)/);
+  assert.match(schedule, /if \(!fresh && base\.sent && !applied\.length\)/);
   assert.match(schedule, /runFree\(i, planned, screenHistory, checked\.layout, undefined, \{ tag: "-refacao" \}\)/);
   // Backend: catálogo de produtos e composição livre também na refação, só quando o piloto pede.
   assert.match(backend, /\(!request\.textOverride \|\| request\.freeLayoutRedo === true\)\n        \? await productCatalogFor/);
@@ -83,4 +83,22 @@ test("aprovação experimental: a mesma arte só volta ao WhatsApp como NOVO ped
   assert.match(backend, /const round = Number\.isInteger\(request\.experimentRound\) && request\.experimentRound > 1 \? `:r\$\{request\.experimentRound\}` : "";/);
   assert.match(backend, /digest\("hex"\)\.slice\(0, 16\)\}\$\{round\}`;/);
   assert.match(backend, /requireCondition\(!sent \|\| sent\.state === "cancelled", "Esta arte experimental já foi enviada para aprovação"\);/);
+});
+
+test("refação com autonomia: a IA escolhe o nível (localizada, direção de arte, conceito) e pode recompor com os ativos oficiais", () => {
+  assert.match(schedule, /const levels = layoutSchema \? \["localizada", "direcao_arte", "conceito"\] : \["localizada"\];/);
+  assert.match(schedule, /Escolha o nível pelo motivo, sem passar pelos anteriores/);
+  assert.match(schedule, /use uma, várias ou todas as fotos\/telas, outro recorte \(region\), escala, fundo e hierarquia/);
+  // Níveis 2–3: composição nova completa no formato do Diretor, conferida pelo mesmo layout_check; sem foto nova.
+  assert.match(schedule, /layout: \{ anyOf: \[layoutSchema, \{ type: "null" \}\] \}/);
+  assert.match(schedule, /const fresh = level !== "localizada" && answer\.layout && typeof answer\.layout === "object";/);
+  assert.match(schedule, /Não existe fotografia nova\./);
+  // Ativos oficiais na mesma numeração do briefing (telas, fotos do produto, referências) e depois as versões.
+  assert.match(schedule, /const images = \[\.\.\.assetShots, \.\.\.shots\];/);
+});
+
+test("refação: a correção que piora não substitui a versão anterior; as duas ficam guardadas", () => {
+  assert.match(schedule, /result = betterVersion\(\{ \.\.\.versionOf\(first\), result: first \}, \{ \.\.\.versionOf\(corrected\), result: corrected \}\)\.result;/);
+  assert.match(schedule, /operation: "redo_best_version"/);
+  assert.match(schedule, /refacao-\$\{\(redoJob\.attempt \?\? 1\)\}-alternativa/);
 });

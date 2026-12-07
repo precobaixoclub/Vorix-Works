@@ -973,7 +973,7 @@ export async function renderFreeArt(request) {
     layout: "free", structure, metrics: compositionMetrics(spec), requestedLayout: null, textRect: textUnion, textContrast: round(Number.isFinite(minContrast) ? minContrast : 21),
     scrim: { requested: spec.scrim, applied: scrims.map((item) => item.kind) },
     logo: { variant: logo.chosen.logo.variant, placement: `livre:${logoElement.align}`, fixedByBrand: false, treatment: logo.treatment, ...(logo.monoColor ? { color: logo.monoColor } : {}), contrast: round(logo.logoContrast), ...(logo.logoCheck.wordmark != null ? { wordmarkContrast: round(logo.logoCheck.wordmark), symbolContrast: round(logo.logoCheck.symbol) } : {}), rawContrast: round(logo.chosen.contrast), knockedOut: logo.chosen.logo.knockedOut, rect: logo.rect },
-    texts: texts.map((item) => ({ id: item.element.id, role: item.element.role, size: item.size, color: item.color, contrast: round(item.contrast), ink: item.ink })),
+    texts: texts.map((item) => ({ id: item.element.id, role: item.element.role, text: String(item.content), size: item.size, color: item.color, contrast: round(item.contrast), ink: item.ink })),
     protectedAreas: composed.protectedRects.map((area) => ({ kind: area.kind, x: Math.round(area.x), y: Math.round(area.y), w: Math.round(area.w), h: Math.round(area.h) })),
     objectsUnderText, issues: issues.filter((item) => item.code === "TEXT_ILLEGIBLE").map((item) => item.message),
     executed: composed.executed, adjustments,

@@ -1,0 +1,59 @@
+{
+ "source": "raa-036-20261207-19/revisao-cena-02-tela1.json",
+ "model": "claude-sonnet-5-5",
+ "response": {
+  "criteria": {
+   "pauta": 9,
+   "obrigatorios": 9,
+   "produto": 8,
+   "ativo_real": 8,
+   "conceito": 8,
+   "comunicacao": 9,
+   "headline": 7,
+   "persuasao": 8,
+   "composicao": 8,
+   "marca": 9,
+   "naturalidade": 8
+  },
+  "elements": [
+   {
+    "element": "Tapete rosewood",
+    "problem": "O tapete aparece só como triângulo na base, quase todo coberto pelo cartão; a metáfora de caminho até o altar fica tímida.",
+    "severity": "media",
+    "stage": "layout",
+    "cause": "composicao",
+    "evidence": "visto_na_arte"
+   },
+   {
+    "element": "Chamada final sobre o tapete",
+    "problem": "A chamada 'Crie gratuitamente pelo link na bio' está em fundo escuro com texto pequeno e perto das pétalas, com leitura menor que o resto.",
+    "severity": "leve",
+    "stage": "tipografia",
+    "cause": "acabamento",
+    "evidence": "visto_na_arte"
+   },
+   {
+    "element": "Título 'Do primeiro detalhe ao grande dia' no cartão",
+    "problem": "A tela real tem seu próprio título, que compete com o título principal da arte e deixa o cartão com cara de slide.",
+    "severity": "leve",
+    "stage": "layout",
+    "cause": "composicao",
+    "evidence": "visto_na_arte"
+   }
+  ],
+  "objective": [],
+  "verdict": "approve",
+  "summary": "A peça é correta e fiel: o título 'Começar é grátis' é provado pela tela real (passos 01–03, 'visualize seu site antes de pagar'). Os rótulos distinguem grátis e plano sem prometer publicação grátis, e a logo e a chamada 'link na bio' estão presentes. Sem erro objetivo.",
+  "captionChoice": "original",
+  "captionReason": "",
+  "art": {
+   "direcao_arte": 6,
+   "originalidade": 6,
+   "impacto": 6,
+   "tipografia": 7,
+   "equilibrio": 6,
+   "integracao": 6
+  },
+  "artCritique": "A estrutura ainda é de apresentação: título, cartão e rodapé empilhados, com o tapete reduzido a um triângulo atrás do cartão. Faça o tapete subir em perspectiva por toda a base até o cartão, aumente a escala do título e dê ao cartão sombra e profundidade para o caminho virar uma imagem só."
+ }
+}

@@ -42,8 +42,8 @@ test("decisões e posts experimentais não orientam nem bloqueiam a produção (
   const backend = read("scripts/editorial/codex-social-backend.mjs");
   // As 3 leituras de decisões (memória da marca, memória de vídeo, métricas) — 5f612093.
   assert.equal((backend.match(/q\.decision is not null and q\.decided_at > now\(\) - [^`]*\$\{NOT_EXPERIMENTAL\}/g) ?? []).length, 3);
-  // Peça reprovada (imagem e vídeo): a reprovação de teste não bloqueia a peça normal.
-  assert.equal((backend.match(/q\.decision='reject' and p\.source_artifacts->0->'payload'->>'editorialIdeaId'=\$3 and \$\{NOT_EXPERIMENTAL\}/g) ?? []).length, 2);
+  // Peça reprovada (imagem, vídeo e troca de versão): a reprovação de teste não bloqueia a peça normal.
+  assert.equal((backend.match(/q\.decision='reject' and p\.source_artifacts->0->'payload'->>'editorialIdeaId'=\$3 and \$\{NOT_EXPERIMENTAL\}/g) ?? []).length, 3);
   // Legenda repetida: o post de teste aguardando não bloqueia a pauta normal.
   assert.match(backend, /d\.caption=\$3 and d\.created_at >= \$4 and \$\{NOT_EXPERIMENTAL_DESTINATION\}/);
   // Variedade do calendário (imagem e vídeo) e cores recentes: o teste (agendado 7 dias à frente) não conta.

@@ -1,0 +1,59 @@
+{
+ "source": "pbc-020-20261207-19-refacao/revisao-cena-01-tela1.json",
+ "model": "claude-sonnet-5-5",
+ "response": {
+  "criteria": {
+   "pauta": 9,
+   "obrigatorios": 9,
+   "produto": 8,
+   "ativo_real": 8,
+   "conceito": 8,
+   "comunicacao": 8,
+   "headline": 8,
+   "persuasao": 6,
+   "composicao": 7,
+   "marca": 9,
+   "naturalidade": 8
+  },
+  "elements": [
+   {
+    "element": "Captura do gráfico no topo e recortes ampliados (MENOR / HOJE)",
+    "problem": "Os textos internos da captura (eixos, cartões MÉDIA/MAIOR) são minúsculos e ilegíveis no feed. Só os recortes ampliados são lidos. A captura vira textura e os recortes repetem a informação.",
+    "severity": "leve",
+    "stage": "layout",
+    "cause": "composicao",
+    "evidence": "visto_na_arte"
+   },
+   {
+    "element": "Logo no canto inferior direito",
+    "problem": "A logo é pequena e fica solta ao lado do CTA. Ela tem pouco peso de marca e a conexão com o CTA é fraca.",
+    "severity": "leve",
+    "stage": "logo",
+    "cause": "acabamento",
+    "evidence": "visto_na_arte"
+   },
+   {
+    "element": "Barras amarelas do sinal de igual e conectores",
+    "problem": "O sinal de igual sem rótulo e os conectores finos entre captura e recortes exigem leitura para ser entendidos. O recorte de HOJE tem o rótulo 'hoje · menor' apertado contra a linha do gráfico.",
+    "severity": "leve",
+    "stage": "layout",
+    "cause": "composicao",
+    "evidence": "visto_na_arte"
+   }
+  ],
+  "objective": [],
+  "verdict": "approve",
+  "summary": "A peça corrige o defeito da versão anterior. A tela real mostra 'hoje · menor' e os dois recortes ligados por um sinal de igual, sem linha de medida sugerindo diferença, e isso prova o texto de distância zero. O texto literal da pauta, a logo e a chamada estão presentes, sem URL nem informação inventada. O ponto fraco é a arte, que segue o formato de apresentação com blocos empilhados.",
+  "captionChoice": "original",
+  "captionReason": "",
+  "art": {
+   "direcao_arte": 6,
+   "originalidade": 6,
+   "impacto": 6,
+   "tipografia": 7,
+   "equilibrio": 6,
+   "integracao": 5
+  },
+  "artCritique": "A peça é limpa, mas parece um slide: título, captura, dois cartões, apoio e CTA empilhados, com muitos elementos pequenos. Para chegar a uma peça de agência, ampliar um único recorte (o ponto 'hoje · menor' sobre a linha) até virar o protagonista, cortar o que repete e integrar título e gráfico em uma só composição, com escala mais dramática."
+ }
+}

@@ -1,0 +1,51 @@
+{
+ "source": "pbc-020-20261207-19-refacao/revisao-cena-02-tela1.json",
+ "model": "claude-sonnet-5-5",
+ "response": {
+  "criteria": {
+   "pauta": 9,
+   "obrigatorios": 9,
+   "produto": 8,
+   "ativo_real": 8,
+   "conceito": 8,
+   "comunicacao": 9,
+   "headline": 7,
+   "persuasao": 6,
+   "composicao": 8,
+   "marca": 9,
+   "naturalidade": 8
+  },
+  "elements": [
+   {
+    "element": "Recorte do gráfico real",
+    "problem": "Gráfico pequeno e sem eixos ou valores, com rótulo 'hoje · menor' pequeno. A prova funciona, mas o protagonista da peça é tímido.",
+    "severity": "leve",
+    "stage": "layout",
+    "cause": "composicao",
+    "evidence": "visto_na_arte"
+   },
+   {
+    "element": "Estrutura geral",
+    "problem": "Logo, título, print e botão empilhados, com estrutura de slide de apresentação e pouca tensão visual.",
+    "severity": "leve",
+    "stage": "layout",
+    "cause": "composicao",
+    "evidence": "visto_na_arte"
+   }
+  ],
+  "objective": [],
+  "verdict": "approve",
+  "summary": "A captura agora mostra 'hoje · menor' com o preço no ponto mais baixo e sem linha de medida, então prova 'distância zero' e corrige a contradição da versão anterior. O texto literal, a logo e as cores estão corretos, sem URL, número ou promessa inventados.",
+  "captionChoice": "original",
+  "captionReason": "",
+  "art": {
+   "direcao_arte": 6,
+   "originalidade": 5,
+   "impacto": 6,
+   "tipografia": 7,
+   "equilibrio": 6,
+   "integracao": 5
+  },
+  "artCritique": "A peça segue o formato de slide de sistema, com título, print e botão em blocos separados, e o gráfico ocupa pouco do quadro. Para chegar a nível de agência, amplie o ponto 'hoje · menor' como protagonista, com um recorte mais fechado e o título interagindo com a linha do gráfico."
+ }
+}

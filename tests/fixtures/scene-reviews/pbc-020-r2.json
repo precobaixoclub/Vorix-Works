@@ -1,0 +1,63 @@
+{
+ "source": "pbc-020-20261207-19/revisao-cena-02-tela1.json",
+ "model": "claude-sonnet-5-5",
+ "response": {
+  "art": {
+   "direcao_arte": 6,
+   "originalidade": 6,
+   "impacto": 6,
+   "tipografia": 7,
+   "equilibrio": 6,
+   "integracao": 5
+  },
+  "artCritique": "A peça segue a lógica de apresentação de sistema: título, print, dois recortes repetidos, apoio e CTA empilhados, e o print real fica pequeno e com texto miúdo. Para chegar a uma peça de agência, ampliar o gráfico até a sangria, tornar a linha de medida o gesto gráfico principal e cortar os recortes redundantes.",
+  "captionChoice": "proposta",
+  "captionReason": "A proposta qualifica o histórico como disponível nos produtos com dados suficientes, o que está nos fatos verificados, mantém a pauta e não inclui URL.",
+  "criteria": {
+   "ativo_real": 7,
+   "comunicacao": 7,
+   "composicao": 6,
+   "conceito": 6,
+   "headline": 8,
+   "marca": 8,
+   "naturalidade": 6,
+   "obrigatorios": 8,
+   "pauta": 7,
+   "persuasao": 6,
+   "produto": 8
+  },
+  "elements": [
+   {
+    "element": "Linha de medida tracejada entre MENOR REGISTRADO e HOJE",
+    "problem": "A tela mostra 'hoje · menor', ou seja, hoje é igual ao menor preço. A linha sugere uma distância, mas a distância real é zero. Isso enfraquece a pergunta 'quanto acima' e a ideia de distância.",
+    "severity": "media",
+    "stage": "conceito",
+    "evidence": "visto_na_arte"
+   },
+   {
+    "element": "Dois recortes ampliados (card MENOR e ponto Hoje) abaixo do print",
+    "problem": "Repetem o que o print já mostra, ocupam muito espaço e deixam o print principal pequeno, com texto miúdo na prévia. A leitura fica fragmentada.",
+    "severity": "media",
+    "stage": "layout",
+    "evidence": "visto_na_arte"
+   },
+   {
+    "element": "Print do gráfico real",
+    "problem": "Tem escala pequena e rótulos finos, com pouca legibilidade no feed. Não ocupa a sangria como o conceito previa.",
+    "severity": "media",
+    "stage": "ativo_real",
+    "evidence": "visto_na_arte"
+   },
+   {
+    "element": "Logo",
+    "problem": "Está pequena no canto inferior direito e disputa pouco com o CTA, mas é legível e íntegra.",
+    "severity": "leve",
+    "stage": "logo",
+    "evidence": "visto_na_arte"
+   }
+  ],
+  "objective": [],
+  "summary": "Peça fiel e limpa: usa o print real, a logo oficial e o texto aprovado, sem URL nem promessa. A composição é de apresentação de sistema. Além disso, a tela mostra hoje igual ao menor preço, o que contradiz um pouco a ideia de distância; é uma fragilidade, não um erro que reprove.",
+  "verdict": "approve"
+ }
+}

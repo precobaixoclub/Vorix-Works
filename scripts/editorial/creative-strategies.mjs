@@ -145,7 +145,16 @@ export const FIDELITY_CRITERIA = ["pauta", "obrigatorios", "produto", "ativo_rea
  *   5. só então a arte decide, e com ganho mínimo `minArtGain` (ganho menor = ruído do revisor, mantém a anterior).
  * Devolve { adopt, why }. `before`/`after` = { gate, sceneReview }.
  */
-export function versionChoice(before, after, { minArtGain = 0.3, maxMeanDrop = 0.3 } = {}) {
+/** Notas (critérios + arte) que subiram, quando NENHUMA caiu; undefined se alguma caiu, nada subiu ou faltam notas. */
+function dominance(before, after) {
+  const pairs = [["", before?.scores, after?.scores], ["arte.", before?.art?.scores, after?.art?.scores]]
+    .flatMap(([prefix, a, b]) => Object.keys(a ?? {}).filter((key) => Number.isFinite(a[key]) && Number.isFinite(b?.[key])).map((key) => [`${prefix}${key}`, a[key], b[key]]));
+  if (!pairs.length || pairs.some(([, a, b]) => b < a)) return undefined;
+  const up = pairs.filter(([, a, b]) => b > a);
+  return up.length ? up.map(([key, a, b]) => `${key} ${a}→${b}`).join(", ") : undefined;
+}
+
+export function versionChoice(before, after,{ minArtGain = 0.3, maxMeanDrop = 0.3 } = {}) {
   if (!before) return { adopt: true, why: "primeira versão" };
   if (!after) return { adopt: false, why: "sem versão nova" };
   const approved = (item) => Boolean(item?.gate?.approved);
@@ -164,6 +173,11 @@ export function versionChoice(before, after, { minArtGain = 0.3, maxMeanDrop = 0
   const artBefore = before.sceneReview?.art?.mean ?? 0, artAfter = after.sceneReview?.art?.mean ?? 0;
   if (artAfter >= artBefore + minArtGain) return { adopt: true, why: `arte ${artBefore}→${artAfter}, sem piora de fidelidade nem da média` };
   if (open(after) < open(before) && artAfter >= artBefore) return { adopt: true, why: `resolve problemas (${open(before)}→${open(after)}) sem perder arte` };
+  // MELHORA SEM PIORAR NADA (07/12/2026, RAA-036): a r2 subiu conceito, persuasão, composição e integração (média 8,0→8,3,
+  // arte 6,0→6,2) sem baixar nenhuma nota, e ficou a r1 por "ganho insuficiente". Nota a nota, se nenhuma cai e alguma sobe,
+  // a nova é melhor por definição — o limiar de ganho só existe para não trocar uma nota por outra.
+  const gains = dominance(before.sceneReview, after.sceneReview);
+  if (gains) return { adopt: true, why: `melhora sem piorar nenhuma nota (${gains})` };
   return { adopt: false, why: `ganho insuficiente (arte ${artBefore}→${artAfter}, problemas ${open(before)}→${open(after)})` };
 }
 

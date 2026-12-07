@@ -21,6 +21,7 @@ import { knowledgeForIdea, knowledgeLines, loadBrandKnowledge } from "./brand-kn
 import { loadCreativeReferences, referenceLines } from "./creative-references.mjs";
 import { createRelay, NO_PHOTO_LINE, relayModelFor, relayUsageRow } from "./ai-relay.mjs";
 import { capabilitiesForBrief, describeProvider, directorSchemaFor } from "./ai-providers.mjs";
+import { saveVersion } from "./version-store.mjs";
 import { artImprovement, availableStrategies, commercialProblems, pickStrategy, STRATEGIES, strategyBriefLines, usesOwnProduction, versionChoice, withStrategy } from "./creative-strategies.mjs";
 import { adoptReturn, contactSheetFiles, copyDesignFiles, designEvidence, designerContainerSession, designerLimits, designerPreflight, designerPrompt, designerSmokeRender, designerSchema, designPackage, fullAdEvidence, fullAdOps, fullAdPrompt, fullAdSchema, IMGTOOL, keepRejectedImages, keptApprovedText, loadDesignSource, missingReferences, ocrTextGaps, prepareDesignKit, referenceProblems, renderDesignKit, repairLogoReferences, restoreProtected, runCapture, sansMarginName, saveDesignSource, snapshotProtected } from "./design-studio.mjs";
 
@@ -28,6 +29,8 @@ const basedir = new URL("./", import.meta.url);
 const agentHome = "/var/lib/vorix-codex";
 // Fonte do design guardada para a refação (07/12/2026): produção na casa do agente; homologação na pasta da prova.
 const designSourceBase = process.env.VORIX_HOMOLOG_OUT ? join(process.env.VORIX_HOMOLOG_OUT, "design-sources") : join(agentHome, "design-sources");
+// Versões aprovadas (Gate + revisão) prontas para recuperar sem nova sessão criativa (ver version-store.mjs).
+const designVersionBase = process.env.VORIX_HOMOLOG_OUT ? join(process.env.VORIX_HOMOLOG_OUT, "design-versions") : join(agentHome, "design-versions");
 const generatedDir = join(agentHome, ".codex/generated_images");
 const executable = "/opt/vorix-editorial/tools/node_modules/.bin/codex";
 const container = "zuno-zuno-api-1";
@@ -60,6 +63,14 @@ if (mode === "schedule" && localTime() >= slot) throw new Error(`Horário ${slot
 // VORIX_EDITORIAL_IDEA (id ou código da pauta, só com uma marca indicada): refaz aquela pauta específica,
 // com chave própria — na CMKV pode publicar na hora (passando pela aprovação da marca, quando ligada).
 const onlyIdea = workspace && process.env.VORIX_EDITORIAL_IDEA ? process.env.VORIX_EDITORIAL_IDEA.trim() : undefined;
+// VORIX_EDITORIAL_FORMAT (single_image | carousel): formato pedido pelo operador, aplicado na SELEÇÃO da pauta — antes de
+// qualquer chamada de IA (07/12/2026: a 1ª partida da RAA escolheu um carrossel e só se viu depois do Diretor).
+const onlyFormat = (() => {
+  const value = process.env.VORIX_EDITORIAL_FORMAT?.trim();
+  if (!value) return undefined;
+  if (!["single_image", "carousel"].includes(value)) throw new Error(`VORIX_EDITORIAL_FORMAT inválido: ${value} (single_image ou carousel)`);
+  return value;
+})();
 if (mode === "publish" && !onlyIdea && (workspace !== cmkvWorkspaceId || localTime() < slot)) {
   throw new Error("A recuperação imediata exige indicar a CMKV e um horário de hoje já encerrado");
 }
@@ -785,7 +796,7 @@ async function runWorkspace(workspaceId) {
   if (redo) console.error(JSON.stringify({ workspace: workspaceId, redoPlan: { headline: redo.text.headline, body: redo.text.body, changeProduct: redo.changeProduct, imageCorrection: redo.imageCorrection, captionChanged: Boolean(redo.caption), criteria: redo.criteria, reconsiderConcept: redo.reconsiderConcept } }));
   // Refação direcionada: o backend cruza o motivo com a leitura do Codex e devolve o escopo (o que muda, o que fica).
   const redoRequest = redo ? { textOverride: redo.text, ...(redoJob.previousCopy?.headline ? { previousCopy: redoJob.previousCopy } : {}), redoReason: redoJob.reason, redoCodex: redo.codex, previousProducts: redoJob.previousProducts ?? [], previousVersionProducts: redoJob.previousVersionProducts ?? [] } : {};
-  const selection = await callContainer(backend, { ...key, action: "select", allowCreate: submitting && !onlyIdea, skipIdeaIds: onlyIdea ? [] : reviewSkipIds(await readReviewQueue(), workspaceId), ...(FREE_LAYOUT ? { freeLayout: true } : {}), ...(FREE_LAYOUT_PRODUCTS ? { freeLayoutProducts: true } : {}), ...(FREE_LAYOUT_REDO && redoJob?.previousLayouts?.length ? { freeLayoutRedo: true } : {}), ...(BRIEF_LAYERS ? { briefLayers: true } : {}), ...(capabilitiesForBrief(provider) ? { capabilities: capabilitiesForBrief(provider) } : {}), ...redoRequest });
+  const selection = await callContainer(backend, { ...key, action: "select", allowCreate: submitting && !onlyIdea && !onlyFormat, ...(onlyFormat ? { format: onlyFormat } : {}), skipIdeaIds: onlyIdea ? [] : reviewSkipIds(await readReviewQueue(), workspaceId), ...(FREE_LAYOUT ? { freeLayout: true } : {}), ...(FREE_LAYOUT_PRODUCTS ? { freeLayoutProducts: true } : {}), ...(FREE_LAYOUT_REDO && redoJob?.previousLayouts?.length ? { freeLayoutRedo: true } : {}), ...(BRIEF_LAYERS ? { briefLayers: true } : {}), ...(capabilitiesForBrief(provider) ? { capabilities: capabilitiesForBrief(provider) } : {}), ...redoRequest });
   // Pautas bloqueadas (sem material obrigatório ou referência que não carrega): revisão manual, sem gerar.
   for (const item of selection.blocked ?? []) {
     if (item.ideaId) await sendToReview(workspaceId, { ideaId: item.ideaId, idea: item.idea, reason: `${item.reason}: ${(item.guidance ?? []).join(" ")}` });
@@ -805,6 +816,8 @@ async function runWorkspace(workspaceId) {
       excluded: plan.excluded, blocked, slot, ...(calendar ? { calendar } : {}), ...(memory ? { memory } : {}), ...(redoScope ? { redoScope } : {}) };
   }
   const jobDir = await mkdtemp(join(agentHome, "jobs", "editorial-"));
+  // Uma pasta de cache do render para a execução inteira: a do relay (o operador renderiza o designer nela) ou a do job.
+  const renderCacheDir = relay ? join(process.env.VORIX_RELAY_DIR, "cache-render") : join(jobDir, "cache-render");
   const user = (await readFile("/etc/passwd", "utf8")).split("\n").find(line => line.startsWith("vorix-codex:"))?.split(":");
   if (!user) throw new Error("Usuário dedicado do Codex indisponível");
   try {
@@ -1626,7 +1639,9 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
             // Código de medição, briefing e texto aprovado exatamente como no preparo; ativo oficial alterado = rodada falha.
             const restored = await restoreProtected(kit, protectedKit);
             if (restored.length) note("kept", `arquivos do motor restaurados antes do render: ${restored.join(", ")}`);
-            const render = await renderDesignKit({ kit, out, isolatedRun: host.isolatedRun, chown: (paths) => own(...paths), cacheDir: join(jobDir, "cache-render") });
+            // CACHE DO RENDER EM TODA A EXECUÇÃO (07/12/2026, RAA-036): cada rodada do designer recomeçava o pacote do zero (75–90 s).
+            // Com o relay, piloto e operador usam a MESMA pasta da execução (renders sequenciais, nunca simultâneos).
+            const render = await renderDesignKit({ kit, out, isolatedRun: host.isolatedRun, chown: (paths) => own(...paths), cacheDir: renderCacheDir });
             if (!render.ok) throw new Error(`${/^imagem public\//.test(render.error) || render.kind === "code" ? "MECANICO: " : ""}render do designer: ${render.error}`);
             evidence = designEvidence(render.checks, inventory);
             image = (await readFile(render.file)).toString("base64");
@@ -1665,6 +1680,13 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
         // ganho real (ver creative-strategies.mjs#versionChoice) — antes arte × 10 adotava 5,8→6,0 com a média 7,9→7,0.
         const choice = versionChoice(best, version);
         if (choice.adopt) best = version;
+        // VERSÃO RECUPERÁVEL: aprovada pelo Gate E pela revisão → guardada exatamente como seria publicada (imagem, veredito
+        // pelo SHA, revisão, texto, código). Uma versão preterida pode substituir a enviada sem nova sessão criativa.
+        if (gated.gate?.approved && sceneReview?.verdict === "approve") {
+          const kept = await saveVersion({ base: designVersionBase, workspaceId, ideaId: idea.id, runId: ledger.entry.runId, strategy: id, copy, version, sourceDir: existsSync(join(out, "fonte")) ? join(out, "fonte") : undefined })
+            .catch((error) => { note("kept", `versão r${round} não guardada para recuperação: ${String(error?.message ?? error).slice(0, 200)}`); return undefined; });
+          if (kept) operations.push({ step: `tela ${i + 1}`, operation: "version_store", engine: "local:versões (sem IA)", outcome: "ok", detail: `versão r${round} guardada para recuperação: ${kept.key}` });
+        }
         if (improving) operations.push({ step: `tela ${i + 1}`, operation: "art_improvement", engine: "piloto", outcome: best === version ? "ok" : "kept",
           detail: `rodada de melhoria: arte ${version.sceneReview?.art?.mean ?? "?"} (antes ${previousArt ?? "?"}) — ${best === version ? "versão nova adotada" : "a anterior foi preservada (as duas registradas)"}: ${choice.why}`.slice(0, 400) });
         if (round >= STRATEGY_ROUNDS) break;

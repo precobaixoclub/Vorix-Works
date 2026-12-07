@@ -1,0 +1,56 @@
+{
+ "source": "pbc-020-20261207-19/revisao-cena-01-tela1.json",
+ "model": "claude-sonnet-5-5",
+ "response": {
+  "criteria": {
+   "pauta": 8,
+   "obrigatorios": 8,
+   "produto": 8,
+   "ativo_real": 8,
+   "conceito": 7,
+   "comunicacao": 8,
+   "headline": 8,
+   "persuasao": 7,
+   "composicao": 8,
+   "marca": 9,
+   "naturalidade": 8
+  },
+  "elements": [
+   {
+    "element": "Gráfico real: o ponto de hoje já está no nível do menor preço (card MENOR R$ 6.299,00 em 07/12), então a 'distância' mostrada é praticamente nula e a linha de medida entre rótulos não representa uma diferença visível",
+    "problem": "A tela escolhida enfraquece a demonstração da distância; a pergunta do título fica sem contraste visual",
+    "severity": "media",
+    "stage": "ativo_real",
+    "evidence": "visto_na_arte"
+   },
+   {
+    "element": "Textos da interface (eixos, legenda, cards MÉDIA/MAIOR)",
+    "problem": "Texto muito pequeno e claro no feed; só os valores do card MENOR são razoavelmente legíveis",
+    "severity": "media",
+    "stage": "layout",
+    "evidence": "visto_na_arte"
+   },
+   {
+    "element": "Estrutura título + faixa da captura + rótulos + apoio + CTA/logo empilhados",
+    "problem": "Composição de apresentação, previsível; falta o cartão com sombra e brilho verde previstos, o recorte é uma faixa chapada, com espaço vazio entre apoio e rodapé",
+    "severity": "leve",
+    "stage": "layout",
+    "evidence": "visto_na_arte"
+   }
+  ],
+  "objective": [],
+  "verdict": "approve",
+  "summary": "Peça fiel e limpa: título forte, captura real com rótulos e fios apontando para pontos verdadeiros, logo e cores da marca corretas, sem informação inventada. Ressalvas: o gráfico mostra hoje no menor preço e a interface é pequena.",
+  "captionChoice": "proposta",
+  "captionReason": "A proposta limita o histórico aos produtos com dados suficientes, o que está nos fatos verificados, e reforça o gancho da distância sem criar promessa nem URL.",
+  "art": {
+   "direcao_arte": 6,
+   "originalidade": 5,
+   "impacto": 6,
+   "tipografia": 7,
+   "equilibrio": 6,
+   "integracao": 5
+  },
+  "artCritique": "A peça é um empilhado de apresentação: título, faixa de print, rótulos e rodapé sem relação entre si. Para chegar ao nível de agência, o gráfico deveria ser o protagonista em escala maior, como cartão com sombra e brilho verde, com a linha de medida e os rótulos grandes e integrados, e o título cruzando ou encostando no gráfico."
+ }
+}

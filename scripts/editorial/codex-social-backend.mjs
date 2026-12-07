@@ -1388,6 +1388,71 @@ async function videoAction(workspace, brandConfig) {
 }
 // <<< RAMO DE VÍDEO (Reels) — fim do bloco autocontido
 
+/**
+ * VERSÃO JÁ PRODUZIDA NO LUGAR DA ENVIADA (07/12/2026, RAA-036). A r2 foi produzida, renderizada, aprovada pelo Quality
+ * Gate e pela revisão, mas a regra de melhor versão manteve a r1. Antes, usar a r2 exigia reprovar a r1 e abrir uma refação
+ * (nova sessão do designer). Agora a versão guardada (imagem exata + veredito do Gate pelo SHA-256) substitui a que aguarda
+ * aprovação: mesma pauta, legenda, redes e horário. Recuperar NÃO é reprovar: o pedido antigo do WhatsApp expira como
+ * "mudou fora do WhatsApp" (nenhuma decisão em nome do cliente, a pauta não volta ao Bolsão) e a nova versão vai para a
+ * aprovação humana. Travas: só AWAITING_APPROVAL, mesma pauta, Gate pelo SHA, peça reprovada não volta, legenda única.
+ */
+async function swapVersion() {
+  requireCondition(typeof request.publicationId === "string" && typeof request.image === "string" && typeof request.ideaId === "string", "Troca de versão inválida");
+  const { rows: [plan] } = await db.query(`select id, idempotency_key, source_artifacts from publication_plans where id=$1 and tenant_id=$2 and workspace_id=$3`,
+    [request.publicationId, tenantId, workspaceId]);
+  const artifact = Array.isArray(plan?.source_artifacts) ? plan.source_artifacts[0] : undefined;
+  const payload = artifact?.payload;
+  requireCondition(Boolean(payload?.editorialIdeaId), "Publicação editorial não encontrada nesta marca");
+  requireCondition(payload.editorialIdeaId === request.ideaId, "A versão recuperada é de outra pauta");
+  const post = await c.social.posts.get({ ...scope, postId: plan.id });
+  requireCondition(post.state === "AWAITING_APPROVAL", `Só a publicação que aguarda aprovação troca de versão (estado atual: ${post.state})`);
+  requireCondition(!post.scheduledAt || Date.parse(post.scheduledAt) - Date.now() > 20 * 60000, "Faltam menos de 20 minutos para o horário — a troca não teria tempo de aprovação");
+  const { rows: [rule] } = await db.query(`select enabled, approver_phone from whatsapp_approval_rules where tenant_id=$1 and workspace_id=$2`, [tenantId, workspaceId]);
+  requireCondition(rule?.enabled === true && Boolean(rule.approver_phone), "Aprovação pelo WhatsApp desligada para esta marca — troca bloqueada (a versão seria agendada sem aprovação)");
+  const body = Buffer.from(request.image, "base64");
+  const guard = verifyApprovedArt([body], request.approvals);
+  requireCondition(guard.ok, guard.ok ? "" : guard.reason);
+  const { width, height, format: codec } = await sharp(body).metadata();
+  requireCondition(width === 1080 && height === 1350 && codec === "jpeg", "A arte final deve ser JPEG 1080 x 1350 (4:5)");
+  const sha = createHash("sha256").update(body).digest("hex");
+  const currentSha = Array.isArray(payload.creative?.approvals) ? payload.creative.approvals.map((item) => String(item?.imageSha256 ?? "")) : [];
+  requireCondition(!currentSha.includes(sha), "Esta versão já é a que aguarda aprovação");
+  const caption = post.destinations[0]?.caption ?? "";
+  const { rows: rejectedRows } = await db.query(`select p.id, p.source_artifacts->0->'payload'->'creative'->'approvals' as approvals,
+      (select d.caption from social_post_destinations d where d.publication_id=p.id order by d.created_at limit 1) as caption
+    from publication_approval_requests q join publication_plans p on p.id=q.publication_id and p.tenant_id=q.tenant_id and p.workspace_id=q.workspace_id
+    where q.tenant_id=$1 and q.workspace_id=$2 and q.decision='reject' and p.source_artifacts->0->'payload'->>'editorialIdeaId'=$3 and ${NOT_EXPERIMENTAL}`, [tenantId, workspaceId, payload.editorialIdeaId]);
+  const rejectedPieces = rejectedRows.map((row) => ({ id: row.id, caption: row.caption ?? "", imageSha256: Array.isArray(row.approvals) ? row.approvals.map((item) => String(item?.imageSha256 ?? "")) : [] }));
+  requireCondition(!matchesRejectedPiece({ imageSha256: [sha], caption }, rejectedPieces), "Esta é a mesma peça que o cliente reprovou — troca bloqueada.");
+  const slot = String(plan.idempotency_key ?? "").match(/\d{4}-\d{2}-\d{2}T(?:12|19):00/)?.[0];
+  requireCondition(Boolean(slot), "Horário editorial da publicação não identificado");
+  const { url } = await c.objectStorage.put({ key: `assets/${tenantId}/${workspaceId}/${payload.editorialIdeaId}-${sha.slice(0, 20)}.jpg`, body, contentType: "image/jpeg" });
+  const media = [{ url, kind: "image", width, height, mimeType: "image/jpeg", sizeBytes: body.length }];
+  const input = { ...scope, base: { caption, media }, destinations: post.destinations.map((item) => ({ accountId: item.accountId, format: item.format })) };
+  const checks = await c.social.posts.validate(input);
+  for (const check of checks) requireCondition(!check.issues.length && !check.warnings.length, `${check.network}: ${[...check.issues.map((issue) => issue.message), ...check.warnings].join(". ")}`);
+  const given = request.recovery && typeof request.recovery === "object" ? request.recovery : {};
+  const text = (value, max) => redactSecrets(String(value ?? "")).replace(/[\u0000-\u001f]+/g, " ").slice(0, max);
+  const recovery = { round: Number(given.round) || null, strategy: text(given.strategy, 60), reason: text(given.reason, 400),
+    review: { mean: Number(given.review?.mean) || null, art: Number(given.review?.art) || null },
+    checks: Array.isArray(given.checks) ? given.checks.slice(0, 12).map((item) => text(item, 200)) : [] };
+  const creative = { ...(payload.creative ?? {}), approvals: request.approvals, versionRecovery: { from: plan.id, fromImageSha256: currentSha, imageSha256: sha, at: new Date().toISOString(), ...recovery } };
+  const actor = await actorForPublish();
+  // A legenda é única por pauta: o post anterior sai antes (cancelado pelo operador — não é reprovação do cliente).
+  await c.social.posts.cancel({ ...scope, postId: plan.id, actor });
+  const idempotencyKey = `${String(plan.idempotency_key).replace(/^social:/, "")}:versao:${sha.slice(0, 12)}`;
+  const created = await c.social.posts.create({ ...input, actor, idempotencyKey, when: { mode: "schedule", localDateTime: slot, timezone }, source: {
+    artifacts: [{ ...artifact, checksum: createHash("sha256").update(url).digest("hex"), payload: { ...payload, imageUrls: [url], creative } }] } });
+  if (created.state !== "AWAITING_APPROVAL") {
+    // Nunca agenda sem aprovação: encerra a nova e devolve a pauta ao Bolsão (sem perder a ideia).
+    await c.social.posts.cancel({ ...scope, postId: created.id, actor }).catch(() => undefined);
+    await db.query(`update editorial_ideas set status='available', status_changed_at=now(), updated_at=now() where id=$1 and tenant_id=$2 and workspace_id=$3 and status in ('produced','approved')`,
+      [payload.editorialIdeaId, tenantId, workspaceId]);
+    throw new Error(`A nova versão nasceu em ${created.state} (esperado AWAITING_APPROVAL) — cancelada; a pauta voltou ao Bolsão`);
+  }
+  return { replaced: plan.id, awaitingApproval: summarizes(created), imageSha256: sha, slot };
+}
+
 async function run() {
   const brandConfig = brands.get(workspaceId);
   requireCondition(brandConfig, "Workspace fora da automação editorial");
@@ -1451,6 +1516,7 @@ async function run() {
       where id=$1 and tenant_id=$2 and workspace_id=$3 and status in ('approved','produced')`, [plan.idea_id, tenantId, workspaceId]);
     return { cancelled: plan.id, redoId: id, ...(request.claim === true ? await claimRedo(id) : {}) };
   }
+  if (mode === "swap_version") return swapVersion();
   // Vídeo (Reels) a partir de pauta "video" do Bolsão: ramo próprio, sem tocar no fluxo de imagem/carrossel.
   if (typeof mode === "string" && mode.startsWith("video_")) return videoAction(workspace, brandConfig);
   // Consulta (só leitura): o que a marca já ensinou ao piloto.
@@ -1529,8 +1595,10 @@ async function run() {
     // Pauta com refação aberta (reprovada no WhatsApp com motivo) só sai pela própria refação.
     const { rows: redoing } = await db.query(`select idea_id from publication_redo_requests where workspace_id=$1 and status in ('pending','running')`, [workspaceId]);
     const redoIds = new Set(redoing.map(row => row.idea_id));
+    // Formato pedido pelo operador (VORIX_EDITORIAL_FORMAT): filtrado aqui, antes de qualquer chamada de IA.
+    const format = ["single_image", "carousel"].includes(request.format) ? request.format : undefined;
     const eligible = ideas.filter(item => !usedIds.has(item.id) && !reviewIds.has(item.id) && ["single_image", "carousel"].includes(item.format)
-      && (only ? item.id === only || item.externalId === only : !redoIds.has(item.id)));
+      && (!format || item.format === format) && (only ? item.id === only || item.externalId === only : !redoIds.has(item.id)));
     // Calendário inteligente: data marcada pelo cliente na frente; entre as demais, variedade em relação ao que
     // já foi ao ar ou está agendado perto do horário (categoria, abordagem, formato, assunto). Nada é descartado.
     const ranking = rankIdeasForSlot(eligible, { slot, recent: await nearbyPieces(allIdeas) });

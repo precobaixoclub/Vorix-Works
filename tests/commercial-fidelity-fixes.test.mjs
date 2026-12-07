@@ -70,11 +70,29 @@ test("alerta de e-mail: 'spawn runuser ENOENT' e tempo esgotado NÃO são falha 
   assert.match(backend, /preparar ou agendar a pauta para esse horário\.\$\{detail \? `\\nMotivo: \$\{detail\}` : ""\}/);
 });
 
-// Revisões REAIS da PBC-020 (artifacts/producao-real/pbc-020-20261207-19).
-const review = (file) => {
-  const raw = JSON.parse(readFileSync(`artifacts/producao-real/pbc-020-20261207-19/${file}`, "utf8")).response;
+// Respostas REAIS das revisões das produções de 07/12 (cópias em tests/fixtures/scene-reviews).
+const fixtureReview = (name) => {
+  const raw = JSON.parse(readFileSync(`tests/fixtures/scene-reviews/${name}.json`, "utf8")).response;
   return sceneReviewFromVerdict(typeof raw === "string" ? JSON.parse(raw) : raw, { skip: ["fotografia"] });
 };
+const review = (file) => fixtureReview(`pbc-020-r${Number(file.slice(13, 15))}`);
+
+// Revisões REAIS da RAA-036 (07/12 19h): a r2 subiu 4 notas sem baixar nenhuma e ficou a r1 por "ganho insuficiente".
+test("melhor versão: melhora nota a nota sem piorar nenhuma é adotada (RAA-036 r1→r2)", () => {
+  const v1 = { gate: { approved: true }, sceneReview: fixtureReview("raa-036-r1") };
+  const v2 = { gate: { approved: true }, sceneReview: fixtureReview("raa-036-r2") };
+  const choice = versionChoice(v1, v2);
+  assert.equal(choice.adopt, true, choice.why);
+  assert.match(choice.why, /sem piorar nenhuma nota/);
+  assert.match(choice.why, /arte\.integracao 5→6/);
+  assert.equal(versionChoice(v2, v1).adopt, false, "a volta (piora) não é adotada");
+  // Uma nota sobe e outra cai: o ganho pequeno não troca.
+  const base = { gate: { approved: true }, sceneReview: { diagnosis: [], objective: [], scores: { pauta: 8, conceito: 7 }, mean: 7.5, art: { mean: 6, scores: { impacto: 6, equilibrio: 6 } } } };
+  const mixed = { ...base, sceneReview: { ...base.sceneReview, scores: { pauta: 8, conceito: 8 }, art: { mean: 6, scores: { impacto: 7, equilibrio: 5 } } } };
+  assert.equal(versionChoice(base, mixed).adopt, false);
+  // PBC-020 refeita (arte 6→5,8): continua mantendo a r1.
+  assert.equal(versionChoice({ gate: { approved: true }, sceneReview: fixtureReview("pbc-020-refacao-r1") }, { gate: { approved: true }, sceneReview: fixtureReview("pbc-020-refacao-r2") }).adopt, false);
+});
 
 test("causa de cada defeito: declarada pelo revisor ou derivada da etapa", () => {
   assert.deepEqual(REVIEW_CAUSES, ["ativo", "conceito", "comunicacao_comercial", "composicao", "acabamento"]);
@@ -181,5 +199,8 @@ test("render: a sessão do designer usa o próprio tmpfs; o render do piloto, a 
     assert.equal(calls[1].mounts.length, 2, "sem cacheDir: nada montado");
     assert.equal(calls[1].env, undefined);
   } finally { await rm(dir, { recursive: true, force: true }); }
-  assert.match(source("scripts/editorial/codex-social-schedule.mjs"), /cacheDir: join\(jobDir, "cache-render"\) \}\);/);
+  // Uma pasta para a EXECUÇÃO inteira: com o relay, a mesma do operador (designer r1, r2 e o render do piloto); sem relay, a do job.
+  const schedule = source("scripts/editorial/codex-social-schedule.mjs");
+  assert.match(schedule, /const renderCacheDir = relay \? join\(process\.env\.VORIX_RELAY_DIR, "cache-render"\) : join\(jobDir, "cache-render"\);/);
+  assert.match(schedule, /cacheDir: renderCacheDir \}\);/);
 });

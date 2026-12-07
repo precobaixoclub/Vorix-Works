@@ -1,0 +1,59 @@
+{
+ "source": "raa-036-20261207-19/revisao-cena-01-tela1.json",
+ "model": "claude-sonnet-5-5",
+ "response": {
+  "art": {
+   "direcao_arte": 6,
+   "originalidade": 6,
+   "impacto": 6,
+   "tipografia": 7,
+   "equilibrio": 6,
+   "integracao": 5
+  },
+  "artCritique": "A peça segue a estrutura de apresentação (logo, título, cartão, rodapé empilhados), e o tapete, que é a ideia do conceito, aparece como um triângulo cortado atrás do cartão. Faça o tapete subir pela peça inteira até o cartão e dê ao cartão mais escala e sombra. Também há um vazio à esquerda e um rodapé tímido, que podem ganhar função.",
+  "captionChoice": "original",
+  "captionReason": "",
+  "criteria": {
+   "pauta": 9,
+   "obrigatorios": 9,
+   "produto": 8,
+   "ativo_real": 8,
+   "conceito": 7,
+   "comunicacao": 9,
+   "headline": 7,
+   "persuasao": 7,
+   "composicao": 7,
+   "marca": 9,
+   "naturalidade": 8
+  },
+  "elements": [
+   {
+    "element": "Tapete rosewood na base",
+    "problem": "O tapete é um triângulo pequeno, cortado, escondido atrás do cartão. Não lê como tapete de corredor que leva ao passo a passo, então a metáfora do primeiro passo fica fraca.",
+    "severity": "media",
+    "stage": "layout",
+    "cause": "composicao",
+    "evidence": "visto_na_arte"
+   },
+   {
+    "element": "Chamada 'Crie gratuitamente pelo link na bio'",
+    "problem": "A chamada fica pequena no canto inferior esquerdo, com pouco peso para a ação principal, e o tapete a espreme.",
+    "severity": "leve",
+    "stage": "tipografia",
+    "cause": "composicao",
+    "evidence": "visto_na_arte"
+   },
+   {
+    "element": "Rótulos Grátis/Plano e área esquerda",
+    "problem": "Os rótulos têm texto pequeno e fica um vazio à esquerda. Os fios não apontam com precisão para os passos 01–02 e 03.",
+    "severity": "leve",
+    "stage": "layout",
+    "cause": "composicao",
+    "evidence": "visto_na_arte"
+   }
+  ],
+  "objective": [],
+  "summary": "A peça é fiel e legível. A tela real mostra os passos 01–03 e prova 'grátis' para criar e editar, com plano só ao publicar, sem violar restrições. Fica abaixo do nível de agência porque o tapete é tímido e a estrutura é de slide empilhado.",
+  "verdict": "approve"
+ }
+}

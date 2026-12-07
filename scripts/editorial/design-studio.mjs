@@ -1,0 +1,353 @@
+// ESTÚDIO DE DESIGN DO MOTOR (07/12/2026) — as estratégias que produzem a arte INTEIRA, fora do compositor:
+//   - designer programático: um designer (Claude ou GPT) escreve a peça em React/CSS/SVG (Remotion), renderiza, OLHA e
+//     corrige, com os ativos reais da empresa (telas, fotos de produto, logo oficial) e, na produção híbrida, com as
+//     imagens que encomendou ao gerador;
+//   - peça completa por IA: o GPT Image produz o anúncio inteiro (imagem + tipografia) e os ativos oficiais entram depois,
+//     exatos (logo pela luminância do canto, tela real colada no retângulo que o gerador declarou).
+// Porta GENÉRICA da prova comparativa de 06/12/2026 (art-studio/comparativa*.mjs, notas 8,5 e 8,2): sem marca, fato ou
+// texto fixo — tudo vem do contrato da peça, do Perfil da Marca, dos fatos verificados e do Diretor.
+// O render final é SEMPRE do piloto, no contêiner isolado (sem rede, só leitura do kit), e a peça passa pelo mesmo Quality
+// Gate (renderFinishedArt), pelas mesmas revisões, OCR, refação e aprovação das outras estratégias.
+// JavaScript puro (host). As operações de imagem rodam no contêiner (art-studio/imgtool.mjs, com sharp).
+
+import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import { copyFile, cp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { extname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const here = (path) => fileURLToPath(new URL(path, import.meta.url));
+
+/** Kit de arte (raiz Remotion que mede o DOM + render-art.mjs): no piloto em ./art-kit; no repositório em assets/art-kit. */
+export function artKitSource(env = process.env) {
+  if (env.VORIX_ART_KIT) return env.VORIX_ART_KIT;
+  return existsSync(here("art-kit/render-art.mjs")) ? here("art-kit/") : here("../../assets/art-kit/");
+}
+export const IMGTOOL = here("art-studio/imgtool.mjs");
+const FONT_DIRS = [here("video-kit/public/fonts"), "/opt/vorix-editorial/video-kit/public/fonts", "/opt/zuno/src/infrastructure/rendering/assets"];
+const STATIC_FONTS = ["barlow-condensed-bold.ttf", "dm-serif-display-regular.ttf"];
+
+/** Arquivos que o designer pode devolver (código, dados e imagens que ele preparou). Nada executável fora do kit. */
+export const RETURN_FILES = /^(src\/[\w./-]+\.(tsx|ts|json|css|svg)|public\/[\w.-]+\.(png|jpe?g|webp|svg))$/i;
+const SAFE_NAME = /^[\w.-]+$/;
+
+const list = (items) => items.filter((item) => item !== undefined && item !== null && item !== "").join("\n");
+const sniff = (buffer) => (buffer[0] === 0x89 && buffer[1] === 0x50 ? ".png" : buffer[0] === 0xff && buffer[1] === 0xd8 ? ".jpg" : buffer.slice(8, 12).toString() === "WEBP" ? ".webp" : ".png");
+
+/**
+ * Prepara o kit de UMA peça: código da raiz (mede o DOM), fontes, logos oficiais, ativos reais (telas M1…, produtos P1…),
+ * referências de excelência (R1…) e imagens geradas (G1…), o texto aprovado (texto.json → conferido no render) e um Art.tsx
+ * vazio. Devolve o inventário (nome do arquivo, rótulo, tamanho) que o briefing descreve e a evidência usa.
+ */
+export async function prepareDesignKit({ kit, brandName, palette = [], logos = [], captures = [], products = [], references = [], generated = [], copy, kitSource = artKitSource() }) {
+  await rm(kit, { recursive: true, force: true });
+  await mkdir(join(kit, "public", "fonts"), { recursive: true });
+  await cp(join(kitSource, "src"), join(kit, "src"), { recursive: true });
+  await copyFile(join(kitSource, "render-art.mjs"), join(kit, "render-art.mjs"));
+  let fonts = 0;
+  for (const dir of FONT_DIRS) {
+    if (!existsSync(dir)) continue;
+    for (const file of await readdir(dir)) {
+      if (!file.endsWith(".ttf") || (dir.endsWith("assets") && !STATIC_FONTS.includes(file)) || existsSync(join(kit, "public", "fonts", file))) continue;
+      await copyFile(join(dir, file), join(kit, "public", "fonts", file));
+      fonts += 1;
+    }
+  }
+  const inventory = { logos: [], captures: [], products: [], references: [], generated: [], fonts };
+  for (const [index, logo] of logos.entries()) {
+    const bytes = Buffer.from(logo.data, "base64");
+    const file = `logo-${index + 1}${sniff(bytes)}`;
+    await writeFile(join(kit, "public", file), bytes);
+    inventory.logos.push({ file, variant: logo.variant, backgrounds: logo.backgrounds ?? [], derived: Boolean(logo.derived) });
+  }
+  for (const [index, item] of captures.entries()) {
+    const bytes = Buffer.from(item.data, "base64");
+    const file = `M${index + 1}${sniff(bytes)}`;
+    await writeFile(join(kit, "public", file), bytes);
+    inventory.captures.push({ file, id: item.id, key: item.key, label: item.label, width: item.width, height: item.height, devicePixelRatio: item.devicePixelRatio ?? 1, feature: item.feature, reading: item.reading });
+  }
+  for (const [index, item] of products.entries()) {
+    const bytes = Buffer.from(item.data, "base64");
+    const file = `P${index + 1}${sniff(bytes)}`;
+    await writeFile(join(kit, "public", file), bytes);
+    inventory.products.push({ file, id: item.id, key: item.key, label: item.label, width: item.width, height: item.height, productCode: item.productCode, variantLabel: item.variantLabel });
+  }
+  for (const [index, item] of references.entries()) {
+    const file = `R${index + 1}${extname(item.path).toLowerCase() || ".jpg"}`;
+    await copyFile(item.path, join(kit, "public", file));
+    inventory.references.push({ file, label: item.label });
+  }
+  for (const [index, item] of generated.entries()) {
+    const file = `G${index + 1}${extname(item.path).toLowerCase() || ".png"}`;
+    await copyFile(item.path, join(kit, "public", file));
+    inventory.generated.push({ file, label: item.label, width: item.width, height: item.height });
+  }
+  const text = { headline: copy?.headline ?? "", support: copy?.support ?? "", cta: copy?.cta ?? "" };
+  const mustInclude = Object.fromEntries(Object.entries(text).filter(([, value]) => value));
+  const primary = inventory.logos.find((item) => !(item.backgrounds ?? []).includes("DARK")) ?? inventory.logos[0];
+  const brief = { brand: brandName, palette, logo: primary?.file, logos: inventory.logos, materials: inventory.captures.map(({ file, label, width, height }) => ({ file, label, width, height })), screens: [{ mustInclude }] };
+  await writeFile(join(kit, "src", "brief.json"), JSON.stringify(brief));
+  await writeFile(join(kit, "src", "brief.ts"), `// Gerado pelo estúdio de design do motor.\nexport const BRIEF = ${JSON.stringify(brief, null, 1)} as const;\n`);
+  await writeFile(join(kit, "src", "texto.json"), JSON.stringify(text, null, 1));
+  await writeFile(join(kit, "src", "art", "Art.tsx"), `import React from "react";\nimport { AbsoluteFill } from "remotion";\n// Ponto de partida vazio: o designer escreve este arquivo inteiro.\nexport const Art: React.FC = () => <AbsoluteFill style={{ background: "#ffffff" }} />;\n`);
+  // Render do designer: o texto aprovado (texto.json) vira o texto obrigatório conferido no render.
+  await writeFile(join(kit, "render.mjs"), `import { existsSync, readFileSync, writeFileSync } from "node:fs";\nconst b = JSON.parse(readFileSync("/kit/src/brief.json", "utf8"));\nif (existsSync("/kit/src/texto.json")) { try { const t = JSON.parse(readFileSync("/kit/src/texto.json", "utf8")); b.screens = [{ mustInclude: Object.fromEntries(["headline", "support", "cta"].filter((k) => t[k]).map((k) => [k, t[k]])) }]; writeFileSync("/kit/src/brief.json", JSON.stringify(b)); } catch (e) { console.error("texto.json ilegível: " + e.message); } }\nawait import("/kit/render-art.mjs");\n`);
+  await writeFile(join(kit, "inventario.json"), JSON.stringify(inventory, null, 1));
+  return inventory;
+}
+
+/** Pacote comum (texto) de uma peça: contrato, intenção do Diretor, marca, fatos, memória, ativos e referências. */
+export function designPackage({ contractText, concept, layoutIntent, strategyReason, copy, identity = {}, facts = [], restrictions = [], memory = [], inventory }) {
+  const colors = (identity.colors ?? []).filter((color) => color?.hex).map((color) => `${color.name ?? color.role ?? "cor"} ${color.hex}${color.role ? ` (${color.role})` : ""}`);
+  return list([
+    `CONTRATO DA PEÇA (o que ela TEM de entregar — pauta, público, objetivo, obrigatórios, restrições):\n${contractText}`,
+    concept?.name || concept?.idea ? `CONCEITO APROVADO PELO DIRETOR CRIATIVO: "${concept.name ?? ""}" — ${concept.idea ?? ""}${concept.hook ? ` Gancho: ${concept.hook}.` : ""}` : "",
+    layoutIntent ? `INTENÇÃO DE COMPOSIÇÃO DO DIRETOR (ponto de partida, não molde — execute a ideia com a SUA composição): ${layoutIntent}` : "",
+    strategyReason ? `POR QUE ESTA ESTRATÉGIA: ${strategyReason}` : "",
+    copy ? `TEXTO APROVADO (já conferido contra os fatos; use EXATAMENTE estas palavras — pode quebrar linhas, mudar a caixa e destacar palavras): título "${copy.headline}"${copy.support ? `; apoio "${copy.support}"` : ""}${copy.cta ? `; chamada "${copy.cta}"` : ""}. Nenhuma outra frase de venda.` : "",
+    facts.length ? `FATOS VERIFICADOS DA EMPRESA (com origem — as únicas afirmações permitidas):\n${facts.slice(0, 14).map((fact) => `- ${String(fact).slice(0, 220)}`).join("\n")}` : "",
+    restrictions.length ? `RESTRIÇÕES (valem sempre): ${restrictions.slice(0, 10).join(" | ")}` : "",
+    `IDENTIDADE: cores ${colors.join(", ") || "do Perfil da Marca"}${identity.typography ? `; tipografia da marca ${JSON.stringify(identity.typography)}` : ""}${identity.toneOfVoice ? `; tom ${identity.toneOfVoice}` : ""}${identity.preferredPatterns?.length ? `; preferir ${identity.preferredPatterns.join(", ")}` : ""}${identity.forbiddenPatterns?.length ? `; evitar ${identity.forbiddenPatterns.join(", ")}` : ""}.`,
+    identity.notes ? `DIRETRIZES DA MARCA: ${String(identity.notes).replace(/\s+/g, " ").slice(0, 1200)}` : "",
+    memory.length ? `MEMÓRIA CRIATIVA DESTA MARCA (o que o cliente já aprovou ou reprovou — repetir uma reprovação é defeito):\n${memory.slice(0, 8).map((line) => `- ${String(line).slice(0, 240)}`).join("\n")}` : "",
+    inventory ? assetsText(inventory) : "",
+    `REGRAS DE CONTEÚDO: português do Brasil; sem URL, endereço ou QR code; nada de função, número, preço, depoimento, prazo ou resultado fora dos fatos; tela real é sempre a captura (pode recortar, ampliar com nitidez, emoldurar, pôr em perspectiva) — nunca interface inventada ou redesenhada; logo oficial nunca redesenhado, distorcido ou recolorido (fora a versão negativa fornecida).`,
+  ]);
+}
+
+function assetsText(inventory) {
+  const logos = inventory.logos.map((item) => `${item.file} = logo oficial${item.backgrounds?.length ? ` para fundo ${item.backgrounds.join("/").toLowerCase()}` : ""}${item.derived ? " (versão negativa derivada do arquivo oficial)" : ""}`);
+  return list([
+    `LOGO OFICIAL: ${logos.join(" | ")}.`,
+    inventory.captures.length ? `TELAS REAIS DO PRODUTO (capturas, ambiente de demonstração): ${inventory.captures.map((item) => `${item.file} = ${item.label ?? item.key} (${item.width}×${item.height}${item.devicePixelRatio > 1 ? `, densidade ${item.devicePixelRatio}×` : ""})${item.reading?.length ? ` — leitura: ${item.reading.slice(0, 6).join(" · ")}` : ""}`).join(" | ")}. Usar tela NÃO é obrigatório.` : "",
+    inventory.products.length ? `FOTOS OFICIAIS DO PRODUTO: ${inventory.products.map((item) => `${item.file} = ${item.label ?? item.key} (${item.width}×${item.height})`).join(" | ")}. A peça mostrada é esta foto (sem redesenho).` : "",
+    inventory.generated.length ? `IMAGENS GERADAS PARA ESTA PEÇA: ${inventory.generated.map((item) => `${item.file} = ${item.label}`).join(" | ")}.` : "",
+    inventory.references.length ? `REFERÊNCIAS DE EXCELÊNCIA (nível de acabamento esperado, de OUTRAS pautas — nunca molde: não repita conceito, composição, título nem estrutura): ${inventory.references.map((item) => `${item.file} = ${item.label}`).join(" | ")}.` : "",
+  ]);
+}
+
+/** Pedido ao designer programático (Claude ou GPT). `render`/`look`: como ele renderiza e vê o resultado no ambiente dele. */
+export function designerPrompt({ pkgText, workdir = "/kit", render = "node /kit/render.mjs", look = "Abra /out/arte-1.png com Read", fixes = [], round = 1, tools = "" }) {
+  return list([
+    `Você é DIRETOR DE ARTE e DESIGNER SÊNIOR de uma grande agência. Crie UM anúncio de feed (1080×1350, 4:5) em código React/CSS/SVG (Remotion, Chromium), como um designer no computador: componha, renderize, OLHE e corrija até estar no nível de campanha de grande agência que vende — não uma apresentação de software, um slide ou um template.`,
+    pkgText,
+    `AUTONOMIA: a linguagem visual, a composição, a tipografia, o uso das cores, dos ativos e dos recursos gráficos são decisão sua. Nada é obrigatório quanto à forma (foto, tela, recorte, metáfora, tipografia pura, profundidade, máscaras, gradientes, blend modes, grid quebrado, perspectiva). Use o que servir à ideia.`,
+    `ONDE ESTÁ TUDO: escreva ${workdir}/src/art/Art.tsx (pode criar ${workdir}/src/art/*.tsx). Arquivos em ${workdir}/public (staticFile("nome")). Fontes por nome: Inter, Archivo (wdth 62–125%), Bricolage Grotesque, Space Grotesk, Manrope, Sora, DM Sans, Fraunces, Playfair Display, Barlow Condensed (700), DM Serif Display (400).${tools ? ` ${tools}` : ""}`,
+    `MARCAÇÕES: logo com <Img src={staticFile("logo-N.png")} data-protect="logo">; cada tela real com data-protect="screen"; produto/rosto com data-protect="product"/"face". O texto aprovado está em ${workdir}/src/texto.json (não altere as palavras).`,
+    `RENDERIZAR: ${render} → arte-1.png e checks.json; a última linha mostra os "problems" medidos (margem 40 px, texto cortado, corpo mínimo 26 px, textos sobrepostos, texto sobre área protegida, logo, texto aprovado presente, imagem ampliada). ${look} a cada rodada e julgue como diretor de arte: impacto, originalidade, sofisticação, clareza comercial, legibilidade no celular, fidelidade à marca e aos ativos.`,
+    fixes.length ? `CORREÇÃO OBRIGATÓRIA desta rodada ${round} (revisão da versão anterior): ${fixes.slice(0, 8).join(" | ")} — corrija sem desmontar o que está bom.` : "",
+    `ECONOMIA SEM SACRIFICAR A ARTE: leia só o necessário, escreva arquivos inteiros de uma vez, não renderize sem mudar algo; no máximo 5 renders. Termine com o render final sem "problems".`,
+    `No fim devolva: concept (name, idea, why_it_sells), copy (o texto exato da arte), summary (2 frases), decisions, fixes (o que viu no render e corrigiu), renders, done (true se o último render saiu sem problems).`,
+  ]);
+}
+
+const conceptSchema = { type: "object", additionalProperties: false, required: ["name", "idea", "why_it_sells"], properties: { name: { type: "string" }, idea: { type: "string" }, why_it_sells: { type: "string" } } };
+const copySchema = { type: "object", additionalProperties: false, required: ["headline", "support", "cta"], properties: { headline: { type: "string" }, support: { type: "string" }, cta: { type: "string" } } };
+export const designerSchema = {
+  type: "object", additionalProperties: false, required: ["concept", "copy", "summary", "decisions", "fixes", "renders", "done"],
+  properties: { concept: conceptSchema, copy: copySchema, summary: { type: "string" }, decisions: { type: "array", items: { type: "string" } }, fixes: { type: "array", items: { type: "string" } }, renders: { type: "integer" }, done: { type: "boolean" } },
+};
+
+/** Render final no contêiner isolado (sem rede, kit só leitura). `isolatedRun` de programmatic-video-host.mjs. */
+export async function renderDesignKit({ kit, out, isolatedRun, chown }) {
+  await mkdir(out, { recursive: true });
+  // texto.json → texto obrigatório conferido (o mesmo que o render.mjs do designer faz).
+  const brief = JSON.parse(await readFile(join(kit, "src", "brief.json"), "utf8"));
+  try {
+    const text = JSON.parse(await readFile(join(kit, "src", "texto.json"), "utf8"));
+    brief.screens = [{ mustInclude: Object.fromEntries(["headline", "support", "cta"].filter((key) => text[key]).map((key) => [key, text[key]])) }];
+    await writeFile(join(kit, "src", "brief.json"), JSON.stringify(brief));
+  } catch { /* sem texto.json: fica o do preparo */ }
+  if (chown) await chown([kit, out]);
+  const started = Date.now();
+  const run = await isolatedRun({ name: "arte", mounts: [{ host: kit, at: "/kit" }, { host: out, at: "/out", rw: true }], args: ["/kit/render-art.mjs"], memory: "4g", timeoutMs: 600_000 });
+  if (!run.result?.ok) return { ok: false, ms: Date.now() - started, error: String(run.result?.error ?? run.stderr ?? "render sem resultado").slice(-600), kind: run.result?.kind };
+  const checks = JSON.parse(await readFile(join(out, "checks.json"), "utf8").catch(() => "{}"));
+  return { ok: true, ms: Date.now() - started, file: join(out, "arte-1.png"), problems: run.result.problems ?? [], checks };
+}
+
+/**
+ * Evidência do Quality Gate a partir da MEDIÇÃO do render (checks.json do kit): telas reais (caixa e escala sobre o arquivo),
+ * produto, logo e texto. Nada declarado pelo designer entra aqui — só o que o DOM renderizado mostrou.
+ */
+export function designEvidence(checks, inventory) {
+  const probe = (checks?.probes ?? [])[0] ?? {};
+  const problems = (checks?.screens?.[0]?.problems ?? checks?.problems ?? []).map(String);
+  const images = probe.images ?? [];
+  const screens = [];
+  for (const item of inventory.captures) {
+    const shown = images.filter((image) => image.src === item.file).sort((a, b) => b.box.w * b.box.h - a.box.w * a.box.h)[0];
+    if (!shown) continue;
+    screens.push({ captureId: item.id, key: item.key, rect: shown.box, scale: shown.upscale, devicePixelRatio: item.devicePixelRatio ?? 1, feature: item.feature, sourceRegion: { x: 0, y: 0, w: shown.natural?.w ?? item.width, h: shown.natural?.h ?? item.height } });
+  }
+  const productShown = inventory.products.map((item) => ({ item, image: images.filter((image) => image.src === item.file).sort((a, b) => b.box.w * b.box.h - a.box.w * a.box.h)[0] })).find((entry) => entry.image);
+  const logoFiles = new Set(inventory.logos.map((item) => item.file));
+  const logoImage = images.find((image) => logoFiles.has(image.src));
+  const logoProblems = problems.filter((item) => /logo/i.test(item));
+  const overflow = problems.some((item) => /cortado/i.test(item) && !/logo/i.test(item));
+  const margin = problems.some((item) => /borda|fora do quadro/i.test(item) && !/logo/i.test(item));
+  const issues = problems.filter((item) => !/logo/i.test(item) && !/cortado|borda|fora do quadro/i.test(item));
+  return {
+    screens,
+    ...(productShown ? { product: { coverage: Math.round(((productShown.image.box.w * productShown.image.box.h) / (1080 * 1350)) * 1000) / 1000, productCode: productShown.item.productCode, variantLabel: productShown.item.variantLabel } } : {}),
+    logo: { ok: Boolean(logoImage) && !logoProblems.length, ...(logoImage ? { rect: logoImage.box, file: logoImage.src } : {}), ...(logoProblems.length ? { detail: logoProblems.join("; ") } : {}) },
+    text: { overflow, marginOk: !margin, issues },
+    texts: (probe.texts ?? []).map((item) => ({ text: item.text, size: item.fontSize, family: item.family, box: item.box })).slice(0, 20),
+    problems,
+  };
+}
+
+/** Copia para o kit só o que o designer pode devolver (código e imagens dele), de `from` (pasta de retorno). */
+export async function adoptReturn(from, kit) {
+  const adopted = [];
+  const walk = async (dir, prefix = "") => {
+    for (const entry of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
+      const rel = `${prefix}${entry.name}`;
+      if (entry.isDirectory()) { if (SAFE_NAME.test(entry.name) && entry.name !== "fonts" && entry.name !== "node_modules") await walk(join(dir, entry.name), `${rel}/`); continue; }
+      if (!RETURN_FILES.test(rel) || rel.split("/").some((part) => !SAFE_NAME.test(part) || part === "..")) continue;
+      if (/^src\/(brief\.(json|ts)|index\.tsx)$/.test(rel)) continue; // raiz de medição e briefing são da Vorix
+      await mkdir(join(kit, ...rel.split("/").slice(0, -1)), { recursive: true });
+      await copyFile(join(dir, entry.name), join(kit, ...rel.split("/")));
+      adopted.push(rel);
+    }
+  };
+  await walk(from);
+  return adopted;
+}
+
+/** Texto aprovado que o designer manteve (texto.json do retorno) — palavras iguais às do Diretor? */
+export function keptApprovedText(approved, returned) {
+  const norm = (text) => String(text ?? "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^a-z0-9%$,.]+/g, " ").trim();
+  return ["headline", "support", "cta"].every((key) => norm(approved?.[key]) === norm(returned?.[key] ?? approved?.[key]));
+}
+
+// ------------------------------------------------------------------------------------------------ peça completa por IA
+
+/** Pedido ao GPT Image para o anúncio INTEIRO (porta genérica do método D da comparativa). */
+export function fullAdPrompt({ pkgText, brandName, inventory, fixes = [], previous = false }) {
+  return list([
+    `Você é o DIRETOR DE ARTE de uma grande agência e vai produzir, com a ferramenta nativa de geração de imagem, UM anúncio de feed (4:5) COMPLETO para ${brandName}: imagem, luz, composição, elementos gráficos e a TIPOGRAFIA com o texto aprovado.`,
+    pkgText,
+    `AUTONOMIA: a cena, a linguagem visual, a composição, a tipografia e o uso das cores são decisão sua. Publicidade de alto nível que vende, não apresentação de software, slide ou template.`,
+    `IMAGENS ANEXAS (na ordem): ${[...inventory.captures.map((item) => `${item.file} (tela real: ${item.label ?? item.key})`), ...inventory.products.map((item) => `${item.file} (foto oficial do produto)`), "logo oficial (só para conhecer a marca — NÃO desenhe logotipo)", ...inventory.references.map((item) => `${item.file} (referência de excelência — não copiar)`)].join(" | ")}${previous ? " | por último: a sua versão anterior" : ""}.`,
+    `FORMATO: gere em retrato 1024×1536; a peça final é um recorte 4:5 (1080×1350) que perde ~17% da altura. Você decide ONDE fica o recorte: frame_offset = 0 (encostado no topo), 0.5 (centro) ou 1 (encostado embaixo). Componha sabendo disso e mantenha margem de segurança no texto.`,
+    `TEXTO NA IMAGEM: escreva SÓ o texto aprovado, com ortografia e acentos corretos, tipografia profissional e legível no celular; nenhuma outra palavra.`,
+    `ATIVOS OFICIAIS APLICADOS DEPOIS, COM FIDELIDADE: (1) LOGO — não desenhe logotipo; escolha um canto (logo_corner) e deixe ali uma área limpa (~24% da largura × 10% da altura) — o sistema aplica o arquivo oficial na versão adequada ao fundo. (2) TELA REAL (opcional) — se a ideia mostrar o produto digital, NÃO desenhe interface: deixe um espaço (tela de aparelho, janela, quadro) e declare em screen_insert.use=true o retângulo box (frações 0..1 do quadro FINAL 4:5), a captura (material = nome do arquivo) e o recorte crop (frações 0..1 da captura, mesma proporção do box); o sistema cola ali a captura real, exata. Sem tela: use=false.`,
+    fixes.length ? `CORREÇÃO DESTA RODADA (revisão da versão anterior): ${fixes.slice(0, 8).join(" | ")} — corrija sem perder o que estava bom.` : "",
+    `Gere UMA imagem. Não leia arquivos nem habilidades antes. Responda JSON: concept, copy (o texto exato da imagem), image (caminho absoluto da imagem gerada), logo_corner, screen_insert, frame_offset (0..1), decisions.`,
+  ]);
+}
+
+const fraction = { type: "object", additionalProperties: false, required: ["x", "y", "w", "h"], properties: { x: { type: "number" }, y: { type: "number" }, w: { type: "number" }, h: { type: "number" } } };
+export const fullAdSchema = {
+  type: "object", additionalProperties: false, required: ["concept", "copy", "image", "logo_corner", "screen_insert", "frame_offset", "decisions"],
+  properties: {
+    concept: conceptSchema, copy: copySchema, image: { type: "string" },
+    logo_corner: { type: "string", enum: ["top_left", "top_right", "bottom_left", "bottom_right"] }, frame_offset: { type: "number" },
+    screen_insert: { type: "object", additionalProperties: false, required: ["use", "material", "crop", "box", "radius"], properties: { use: { type: "boolean" }, material: { type: "string" }, crop: fraction, box: fraction, radius: { type: "integer" } } },
+    decisions: { type: "array", items: { type: "string" } },
+  },
+};
+
+/**
+ * Montagem da peça completa: enquadra no 4:5 onde o gerador pediu, cola a tela real declarada (arquivo exato) e aplica o
+ * logo oficial pela luminância do canto. Devolve as operações para o imgtool (caminhos relativos a `root`) e a leitura da
+ * evidência a partir dos resultados.
+ */
+export function fullAdOps({ raw, answer, inventory, kitPublic, out }) {
+  const clamp = (value) => Math.min(1, Math.max(0, Number(value)));
+  const fit = join(out, "enquadrada.png");
+  const ops = [{ op: "fit45", in: raw, out: fit, ...(Number.isFinite(answer.frame_offset) ? { offset: clamp(answer.frame_offset) } : {}) }];
+  let base = fit;
+  const insert = answer.screen_insert?.use ? answer.screen_insert : undefined;
+  const capture = insert ? inventory.captures.find((item) => item.file === insert.material || insert.material?.startsWith(item.file.replace(/\.\w+$/, ""))) : undefined;
+  if (capture) {
+    const box = { x: clamp(insert.box.x), y: clamp(insert.box.y), w: clamp(insert.box.w), h: clamp(insert.box.h) };
+    ops.push({ op: "paste", in: fit, out: join(out, "tela.png"), src: join(kitPublic, capture.file), crop: insert.crop, box, radius: insert.radius });
+    base = join(out, "tela.png");
+  }
+  const logos = inventory.logos.map((item) => ({ file: join(kitPublic, item.file), backgrounds: item.backgrounds?.length ? item.backgrounds : ["LIGHT"] }));
+  ops.push({ op: "logo", in: base, out: join(out, "final.png"), corner: answer.logo_corner, width: 230, margin: 54, logos });
+  return { ops, capture };
+}
+
+/** Evidência da peça completa a partir dos resultados do imgtool (colagem medida e logo aplicado). */
+export function fullAdEvidence(results, capture) {
+  const paste = capture ? results.find((item) => item.box && item.crop) : undefined;
+  const logo = results.at(-1);
+  // Escala da tela na arte = px da arte por px da captura (a colagem usa "cover": vale o maior fator).
+  const screens = paste ? [{ captureId: capture.id, key: capture.key, rect: { x: paste.box.left, y: paste.box.top, w: paste.box.width, h: paste.box.height },
+    scale: Math.max(paste.box.width / paste.crop.width, paste.box.height / paste.crop.height), devicePixelRatio: capture.devicePixelRatio ?? 1, feature: capture.feature,
+    sourceRegion: { x: paste.crop.left, y: paste.crop.top, w: paste.crop.width, h: paste.crop.height } }] : [];
+  return { screens, logo: { ok: Boolean(logo?.box), rect: logo?.box ? { x: logo.box.x, y: logo.box.y, w: logo.box.w, h: logo.box.h } : undefined, detail: logo?.variant ? `versão ${logo.variant.split("/").pop()} (luminância do canto ${logo.lum})` : undefined } };
+}
+
+/** Texto desenhado pelo gerador conferido por OCR: o que falta do texto aprovado (palavras ≥ 3 letras). */
+export function ocrTextGaps(approved, ocrText) {
+  const norm = (text) => String(text ?? "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const read = ` ${norm(ocrText)} `;
+  const gaps = [];
+  for (const key of ["headline", "support", "cta"]) {
+    const words = norm(approved?.[key]).split(" ").filter((word) => word.length >= 3);
+    if (!words.length) continue;
+    const missing = words.filter((word) => !read.includes(` ${word} `) && !read.includes(word));
+    if (missing.length / words.length > 0.25) gaps.push({ field: key, missing });
+  }
+  return gaps;
+}
+
+// ------------------------------------------------------------------------------------------------ sessão no servidor
+
+/**
+ * Sessão do designer no CONTÊINER do servidor (porta da prova comparativa): imagem do worker, só leitura, tmpfs, sem
+ * capacidades, usuário 1000, kit montado em /kit e saída em /out. Claude: rede do estúdio de vídeo (proxy só para a
+ * Anthropic) e token do servidor; GPT: rede própria (proxy só para a OpenAI) e cópia TEMPORÁRIA da credencial do Codex,
+ * apagada no fim. Devolve a resposta do designer e o consumo medido. `deps` injeta processo, caminhos e credenciais.
+ */
+export async function designerContainerSession({ agent, kit, out, prompt, deps }) {
+  const { run, image = "zuno-video-worker:latest", minutes = 30, turns = 60, claude, codex } = deps;
+  const studioOut = join(out, "estudio"), home = join(out, `home-${agent}`);
+  for (const dir of [studioOut, home]) await mkdir(dir, { recursive: true });
+  const id = `vorix-sbx-design-${agent}-${Date.now()}`;
+  const common = ["run", "--rm", "-i", "--name", id, "--read-only", "--tmpfs", "/tmp:rw,exec,size=3g", "--shm-size", "1g", "--cpus", "4", "--memory", "5g", "--memory-swap", "5g", "--pids-limit", "1024",
+    "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--user", "1000:1000", "-w", "/kit", "-v", `${kit}:/kit:rw`, "-v", `${studioOut}:/out:rw`, "-e", "NO_PROXY=localhost,127.0.0.1"];
+  const env = { PATH: process.env.PATH ?? "/usr/bin:/bin" };
+  let args;
+  if (agent === "claude") {
+    env.CLAUDE_CODE_OAUTH_TOKEN = (await readFile(claude.token, "utf8")).trim();
+    args = [...common, "--network", claude.network, "-e", `HTTPS_PROXY=${claude.proxy}`, "-e", `HTTP_PROXY=${claude.proxy}`, "-e", "HOME=/home/estudio", "-e", "CLAUDE_CONFIG_DIR=/home/estudio/.claude",
+      "-e", "DISABLE_AUTOUPDATER=1", "-e", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "-e", "CLAUDE_CODE_OAUTH_TOKEN", "-v", `${home}:/home/estudio:rw`, "-v", `${claude.tools}:/opt/claude-tools:ro`,
+      "--entrypoint", "/opt/claude-tools/node_modules/.bin/claude", image, "-p", "--output-format", "json", "--json-schema", JSON.stringify(designerSchema), "--permission-mode", "bypassPermissions",
+      "--no-session-persistence", "--strict-mcp-config", "--max-turns", String(turns), "--disallowedTools", "WebSearch,WebFetch,Task,Agent", "--model", claude.model];
+  } else {
+    await copyFile(codex.auth, join(home, "auth.json"));
+    await writeFile(join(studioOut, "schema.json"), JSON.stringify(designerSchema));
+    args = [...common, "--network", codex.network, "-e", `HTTPS_PROXY=${codex.proxy}`, "-e", `HTTP_PROXY=${codex.proxy}`, "-e", "HOME=/codexhome", "-e", "CODEX_HOME=/codexhome", "-v", `${home}:/codexhome:rw`,
+      "-v", `${codex.tools}:/opt/codex-tools:ro`, "--entrypoint", "/opt/codex-tools/node_modules/.bin/codex", image,
+      "--ask-for-approval", "never", "exec", "-c", `model_reasoning_effort="${codex.effort ?? "medium"}"`, "--model", codex.model, "--sandbox", "danger-full-access", "--skip-git-repo-check", "--cd", "/kit", "--json", "--output-schema", "/out/schema.json", "-"];
+  }
+  await run("chown", ["-R", "1000:1000", out, kit]);
+  const started = Date.now();
+  try {
+    const result = await run("timeout", [String(minutes * 60), "docker", ...args], { input: prompt, timeoutMs: minutes * 60_000 + 60_000, env });
+    return { stdout: result.stdout, stderr: result.stderr, code: result.code, ms: Date.now() - started };
+  } finally {
+    await run("docker", ["rm", "-f", id]);
+    await rm(join(home, "auth.json"), { force: true });
+  }
+}
+
+/** Processo com saída capturada (nunca rejeita): { code, stdout, stderr }. */
+export function runCapture(program, args, { input, timeoutMs = 600_000, env } = {}) {
+  return new Promise((resolve) => {
+    const child = spawn(program, args, { stdio: ["pipe", "pipe", "pipe"], ...(env ? { env } : {}) });
+    const out = [], err = [];
+    const timer = setTimeout(() => child.kill("SIGKILL"), timeoutMs);
+    child.stdout.on("data", (bytes) => out.push(bytes));
+    child.stderr.on("data", (bytes) => err.push(bytes));
+    child.stdin.on("error", () => undefined);
+    child.once("error", (error) => { clearTimeout(timer); resolve({ code: -1, stdout: "", stderr: String(error?.message ?? error) }); });
+    child.once("close", (code) => { clearTimeout(timer); resolve({ code, stdout: Buffer.concat(out).toString("utf8"), stderr: Buffer.concat(err).toString("utf8") }); });
+    child.stdin.end(input ?? "");
+  });
+}

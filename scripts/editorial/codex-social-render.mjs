@@ -481,6 +481,9 @@ export async function placeLogo({ raw, box, align, logos, logoConfig, darkest, l
 export const DEFAULT_TITLE_FACE = "space-grotesk";
 
 export async function renderArt(request) {
+  // ARTE PRONTA (07/12/2026): estratégia que produz a peça inteira (peça completa por IA, designer programático, híbrida)
+  // não passa pelo compositor — só pelo MESMO Quality Gate (ver renderFinishedArt).
+  if (request.finishedArt) return renderFinishedArt(request);
   // COMPOSIÇÃO LIVRE (08/12/2026): a especificação do Diretor manda; os moldes ficam para quem não tem uma (ver renderFreeArt).
   if (request.layoutSpec) return renderFreeArt(request);
   const { base, catalogPhotos, profile, body, layout, logoPlacement, protectedAreas, logoConfig } = request;
@@ -999,6 +1002,66 @@ export async function renderFreeArt(request) {
 }
 
 const b64 = (value) => Buffer.from(value, "base64");
+
+/**
+ * ARTE PRONTA (07/12/2026) — Quality Gate de uma peça que outra estratégia produziu inteira. Nada é recomposto: a imagem
+ * vira o JPEG 1080×1350 do feed e é MEDIDA como as do compositor — tela real (luminância, bordas e corpo do texto da
+ * interface pela escala declarada), logo oficial (aplicação medida pela estratégia), texto (margem, corte e leitura OCR
+ * feitos pela estratégia), paleta da marca quando ela exige fundo, variedade contra as peças recentes e a revisão por
+ * critérios. O veredito leva o SHA-256 desta imagem: o backend só aceita exatamente ela.
+ *   request.finishedArt = { image, operation, archetype, textLayout?, screens?: [{ captureId, rect, scale, devicePixelRatio?,
+ *     feature?, sourceRegion? }], product?: { coverage, productCode?, variantLabel? }, logo: { ok, detail?, rect? },
+ *     text: { marginOk?, overflow?, issues?: string[], coversProduct? }, texts?: [...] }
+ */
+export async function renderFinishedArt(request) {
+  const art = request.finishedArt;
+  const { evaluateFidelityGate } = await dist("application/creative-engine/creative-fidelity-gate.js");
+  const { assessVariety } = await dist("application/creative-engine/visual-variety.js");
+  const { evaluateSceneBackground, fingerprintArt, measureScreen } = await dist("infrastructure/media/creative/measure-fidelity.js");
+  const { sha256Hex } = await dist("application/creative-engine/publication-guard.js");
+  const source = b64(art.image);
+  const meta = await sharp(source).metadata();
+  // Peça fora do 4:5 exato (gerador em 1024×1536 já enquadrado pela estratégia, ou PNG do designer): só redimensiona.
+  const jpeg = await sharp(source).rotate().flatten({ background: "#ffffff" }).resize(WIDTH, HEIGHT, { fit: "cover", position: "centre" }).jpeg({ quality: 92 }).toBuffer();
+  const round = (value) => Math.round(value * 100) / 100;
+  const identity = request.profile?.identity;
+  const colors = (identity?.colors ?? []).filter((color) => /^#[\da-f]{6}$/i.test(color.hex));
+  const { fidelity } = request;
+  const evidence = { operation: art.operation ?? fidelity?.operation ?? "ai_generation", transmittedReferenceIds: fidelity?.transmittedReferenceIds ?? [] };
+  const screens = (art.screens ?? []).filter((item) => item?.rect?.w > 0 && item?.rect?.h > 0);
+  const focal = [...screens].sort((a, b) => b.rect.w * b.rect.h - a.rect.w * a.rect.h)[0];
+  if (focal) {
+    const rect = { x: Math.max(0, Math.round(focal.rect.x)), y: Math.max(0, Math.round(focal.rect.y)), w: Math.round(focal.rect.w), h: Math.round(focal.rect.h) };
+    rect.w = Math.max(1, Math.min(rect.w, WIDTH - rect.x)); rect.h = Math.max(1, Math.min(rect.h, HEIGHT - rect.y));
+    const measured = await measureScreen(jpeg, rect);
+    // Corpo do texto da interface na arte: 13 px CSS × densidade da captura × escala (mesma conta do compositor).
+    const renderedTextPx = Number.isFinite(focal.scale) ? 13 * (focal.devicePixelRatio ?? 1) * focal.scale : undefined;
+    evidence.screen = { composited: true, captureId: focal.captureId, luminanceStd: measured.luminanceStd, edgeDensity: measured.edgeDensity, legibilityScale: focal.scale, ...(renderedTextPx ? { renderedTextPx } : {}), captureFeature: focal.feature, ...(focal.sourceRegion ? { sourceRegion: focal.sourceRegion } : {}) };
+  }
+  if (art.product) evidence.product = { composited: true, coverage: art.product.coverage, usedProductCode: art.product.productCode, usedVariant: art.product.variantLabel };
+  evidence.text = { ...(art.text?.overflow ? { overflow: true } : {}), ...(art.text?.marginOk === false ? { marginOk: false } : {}), ...(art.text?.coversProduct ? { coversProduct: true } : {}), issues: (art.text?.issues ?? []).map(String).slice(0, 8) };
+  evidence.logo = { ok: art.logo?.ok === true, warnings: art.logo?.detail ? [String(art.logo.detail).slice(0, 200)] : [] };
+  const fingerprint = await fingerprintArt(jpeg, { archetype: art.archetype ?? "estrategia", textLayout: art.textLayout ?? "free", productCount: art.product ? 1 : 0, ...(fidelity?.seriesKey ? { seriesKey: fidelity.seriesKey } : {}) });
+  evidence.variety = assessVariety(fingerprint, request.history ?? []);
+  if (fidelity?.aiReview) evidence.aiReview = fidelity.aiReview;
+  const strictBackground = /fundo\s+sempre\s+(?:preto|escuro|azul[- ]marinho)/i.test(identity?.notes ?? "") ? "dark" : /fundo\s+sempre\s+claro|nunca\s+escuro/i.test(identity?.notes ?? "") ? "light" : undefined;
+  if (fidelity?.spec?.mode === "conceptual" || fidelity?.sceneReviewRequired === true) {
+    evidence.scene = { reviewRequired: fidelity?.sceneReviewRequired === true, review: fidelity?.sceneReview,
+      paletteIssue: strictBackground ? await evaluateSceneBackground(jpeg, { tone: strictBackground, colors: colors.map(({ hex }) => hex), protectedRects: screens.map((item) => ({ kind: "screen", ...item.rect })) }) : undefined };
+  }
+  const gate = fidelity?.spec ? { ...evaluateFidelityGate(fidelity.spec, evidence), imageSha256: sha256Hex(jpeg) } : undefined;
+  const preview = (await sharp(jpeg).resize({ width: 720 }).jpeg({ quality: 82 }).toBuffer()).toString("base64");
+  // Trechos de tela real mostrados (para a revisão conferir a fidelidade no original).
+  const captures = request.captures ?? {};
+  const shown = screens.filter((item) => captures[item.captureId]?.data && item.sourceRegion);
+  const capturePreview = shown.length ? await cropSheet(shown.map((item) => ({ data: captures[item.captureId].data, region: item.sourceRegion, label: `tela real ${captures[item.captureId].key ?? item.captureId} — trecho ${item.sourceRegion.w}×${item.sourceRegion.h} px` }))) : undefined;
+  const quality = {
+    layout: "estrategia", structure: { archetype: art.archetype ?? "estrategia", textLayout: art.textLayout ?? "free" }, source: { width: meta.width, height: meta.height, format: meta.format },
+    texts: (art.texts ?? []).slice(0, 20), logo: { ...(art.logo ?? {}) }, screens: screens.map((item) => ({ captureId: item.captureId, rect: item.rect, scale: round(item.scale ?? 0) })),
+    warnings: [...(art.logo?.detail ? [String(art.logo.detail).slice(0, 200)] : [])],
+  };
+  return { image: jpeg.toString("base64"), preview, ...(capturePreview ? { capturePreview } : {}), quality, ...(gate ? { gate } : {}), fingerprint, evidence: { ...evidence, ...(focal ? { screenRect: focal.rect } : {}) } };
+}
 
 /** Base da peça pelo arquétipo planejado, com os arquivos originais (ver compositions.ts). */
 async function composeBase(spec, tones) {

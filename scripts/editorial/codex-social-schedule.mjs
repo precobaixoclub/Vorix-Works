@@ -19,6 +19,8 @@ import { knowledgeForIdea, knowledgeLines, loadBrandKnowledge } from "./brand-kn
 import { loadCreativeReferences, referenceLines } from "./creative-references.mjs";
 import { createRelay, NO_PHOTO_LINE, relayModelFor, relayUsageRow } from "./ai-relay.mjs";
 import { capabilitiesForBrief, describeProvider, directorSchemaFor } from "./ai-providers.mjs";
+import { availableStrategies, pickStrategy, STRATEGIES, strategyBriefLines, usesOwnProduction, withStrategy } from "./creative-strategies.mjs";
+import { adoptReturn, designEvidence, designerContainerSession, designerPrompt, designerSchema, designPackage, fullAdEvidence, fullAdOps, fullAdPrompt, fullAdSchema, IMGTOOL, keptApprovedText, ocrTextGaps, prepareDesignKit, renderDesignKit, runCapture } from "./design-studio.mjs";
 
 const basedir = new URL("./", import.meta.url);
 const agentHome = "/var/lib/vorix-codex";
@@ -438,7 +440,8 @@ async function generate(jobDir, schema, prompt, references, engine = CODEX_ENGIN
   let found;
   try { found = await resolveGeneratedImage({ claimed: plan?.image, threadId: parsed.threadId, generatedDir, startedMs }); }
   catch (error) { throw new Error(`${error.message}${last ? ` (resposta: ${String(last).replace(/\s+/g, " ").slice(0, 200)})` : " (Codex não devolveu a base visual)"}`); }
-  return { asset: found.asset, ...(found.recovered ? { recovered: found.recovered } : {}), layout: plan?.layout ?? "top", logoPlacement: plan?.logoPlacement ?? "bottom_right", protectedAreas: Array.isArray(plan?.protectedAreas) ? plan.protectedAreas : [] };
+  // `answer`: a resposta inteira do gerador (a peça completa por IA lê canto do logo, encaixe da tela e recorte).
+  return { asset: found.asset, answer: plan, ...(found.recovered ? { recovered: found.recovered } : {}), layout: plan?.layout ?? "top", logoPlacement: plan?.logoPlacement ?? "bottom_right", protectedAreas: Array.isArray(plan?.protectedAreas) ? plan.protectedAreas : [] };
 }
 
 async function submitArt(key, idea, brand, images, quality, extra = {}) {
@@ -847,6 +850,12 @@ async function runWorkspace(workspaceId) {
     const verifiedFacts = [];
     let copySource = [idea.title, idea.keyMessage, ...(selection.ideaBrief?.layered ? [] : [idea.concept]), idea.commercialObjective, idea.targetAudience, idea.cta, idea.caption, ...(selection.ideaBrief?.layered ? [] : [idea.visualDirection])].filter(Boolean).join("\n");
     let directorCalls = 0;
+    // ESTRATÉGIAS DE PRODUÇÃO (07/12/2026, creative-strategies.mjs): o que esta execução oferece ao Diretor. Sem estratégia
+    // nova ligada, nada muda (nem o pedido, nem o schema, nem o caminho).
+    const strategyFreeLayout = FREE_LAYOUT && Boolean(selection.creativeBrief?.freeLayout);
+    const strategyOffer = availableStrategies({ capabilities: providerCaps, singleImage: plan.screens.length === 1 && idea.format !== "carousel", redo: Boolean(redo), freeLayout: strategyFreeLayout, quotaBlocked: Boolean(codexQuota) });
+    // Leitura OCR de cada tela real (S1…): vai também ao designer.
+    const assetReadings = new Map();
     // Última resposta válida do Diretor (base da revisão de arte enxuta: só o layout muda; conceito, texto e legenda ficam).
     let lastDirectorRaw;
     const directionFrom = (raw) => callContainer(backend, { ...key, action: "creative_direction", raw, footage: selection.creativeBrief.footage, recentConcepts: selection.creativeBrief.recentConcepts,
@@ -856,10 +865,10 @@ async function runWorkspace(workspaceId) {
     const consultDirector = async (note, step = note ? "diretor-replanejamento" : "diretor", extraImages = []) => {
       directorCalls += 1;
       const extraLine = extraImages.length ? `\nIMAGENS FINAIS DESTE PEDIDO (depois das citadas acima): ${extraImages.map((item, index) => `imagem ${screenImages.length + index + 1} = ${item.label}`).join("; ")}.` : "";
-      const raw = await reviewWithCodex(jobDir, { images: [...screenImages, ...extraImages.map((item) => item.path)], prompt: note ? `${directionPrompt}\n\n${note}${extraLine}` : directionPrompt, schema: directorSchemaFor(selection.creativeBrief.schema, providerCaps), step, engine: CODEX_ENGINE.creative, audit, auditName: `${String(directorCalls).padStart(2, "0")}-${step}` });
+      const raw = await reviewWithCodex(jobDir, { images: [...screenImages, ...extraImages.map((item) => item.path)], prompt: note ? `${directionPrompt}\n\n${note}${extraLine}` : directionPrompt, schema: withStrategy(directorSchemaFor(selection.creativeBrief.schema, providerCaps), strategyOffer.offered), step, engine: CODEX_ENGINE.creative, audit, auditName: `${String(directorCalls).padStart(2, "0")}-${step}` });
       const chosen = raw ? await directionFrom(raw) : undefined;
       if (chosen?.direction) lastDirectorRaw = raw;
-      return chosen?.direction ? chosen : undefined;
+      return chosen?.direction ? { ...chosen, ...(raw?.strategy ? { strategyChoice: raw.strategy } : {}) } : undefined;
     };
     /**
      * REVISÃO DE DIREÇÃO DE ARTE ENXUTA (06/12/2026, prova CMKV-030): antes a revisão chamava o Diretor inteiro — sem ver a
@@ -959,6 +968,7 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
             const file = join(jobDir, `leitura-${item.key}.png`);
             await writeFile(file, Buffer.from(assets[item.id].data, "base64"), { mode: 0o644 });
             const lines = await ocrLines(file);
+            if (lines) assetReadings.set(item.key, factLines(lines));
             return lines ? { key: item.key, lines: factLines(lines) } : undefined;
           } catch { return undefined; }
         }));
@@ -990,6 +1000,8 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
         directionPrompt = `${directionPrompt}\n${NO_PHOTO_LINE}`;
         degradations.push({ step: "fotografia gerada (GPT Image)", required: false, reason: "provedor Claude (relay) não gera imagem", effect: "o Diretor recebe o limite e escolhe uma estratégia sem foto gerada" });
       }
+      const strategyLines = strategyBriefLines(strategyOffer.offered);
+      if (strategyLines.length) directionPrompt = [directionPrompt, ...strategyLines].join(String.fromCharCode(10));
       direction = await consultDirector();
       // Uma nova tentativa (resposta vazia/inválida acontece); depois, a falta do Diretor é decidida abaixo.
       if (!direction && !codexQuota) {
@@ -1004,6 +1016,10 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
         detail: (direction ? `${direction.record.name} (${direction.record.language})${direction.direction.typography ? ` · fonte ${direction.direction.typography.face}` : ""} · ${directionDecisionLabel(direction.direction.decision)}${direction.direction.warnings.length ? ` · ${direction.direction.warnings.join("; ")}` : ""}` : "sem direção: segue o plano da pauta").slice(0, 300) });
     }
     await ledger.checkpoint("diretor", { director: direction?.record ? { ...direction.record, ...(direction.direction?.mustShow?.length ? { mustShow: direction.direction.mustShow } : {}) } : null });
+    // Estratégia desta peça: a do Diretor (quando oferecida); sem escolha, o caminho de antes. Registrada só quando houve oferta.
+    const strategy = pickStrategy({ strategy: direction?.strategyChoice }, strategyOffer.offered, { freeLayout: strategyFreeLayout });
+    if (strategyOffer.choosing) operations.push({ step: "estratégia de produção", operation: "creative_strategy", engine: AI_ENGINE, outcome: "ok",
+      detail: `${strategy.id} — ${STRATEGIES[strategy.id]?.label ?? ""} (${strategy.source})${strategy.reason ? `: ${strategy.reason}` : ""} · oferecidas: ${strategyOffer.offered.join(", ")}${strategyOffer.refused.length ? ` · fora: ${strategyOffer.refused.map((item) => `${item.id} (${item.reason})`).join("; ")}` : ""}`.slice(0, 600) });
     // SEM DIRETOR (07/12/2026): antes seguia "o plano da pauta" em silêncio — e o resgate conceitual decidia a peça. Fora do
     // produto físico (cuja peça é a foto real do catálogo), o conceito é obrigatório: a peça para e é retomada depois.
     const directorExpected = (!redo || redo.reconsiderConcept) && selection.creativeBrief && !loginError && !probeImage;
@@ -1337,6 +1353,192 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
       contract, locateMustShow, recapture: recaptureScreen, inspectCapture, ...(generation ? { reuse: generation } : {}), seriesKey: planned.spec.seriesKey,
       maxGenerations: Math.max(0, 2 - freeGenerations), onRender: auditRender(i + 1, tag), contested, previewOnly,
     }))();
+    // ESTRATÉGIAS FORA DO COMPOSITOR (07/12/2026, creative-strategies.mjs + design-studio.mjs): designer programático, peça
+    // completa por IA e produção híbrida produzem a arte INTEIRA; o piloto renderiza/monta no contêiner isolado e a peça passa
+    // pelo MESMO Quality Gate (renderFinishedArt: tela real, logo, texto, variedade, paleta, SHA), pela revisão por critérios
+    // (com a régua do cliente e as referências), pelo OCR do texto exigido, pela revisão final, refação e aprovação.
+    // Uma correção fundamentada por padrão (VORIX_STRATEGY_ROUNDS=2) e a MELHOR versão preservada.
+    const STRATEGY_ROUNDS = Math.max(1, Math.min(3, Number(process.env.VORIX_STRATEGY_ROUNDS) || 2));
+    const produceStrategy = async (i, planned, screenHistory) => {
+      const id = strategy.id;
+      const started = Date.now();
+      const host = await import(new URL("programmatic-video-host.mjs", basedir).href);
+      const root = join(jobDir, "estrategia");
+      await rm(root, { recursive: true, force: true });
+      await mkdir(root, { recursive: true });
+      const kit = join(root, "kit");
+      const attempts = [];
+      const own = async (...paths) => { for (const path of paths) await runCapture("chown", ["-R", "1000:1000", path]); };
+      const imgOps = async (ops) => {
+        const file = join(root, `ops-${Date.now()}.json`);
+        await writeFile(file, JSON.stringify(ops));
+        await own(root);
+        const run = await host.isolatedRun({ name: "img", mounts: [{ host: root, at: "/w", rw: true }, { host: IMGTOOL, at: "/t/imgtool.mjs" }], args: ["/t/imgtool.mjs", `/w/${basename(file)}`], memory: "2g", timeoutMs: 300_000 });
+        await rm(file, { force: true });
+        if (!run.result?.ok) throw new Error(`operação de imagem: ${String(run.result?.error ?? run.stderr ?? "").slice(-300)}`);
+        return run.result.results;
+      };
+      const note = (outcome, detail, extra = {}) => operations.push({ step: `tela ${i + 1}`, operation: "creative_strategy_production", engine: STRATEGIES[id].engine, outcome, durationMs: Date.now() - started, detail: String(detail).slice(0, 600), ...extra });
+      const target = plan.screens[i].screen ?? {};
+      const copy = { headline: target.headline ?? "", support: target.body ?? "", cta: target.cta ?? "" };
+      // Ativos reais: as telas oferecidas ao Diretor (capturas inteiras + leitura OCR) e as fotos oficiais do produto.
+      const captures = [];
+      for (const item of catalog.slice(0, 6)) {
+        const asset = await screenAsset(item.id).catch(() => undefined);
+        if (asset?.data) captures.push({ id: item.id, key: item.key, label: item.label, data: asset.data, width: asset.width ?? item.width, height: asset.height ?? item.height, devicePixelRatio: asset.devicePixelRatio ?? item.devicePixelRatio ?? 1, feature: asset.feature, reading: assetReadings.get(item.key) });
+      }
+      const productFiles = freeProducts();
+      const products = (selection.productCatalog ?? []).filter((item) => productFiles[item.id]).map((item) => ({ id: item.id, key: item.key, label: item.label, data: productFiles[item.id].data, width: item.width, height: item.height, productCode: item.productCode, variantLabel: item.variantLabel }));
+      const references = excellence.map((item) => ({ path: item.path, label: `nota ${item.grade ?? "?"} do cliente${item.brand ? ` (${item.brand})` : ""}${item.note ? ` — ${item.note}` : ""}` }));
+      // PRODUÇÃO HÍBRIDA: a fotografia que o Diretor desenhou (camada "photo" do layout) é gerada antes, sem texto e sem
+      // interface, e entra no kit como G1 — o designer compõe com ela e com os ativos reais.
+      const generated = [];
+      if (id === "producao_hibrida") {
+        const photo = direction?.direction?.layout?.spec?.background?.kind === "photo";
+        const made = photo ? await generateAi({ spec: planned.spec, archetype: "livre", instruction: planned.instruction, layoutSpec: direction.direction.layout.spec, transmitted: [], cause: "produção híbrida" }).catch((error) => { note("failed", `geração da foto: ${String(error?.message ?? error).slice(0, 200)}`); return undefined; }) : undefined;
+        if (made?.base) {
+          const path = join(root, "gerada-1.png");
+          await writeFile(path, Buffer.from(made.base, "base64"));
+          const size = imageSize(await readFile(path));
+          generated.push({ path, label: `fotografia gerada para esta peça (cena do conceito, sem texto)${size ? ` ${size.width}×${size.height}` : ""}`, width: size?.width, height: size?.height });
+        } else note("kept", photo ? "foto da cena indisponível — o designer compõe só com os ativos reais" : "o layout do Diretor não pede fotografia — o designer compõe só com os ativos reais");
+      }
+      const palette = (brand.profile?.identity?.colors ?? []).filter((color) => color?.hex).map((color) => ({ name: color.name, hex: color.hex, role: color.role }));
+      const inventory = await prepareDesignKit({ kit, brandName: brand.name, palette, logos: brand.logos ?? [], captures, products, references, generated, copy });
+      // Logo NEGATIVA (branca, mesma forma e alfa) quando não há versão oficial para fundo escuro.
+      const primaryLogo = inventory.logos[0];
+      if (primaryLogo && !inventory.logos.some((item) => (item.backgrounds ?? []).includes("DARK")) && primaryLogo.file.endsWith(".png")) {
+        await imgOps([{ op: "negative", in: `kit/public/${primaryLogo.file}`, out: "kit/public/logo-negativo.png" }]).then(() => {
+          inventory.logos.push({ file: "logo-negativo.png", variant: "NEGATIVE", backgrounds: ["DARK"], derived: true });
+          if (!primaryLogo.backgrounds?.length) primaryLogo.backgrounds = ["LIGHT"];
+        }).catch(() => undefined);
+        await writeFile(join(kit, "inventario.json"), JSON.stringify(inventory, null, 1));
+      }
+      const pkgText = designPackage({ contractText: contractBrief(contract, { screenIndex: i, total: plan.screens.length }), concept: direction?.record, layoutIntent: direction?.layoutSummary, strategyReason: strategy.reason,
+        copy, identity: brand.profile?.identity ?? {}, facts: [...new Set(verifiedFacts.map(String))], memory: [...(planned.spec?.learned ?? []), ...learnedRejections].slice(0, 8), inventory });
+      const byId = Object.fromEntries(captures.map((item) => [item.id, { data: item.data, key: item.key }]));
+      // Quality Gate da arte pronta (renderFinishedArt) — 1º sem revisão; aprovado tecnicamente, revisão por critérios e o
+      // Gate de novo com ela (o hash confere: a imagem é a mesma).
+      const gateFor = async (image, evidence, sceneReview) => {
+        const shownIds = evidence.screens.map((item) => item.captureId);
+        const firstScreen = captures.find((item) => item.id === shownIds[0]);
+        const productRefs = evidence.product ? products.filter((item) => item.productCode === evidence.product.productCode || !evidence.product.productCode).slice(0, 1).map((item) => ({ id: item.id, role: "product_photo" })) : [];
+        const fidelity = {
+          spec: { mode: planned.spec.mode, subject: firstScreen?.feature ? { kind: "feature", key: firstScreen.feature, label: firstScreen.label ?? planned.spec.subject?.label } : planned.spec.subject,
+            requiredReferences: shownIds.length ? shownIds.map((ref) => ({ id: ref, role: "software_capture" })) : productRefs.length ? productRefs : planned.spec.mode === "software" ? [] : planned.spec.requiredReferences ?? [], blockers: planned.spec.blockers ?? [] },
+          operation: generated.length ? "ai_scene_with_composite" : id === "peca_completa_ia" ? "ai_generation" : "deterministic_composite", archetype: id, transmittedReferenceIds: [...shownIds, ...productRefs.map((item) => item.id)],
+          ...(planned.spec.seriesKey ? { seriesKey: planned.spec.seriesKey } : {}), ...(sceneReview ? { sceneReviewRequired: true, sceneReview } : {}),
+        };
+        return callContainer(renderer, { finishedArt: { image, operation: fidelity.operation, archetype: id, screens: evidence.screens, ...(evidence.product ? { product: evidence.product } : {}), logo: evidence.logo, text: evidence.text, texts: evidence.texts }, fidelity, history: screenHistory, profile: brand.profile, captures: byId });
+      };
+      let best;
+      let fixes = [];
+      let previousRaw;
+      for (let round = 1; round <= STRATEGY_ROUNDS; round += 1) {
+        const out = join(root, `rodada-${round}`);
+        await mkdir(out, { recursive: true });
+        let image, evidence, answer;
+        try {
+          if (id === "peca_completa_ia") {
+            // PEÇA COMPLETA: o GPT Image desenha o anúncio inteiro; a tela real e o logo oficial entram depois, exatos.
+            const schemaFile = join(root, "peca-schema.json");
+            await writeFile(schemaFile, JSON.stringify(fullAdSchema), { mode: 0o644 });
+            const refs = [...inventory.captures.map((item) => join(kit, "public", item.file)), ...inventory.products.map((item) => join(kit, "public", item.file)), ...(primaryLogo ? [join(kit, "public", primaryLogo.file)] : []), ...inventory.references.map((item) => join(kit, "public", item.file)), ...(previousRaw ? [previousRaw] : [])];
+            const prompt = fullAdPrompt({ pkgText, brandName: brand.name, inventory, fixes, previous: Boolean(previousRaw) });
+            await audit.record(`estrategia-peca-r${round}.txt`, prompt);
+            const gen = await generate(jobDir, schemaFile, prompt, refs, CODEX_ENGINE.image);
+            answer = gen.answer ?? {};
+            const raw = join(out, "bruta.png");
+            await writeFile(raw, await readFile(gen.asset));
+            previousRaw = raw;
+            const { ops, capture } = fullAdOps({ raw: `rodada-${round}/bruta.png`, answer, inventory, kitPublic: "kit/public", out: `rodada-${round}` });
+            const results = await imgOps(ops);
+            evidence = fullAdEvidence(results, capture);
+            image = (await readFile(join(out, "final.png"))).toString("base64");
+            // Texto desenhado pelo gerador: OCR local contra o texto aprovado (palavra faltando ou trocada = problema).
+            const lines = await ocrLines(join(out, "final.png")).catch(() => undefined);
+            const gaps = lines ? ocrTextGaps(copy, lines.join(" ")) : [];
+            evidence.text = { issues: gaps.map((gap) => `texto aprovado ausente ou com grafia diferente na arte (${gap.field}): ${gap.missing.join(", ")}`) };
+            if (!lines) evidence.text.issues.push("leitura OCR do texto da arte indisponível — texto não conferido");
+            evidence.problems = evidence.text.issues;
+          } else {
+            // DESIGNER PROGRAMÁTICO (e híbrido): sessão do designer → o piloto adota só o código/imagens que ele devolveu e
+            // renderiza ELE MESMO no contêiner isolado; a medição do DOM é a evidência.
+            const designerStarted = Date.now();
+            if (relay) {
+              const prompt = designerPrompt({ pkgText, workdir: ".", render: "node render-local.mjs", look: "Abra out/arte-1.png com Read", fixes, round, tools: "Para preparar imagens (recorte, máscara, remoção de fundo por limiar, ajuste) use node com sharp e grave o resultado em ./public." });
+              const asked = await relay.ask({ step: `designer-r${round}`, role: "creative", kind: "design", prompt, schema: designerSchema, attach: kit });
+              recordRelayUsage("designer", asked.meta);
+              answer = asked.output;
+              const adopted = await adoptReturn(join(asked.folder, "retorno"), kit);
+              await audit.record(`estrategia-designer-r${round}.json`, { provider: "relay", relayId: asked.meta.id, usage: relayUsageRow(asked.meta), adopted, prompt, response: answer });
+            } else {
+              const agentName = process.env.VORIX_DESIGNER_AGENT === "claude" ? "claude" : "gpt";
+              const prompt = designerPrompt({ pkgText, fixes, round, look: agentName === "gpt" ? "Abra /out/arte-1.png com a ferramenta view_image" : "Abra /out/arte-1.png com Read", tools: "sharp disponível em node (createRequire(\"/app/package.json\")(\"sharp\")) para preparar imagens em /kit/public." });
+              const claudeAsk = await import(new URL("claude-ask.mjs", basedir).href);
+              const studio = await import(new URL("programmatic-studio.mjs", basedir).href);
+              const session = await designerContainerSession({ agent: agentName, kit, out, prompt, deps: { run: runCapture,
+                claude: { token: claudeAsk.CLAUDE.token, network: studio.STUDIO.network, proxy: studio.STUDIO.proxy, tools: studio.STUDIO.tools, model: process.env.VORIX_DESIGNER_CLAUDE_MODEL || "claude-opus-5-5" },
+                codex: { auth: join(agentHome, ".codex/auth.json"), network: "vorix-estudio-gpt", proxy: "http://vorix-estudio-gpt-proxy:3128", tools: new URL("tools", basedir).pathname, model: CODEX_ENGINE.creative.model, effort: "medium" } } });
+              if (agentName === "gpt") {
+                recordCodexUsage("designer", { model: CODEX_ENGINE.creative.model, effort: "medium" }, session.stdout);
+                if (/usage limit|hit your usage/i.test(session.stdout)) noteQuota("usage limit");
+                try { answer = JSON.parse(parseCodexEvents(session.stdout).text ?? "null"); } catch { answer = undefined; }
+              } else {
+                let res; try { res = JSON.parse(session.stdout.trim().split("\n").filter((line) => line.startsWith("{")).at(-1) ?? "null"); } catch { res = undefined; }
+                answer = res?.structured_output;
+              }
+              await audit.record(`estrategia-designer-r${round}.json`, { provider: agentName, ms: session.ms, code: session.code, prompt, response: answer ?? null, stderr: session.stderr.slice(-1500) });
+            }
+            const returned = JSON.parse(await readFile(join(kit, "src", "texto.json"), "utf8").catch(() => "{}"));
+            if (!keptApprovedText(copy, returned)) {
+              // O texto aprovado (conferido contra os fatos) não muda no designer: volta ao aprovado antes do render.
+              await writeFile(join(kit, "src", "texto.json"), JSON.stringify(copy, null, 1));
+              note("kept", "o designer alterou o texto aprovado — restaurado o texto do Diretor (o render confere este)");
+            }
+            const render = await renderDesignKit({ kit, out, isolatedRun: host.isolatedRun, chown: (paths) => own(...paths) });
+            if (!render.ok) throw new Error(`render do designer: ${render.error}`);
+            evidence = designEvidence(render.checks, inventory);
+            image = (await readFile(render.file)).toString("base64");
+            note("ok", `rodada ${round}: designer ${Math.round((Date.now() - designerStarted) / 1000)} s, ${answer?.renders ?? "?"} render(s) dele; medição: ${evidence.problems.length ? evidence.problems.join(" | ") : "sem problemas"}`);
+          }
+        } catch (error) {
+          const detail = String(error?.message ?? error);
+          attempts.push({ attempt: round, archetype: id, outcome: "failed", reason: detail.slice(0, 300) });
+          note("failed", `rodada ${round}: ${detail}`);
+          if (/^(COTA|ORCAMENTO_IA)/.test(detail) || codexQuota) break;
+          fixes = [`a rodada anterior falhou: ${detail.slice(0, 240)}`];
+          continue;
+        }
+        let gated = await gateFor(image, evidence);
+        let sceneReview;
+        const technical = (gated.gate?.failures ?? []).filter((item) => !["SCENE_REVIEW_INCONCLUSIVE"].includes(item.code));
+        if (!technical.length) {
+          sceneReview = await reviewScene({ image: gated.image, preview: gated.preview, capturePreview: gated.capturePreview, screen: { index: i + 1, total: plan.screens.length }, quality: gated.quality, hasPhoto: id === "peca_completa_ia" || generated.length > 0 });
+          const verified = await gateFor(image, evidence, sceneReview);
+          if (verified.gate?.imageSha256 !== gated.gate?.imageSha256) throw new Error("A arte mudou durante a revisão visual.");
+          gated = verified;
+        }
+        const version = { round, image: gated.image, preview: gated.preview, quality: gated.quality, gate: gated.gate, fingerprint: gated.fingerprint, evidence: gated.evidence, sceneReview, answer };
+        attempts.push({ attempt: round, archetype: id, outcome: gated.gate?.approved ? "approved" : "rejected", gate: gated.gate, ...(sceneReview?.diagnosis?.length ? { diagnosis: sceneReview.diagnosis } : {}) });
+        operations.push({ step: `tela ${i + 1}`, operation: "quality_gate", engine: "local:Quality Gate (arte pronta)", outcome: gated.gate?.approved ? "ok" : "rejected",
+          detail: `${id} r${round}: ${(gated.gate?.failures ?? []).map((item) => `${item.code} (${String(item.message ?? "").slice(0, 140)})`).join(", ") || "aprovada"}${sceneReview ? ` · revisão ${sceneReview.verdict}${sceneReview.mean !== undefined ? ` média ${sceneReview.mean}` : ""}${sceneReview.art ? ` arte ${sceneReview.art.mean}` : ""}` : ""}`.slice(0, 600) });
+        await audit.composition({ label: `tela${i + 1}-estrategia-${id}-r${round}`, image: gated.image, preview: gated.preview, meta: { screen: i + 1, stage: `estrategia ${id}`, attempt: round, archetype: id, technicalGate: !technical.length, reviewVerdict: sceneReview?.verdict ?? null, failures: (gated.gate?.failures ?? []).map((item) => item.code) } }).catch(() => undefined);
+        const score = (item) => (item?.gate?.approved ? 1000 : 0) + (item?.sceneReview?.art?.mean ?? 0) * 10 + (item?.sceneReview?.mean ?? 0);
+        if (!best || score(version) > score(best)) best = version;
+        if (gated.gate?.approved || round >= STRATEGY_ROUNDS) break;
+        // CORREÇÃO FUNDAMENTADA: o que o Gate mediu e o que a revisão apontou (graves e médios) + a crítica de arte.
+        fixes = [...(gated.gate?.failures ?? []).map((item) => `[Quality Gate] ${item.code}: ${String(item.message ?? "").slice(0, 200)}`),
+          ...(sceneReview?.diagnosis ?? []).filter((item) => item.severity !== "leve").map((item) => `[revisão] ${item.element}: ${item.problem}`),
+          ...(sceneReview?.artCritique ? [`[direção de arte] ${sceneReview.artCritique}`] : [])].slice(0, 8);
+      }
+      if (!best?.gate?.approved) {
+        const reason = best ? `${id}: melhor versão (rodada ${best.round}) reprovada — ${(best.gate?.failures ?? []).map((item) => item.code).join(", ") || "sem veredito"}` : `${id}: nenhuma versão produzida (${attempts.map((item) => item.reason).filter(Boolean).join(" | ").slice(0, 300)})`;
+        return { ok: false, strategyFailed: true, attempts, localFixes: [], reason, ...(best ? { image: best.image, preview: best.preview, gate: best.gate, sceneReview: best.sceneReview } : {}) };
+      }
+      note("ok", `peça aprovada na rodada ${best.round} de ${attempts.length}`);
+      return { ok: true, image: best.image, preview: best.preview, quality: { ...best.quality, logo: best.quality?.logo ?? {}, textContrast: undefined }, gate: best.gate, fingerprint: best.fingerprint, evidence: best.evidence, archetype: id, attempts, spentUsd: 0, localFixes: [], sceneReview: best.sceneReview, strategy: { id, round: best.round, copy: best.answer?.copy, concept: best.answer?.concept, decisions: best.answer?.decisions } };
+    };
     // Estado da direção que uma revisão troca (para voltar à versão anterior quando a nova não é melhor).
     const directionState = () => ({ layout: direction.direction.layout, layoutScene: direction.layoutScene, layoutSummary: direction.layoutSummary, recordLayout: direction.record?.layout });
     const adoptDirection = (state) => {
@@ -1864,16 +2066,21 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
       // COMPOSIÇÃO LIVRE (08/12/2026): a composição desenhada pelo Diretor é executada exatamente (sem molde). Aparelho
       // físico em perspectiva continua com o compositor de aparelho; carrossel e refação, com os arquétipos.
       const freeRedo = FREE_LAYOUT_REDO && redo && !redo.reconsiderConcept && singleImage && i === 0 && redoJob?.previousLayouts?.length ? await redoFreeScreen(i, planned, runningHistory, logAttempts) : undefined; // correção localizada: parecida com a reprovada de propósito (a prova de correção confere a mudança)
-      const freeChoice = freeRedo ? { use: false } : freeLayoutFor(planned);
-      if (direction?.direction?.layout && !freeChoice.use && !freeRedo) operations.push({ step: `tela ${i + 1}`, operation: "free_layout", engine: "compositor livre", outcome: "kept", detail: `composição livre não usada: ${freeChoice.why}` });
-      let result = freeRedo ? freeRedo : freeChoice.use
+      // ESTRATÉGIA PRÓPRIA (07/12/2026): designer programático, peça completa por IA ou híbrida — escolhida pelo Diretor.
+      // Falhou: volta ao caminho de antes nesta mesma tela (VORIX_STRATEGY_FALLBACK=off: a peça para, sem outro caminho).
+      const strategyResult = !freeRedo && usesOwnProduction(strategy.id) && singleImage && i === 0 ? await produceStrategy(i, planned, screenHistory).catch((error) => ({ ok: false, strategyFailed: true, attempts: [], localFixes: [], reason: `${strategy.id}: ${String(error?.message ?? error).slice(0, 300)}` })) : undefined;
+      const strategyStop = Boolean(strategyResult && !strategyResult.ok && process.env.VORIX_STRATEGY_FALLBACK === "off");
+      if (strategyResult && !strategyResult.ok) operations.push({ step: `tela ${i + 1}`, operation: "creative_strategy", engine: "piloto", outcome: strategyStop ? "rejected" : "kept", detail: `${strategyResult.reason} — ${strategyStop ? "peça parada (sem caminho alternativo nesta execução)" : "segue pelo caminho anterior"}`.slice(0, 600) });
+      const freeChoice = freeRedo || strategyResult?.ok || strategyStop ? { use: false, why: "estratégia própria" } : freeLayoutFor(planned);
+      if (direction?.direction?.layout && !freeChoice.use && !freeRedo && !strategyResult) operations.push({ step: `tela ${i + 1}`, operation: "free_layout", engine: "compositor livre", outcome: "kept", detail: `composição livre não usada: ${freeChoice.why}` });
+      let result = strategyResult?.ok || strategyStop ? strategyResult : freeRedo ? freeRedo : freeChoice.use
         ? await produceFree(i, planned, screenHistory, logAttempts)
         : await produceScreen({
           planned, brand, assets, history: screenHistory, archetypes, generateAi, seriesKey: planned.spec.seriesKey, ...(reuse ? { reuse } : {}),
           reviewScene: (args) => reviewScene({ ...args, screen: { index: i + 1, total: plan.screens.length } }),
           render: request => callContainer(renderer, request), maxAttempts: reformulatedScreen === i ? 2 : 3, preflight: PREFLIGHT, ...guards,
         });
-      if (!freeChoice.use && !freeRedo) logAttempts(result);
+      if (!freeChoice.use && !freeRedo && !strategyResult?.ok && !strategyStop) logAttempts(result);
       // PREFLIGHT BARROU SEM ALTERNATIVA (bloqueio objetivo, nada foi gerado): a estratégia desta tela volta ao Diretor UMA
       // vez por peça — mesmo conceito e mesma fonte, outra encenação para esta tela. Sem nova direção: segue para o resgate.
       if (!result.ok && result.preflightBlocked && !freeChoice.use && direction && !redo && !replanned && selection.creativeBrief && !codexQuota) {
@@ -1924,7 +2131,7 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
       // reprovadas, o resgate refez a tela SEM o roteiro do Diretor e SEM a tela real — outra peça, aprovada. Agora a tela
       // que não se sustenta volta ao Diretor UMA vez por peça, com o diagnóstico e a lista do que é obrigatório; ele mantém
       // ou troca o conceito justificando, e a nova encenação tem de preservar os obrigatórios. Sem isso: revisão manual.
-      if (!result.ok && direction && !redo && !conceptReformulations && selection.creativeBrief && !codexQuota && !result.preflightBlocked) {
+      if (!result.ok && direction && !redo && !conceptReformulations && selection.creativeBrief && !codexQuota && !result.preflightBlocked && !strategyStop) {
         conceptReformulations += 1;
         const started = Date.now();
         const diagnosis = (result.diagnosis ?? result.attempts?.flatMap((attempt) => attempt.diagnosis ?? []) ?? []).filter((item) => item.severity !== "leve").slice(0, 6);
@@ -2018,6 +2225,8 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
       ...(calendar?.[0] ? { calendar: calendar[0] } : {}),
       // Contrato criativo (obrigatórios, reformulações, degradações), texto da peça e onde está a auditoria.
       contract, ...(copyRecord ? { copy: copyRecord } : {}), audit: { dir: audit.dir, full: audit.full, compositions: audit.index.length },
+      // Estratégia de produção (só quando houve escolha): qual, quem escolheu, por quê e a rodada da versão usada.
+      ...(strategyOffer.choosing ? { productionStrategy: { id: strategy.id, source: strategy.source, reason: strategy.reason, offered: strategyOffer.offered, used: results[0]?.strategy ?? null } } : {}),
       // Versões da composição livre (peça única): base da refação localizada (VORIX_FREE_LAYOUT_REDO).
       ...(singleImage && (results[0]?.layoutVersions ?? results[0]?.layoutSpec) ? { layoutVersions: results[0].layoutVersions ?? [layoutVersion(results[0], "v1", true)] } : {}),
       // Aprendizado aplicado nesta peça (para auditar o que a memória mudou).

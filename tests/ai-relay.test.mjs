@@ -125,3 +125,22 @@ test("backend: somente aprovação de imagem exige a marcação experimental, a 
   assert.match(block, /post\.state !== "AWAITING_APPROVAL"[\s\S]{0,120}posts\.cancel/);
   assert.doesNotMatch(block, /update editorial_ideas/);
 });
+
+test("relay com kit (designer programático): a pasta vai junto do pedido e a resposta devolve a pasta do retorno", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "relay-kit-"));
+  const kit = join(dir, "origem");
+  await (await import("node:fs/promises")).mkdir(join(kit, "src"), { recursive: true });
+  await writeFile(join(kit, "src", "texto.json"), "{\"headline\":\"T\"}");
+  const relay = createRelay({ dir: join(dir, "relay"), pollMs: 1, wait: async () => {
+    const [folder] = await readdir(join(dir, "relay"));
+    const request = JSON.parse(await readFile(join(dir, "relay", folder, "pedido.json"), "utf8"));
+    assert.equal(request.kind, "design");
+    assert.equal(request.kit, "kit");
+    assert.equal(request.returnDir, "retorno");
+    assert.equal(readFileSync(join(dir, "relay", folder, "kit", "src", "texto.json"), "utf8"), "{\"headline\":\"T\"}");
+    await writeFile(join(dir, "relay", folder, "resposta.json"), JSON.stringify({ output: { done: true }, meta: { model: "opus" } }));
+  } });
+  const answer = await relay.ask({ step: "designer", role: "creative", kind: "design", prompt: "p", schema: {}, attach: kit });
+  assert.equal(answer.output.done, true);
+  assert.ok(answer.folder.endsWith("01-designer"));
+});

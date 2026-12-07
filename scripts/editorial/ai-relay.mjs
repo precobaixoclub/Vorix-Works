@@ -7,7 +7,7 @@
 // A geração de foto (GPT Image) não tem equivalente no Claude: o adaptador declara a etapa indisponível.
 // JavaScript puro (host).
 
-import { copyFile, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { copyFile, cp, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
 
 /** Modelo por papel: criação (Diretor, reescrita da refação) no forte; julgamentos no intermediário. */
@@ -34,7 +34,9 @@ export function createRelay({ dir, timeoutMs = 45 * 60_000, pollMs = 3000, budge
   return {
     get calls() { return calls; },
     log,
-    async ask({ step, role = "routine", prompt, schema, images = [] }) {
+    // `attach` (07/12/2026, designer programático): pasta copiada para <pedido>/kit — o agente trabalha nela e devolve o que
+    // produziu em <pedido>/retorno antes da resposta. O piloto lê só o retorno (e renderiza ele mesmo, no contêiner isolado).
+    async ask({ step, role = "routine", prompt, schema, images = [], attach, kind }) {
       if (calls >= budget.maxCalls) throw new Error(`ORCAMENTO_IA: limite de ${budget.maxCalls} chamadas da prova atingido — etapa "${step}" não executada`);
       calls += 1;
       const id = `${String(calls).padStart(2, "0")}-${slug(step)}`;
@@ -46,8 +48,9 @@ export function createRelay({ dir, timeoutMs = 45 * 60_000, pollMs = 3000, budge
         await copyFile(path, join(folder, name));
         names.push(name);
       }
+      if (attach) await cp(attach, join(folder, "kit"), { recursive: true });
       const model = relayModelFor(role);
-      const request = { id, step, role, model, createdAt: new Date(now()).toISOString(), images: names, schema, prompt, promptChars: prompt.length };
+      const request = { id, step, role, model, createdAt: new Date(now()).toISOString(), images: names, schema, prompt, promptChars: prompt.length, ...(kind ? { kind } : {}), ...(attach ? { kit: "kit", returnDir: "retorno" } : {}) };
       await writeFile(join(folder, "pedido.json"), JSON.stringify(request, null, 1));
       const started = now();
       for (;;) {
@@ -59,7 +62,7 @@ export function createRelay({ dir, timeoutMs = 45 * 60_000, pollMs = 3000, budge
           if (!parsed?.output || typeof parsed.output !== "object") throw new Error(`Relay sem o objeto pedido (${id})`);
           const meta = { id, step, model: parsed.meta?.model ?? model, durationMs: now() - started, ...(parsed.meta ?? {}) };
           log.push(meta);
-          return { output: parsed.output, meta };
+          return { output: parsed.output, meta, folder };
         }
         if (now() - started > timeoutMs) throw new Error(`Tempo limite do relay (${Math.round(timeoutMs / 60000)} min) em ${id}`);
         await wait(pollMs);

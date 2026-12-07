@@ -16,6 +16,8 @@ const CATALOG = {
     capabilities: {
       creativeDirection: true, copywriting: true, reviewScene: true, reviewFinal: true, reviewCaption: true, layoutEdit: true,
       vision: true, strictSchema: true, imageGeneration: true, imageEdit: true,
+      // Estratégias de produção (creative-strategies.mjs): anúncio inteiro pelo GPT Image e designer em código no contêiner.
+      fullAdImage: true, programmaticDesign: true,
       composition: "local", assetSelection: "diretor + biblioteca local", webResearch: "claude (pesquisa, fora deste contrato)",
     },
     limitations: [],
@@ -29,10 +31,13 @@ const CATALOG = {
     capabilities: {
       creativeDirection: true, copywriting: true, reviewScene: true, reviewFinal: true, reviewCaption: true, layoutEdit: true,
       vision: true, strictSchema: false, imageGeneration: false, imageEdit: false,
+      // Designer programático: o operador leva o kit ao agente (código + ativos) e devolve o código; o render final é do piloto.
+      fullAdImage: false, programmaticDesign: true,
       composition: "local", assetSelection: "diretor + biblioteca local", webResearch: "claude (pesquisa, fora deste contrato)",
     },
     limitations: [
       { capability: "imageGeneration", reason: "o Claude não gera imagem (sem equivalente ao GPT Image)", effect: "sem fundo de foto gerada e sem aparelho dentro de foto; estratégias com tela real, produto real, formas e tipografia" },
+      { capability: "fullAdImage", reason: "o Claude não gera imagem", effect: "a estratégia peça completa por IA não é oferecida ao Diretor" },
       { capability: "imageEdit", reason: "sem edição de imagem pelo modelo", effect: "correção visual só por recomposição local" },
       { capability: "strictSchema", reason: "o schema vai no pedido, sem imposição pelo provedor", effect: "o operador valida a resposta contra o schema antes de devolvê-la" },
     ],

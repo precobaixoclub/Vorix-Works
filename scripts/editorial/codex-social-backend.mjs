@@ -1634,6 +1634,8 @@ async function run() {
       recentFaces: Array.isArray(request.recentFaces) ? request.recentFaces.map(String).slice(0, 4) : [],
       // Texto da peça redigido pelo Diretor: conferido contra o que a pauta (e os fatos) permitem dizer.
       ...(typeof request.copySource === "string" ? { copySource: request.copySource.slice(0, 12000), originalCaption: typeof request.originalCaption === "string" ? request.originalCaption : undefined } : {}),
+      // Texto exigido literalmente pela pauta (aviso obrigatório incluído): nunca é tirado como instrução interna.
+      ...(Array.isArray(request.requiredTexts) ? { requiredTexts: request.requiredTexts.map(String).slice(0, 8) } : {}),
       // Composição livre: conferida com o tamanho real das telas, a chamada da pauta e a obrigatoriedade da tela real.
       ...(request.layout && typeof request.layout === "object" ? { layout: { screens: Array.isArray(request.screens) ? request.screens.filter((item) => item && typeof item.key === "string" && typeof item.id === "string") : [], ...(layoutProductsOf(request) ? { products: layoutProductsOf(request) } : {}), requireInterface: request.layout.requireInterface === true, ...(typeof request.layout.cta === "string" && request.layout.cta ? { cta: request.layout.cta } : {}) } } : {}) });
     if (!direction) return { direction: null };

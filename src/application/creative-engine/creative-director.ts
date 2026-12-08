@@ -320,6 +320,9 @@ export function creativeBriefLines(input: CreativeBriefInput): string[] {
     // SEMÂNTICA DA CENA (07/12/2026, prova VWX-028: telefone fixo com fio e catálogo impresso numa peça de loja virtual —
     // bonito, mas anunciava outra coisa). Princípio geral, sem lista de objetos proibidos.
     `CADA ELEMENTO DA CENA PRECISA TRABALHAR PELA MENSAGEM: tudo o que aparece contribui para entender o benefício anunciado e conversa com o produto real (se o produto é digital, a cena não pode parecer anúncio de um produto físico ou de uma tecnologia antiga). Nada genérico só porque combina com a cor da marca; nada visualmente datado sem que o conceito peça.`,
+    // UMA CRIAÇÃO SÓ (10/12/2026, CMKV-030: fotografia boa com o texto posto na área vazia — composição 4). Princípio, sem
+    // layout nem estilo: quem decide como é a peça continua sendo o Diretor.
+    ...(input.medium !== "video" ? [`A PEÇA É UMA CRIAÇÃO SÓ: imagem, texto, identidade e mensagem comercial nascem juntos no conceito. Decida de onde o texto tira força (escala, ritmo, relação com o assunto, a luz e o espaço da cena) e como a imagem conduz o olhar até ele e até a chamada — fotografia excelente com o texto colocado no espaço que sobrou não é publicidade pronta.`] : []),
     ...(input.medium === "video" ? [] : copyBriefLines({ slides: input.slides?.length ?? 1, keyMessage: input.idea.keyMessage, caption: input.idea.caption,
       ...(input.layers ? { cta: { destination: ctaDestinationLabel(input.layers.ctaDestination), ...(input.layers.ctaLiteral ? { literal: input.layers.ctaLiteral } : {}), ...(input.layers.ctaSuggestion ? { suggestion: input.layers.ctaSuggestion } : {}) } } : {}) })),
     ...typographyLines(input.typography ?? {}),
@@ -558,6 +561,8 @@ export const conceptScore = (c: Pick<CreativeConcept, "impact" | "originality" |
 export function selectCreativeDirection(raw: unknown, ctx: { inventory: Pick<MaterialInventory, "footage">; recentConcepts?: readonly RecentConcept[]; requestedLanguages?: readonly string[]; screens?: ReadonlyArray<{ key: string; id: string }>; slides?: number; serifOnly?: boolean; recentFaces?: readonly string[];
   /** Texto que PODE ser dito (pauta + fatos) e a legenda original — conferência do texto da peça. */
   copySource?: string; originalCaption?: string;
+  /** Textos que a pauta exige LITERALMENTE (avisos obrigatórios incluídos): nunca saem como "instrução interna". */
+  requiredTexts?: readonly string[];
   /** Composição livre: telas com tamanho, produtos, obrigatoriedade da tela real e a chamada da pauta. */
   layout?: Omit<SanitizeLayoutContext, "checkLabel"> }): CreativeDirection | undefined {
   const value = raw as Record<string, unknown> | undefined;
@@ -605,7 +610,7 @@ export function selectCreativeDirection(raw: unknown, ctx: { inventory: Pick<Mat
     warnings,
     ...((() => { const staging = sanitizeStaging(value?.staging, { screens: ctx.screens ?? [], slides: ctx.slides ?? 1 }); return staging ? { staging } : {}; })()),
     ...((() => { const typography = sanitizeTypography(value?.typography, { serifOnly: ctx.serifOnly, recent: ctx.recentFaces }); return typography ? { typography } : {}; })()),
-    ...((() => { const copy = value?.copy && ctx.copySource !== undefined ? sanitizeAdvertisingCopy(value.copy, { source: ctx.copySource, originalCaption: ctx.originalCaption, slides: ctx.slides }) : undefined; return copy ? { copy } : {}; })()),
+    ...((() => { const copy = value?.copy && ctx.copySource !== undefined ? sanitizeAdvertisingCopy(value.copy, { source: ctx.copySource, originalCaption: ctx.originalCaption, slides: ctx.slides, requiredTexts: ctx.requiredTexts ?? [] }) : undefined; return copy ? { copy } : {}; })()),
     ...((() => {
       if (!ctx.layout || value?.layout === undefined) return {};
       const source = ctx.copySource ?? "";

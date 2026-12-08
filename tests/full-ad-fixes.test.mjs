@@ -111,7 +111,8 @@ test("pedido final ao GPT Image: direção limpa + requisitos fixos (texto exato
   assert.match(prompt, /Fotografia publicitária NOVA com ESTE produto/);
   assert.match(prompt, /Não reproduza o fundo nem o enquadramento da foto de catálogo/);
   assert.match(prompt, /canto inferior direito limpo/);
-  assert.match(prompt, /mantém o centro da imagem/);
+  // Sem canvas exato (provedor sem tamanho livre): a faixa 4:5 preferida; com canvas exato nada é cortado (teste próprio).
+  assert.match(prompt, /de preferência o centro/);
   assert.doesNotMatch(prompt, /\d+%|x=|px\b|Preserve os pixels/);
   // tela real declarada: só o espaço apagado, em palavras (requisito do ativo, não layout)
   const withScreen = fullAdImageRequest({ direction: "Cena de escritório.", copy: { headline: "Agenda cheia" }, brandName: "Vorix", logoCorner: "top_left", frameOffset: 0, screenInsert: { use: true, box: { x: 0.55, y: 0.4, w: 0.4, h: 0.3 } } });

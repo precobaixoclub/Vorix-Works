@@ -21,7 +21,52 @@ export type AdvertisingCopy = {
   rationale?: string;
   /** Campos descartados e por quê (auditoria). */
   rejected: Array<{ field: "headline" | "support" | "caption" | "cta"; reason: string }>;
+  /** Trechos de instrução INTERNA tirados de um campo que continuou (auditoria). */
+  internalRemoved?: Array<{ field: "headline" | "support" | "caption" | "cta"; text: string }>;
 };
+
+/**
+ * INSTRUÇÃO INTERNA ≠ TEXTO PUBLICITÁRIO (10/12/2026, prova CMKV-030: a sugestão da pauta "escreva Edição de demonstração"
+ * virou o apoio da peça). Expressões do funcionamento do motor/organização nunca entram sozinhas no texto ao consumidor.
+ * Aviso legal necessário (simulação, imagem ilustrativa, condição comercial) não está na lista e continua; o que a pauta
+ * EXIGE literalmente é sempre mantido. Mesma lista de scripts/editorial/design-studio.mjs (conferido por teste).
+ */
+export const INTERNAL_NOTICE: readonly RegExp[] = [
+  /\bedicao de demonstracao\b/,
+  /\bdados de demonstracao\b/,
+  /\b(?:dados|informacoes|nomes|numeros|valores|precos) fictici\w*/,
+  /\bmaterial de referencia\b/,
+  /\bamostra (?:autorizada|interna)\b/,
+  /\b(?:para )?uso interno\b|\bmaterial interno\b/,
+  /\bsomente (?:para )?aprovacao\b|\bnao publicar\b/,
+  /\b(?:peca|publicacao|post) de teste\b/,
+  /\bplaceholder\b|\blorem ipsum\b/,
+];
+const plainNotice = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/\s+/g, " ");
+
+/**
+ * Tira do texto os TRECHOS de instrução interna (separados por "·", "|", "—", "–", ";", ":" ou ponto final), salvo os
+ * exigidos literalmente pela pauta. Devolve { text, removed } — text "" = o campo inteiro era instrução interna.
+ */
+export function stripInternalNotices(text: string, requiredTexts: readonly string[] = []): { text: string; removed: string[] } {
+  const required = requiredTexts.map((item) => plainNotice(item).trim()).filter(Boolean);
+  const isInternal = (part: string) => {
+    const plain = plainNotice(part);
+    return INTERNAL_NOTICE.some((pattern) => pattern.test(plain)) && !required.some((item) => plain.includes(item));
+  };
+  if (!isInternal(text)) return { text, removed: [] };
+  const parts = text.split(/(\s+[·|—–]\s+|;\s+|:\s+|(?<=[.!?])\s+)/);
+  const removed: string[] = [];
+  let out = "";
+  for (let index = 0; index < parts.length; index += 2) {
+    const part = parts[index] ?? "";
+    const separator = parts[index + 1] ?? "";
+    if (part.trim() && isInternal(part)) { removed.push(part.trim()); continue; }
+    out += part + separator;
+  }
+  const cleaned = out.replace(/^[\s·|—–;:,.-]+|[\s·|—–;:,-]+$/g, "").replace(/\s{2,}/g, " ").trim();
+  return { text: cleaned.charAt(0).toUpperCase() + cleaned.slice(1), removed };
+}
 
 export const advertisingCopySchema = {
   type: "object", additionalProperties: false, required: ["headline", "support", "caption", "rationale"],
@@ -52,6 +97,8 @@ export function copyBriefLines(input: { slides: number; keyMessage?: string; cap
     // LINGUAGEM DE BASTIDOR (07/12/2026, CMKV-020: apoio "direto da foto real do catálogo" falava da produção da peça, não
     // do cliente). Orientação de contexto, não proibição: autenticidade pode ser o argumento quando a pauta pede.
     `Fale com quem compra, não sobre como a peça foi feita: evite linguagem de bastidor (foto do catálogo, arquivo, captura, recorte, "imagem real", nomes internos) quando ela não acrescenta valor ao consumidor — troque pelo benefício real do produto ou da empresa. Use-a só se a prova de autenticidade for o próprio argumento de venda desta pauta.`,
+    // INFORMAÇÃO INTERNA × TEXTO AO CONSUMIDOR (10/12/2026, CMKV-030: "Edição de demonstração" virou o apoio da peça).
+    `SEPARE O QUE É DO MOTOR DO QUE É DO CONSUMIDOR: (1) instrução interna (funcionamento do motor e da organização: demonstração, dados fictícios, material de referência, amostra autorizada, uso interno, rótulos da pauta) orienta você e NUNCA vira texto da peça; (2) aviso obrigatório ao consumidor (simulação, imagem ilustrativa, condição comercial, prazo, regra exigida pela pauta) — quando a peça precisa dele para não enganar, ele aparece, claro e adequado, sem esconder nem dramatizar; (3) restrição comercial (o que não prometer, o que evitar) orienta o texto e não aparece; (4) argumento de venda — o que o público ganha — é a matéria do título, do apoio e da chamada.`,
     // LEGENDA ORIGINAL (07/12/2026): o Diretor era instruído a refinar a legenda sem nunca vê-la.
     ...(input.caption?.trim() ? [`LEGENDA ORIGINAL DA PAUTA (base para o refinamento): "${input.caption.trim().slice(0, 1200)}"`] : []),
     `caption = a legenda da pauta refinada para publicidade, SÓ se houver ganho real (mesmo conteúdo e intenção, mesma chamada; "" para manter a original). Nunca acrescente URL/endereço se a legenda original não tem, nem benefício, função, número, preço, prazo ou promessa que não estejam na pauta ou nos fatos comprovados. rationale = por que esse texto vende para este público.`,
@@ -188,14 +235,22 @@ function unsupported(text: string, source: string): string | undefined {
  * Confere o texto proposto. `source` = todo o texto da pauta + fatos comprovados (o que pode ser dito);
  * `originalCaption` = legenda da pauta (regra de URL); `allowUrl` = a marca permite endereço na legenda.
  */
-export function sanitizeAdvertisingCopy(raw: unknown, ctx: { source: string; originalCaption?: string; allowUrl?: boolean; slides?: number }): AdvertisingCopy | undefined {
+export function sanitizeAdvertisingCopy(raw: unknown, ctx: { source: string; originalCaption?: string; allowUrl?: boolean; slides?: number; requiredTexts?: readonly string[] }): AdvertisingCopy | undefined {
   const value = raw as Record<string, unknown> | undefined;
   if (!value || typeof value !== "object") return undefined;
   const rejected: AdvertisingCopy["rejected"] = [];
+  const internalRemoved: NonNullable<AdvertisingCopy["internalRemoved"]> = [];
   const clean = (input: unknown, max: number) => String(input ?? "").replace(/\s+/g, " ").trim().slice(0, max);
   const allowUrl = ctx.allowUrl ?? URL_RE.test(ctx.originalCaption ?? "");
-  const check = (field: "headline" | "support" | "caption" | "cta", text: string, limit: number) => {
-    if (!text) return undefined;
+  const check = (field: "headline" | "support" | "caption" | "cta", input: string, limit: number) => {
+    if (!input) return undefined;
+    // Instrução interna sai ANTES das outras travas: trecho separável sai e o resto segue; o campo inteiro = descartado.
+    const stripped = stripInternalNotices(input, ctx.requiredTexts ?? []);
+    if (stripped.removed.length) {
+      if (!stripped.text) { rejected.push({ field, reason: `instrução interna do motor, não texto para o consumidor ("${stripped.removed.join(" · ").slice(0, 80)}")` }); return undefined; }
+      internalRemoved.push(...stripped.removed.map((text) => ({ field, text })));
+    }
+    const text = stripped.text;
     if (text.length > limit) { rejected.push({ field, reason: `longo demais (${text.length} > ${limit} caracteres)` }); return undefined; }
     if (!allowUrl && URL_RE.test(text)) { rejected.push({ field, reason: "contém URL/endereço, proibido pela regra da marca" }); return undefined; }
     const claim = unsupported(text, ctx.source);
@@ -211,5 +266,5 @@ export function sanitizeAdvertisingCopy(raw: unknown, ctx: { source: string; ori
   const cta = single && typeof value.cta === "string" ? check("cta", clean(value.cta, 200), 60) : undefined;
   const captionText = clean(value.caption, 2600);
   const caption = captionText && norm(captionText) !== norm(ctx.originalCaption ?? "") ? check("caption", captionText, 2200) : undefined;
-  return { ...(headline ? { headline } : {}), ...(support ? { support } : {}), ...(cta ? { cta } : {}), ...(caption ? { caption } : {}), ...(clean(value.rationale, 300) ? { rationale: clean(value.rationale, 300) } : {}), rejected };
+  return { ...(headline ? { headline } : {}), ...(support ? { support } : {}), ...(cta ? { cta } : {}), ...(caption ? { caption } : {}), ...(clean(value.rationale, 300) ? { rationale: clean(value.rationale, 300) } : {}), rejected, ...(internalRemoved.length ? { internalRemoved } : {}) };
 }

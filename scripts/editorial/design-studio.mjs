@@ -849,7 +849,8 @@ export function fullAdPrompt({ pkgText, brandName, inventory, fixes = [], previo
     pkgText,
     `AUTONOMIA: a cena, a linguagem visual, a composição, a tipografia e o uso das cores são decisão sua. Publicidade de alto nível que vende, não apresentação de software, slide ou template.`,
     `IMAGENS ANEXAS (na ordem): ${[...inventory.captures.map((item) => `${item.file} (tela real: ${item.label ?? item.key})`), ...inventory.products.map((item) => `${item.file} (foto oficial do produto)`), "logo oficial (só para conhecer a marca — NÃO desenhe logotipo)", ...inventory.references.map((item) => `${item.file} (referência de excelência — não copiar)`)].join(" | ")}${previous ? " | por último: a sua versão anterior" : ""}.`,
-    `FORMATO: gere em retrato 1024×1536; a peça final é um recorte 4:5 (1080×1350) que perde ~17% da altura. Você decide ONDE fica o recorte: frame_offset = 0 (encostado no topo), 0.5 (centro) ou 1 (encostado embaixo). Componha sabendo disso e mantenha margem de segurança no texto.`,
+    `FORMATO: a peça final é 4:5 (1080×1350). Gere em 4:5 se a ferramenta permitir; em retrato 2:3, mantenha texto, produto e rostos dentro da faixa 4:5 com margem de segurança (o motor enquadra pelo texto lido, sem corte central às cegas) e diga em frame_offset a parte preferida (0 topo, 0.5 centro, 1 base).`,
+    `INTEGRAÇÃO: a peça é uma criação só — o texto vive na imagem (relação com o assunto, a luz e a profundidade), não é uma legenda posta na área vazia.`,
     `TEXTO NA IMAGEM: escreva SÓ o texto aprovado, com ortografia e acentos corretos, tipografia profissional e legível no celular; nenhuma outra palavra.`,
     `ATIVOS OFICIAIS APLICADOS DEPOIS, COM FIDELIDADE: (1) LOGO — não desenhe logotipo; escolha um canto (logo_corner) e deixe ali uma área limpa (~24% da largura × 10% da altura) — o sistema aplica o arquivo oficial na versão adequada ao fundo. (2) TELA REAL (opcional) — se a ideia mostrar o produto digital, NÃO desenhe interface: deixe um espaço (tela de aparelho, janela, quadro) e declare em screen_insert.use=true o retângulo box (frações 0..1 do quadro FINAL 4:5), a captura (material = nome do arquivo) e o recorte crop (frações 0..1 da captura, mesma proporção do box); o sistema cola ali a captura real, exata. Sem tela: use=false.`,
     fixes.length ? `CORREÇÃO DESTA RODADA (revisão da versão anterior): ${fixes.slice(0, 8).join(" | ")} — corrija sem perder o que estava bom.` : "",
@@ -885,9 +886,9 @@ export const PRODUCT_REFERENCE_RULE = "Essas fotos são REFERÊNCIA DE FIDELIDAD
 /** As regras da direção da peça completa (as mesmas para o Diretor unificado e para a correção). */
 function fullAdRuleLines({ products = [], captures = [] }) {
   return [
-    `image_prompt = a DIREÇÃO PUBLICITÁRIA para o gerador (português ou inglês, até ~2.500 caracteres): a ideia visual, o assunto e a ação, a cena, a atmosfera, a luz e a linguagem fotográfica, as cores pelo NOME e o clima da marca, o estilo da tipografia e o acabamento. É direção de agência, não diagramação: NADA de coordenadas, caixas, percentuais, pixels, grades ou posições exatas — a fotografia, a composição, o enquadramento, a tipografia e o acabamento ficam com o gerador, que trabalha melhor com intenção do que com medidas. O motor acrescenta sozinho o TEXTO EXATO aprovado, a área livre do logo, a regra de fidelidade do produto e o formato: não gaste palavras repetindo isso.`,
+    `image_prompt = a DIREÇÃO PUBLICITÁRIA para o gerador (português ou inglês, até ~2.500 caracteres): a ideia visual, o assunto e a ação, a cena, a atmosfera, a luz e a linguagem fotográfica, as cores pelo NOME e o clima da marca, o estilo da tipografia e o acabamento — e COMO o texto vive na imagem (a relação dele com o assunto, a luz e a profundidade da cena; o que conduz o olhar até o título e a chamada): a peça é uma criação só, não uma foto com texto posto na área vazia. É direção de agência, não diagramação: NADA de coordenadas, caixas, percentuais, pixels, grades ou posições exatas — a fotografia, a composição, o enquadramento, a tipografia e o acabamento ficam com o gerador, que trabalha melhor com intenção do que com medidas. O motor acrescenta sozinho o TEXTO EXATO aprovado, a área livre do logo, a regra de fidelidade do produto e o formato: não gaste palavras repetindo isso.`,
     products.length ? `references = as fotos oficiais que o gerador recebe (entre ${products.join(", ")}): só as que mostram o produto desta peça, até 3, a principal primeiro. ${PRODUCT_REFERENCE_RULE}` : `references = [] (não há foto oficial de produto).`,
-    `logo_corner = o canto que fica calmo para o logo oficial (aplicado depois pelo arquivo). frame_offset = onde fica o recorte 4:5 da geração em retrato: 0 (topo), 0.5 (centro) ou 1 (embaixo).`,
+    `logo_corner = o canto que fica calmo para o logo oficial (aplicado depois pelo arquivo; se o texto ocupar esse canto, o motor usa outro canto livre). frame_offset = só vale se o gerador não puder entregar o formato final 4:5: a parte preferida do quadro (0 topo, 0.5 centro, 1 base) — o motor enquadra pelo texto lido, nunca cortando o essencial.`,
     captures.length ? `screen_insert: só se a ideia mostrar a tela real — use=true com box (frações 0..1 do quadro final 4:5), material (${captures.join(", ")}), crop (frações da captura, mesma proporção do box) e radius; a captura real é colada ali, exata, e a direção pede só uma tela apagada/lisa nesse lugar. Sem tela: use=false (zeros).` : `screen_insert.use = false (zeros).`,
     `O título da pauta ("Pauta: …") é rótulo interno de organização, e as sugestões de composição e de direção visual da pauta são opcionais: nenhum dos dois decide o conceito, a cena nem o texto da peça.`,
   ];
@@ -940,10 +941,38 @@ const CATALOG_COPY = [
 ];
 
 /**
+ * INSTRUÇÃO INTERNA ≠ TEXTO PUBLICITÁRIO (10/12/2026, prova CMKV-030: a sugestão da pauta "escreva Edição de demonstração"
+ * virou o apoio da peça). Expressões do funcionamento do motor/organização — demonstração, dados fictícios, material de
+ * referência, amostra autorizada, uso interno, só aprovação — nunca entram sozinhas na peça. Aviso legal NECESSÁRIO ao
+ * consumidor (simulação, imagem ilustrativa, condição comercial) não está aqui e continua; e o que a pauta EXIGE
+ * literalmente (texto obrigatório) é sempre mantido. Mesma lista em src/application/creative-engine/advertising-copy.ts
+ * (conferido por teste). Texto normalizado: minúsculo, sem acento.
+ */
+const INTERNAL_NOTICE = [
+  /\bedicao de demonstracao\b/,
+  /\bdados de demonstracao\b/,
+  /\b(?:dados|informacoes|nomes|numeros|valores|precos) fictici\w*/,
+  /\bmaterial de referencia\b/,
+  /\bamostra (?:autorizada|interna)\b/,
+  /\b(?:para )?uso interno\b|\bmaterial interno\b/,
+  /\bsomente (?:para )?aprovacao\b|\bnao publicar\b/,
+  /\b(?:peca|publicacao|post) de teste\b/,
+  /\bplaceholder\b|\blorem ipsum\b/,
+];
+export const INTERNAL_NOTICE_PATTERNS = INTERNAL_NOTICE.map((pattern) => pattern.source);
+const plainNotice = (text) => String(text ?? "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/\s+/g, " ");
+/** O trecho fala do funcionamento interno (e não é um texto que a pauta exige literalmente)? */
+export function internalNotice(text, requiredTexts = []) {
+  const plain = plainNotice(text);
+  if (!INTERNAL_NOTICE.some((pattern) => pattern.test(plain))) return false;
+  return !requiredTexts.some((required) => plainNotice(required).trim() && plain.includes(plainNotice(required).trim()));
+}
+
+/**
  * Limpa a direção escrita pelo raciocínio: frases com coordenadas, caixas, percentuais, pixels ou ordem de colar a foto de
  * catálogo saem (ficam registradas); hex da paleta vira o NOME da cor. Determinístico, sem IA. Devolve { text, removed }.
  */
-export function cleanImageDirection(text, { palette = [] } = {}) {
+export function cleanImageDirection(text, { palette = [], requiredTexts = [] } = {}) {
   const names = new Map(palette.filter((color) => /^#[\da-f]{6}$/i.test(color?.hex ?? "")).map((color) => [color.hex.toLowerCase(), color.name ?? color.role ?? "cor da marca"]));
   const removed = [];
   const kept = [];
@@ -951,7 +980,7 @@ export function cleanImageDirection(text, { palette = [] } = {}) {
     const sentences = block.split(/(?<=[.!?;])\s+/).filter((item) => item.trim());
     const out = [];
     for (const sentence of sentences) {
-      if (LAYOUT_SPEC.some((pattern) => pattern.test(sentence)) || PIXEL_COPY.test(sentence) || CATALOG_COPY.some((pattern) => pattern.test(sentence))) { removed.push(sentence.trim().slice(0, 300)); continue; }
+      if (LAYOUT_SPEC.some((pattern) => pattern.test(sentence)) || PIXEL_COPY.test(sentence) || CATALOG_COPY.some((pattern) => pattern.test(sentence)) || internalNotice(sentence, requiredTexts)) { removed.push(sentence.trim().slice(0, 300)); continue; }
       // Hex da paleta vira o NOME da cor; hex fora da paleta sai quando já vem depois de uma palavra ("dourado #C9A227").
       out.push(sentence.replace(/(\p{L})?(\s*)\(?#([\da-f]{6})\)?/giu, (match, letter, space, hex) => {
         const name = names.get(`#${hex.toLowerCase()}`);
@@ -978,17 +1007,22 @@ function regionWords(box = {}) {
  * escolha criativa — o texto exato aprovado, a área livre do logo oficial, a fidelidade do produto físico pelas
  * referências anexas, o espaço da tela real (quando declarado) e o recorte do formato. Devolve { prompt, removed }.
  */
-export function fullAdImageRequest({ direction, copy = {}, brandName, logoCorner, frameOffset, screenInsert, products = [], palette = [] }) {
-  const cleaned = cleanImageDirection(direction, { palette });
+export function fullAdImageRequest({ direction, copy = {}, brandName, logoCorner, frameOffset, screenInsert, products = [], palette = [], canvas, requiredTexts = [] }) {
+  const cleaned = cleanImageDirection(direction, { palette, requiredTexts });
   const offset = Number.isFinite(Number(frameOffset)) ? Number(frameOffset) : 0.5;
   const kept = offset <= 0.25 ? "a parte de cima" : offset >= 0.75 ? "a parte de baixo" : "o centro";
   const texts = [copy.headline && `título "${copy.headline}"`, copy.support && `apoio "${copy.support}"`, copy.cta && `chamada "${copy.cta}"`].filter(Boolean);
+  // FORMATO (10/12/2026): gerada no formato final (canvas exato) = a imagem É a peça, nada é cortado; senão, a faixa 4:5.
+  const format = canvas?.exact
+    ? `- Anúncio de feed para ${brandName}, no formato final 4:5 (retrato): a imagem gerada é a peça inteira — nada é cortado depois. Texto, produto e rostos com margem de segurança das bordas.`
+    : `- Anúncio de feed para ${brandName}, em retrato. A peça publicada é um quadro 4:5 tirado desta imagem (de preferência ${kept}): texto, produto e rostos ficam todos dentro da faixa 4:5, com margem de segurança.`;
   const prompt = list([
     cleaned.text,
     "",
     "REQUISITOS FIXOS DA PEÇA:",
-    `- Anúncio de feed para ${brandName}, em retrato. A peça publicada é um recorte 4:5 que mantém ${kept} da imagem: texto, produto e rostos ficam dentro desse recorte, com margem de segurança.`,
+    format,
     texts.length ? `- TEXTO NA IMAGEM, exatamente como escrito (ortografia e acentos do português do Brasil): ${texts.join("; ")}. Nenhuma outra palavra, letra solta, número, preço, URL ou marca. Tipografia profissional, legível no celular.` : "- Sem texto na imagem.",
+    texts.length ? "- O texto faz parte da criação: integrado à fotografia, à luz, à profundidade e à composição como numa campanha de agência — não uma legenda colocada sobre a área que sobrou." : "",
     products.length ? `- PRODUTO: as imagens anexas são fotos oficiais de ${products.join("; ")}. Fotografia publicitária NOVA com ESTE produto: estampa/desenho, cores, modelagem/formato, materiais e acabamento idênticos aos da foto; cena, pose, luz e enquadramento livres. Não reproduza o fundo nem o enquadramento da foto de catálogo; não invente outra estampa, cor ou peça.` : "",
     `- LOGO: não desenhe logotipo, marca nem assinatura; deixe o canto ${CORNER_PT[logoCorner] ?? "inferior direito"} limpo e calmo (cerca de um quarto da largura) — o logo oficial é aplicado depois.`,
     screenInsert?.use ? `- TELA: ${regionWords(screenInsert.box)}, uma tela de aparelho ou janela APAGADA e lisa, sem interface desenhada — a tela real é aplicada depois.` : "- Não desenhe interface de software, site ou tela com conteúdo.",
@@ -1030,10 +1064,14 @@ fullAdDirectorSchema.required = [...fullAdDirectorSchema.required, "references"]
  * logo oficial pela luminância do canto. Devolve as operações para o imgtool (caminhos relativos a `root`) e a leitura da
  * evidência a partir dos resultados.
  */
-export function fullAdOps({ raw, answer, inventory, kitPublic, out }) {
+export function fullAdOps({ raw, answer, inventory, kitPublic, out, frame }) {
   const clamp = (value) => Math.min(1, Math.max(0, Number(value)));
   const fit = join(out, "enquadrada.png");
-  const ops = [{ op: "fit45", in: raw, out: fit, ...(Number.isFinite(answer.frame_offset) ? { offset: clamp(answer.frame_offset) } : {}) }];
+  // ENQUADRAMENTO PLANEJADO (10/12/2026): com o plano (framing.mjs) — redução pura quando a geração já está em 4:5, recorte
+  // pelo conteúdo quando não. Sem plano (chamador antigo): o recorte legado na posição declarada.
+  const ops = [frame
+    ? { op: "frame", in: raw, out: fit, width: 1080, height: 1350, mode: frame.mode === "resize" ? "resize" : "crop", scaledW: frame.scaledW, scaledH: frame.scaledH, left: frame.left, top: frame.top }
+    : { op: "fit45", in: raw, out: fit, ...(Number.isFinite(answer.frame_offset) ? { offset: clamp(answer.frame_offset) } : {}) }];
   let base = fit;
   const insert = answer.screen_insert?.use ? answer.screen_insert : undefined;
   const capture = insert ? inventory.captures.find((item) => item.file === insert.material || insert.material?.startsWith(item.file.replace(/\.\w+$/, ""))) : undefined;

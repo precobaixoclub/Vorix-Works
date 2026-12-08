@@ -2,7 +2,7 @@ import { researchFacts } from "./editorial-research.mjs";
 import { spawn } from "node:child_process";
 import { existsSync, rmSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, realpath, writeFile, chown, rm } from "node:fs/promises";
-import { basename, isAbsolute, join, relative, sep } from "node:path";
+import { basename, extname, isAbsolute, join, relative, sep } from "node:path";
 import { createHash } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { parseCodexEvents } from "./codex-events.mjs";
@@ -28,7 +28,8 @@ import { capabilitiesForBrief, claudeFallbackEnv, describeProvider, directorSche
 import { saveVersion } from "./version-store.mjs";
 import { approvalDimensions, artImprovement, assetCapacityLines, availableStrategies, fullAdExclusive, commercialProblems, kitAssetGaps, ownKitStrategiesOn, pickStrategy, STRATEGIES, strategyBriefLines, usesOwnProduction, versionChoice, withStrategy } from "./creative-strategies.mjs";
 import { applyImageRoute } from "./ai-providers.mjs";
-import { directImageSize, directPhotoPrompt, generateDirectImage, imageReserveUsd, resolveImageRoute, RETRYABLE_KINDS } from "./openai-images.mjs";
+import { directCanvas, directImageSize, fallbackSizeFor, directPhotoPrompt, generateDirectImage, imageReserveUsd, resolveImageRoute, RETRYABLE_KINDS } from "./openai-images.mjs";
+import { boxesFromVariants, chooseLogoCorner, copyBoxes, edgeCrowding, mapToFrame, planFrame, sizeRefused } from "./framing.mjs";
 import { adoptReturn, contactSheetFiles, designerBlocked, verifyDerivedProducts, copyDesignFiles, designEvidence, designerContainerSession, designerLimits, designerPreflight, designerPrompt, designerSmokeRender, designerSchema, designPackage, fullAdDirectorLines, fullAdDirectorPrompt, fullAdDirectorSchema, fullAdEvidence, fullAdImageRequest, fullAdOps, fullAdPrompt, fullAdReferences, fullAdSchema, textVerification, transcriptionCheck, withFullAd, IMGTOOL, keepRejectedImages, keptApprovedText, loadDesignSource, missingReferences, ocrTextGaps, prepareDesignKit, referenceProblems, renderDesignKit, repairLogoReferences, restoreProtected, runCapture, sansMarginName, saveDesignSource, snapshotProtected } from "./design-studio.mjs";
 
 // RESERVA AUTOMÁTICA (07/12/2026): cota do Codex esgotada (estado gravado) → esta mesma execução roda de novo, já com o
@@ -365,24 +366,43 @@ async function apiSettle(entry, { stdout, error, ms, threadId, images }) {
  * (4xx com resposta) = nenhuma imagem produzida: acerto 0 com o motivo; rede/5xx sem resposta = fica o pior caso
  * (não medido ≠ zero). Erro definitivo bloqueia as próximas chamadas de imagem desta execução. Nada é repetido aqui.
  */
-async function generateViaApi({ dir, prompt, references = [], size = "1024x1536", step = "imagem-api" }) {
+async function generateViaApi({ dir, prompt, references = [], size = directCanvas(imageRoute.model).size, fallbackSize, step = "imagem-api", audit }) {
   if (imageRoute.route !== "openai_images" || !imageKey) throw Object.assign(new Error("GERACAO_INDISPONIVEL: API direta de imagens não autorizada nesta execução"), { kind: "permissao" });
   if (imageBlocked) throw Object.assign(new Error(`GERACAO_INDISPONIVEL: ${imageBlocked}`), { kind: "permissao" });
   const book = spendBook();
   if (!book) throw Object.assign(new Error("ORCAMENTO_IA: livro de gasto indisponível — nenhuma chamada paga sem reserva"), { kind: "permissao" });
   const estimate = imageReserveUsd({ quality: imageRoute.quality, references: references.length, promptChars: prompt.length });
-  const entry = await book.reserve(step, imageRoute.model, estimate, { provider: "openai_images", imageQuality: imageRoute.quality, imageSize: size });
+  const call = async (askSize, refusedBefore) => {
+    const entry = await book.reserve(step, imageRoute.model, estimate, { provider: "openai_images", imageQuality: imageRoute.quality, imageSize: askSize });
+    try {
+      const made = await generateDirectImage({ apiKey: imageKey, model: imageRoute.model, prompt, size: askSize, quality: imageRoute.quality, references, readFileImpl: readFile });
+      const path = join(dir, `api-imagem-${Date.now().toString(36)}.png`);
+      await writeFile(path, made.bytes, { mode: 0o644 });
+      // EVIDÊNCIA (10/12/2026): a imagem EXATA devolvida pelo gerador fica na auditoria da execução — a pasta de trabalho é
+      // apagada no fim, e na CMKV-030 não deu para separar o defeito do gerador do defeito do motor.
+      const sha256 = createHash("sha256").update(made.bytes).digest("hex");
+      const returned = imageSize(made.bytes);
+      if (audit?.file) await audit.file(`${step}-original-${sha256.slice(0, 12)}.png`, made.bytes, { kind: "original_do_gerador", step, model: made.model, quality: made.quality, sizeRequested: askSize, sizeReturned: returned ? `${returned.width}x${returned.height}` : null, requestId: made.requestId ?? null, sha256, ...(refusedBefore ? { refusedBefore } : {}) });
+      const usage = made.usage ? { inputTokens: made.usage.input_tokens ?? 0, cachedInputTokens: made.usage.input_tokens_details?.cached_tokens ?? 0, outputTokens: made.usage.output_tokens ?? 0 } : undefined;
+      await book.settle(entry, { usage, images: 1, ms: made.ms, computed: made.cost });
+      recordImageApiUsage(step, made, usage);
+      return { asset: path, ...made, bytes: undefined, sha256, returnedSize: returned ? `${returned.width}x${returned.height}` : undefined, ...(refusedBefore ? { refusedBefore } : {}) };
+    } catch (error) {
+      const refused = Number(error?.status) >= 400 && Number(error?.status) < 500;
+      if (!entry.settledAt) await book.settle(entry, { images: 0, ms: error?.ms, error: redactKey(error?.message ?? error), ...(refused ? { computed: { usd: 0, basis: `recusado pela API (HTTP ${error.status}, ${error.kind}) — nenhuma imagem produzida` } } : {}) });
+      throw error;
+    }
+  };
   try {
-    const made = await generateDirectImage({ apiKey: imageKey, model: imageRoute.model, prompt, size, quality: imageRoute.quality, references, readFileImpl: readFile });
-    const path = join(dir, `api-imagem-${Date.now().toString(36)}.png`);
-    await writeFile(path, made.bytes, { mode: 0o644 });
-    const usage = made.usage ? { inputTokens: made.usage.input_tokens ?? 0, cachedInputTokens: made.usage.input_tokens_details?.cached_tokens ?? 0, outputTokens: made.usage.output_tokens ?? 0 } : undefined;
-    await book.settle(entry, { usage, images: 1, ms: made.ms, computed: made.cost });
-    recordImageApiUsage(step, made, usage);
-    return { asset: path, ...made, bytes: undefined };
+    try {
+      return await call(size);
+    } catch (error) {
+      // TAMANHO RECUSADO (HTTP 400 sobre `size`): nenhuma imagem foi produzida nem cobrada — pede UMA vez no tamanho padrão
+      // e o enquadramento planejado preserva o essencial. Qualquer outro erro segue como antes (nada repetido às cegas).
+      if (!fallbackSize || fallbackSize === size || !sizeRefused(error)) throw error;
+      return await call(fallbackSize, { size, detail: redactKey(error?.message ?? error).slice(0, 240) });
+    }
   } catch (error) {
-    const refused = Number(error?.status) >= 400 && Number(error?.status) < 500;
-    if (!entry.settledAt) await book.settle(entry, { images: 0, ms: error?.ms, error: redactKey(error?.message ?? error), ...(refused ? { computed: { usd: 0, basis: `recusado pela API (HTTP ${error.status}, ${error.kind}) — nenhuma imagem produzida` } } : {}) });
     if (["autenticacao", "permissao", "verificacao", "saldo"].includes(error?.kind)) {
       imageBlocked = `API de imagens: ${error.kind} — ${redactKey(error?.message ?? error).slice(0, 200)}`;
       // O resto da execução já sabe que não há geração de imagem (o Diretor das próximas peças não recebe "foto").
@@ -1090,7 +1110,7 @@ async function runWorkspace(workspaceId) {
     let lastDirectorRaw;
     const directionFrom = (raw) => callContainer(backend, { ...key, action: "creative_direction", raw, footage: selection.creativeBrief.footage, recentConcepts: selection.creativeBrief.recentConcepts,
         requestedLanguages: selection.creativeBrief.requestedLanguages, allowed: selection.creativeBrief.allowed, screens: selection.creativeBrief.screens ?? [], slides: selection.creativeBrief.slides ?? plan.screens.length, serifOnly: selection.creativeBrief.serifOnly === true, recentFaces: selection.creativeBrief.recentFaces ?? [],
-        copySource, originalCaption: idea.caption ?? "", ...(selection.creativeBrief.freeLayout ? { layout: { cta: plan.screens[0]?.screen?.cta ?? idea.cta ?? "" } } : {}), ...(selection.creativeBrief.products?.length ? { products: selection.creativeBrief.products } : {}) }).catch(() => undefined);
+        copySource, originalCaption: idea.caption ?? "", requiredTexts: [...(selection.ideaBrief?.requiredTexts ?? []), ...(selection.ideaBrief?.ctaLiteral ? [selection.ideaBrief.ctaLiteral] : [])].filter(Boolean), ...(selection.creativeBrief.freeLayout ? { layout: { cta: plan.screens[0]?.screen?.cta ?? idea.cta ?? "" } } : {}), ...(selection.creativeBrief.products?.length ? { products: selection.creativeBrief.products } : {}) }).catch(() => undefined);
     // `extraImages` (06/12/2026): a arte que falhou vai junto — quem reformula VÊ o resultado anterior.
     // Schema do Diretor desta execução: o do briefing (sem o que o provedor não executa) + estratégia + full_ad (peça completa
     // oferecida: a direção publicitária vem NESTA chamada — 09/12/2026, sem a 2ª chamada de diretor de arte) + viabilidade.
@@ -1350,10 +1370,10 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
     const copyFrom = plan.screens[0]?.screen ? { headline: plan.screens[0].screen.headline, body: plan.screens[0].screen.body } : undefined;
     const copyApplied = applyDirectorCopy(plan.screens[0], directorCopy, "diretor");
     let proposedCaption = !redo && CAPTION_REFINE !== "off" && directorCopy?.caption ? directorCopy.caption : undefined;
-    const copyRecord = directorCopy ? { headline: directorCopy.headline, support: directorCopy.support, rationale: directorCopy.rationale, rejected: directorCopy.rejected ?? [], source: copyApplied ? "diretor" : "pauta",
+    const copyRecord = directorCopy ? { headline: directorCopy.headline, support: directorCopy.support, rationale: directorCopy.rationale, rejected: directorCopy.rejected ?? [], ...(directorCopy.internalRemoved?.length ? { internalRemoved: directorCopy.internalRemoved } : {}), source: copyApplied ? "diretor" : "pauta",
       replaced: copyApplied ? copyFrom : undefined, caption: { mode: CAPTION_REFINE, original: idea.caption ?? "", ...(proposedCaption ? { proposed: proposedCaption, applied: CAPTION_REFINE === "apply" } : { proposed: null }) } } : undefined;
     if (directorCopy) operations.push({ step: "texto da peça", operation: "advertising_copy", engine: "diretor criativo", outcome: copyApplied ? "ok" : "kept",
-      detail: `${copyApplied ? `título: "${directorCopy.headline}"${directorCopy.support ? ` · apoio: "${directorCopy.support}"` : ""}` : "texto da pauta mantido"}${directorCopy.rejected?.length ? ` · descartado: ${directorCopy.rejected.map((item) => `${item.field} (${item.reason})`).join("; ")}` : ""}${proposedCaption ? ` · legenda proposta (${CAPTION_REFINE})` : ""}`.slice(0, 300) });
+      detail: `${copyApplied ? `título: "${directorCopy.headline}"${directorCopy.support ? ` · apoio: "${directorCopy.support}"` : ""}` : "texto da pauta mantido"}${directorCopy.rejected?.length ? ` · descartado: ${directorCopy.rejected.map((item) => `${item.field} (${item.reason})`).join("; ")}` : ""}${directorCopy.internalRemoved?.length ? ` · instrução interna retirada: ${directorCopy.internalRemoved.map((item) => `${item.field} "${item.text}"`).join("; ")}` : ""}${proposedCaption ? ` · legenda proposta (${CAPTION_REFINE})` : ""}`.slice(0, 300) });
     // CONTRATO CRIATIVO: o que a peça TEM de entregar, montado uma vez e conferido em cada etapa (ver creative-contract.mjs).
     const contract = buildCreativeContract({ idea, mode: plan.mode, format: idea.format, direction, screens: plan.screens.map((item) => item.screen),
       screensAvailable: (selection.screenCatalog?.length ?? 0) > 0 || plan.screens.some((item) => item.transmitted.some((ref) => ref.role === "software_capture")),
@@ -1412,7 +1432,8 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
         // Perfil enxuto (opt-in) só na 1ª tentativa: falhou, a 2ª vai no perfil completo (o enxuto ainda não foi medido aqui).
         try {
           if (direct) {
-            const made = await generateViaApi({ dir: jobDir, prompt: directPrompt, references: refs.slice(0, 4), size: directImageSize(layoutSpec), step: tries === 1 ? "imagem-api" : "imagem-api-nova-tentativa" });
+            const askSize = directImageSize(layoutSpec, { model: imageRoute.model });
+            const made = await generateViaApi({ dir: jobDir, prompt: directPrompt, references: refs.slice(0, 4), size: askSize, fallbackSize: fallbackSizeFor(askSize), step: tries === 1 ? "imagem-api" : "imagem-api-nova-tentativa", audit });
             plan = { asset: made.asset, layout: "top", logoPlacement: "bottom_right", protectedAreas: [], api: made };
           } else plan = await generate(jobDir, schema, prompt, refs, engine, { lean: LEAN_IMAGE && tries === 1 });
         }
@@ -1435,6 +1456,12 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
         ...(direct ? { quality: plan.api.quality, size: plan.api.size, requestId: plan.api.requestId, costUsd: plan.api.cost?.usd ?? null, costBasis: plan.api.cost?.basis ?? "não medido" } : {}),
         inputs: transmitted.filter(item => !(composited && item.role === "software_capture")).map(item => item.id), promptChars: sent.length, promptSha256: sha(sent), durationMs: Date.now() - started, outcome: "ok", cause: String(cause ?? (correction ? "correção" : "primeira geração")).slice(0, 160) });
       if (plan.recovered) operations.push({ step: "base visual", operation: "image_recovered", engine: "piloto", outcome: "ok", detail: String(plan.recovered).slice(0, 300) });
+      if (direct && plan.api?.refusedBefore) operations.push({ step: "base visual", operation: "image_size_fallback", engine: imageLabel, outcome: "kept", detail: `o provedor recusou ${plan.api.refusedBefore.size} (nenhuma imagem, nenhum custo) — gerada em ${plan.api.size}; o enquadramento preserva as áreas protegidas` });
+      // Ferramenta nativa do Codex: a imagem devolvida também fica na auditoria (a pasta de trabalho é apagada no fim).
+      if (!direct && plan.asset && audit?.file) {
+        const bytes = await readFile(plan.asset).catch(() => undefined);
+        if (bytes) await audit.file(`base-original-${createHash("sha256").update(bytes).digest("hex").slice(0, 12)}${extname(plan.asset) || ".png"}`, bytes, { kind: "original_do_gerador", engine: imageLabel, sizeReturned: (({ width, height } = {}) => width ? `${width}x${height}` : null)(imageSize(bytes)), sha256: createHash("sha256").update(bytes).digest("hex") });
+      }
       await audit.record(`pedido-imagem-${sha(sent)}.txt`, sent);
       // Produto gerado pela IA: revisão visual contra a foto original antes do Quality Gate (sem ela = inconclusivo).
       const product = transmitted.find(item => item.role === "product_photo");
@@ -1858,17 +1885,27 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
               const chosen = fullAdReferences(inventory.products, directed.references, requiredProductIds);
               // PEDIDO FINAL montado pelo motor: direção limpa (sem coordenadas, caixas, percentuais, pixels nem "preserve os
               // pixels") + requisitos fixos (texto exato, área do logo, fidelidade do produto, tela apagada, recorte 4:5).
-              const request = fullAdImageRequest({ direction: directed.image_prompt, copy, brandName: brand.name, logoCorner: directed.logo_corner, frameOffset: directed.frame_offset, screenInsert: directed.screen_insert, products: chosen.map((item) => item.label ?? item.key), palette });
+              // FORMATO FINAL DESDE A ORIGEM (10/12/2026): 4:5 em 1088×1360 quando o modelo aceita tamanho livre — só redução, nada cortado.
+              const canvas = directCanvas(imageRoute.model, "4:5");
+              const request = fullAdImageRequest({ direction: directed.image_prompt, copy, brandName: brand.name, logoCorner: directed.logo_corner, frameOffset: directed.frame_offset, screenInsert: directed.screen_insert, products: chosen.map((item) => item.label ?? item.key), palette, canvas, requiredTexts });
               await audit.record(`estrategia-peca-pedido-r${round}.txt`, request.prompt);
               if (request.removed.length) {
                 await audit.record(`estrategia-peca-limpeza-r${round}.json`, request.removed);
                 note("kept", `rodada ${round}: ${request.removed.length} trecho(s) de diagramação removidos da direção (coordenadas, caixas, percentuais, pixels ou cópia da foto de catálogo) — a composição fica com o gerador`);
               }
               try {
-                const made = await generateViaApi({ dir: out, prompt: request.prompt, references: [...chosen.map((item) => join(kit, "public", item.file)), ...(previousRaw ? [previousRaw] : [])].slice(0, 4), size: "1024x1536", step: `imagem-api-peca-r${round}` });
-                note("ok", `rodada ${round}: GPT Image pela API direta (${made.model}, ${made.quality}, ${made.size}, ${Math.round(made.ms / 100) / 10} s, ${Number.isFinite(made.cost?.usd) ? `US$ ${made.cost.usd.toFixed(4)}` : "custo não medido"}; referências: ${chosen.map((item) => item.key ?? item.file).join(", ") || "nenhuma"}${previousRaw ? " + versão anterior" : ""})`, { requestId: made.requestId });
+                const refFiles = [...chosen.map((item) => join(kit, "public", item.file)), ...(previousRaw ? [previousRaw] : [])].slice(0, 4);
+                const made = await generateViaApi({ dir: out, prompt: request.prompt, references: refFiles, size: canvas.size, fallbackSize: fallbackSizeFor(canvas.size), step: `imagem-api-peca-r${round}`, audit });
+                note("ok", `rodada ${round}: GPT Image pela API direta (${made.model}, ${made.quality}, pedido ${made.size}${made.returnedSize && made.returnedSize !== made.size ? `, devolvido ${made.returnedSize}` : ""}, ${Math.round(made.ms / 100) / 10} s, ${Number.isFinite(made.cost?.usd) ? `US$ ${made.cost.usd.toFixed(4)}` : "custo não medido"}; referências: ${chosen.map((item) => item.key ?? item.file).join(", ") || "nenhuma"}${previousRaw ? " + versão anterior" : ""})`, { requestId: made.requestId });
+                if (made.refusedBefore) note("kept", `rodada ${round}: o provedor recusou ${made.refusedBefore.size} (nenhuma imagem, nenhum custo) — gerada em ${made.size}; enquadramento planejado pelo texto lido`);
                 sentProducts = chosen;
-                gen = { asset: made.asset, answer: { ...directed, image: made.asset } };
+                // REFERÊNCIAS USADAS (evidência sem duplicar arquivo: os ativos ficam na Biblioteca; aqui o id, o arquivo e o sha256).
+                await audit.record(`referencias-r${round}.json`, await Promise.all(refFiles.map(async (file) => {
+                  const item = chosen.find((entry) => join(kit, "public", entry.file) === file);
+                  const bytes = await readFile(file).catch(() => undefined);
+                  return { id: item?.id ?? null, key: item?.key ?? (file === previousRaw ? "versão anterior" : null), file: item?.file ?? basename(file), bytes: bytes?.length ?? null, sha256: bytes ? createHash("sha256").update(bytes).digest("hex") : null };
+                })));
+                gen = { asset: made.asset, answer: { ...directed, image: made.asset }, api: made, canvas };
               } catch (error) {
                 // A imagem É a peça: erro definitivo = a peça para (sem outro método por trás); temporário = a próxima rodada tenta.
                 if (!RETRYABLE_KINDS.includes(error?.kind)) throw new Error(`ATIVO_ESSENCIAL: a imagem da peça completa não pôde ser gerada (${redactKey(error?.message ?? error).slice(0, 200)})`);
@@ -1882,10 +1919,50 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
             }
             answer = gen.answer ?? {};
             const raw = join(out, "bruta.png");
-            await writeFile(raw, await readFile(gen.asset));
+            const rawBytes = await readFile(gen.asset);
+            await writeFile(raw, rawBytes);
             previousRaw = raw;
-            const { ops, capture } = fullAdOps({ raw: `rodada-${round}/bruta.png`, answer, inventory, kitPublic: "kit/public", out: `rodada-${round}` });
+            const rawSha = createHash("sha256").update(rawBytes).digest("hex");
+            const rawDims = imageSize(rawBytes);
+            // Ferramenta nativa do Codex: a imagem devolvida também fica na auditoria (a API direta já gravou a dela).
+            if (!gen.api && audit?.file) await audit.file(`imagem-peca-r${round}-original-${rawSha.slice(0, 12)}.png`, rawBytes, { kind: "original_do_gerador", engine: "codex:ferramenta nativa de imagem", sizeReturned: rawDims ? `${rawDims.width}x${rawDims.height}` : null, sha256: rawSha });
+            // ONDE ESTÁ O TEXTO APROVADO na imagem devolvida (OCR por variantes, com coordenadas): decide o enquadramento, o
+            // canto do logo e a margem de segurança — determinístico, sem IA.
+            let located = { boxes: [], read: false };
+            try {
+              const prep = await imgOps([{ op: "ocrprep", in: `rodada-${round}/bruta.png`, out: `rodada-${round}/loc`, bands: 4 }]);
+              const variants = prep[0]?.regions ?? [];
+              const reads = [];
+              for (let start = 0; start < variants.length; start += 3) reads.push(...await Promise.all(variants.slice(start, start + 3).map(async (variant) => ({ ...variant, boxes: await ocrWordBoxes(join(root, variant.file)).catch(() => undefined) ?? [] }))));
+              located = { boxes: copyBoxes(boxesFromVariants(reads), copy), read: reads.some((item) => item.boxes.length) };
+            } catch { /* sem leitura: o enquadramento segue a atenção/preferência e a revisão visual confere */ }
+            const needsCrop = rawDims ? Math.abs(rawDims.width / rawDims.height / 0.8 - 1) > 0.002 : true;
+            let prefer = Number.isFinite(answer.frame_offset) ? Math.min(1, Math.max(0, answer.frame_offset)) : undefined;
+            let attention;
+            if (needsCrop) {
+              attention = await imgOps([{ op: "attention", in: `rodada-${round}/bruta.png`, width: 1080, height: 1350 }]).then((res) => res[0]?.prefer).catch(() => undefined);
+              // Sem texto localizado, a atenção da imagem (rosto, produto, detalhe) decide; com texto, ela só desempata.
+              if (Number.isFinite(attention) && (!located.boxes.length || prefer === undefined)) prefer = attention;
+            }
+            const frame = planFrame({ srcW: rawDims?.width ?? 1024, srcH: rawDims?.height ?? 1536, outW: 1080, outH: 1350, keep: located.boxes, prefer });
+            const framedText = located.boxes.map((box) => mapToFrame(box, frame)).filter((box) => box.x + box.w > 0 && box.y + box.h > 0 && box.x < 1080 && box.y < 1350);
+            const logoPick = chooseLogoCorner({ preferred: answer.logo_corner, avoid: framedText });
+            if (logoPick.moved) note("kept", `rodada ${round}: logo no canto ${logoPick.corner} (o ${logoPick.from} pedido cobriria o texto da peça)`);
+            const { ops, capture } = fullAdOps({ raw: `rodada-${round}/bruta.png`, answer: { ...answer, logo_corner: logoPick.corner }, inventory, kitPublic: "kit/public", out: `rodada-${round}`, frame });
             const results = await imgOps(ops);
+            const crowded = edgeCrowding(framedText);
+            // TRANSFORMAÇÕES (evidência): tamanho pedido × devolvido, plano de enquadramento, texto localizado, canto do logo e
+            // as operações com os resultados — dá para dizer se um defeito veio do gerador ou do motor.
+            await audit.record(`transformacoes-r${round}.json`, {
+              generator: gen.api ? { model: gen.api.model, quality: gen.api.quality, sizeRequested: gen.api.size, sizeReturned: gen.api.returnedSize ?? null, refusedBefore: gen.api.refusedBefore ?? null, requestId: gen.api.requestId ?? null } : { engine: "codex:ferramenta nativa de imagem" },
+              original: { sha256: rawSha, width: rawDims?.width ?? null, height: rawDims?.height ?? null },
+              frame: { mode: frame.mode, reason: frame.reason, scale: Math.round(frame.scale * 10000) / 10000, scaled: `${frame.scaledW}x${frame.scaledH}`, left: frame.left, top: frame.top, axis: frame.axis, marginKept: frame.marginKept, lost: frame.lost, prefer: prefer ?? null, attention: attention ?? null, directorOffset: Number.isFinite(answer.frame_offset) ? answer.frame_offset : null },
+              textLocated: { read: located.read, words: located.boxes.map((box) => box.word).slice(0, 40), count: located.boxes.length, crowdedEdge: crowded.map((box) => box.word) },
+              logo: { requested: answer.logo_corner ?? null, used: logoPick.corner, moved: logoPick.moved, collision: logoPick.collision },
+              ops, results,
+            });
+            // Imagem enquadrada só quando a geometria mudou (recorte) — a redução pura se reproduz pelos parâmetros acima.
+            if (frame.mode !== "resize" && audit?.file) await audit.file(`peca-enquadrada-r${round}.png`, await readFile(join(out, "enquadrada.png")), { kind: "enquadrada", mode: frame.mode, sourceSha256: rawSha });
             // Produto físico: as fotos EFETIVAMENTE anexadas viram a evidência "referência enviada"; a fidelidade é da revisão.
             evidence = fullAdEvidence(results, capture, { product: sentProducts.length ? { referenceIds: sentProducts.map((item) => item.id), productCode: sentProducts[0].productCode, variantLabel: sentProducts[0].variantLabel } : undefined });
             image = (await readFile(join(out, "final.png"))).toString("base64");
@@ -1902,6 +1979,17 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
             textCheck = readText !== undefined ? textVerification(copy, readText) : undefined;
             evidence.text = { issues: [], unconfirmed: textCheck ? textCheck.unconfirmed.flatMap((gap) => gap.words.map((word) => `${gap.field}: ${word}`)) : ["leitura automática indisponível — texto inteiro pendente da leitura visual"] };
             evidence.problems = evidence.text.unconfirmed.length ? [`texto a confirmar na leitura visual: ${evidence.text.unconfirmed.join(", ")}`] : [];
+            // Enquadramento que não preserva o essencial NUNCA sai calado: vira defeito do texto (o Gate reprova e a correção pede
+            // de novo no formato final); texto colado na borda e logo sem canto livre vão para a revisão.
+            if (frame.mode === "crop_lossy") {
+              const lostWords = frame.lost.map((box) => box.word ?? box.kind).filter(Boolean);
+              evidence.text.issues.push(`enquadramento: nenhum recorte 4:5 preserva todo o texto (${lostWords.slice(0, 8).join(", ")} ficaria de fora)`);
+              evidence.problems.push(`ENQUADRAMENTO: ${frame.reason}`);
+            }
+            if (crowded.length) evidence.problems.push(`texto encostado na borda (sem margem de segurança): ${crowded.map((box) => box.word).slice(0, 6).join(", ")}`);
+            if (logoPick.collision.length) evidence.problems.push(`logo sem canto livre: cobre ${logoPick.collision.slice(0, 4).join(", ")}`);
+            // VERIFICAÇÕES (evidência): leitura do OCR na peça final, a conferência com o texto aprovado e os problemas abertos.
+            await audit.record(`verificacao-texto-r${round}.json`, { approved: copy, ocrRead: readText ?? null, textCheck: textCheck ?? null, problems: evidence.problems, issues: evidence.text.issues });
           } else {
             // DESIGNER PROGRAMÁTICO (e híbrido): sessão do designer → o piloto adota só o código/imagens que ele devolveu e
             // renderiza ELE MESMO no contêiner isolado; a medição do DOM é a evidência.

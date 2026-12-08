@@ -1,6 +1,6 @@
 // Executado DENTRO do contêiner isolado (imagem do worker, que tem o sharp): operações de imagem do estúdio de arte.
 //   node /t/imgtool.mjs /w/ops.json   (caminhos relativos a /w)
-// ops: jpeg | meta | thumb | fit45 (enquadra no feed 1080×1350, recorte central) | logo (aplica o logo OFICIAL exato num
+// ops: jpeg | meta | thumb | fit45 (legado: recorte central/deslocado) | frame (enquadramento planejado) | attention | logo (aplica o logo OFICIAL exato num
 // canto, com placa de contraste quando o fundo pede) | sheet (prancha da série) | crop | resize | trim | cutout (preparo de
 // imagem do designer) → uma linha JSON { ok, results }.
 import { readFileSync } from "node:fs";
@@ -137,6 +137,9 @@ if (isMain) try {
       const m = await sharp(at(o.in)).metadata();
       const bands = Math.max(0, Math.min(6, o.bands ?? 4));
       const files = [];
+      // regions (10/12/2026): de onde veio cada variante e em que escala — as caixas do OCR voltam às coordenadas da imagem
+      // lida (enquadramento planejado e canto do logo pelo texto real).
+      const regions = [];
       const variant = async (name, region, scale, invert) => {
         let img = sharp(at(o.in)).flatten({ background: "#ffffff" });
         if (region) img = img.extract(region);
@@ -146,6 +149,7 @@ if (isMain) try {
         const out = `${o.out}-${name}.png`;
         await img.png().toFile(at(out));
         files.push(out);
+        regions.push({ file: out, region: { left: region?.left ?? 0, top: region?.top ?? 0 }, scale: width / (region?.width ?? m.width) });
       };
       await variant("inteira", undefined, o.scale ?? 2, false);
       await variant("inteira-inv", undefined, o.scale ?? 2, true);
@@ -156,7 +160,31 @@ if (isMain) try {
         await variant(`faixa${b + 1}`, region, o.bandScale ?? 2.5, false);
         await variant(`faixa${b + 1}-inv`, region, o.bandScale ?? 2.5, true);
       }
-      results.push({ file: o.in, width: m.width, height: m.height, files });
+      results.push({ file: o.in, width: m.width, height: m.height, files, regions });
+      continue;
+    }
+    // ENQUADRAMENTO PLANEJADO (10/12/2026, framing.mjs planFrame): redução para scaledW×scaledH e recorte no ponto calculado
+    // pelo conteúdo (texto lido, áreas protegidas) — nunca o centro às cegas. mode "resize" = a origem já está na proporção.
+    if (o.op === "frame") {
+      const width = o.width ?? W, height = o.height ?? H;
+      if (o.mode === "resize") await sharp(at(o.in)).resize(width, height, { fit: "fill", kernel: "lanczos3" }).png().toFile(at(o.out));
+      else {
+        const buf = await sharp(at(o.in)).resize(o.scaledW, o.scaledH, { kernel: "lanczos3" }).toBuffer();
+        await sharp(buf).extract({ left: Math.max(0, Math.min(o.scaledW - width, o.left)), top: Math.max(0, Math.min(o.scaledH - height, o.top)), width, height }).png().toFile(at(o.out));
+      }
+      extra = { frame: { mode: o.mode, left: o.left ?? 0, top: o.top ?? 0, scaledW: o.scaledW ?? width, scaledH: o.scaledH ?? height } };
+    }
+    // PONTO DE ATENÇÃO (desempate do enquadramento): onde o recorte "cover" por atenção (pele, saturação, detalhe) cairia,
+    // em fração do eixo cortado (0 = início, 1 = fim). Só leitura.
+    if (o.op === "attention") {
+      const m = await sharp(at(o.in)).metadata();
+      const width = o.width ?? W, height = o.height ?? H;
+      const k = Math.max(width / m.width, height / m.height), sw = Math.round(m.width * k), sh = Math.round(m.height * k);
+      const { info } = await sharp(at(o.in)).resize(width, height, { fit: "cover", position: sharp.strategy.attention }).toBuffer({ resolveWithObject: true });
+      const axisY = sh - height > sw - width;
+      const excess = axisY ? sh - height : sw - width;
+      const offset = Math.abs(axisY ? info.cropOffsetTop ?? 0 : info.cropOffsetLeft ?? 0);
+      results.push({ file: o.in, width: m.width, height: m.height, prefer: excess > 0 ? Math.min(1, offset / excess) : 0.5 });
       continue;
     }
     // Prova comparativa (06/12/2026): ativo oficial colado EXATO num retângulo declarado pelo método (frações do quadro 4:5).

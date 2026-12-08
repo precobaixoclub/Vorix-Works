@@ -192,8 +192,11 @@ test("pedido da foto pela rota direta: sem texto/logo, composição do Diretor q
   assert.match(prompt, /SÓ a imagem: sem nenhum texto/);
   assert.match(prompt, /COMPOSIÇÃO JÁ DECIDIDA PELO DIRETOR/);
   assert.match(prompt, /foto escura/);
-  assert.equal(directImageSize(undefined), "1024x1536");
-  assert.equal(directImageSize({ background: { kind: "solid" }, elements: [{ role: "photo", rect: { w: 0.9, h: 0.4 } }] }), "1536x1024");
+  // 10/12/2026: na proporção de onde a foto entra — o quadro 4:5 inteiro nasce em 1088×1360 (só redução, nada cortado).
+  assert.equal(directImageSize(undefined), "1088x1360");
+  const wide = directImageSize({ background: { kind: "solid" }, elements: [{ role: "photo", rect: { w: 0.9, h: 0.4 } }] }).split("x").map(Number);
+  assert.ok(wide[0] > wide[1] && wide[0] % 16 === 0 && wide[1] % 16 === 0 && Math.abs(wide[0] / wide[1] / 2.25 - 1) < 0.02, `paisagem na proporção da camada: ${wide.join("x")}`);
+  assert.equal(directImageSize(undefined, { model: "modelo-sem-tamanho-livre" }), "1024x1536", "sem tamanho livre: o padrão de mesma orientação");
 });
 
 test("peça completa pela API (correção/refação): o raciocínio escreve a DIREÇÃO publicitária; mesmo contrato, com image_prompt e references", () => {
@@ -261,7 +264,7 @@ test("piloto: rota resolvida antes da pauta, sem Codex como intermediário, peç
   assert.doesNotMatch(pilot, /console\.(log|error)\([^)]*imageKey/);
   assert.match(pilot, /imageKey = undefined;/);
   // Foto pela API direta (sem generate do Codex) e peça completa pelo diretor de arte + /v1/images.
-  assert.match(pilot, /if \(direct\) \{\n\s+const made = await generateViaApi\(/);
+  assert.match(pilot, /if \(direct\) \{\n\s+const askSize = directImageSize\(layoutSpec, \{ model: imageRoute\.model \}\);\n\s+const made = await generateViaApi\(/);
   assert.match(pilot, /fullAdDirectorPrompt\(/);
   // Nativa só na assinatura.
   assert.match(pilot, /if \(imageRoute\.route !== "codex_native"\) throw new Error\(`GERACAO_INDISPONIVEL/);

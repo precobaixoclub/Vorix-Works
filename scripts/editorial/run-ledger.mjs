@@ -196,6 +196,19 @@ export function createAudit({ root, runId, full = false }) {
       await write("indice.json", JSON.stringify(index, null, 1));
       return name;
     },
+    /**
+     * EVIDÊNCIA BINÁRIA (10/12/2026, CMKV-030: a bruta do gerador sumiu com a pasta de trabalho). O arquivo vai como veio
+     * (sem prévia nem conversão: é a prova de quem produziu o defeito) e entra no índice com o tipo e os metadados. Vale
+     * a mesma retenção da pasta (pruneAudit: dias e teto de bytes) — o chamador grava só o que não é reproduzível.
+     */
+    async file(name, bytes, meta = {}) {
+      if (!bytes?.length) return undefined;
+      const safe = String(name).replace(/[^\w.-]+/g, "-").slice(0, 90);
+      await write(safe, bytes);
+      index.push({ file: safe, bytes: bytes.length, ...meta });
+      await write("indice.json", JSON.stringify(index, null, 1));
+      return safe;
+    },
     /** Texto/JSON bruto (pedido, veredito, contrato). */
     async record(name, value) {
       await write(String(name).replace(/[^\w.-]+/g, "-").slice(0, 80), typeof value === "string" ? value : JSON.stringify(value, null, 1));

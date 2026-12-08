@@ -45,13 +45,41 @@ function intersection(a, b) {
 const grow = (rect, pad) => ({ x: rect.x - pad, y: rect.y - pad, w: rect.w + 2 * pad, h: rect.h + 2 * pad });
 
 /** Áreas protegidas (em % da imagem gerada) → retângulos no canvas, considerando o recorte "cover". */
-export function mapProtectedAreas(areas, baseWidth, baseHeight) {
+const validArea = (area) => PROTECTED_WEIGHT[area?.kind] && [area?.x, area?.y, area?.width, area?.height].every(Number.isFinite) && area.width > 0 && area.height > 0;
+
+/**
+ * RECORTE 4:5 PLANEJADO (10/12/2026, CMKV-030: recorte central às cegas cortou título e chamada). Base fora de 4:5: o
+ * deslocamento mantém as áreas protegidas (rosto, produto, pessoa, objeto-chave) dentro — o centro quando tudo cabe; senão
+ * a posição que preserva mais peso. Sem área declarada: `guided` = false (o render usa o ponto de atenção da imagem).
+ */
+export function protectedCrop(areas, baseWidth, baseHeight) {
   const scale = Math.max(WIDTH / baseWidth, HEIGHT / baseHeight);
-  const sw = baseWidth * scale;
-  const sh = baseHeight * scale;
-  const ox = (sw - WIDTH) / 2;
-  const oy = (sh - HEIGHT) / 2;
-  return (areas ?? []).filter((area) => PROTECTED_WEIGHT[area?.kind] && [area.x, area.y, area.width, area.height].every(Number.isFinite) && area.width > 0 && area.height > 0)
+  const sw = baseWidth * scale, sh = baseHeight * scale;
+  const axisY = sh - HEIGHT >= sw - WIDTH;
+  const excess = Math.max(0, axisY ? sh - HEIGHT : sw - WIDTH), span = axisY ? HEIGHT : WIDTH;
+  const spans = (areas ?? []).filter(validArea).map((area) => axisY
+    ? { start: area.y / 100 * sh, end: (area.y + area.height) / 100 * sh, weight: PROTECTED_WEIGHT[area.kind] }
+    : { start: area.x / 100 * sw, end: (area.x + area.width) / 100 * sw, weight: PROTECTED_WEIGHT[area.kind] });
+  let offset = excess / 2;
+  if (spans.length && excess > 0) {
+    const lo = Math.max(0, Math.max(...spans.map((item) => item.end)) - span), hi = Math.min(excess, Math.min(...spans.map((item) => item.start)));
+    if (lo <= hi) offset = Math.min(hi, Math.max(lo, excess / 2));
+    else {
+      const inside = (at, item) => item.start >= at - 0.5 && item.end <= at + span + 0.5;
+      const candidates = [0, excess, excess / 2, ...spans.flatMap((item) => [item.start, item.end - span])].map((value) => Math.min(excess, Math.max(0, value)));
+      let best = -1;
+      for (const at of candidates) {
+        const score = spans.reduce((sum, item) => sum + (inside(at, item) ? item.weight : 0), 0);
+        if (score > best || (score === best && Math.abs(at - excess / 2) < Math.abs(offset - excess / 2))) { best = score; offset = at; }
+      }
+    }
+  }
+  return { scale, sw, sh, ox: axisY ? (sw - WIDTH) / 2 : offset, oy: axisY ? offset : (sh - HEIGHT) / 2, guided: spans.length > 0 };
+}
+
+export function mapProtectedAreas(areas, baseWidth, baseHeight) {
+  const { sw, sh, ox, oy } = protectedCrop(areas, baseWidth, baseHeight);
+  return (areas ?? []).filter(validArea)
     .map((area) => {
       const x = clamp(area.x / 100 * sw - ox, 0, WIDTH);
       const y = clamp(area.y / 100 * sh - oy, 0, HEIGHT);
@@ -525,14 +553,22 @@ export async function renderArt(request) {
   const composition = request.composition ? await composeBase(request.composition, { surface, accent, foreground, light }) : undefined;
   const original = composition?.base ?? catalog?.input ?? Buffer.from(base, "base64");
   const originalSize = await sharp(original).metadata();
-  // Base de 2:3 (1024x1536, comum no gerador) até quadrada: recorte central para 4:5 (as áreas protegidas já
-  // são mapeadas com esse recorte). Fora disso o recorte cortaria a cena: QUALITY_ → o pipeline gera de novo.
+  // Base de 2:3 (1024x1536) até quadrada: enquadrada em 4:5 pelo recorte planejado (protectedCrop; a geração pela API já
+  // nasce em 4:5 e só é reduzida). Fora disso o recorte cortaria a cena: QUALITY_ → o pipeline gera de novo.
   const ratio = originalSize.width && originalSize.height ? originalSize.width / originalSize.height : 0;
   if (!(ratio >= 0.6 && ratio <= 1.05)) {
     throw new Error(`QUALITY_ASPECT: A base visual gerada não está em proporção vertical 4:5 (${originalSize.width}x${originalSize.height})`);
   }
-  const canvas = await sharp(original).resize(WIDTH, HEIGHT, { fit: "cover" }).removeAlpha().raw().toBuffer({ resolveWithObject: true });
-  const protectedRects = mapProtectedAreas(composition?.protectedAreas ?? catalog?.areas ?? protectedAreas, originalSize.width, originalSize.height);
+  // Enquadramento planejado (nunca o centro às cegas): pelas áreas protegidas; sem elas, pelo ponto de atenção da imagem.
+  const areasIn = composition?.protectedAreas ?? catalog?.areas ?? protectedAreas;
+  const crop = protectedCrop(areasIn, originalSize.width, originalSize.height);
+  const sized = Math.round(crop.sw) === WIDTH && Math.round(crop.sh) === HEIGHT;
+  const canvas = sized || !crop.guided
+    ? await sharp(original).resize(WIDTH, HEIGHT, { fit: "cover", ...(sized ? {} : { position: sharp.strategy.attention }) }).removeAlpha().raw().toBuffer({ resolveWithObject: true })
+    : await sharp(await sharp(original).resize(Math.round(crop.sw), Math.round(crop.sh)).toBuffer())
+      .extract({ left: Math.max(0, Math.min(Math.round(crop.sw) - WIDTH, Math.round(crop.ox))), top: Math.max(0, Math.min(Math.round(crop.sh) - HEIGHT, Math.round(crop.oy))), width: WIDTH, height: HEIGHT })
+      .removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  const protectedRects = mapProtectedAreas(areasIn, originalSize.width, originalSize.height);
   const logos = await Promise.all(logosInput.map(prepareLogo));
   const fixedPlacement = brandLogoPlacement(profile, logoConfig) ?? (darkFashionPoster ? "top_right" : undefined);
   const scale = clamp(Number(logoConfig?.scale) || (fashionCampaign ? 0.82 : 1), 0.6, 1.6);

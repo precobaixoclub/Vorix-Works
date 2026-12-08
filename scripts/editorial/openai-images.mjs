@@ -13,6 +13,8 @@
 //     Diretor fica sabendo antes de escolher a estratégia.
 // A chave nunca é impressa: fica só na memória do processo; erros passam por `scrubKey`.
 
+import { canvasFor, isValidCustomSize, STANDARD_SIZES } from "./framing.mjs";
+
 export const IMAGE_PRICE_SOURCE = "developers.openai.com/api/docs/pricing + guia de imagem (lidos em 08/12/2026): gpt-image-2/2.5/2.6 — texto 5, texto em cache 1,25, imagem de entrada 8, imagem em cache 2, imagem de saída 30 US$/1M tokens";
 /** USD por 1M de tokens (iguais em gpt-image-2, 2.5 e 2.6 — páginas dos modelos). */
 export const IMAGE_TOKEN_PRICES = { textIn: 5, textCached: 1.25, imageIn: 8, imageCached: 2, imageOut: 30 };
@@ -21,8 +23,22 @@ export const IMAGE_MODELS = ["gpt-image-2.6-sunburst", "gpt-image-2.6-flare", "g
 export const DEFAULT_IMAGE_MODEL = "gpt-image-2.6-sunburst";
 export const IMAGE_QUALITIES = ["low", "medium", "high", "xhigh", "max"];
 export const DEFAULT_IMAGE_QUALITY = "high";
-/** Tamanhos usados pelo motor (recomendados no guia; 1024×1536 validado). A peça final 4:5 é um recorte (fit45). */
-export const IMAGE_SIZES = ["1024x1536", "1536x1024", "1024x1024"];
+/** Tamanhos padrão do guia (1024×1536 validado em 08/12/2026). */
+export const IMAGE_SIZES = STANDARD_SIZES;
+/**
+ * TAMANHO LIVRE (10/12/2026): a família GPT Image 2.x aceita WIDTHxHEIGHT nas regras do guia oficial (isValidCustomSize).
+ * A peça 4:5 nasce em 1088×1360 e é só reduzida para 1080×1350 — antes era gerada em 2:3 e recortada às cegas (CMKV-030).
+ */
+export const CUSTOM_SIZE_MODELS = ["gpt-image-2.6-sunburst", "gpt-image-2.6-flare", "gpt-image-2.5-sunburst", "gpt-image-2.5-flare", "gpt-image-2"];
+export function imageSizeAllowed(model, size) {
+  if (IMAGE_SIZES.includes(size)) return true;
+  const match = String(size ?? "").match(/^(\d{2,4})x(\d{2,4})$/);
+  return Boolean(match) && CUSTOM_SIZE_MODELS.includes(model) && isValidCustomSize(Number(match[1]), Number(match[2]));
+}
+/** Canvas de geração da peça no formato final (4:5 por padrão) para o modelo: exato quando o modelo aceita tamanho livre. */
+export function directCanvas(model = DEFAULT_IMAGE_MODEL, target = "4:5") {
+  return canvasFor(target, { custom: CUSTOM_SIZE_MODELS.includes(model) });
+}
 
 /**
  * TETO DA RESERVA por imagem (USD, pior caso — o acerto usa o `usage` real). Medido: low 1024×1536 = 664 tokens de saída
@@ -82,17 +98,22 @@ export function resolveImageRoute({ env = process.env, apiMode = false, relay = 
   return { route: "openai_images", purpose: "imagens", model, quality, reason: "API direta de imagens ligada no painel" };
 }
 
+/** Tamanho padrão (aceito por todo modelo) de mesma orientação — o pedido de reserva quando o provedor recusa o livre. */
+export function fallbackSizeFor(size) {
+  const match = String(size ?? "").match(/^(\d+)x(\d+)$/);
+  return canvasFor(match ? Number(match[1]) / Number(match[2]) : 0.8, { custom: false }).size;
+}
+
 /**
- * Tamanho da geração pela composição do Diretor: fundo em foto ou sem desenho = retrato (o recorte 4:5 sai dele); camada
- * de foto num retângulo = a orientação mais próxima dele.
+ * Tamanho da geração pela composição do Diretor, NA PROPORÇÃO de onde a foto entra (10/12/2026): fundo em foto ou sem
+ * desenho = o quadro 4:5 inteiro; camada de foto num retângulo = a proporção desse retângulo. Modelo com tamanho livre →
+ * canvas exato (nada é cortado depois); sem ele → o padrão de mesma orientação.
  */
-export function directImageSize(layoutSpec) {
-  if (!layoutSpec || layoutSpec.background?.kind === "photo") return "1024x1536";
-  const photo = (layoutSpec.elements ?? []).find((item) => item?.role === "photo" || item?.kind === "photo");
+export function directImageSize(layoutSpec, { model = DEFAULT_IMAGE_MODEL } = {}) {
+  const photo = layoutSpec && layoutSpec.background?.kind !== "photo" ? (layoutSpec.elements ?? []).find((item) => item?.role === "photo" || item?.kind === "photo") : undefined;
   const rect = photo?.rect;
-  if (!rect || !(rect.w > 0) || !(rect.h > 0)) return "1024x1536";
-  const ratio = rect.w / rect.h;
-  return ratio > 1.2 ? "1536x1024" : ratio < 0.83 ? "1024x1536" : "1024x1024";
+  const ratio = rect && rect.w > 0 && rect.h > 0 ? rect.w / rect.h : 0.8;
+  return directCanvas(model, ratio).size;
 }
 
 /**
@@ -144,7 +165,7 @@ export async function generateDirectImage({ apiKey, model = DEFAULT_IMAGE_MODEL,
   if (!apiKey || !String(apiKey).startsWith("sk-")) throw Object.assign(new Error("OPENAI_IMAGES: chave ausente"), { kind: "autenticacao", status: 0 });
   if (!IMAGE_MODELS.includes(model)) throw Object.assign(new Error(`OPENAI_IMAGES: modelo fora da lista conhecida (${model}) — nada é trocado em silêncio`), { kind: "pedido", status: 0 });
   if (!IMAGE_QUALITIES.includes(quality)) throw Object.assign(new Error(`OPENAI_IMAGES: qualidade inválida (${quality})`), { kind: "pedido", status: 0 });
-  if (!IMAGE_SIZES.includes(size)) throw Object.assign(new Error(`OPENAI_IMAGES: tamanho fora dos validados (${size})`), { kind: "pedido", status: 0 });
+  if (!imageSizeAllowed(model, size)) throw Object.assign(new Error(`OPENAI_IMAGES: tamanho fora das regras do modelo (${size})`), { kind: "pedido", status: 0 });
   const text = String(prompt ?? "").trim();
   if (!text) throw Object.assign(new Error("OPENAI_IMAGES: pedido vazio"), { kind: "pedido", status: 0 });
   const started = Date.now();

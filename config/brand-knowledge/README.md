@@ -34,6 +34,7 @@ Base verificável do que o motor criativo pode afirmar sobre cada empresa, para 
 | `catalogo` | Tabelas `products`, `product_variants` e `product_categories` (CMKV). |
 | `biblioteca` | Tabela `assets` (somente metadados: nome, tipo, regra de uso e instruções). |
 | `codigo` | Repositório local (`src/application/...`, `scripts/editorial/codex-social-backend.mjs`). |
+| `cliente` | Declaração direta do cliente (ex.: benefícios do Preço Baixo Club listados no chat em 08/12/2026). O que o próprio cliente afirma sobre a empresa dele, com a data. |
 | `fatos_verificados` | Não foi usada: o diretório de fatos do piloto (`/var/lib/vorix-codex/brand-facts/`) ainda não existe no servidor. |
 
 ## Contagens (itens em `items`)

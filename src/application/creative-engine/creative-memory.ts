@@ -223,12 +223,17 @@ const GUIDANCE: Record<FeedbackCategory, { text: string; appliesTo: LessonTarget
  * (a linguagem continua válida); de comunicação, na relação texto↔imagem; de conceito, na ideia; linguagem reprovada e
  * preferência explícita do cliente são as únicas que falam do estilo. Vai na frente de cada lição.
  */
-export type FailureKind = "execucao" | "composicao" | "comunicacao" | "conceito" | "linguagem" | "preferencia";
+/**
+ * 08/12/2026 (PBC-036): o aprendizado guarda o PRINCÍPIO de cada decisão — e o que é contexto não vira obrigação. Sete
+ * tipos: falha de execução, de composição, de comunicação, de conceito, preferência artística, restrição obrigatória
+ * (vale sempre) e — na memória positiva — linguagem aprovada num contexto (referência, nunca regra universal).
+ */
+export type FailureKind = "execucao" | "composicao" | "comunicacao" | "conceito" | "linguagem" | "preferencia" | "restricao";
 export const FAILURE_KIND: Record<FeedbackCategory, FailureKind> = {
   qualidade_imagem: "execucao", pessoas: "execucao", logo: "execucao", tipografia: "execucao", tela_vazia: "execucao",
   audio: "execucao", voz: "execucao", trilha: "execucao", animacao: "execucao", edicao: "execucao",
   imagem_vazia: "composicao", repeticao: "composicao", ritmo: "composicao",
-  texto: "comunicacao", legenda: "comunicacao", informacao: "comunicacao", sem_relacao_texto: "comunicacao", tela_errada: "comunicacao",
+  texto: "comunicacao", legenda: "comunicacao", informacao: "restricao", sem_relacao_texto: "comunicacao", tela_errada: "comunicacao",
   produto: "comunicacao", cta: "comunicacao", abertura: "comunicacao",
   conceito_confuso: "conceito", imagem: "conceito",
   estilo_visual: "linguagem",
@@ -239,10 +244,12 @@ export const FAILURE_KIND_LABEL: Record<FailureKind, string> = {
   composicao: "falha de composição — corrija a montagem, a linguagem continua válida",
   comunicacao: "falha de comunicação — texto e imagem precisam contar a mesma coisa",
   conceito: "falha de conceito — a ideia precisa ser entendida sem decifrar",
-  linguagem: "linguagem visual reprovada",
-  preferencia: "preferência explícita do cliente",
+  linguagem: "preferência artística do cliente — evite o defeito apontado, não toda linguagem parecida",
+  preferencia: "preferência explícita do cliente, no contexto em que foi dita — não é regra universal",
+  restricao: "restrição obrigatória — vale sempre",
 };
 const kindTag = (category: FeedbackCategory) => `[${FAILURE_KIND_LABEL[FAILURE_KIND[category]]}]`;
+const MODE_LABEL: Record<string, string> = { software: "software", conceptual: "conceito", physical_product: "produto físico" };
 
 const clip = (value: string, max = 150) => (value.length > max ? `${value.slice(0, max - 1).trimEnd()}…` : value);
 const cleanExample = (value: string) => value.replace(/[\r\n]+/g, " ").replace(/["“”]/g, "'").replace(/\s+/g, " ").trim().slice(0, 220);
@@ -477,7 +484,9 @@ export function memoryGuidance(memory: CreativeMemory | undefined, target: Lesso
     .map((item) => `(Observado 1 vez — considere, sem tratar como regra) ${kindTag(item.category)} ${GUIDANCE[item.category].text}${item.example ? ` Motivo: "${clip(item.example, 140)}".` : ""}`);
   // Acertos aprovados (memória positiva): só para a criação de imagem, do mesmo tipo de pauta, nunca os contestados.
   const good = target === "image" ? (memory?.positives ?? []).filter((item) => item.status !== "contested" && (!options.mode || !item.modes.length || item.modes.some((mode) => (mode === "physical_product") === (options.mode === "physical_product")))).slice(0, 2)
-    .map((item) => `${POSITIVE_LESSON_PREFIX} ${item.approvals}x nesta marca — referência, não modelo para repetir) Linguagem "${clip(item.language, 60)}"${item.examples.length ? `, ex.: ${item.examples.slice(0, 2).map((example) => `"${clip(example, 60)}"`).join(", ")}` : ""}. Aproveite o que funcionou (clareza, tom, tipo de imagem) com outra cena e outra composição.${item.withReservations ? ` Ressalva (revisão automática, ${item.withReservations}x): aprovada com ${item.reservations?.map((code) => code.replace(/_/g, " ")).join(", ")} — a linguagem funcionou, essa execução não; não repita esse defeito.` : ""}${item.rejectionsSince ? ` Atenção: ${item.rejectionsSince} reprovação posterior nesta linguagem (isolada — ainda vale, com cuidado).` : ""}`) : [];
+    // 08/12/2026 (PBC-036): "demonstração aprovada 2x" era lido como preferência da marca. É linguagem aprovada NAQUELE
+    // contexto: vale o princípio que funcionou, e outra linguagem que comunique melhor o benefício é igualmente válida.
+    .map((item) => `${POSITIVE_LESSON_PREFIX} ${item.approvals}x nesta marca — referência, não modelo para repetir) [linguagem aprovada em contexto${item.modes.length ? `: pautas de ${item.modes.map((mode) => MODE_LABEL[mode] ?? mode).join("/")}` : ""} — não é obrigação nem preferência universal] Linguagem "${clip(item.language, 60)}"${item.examples.length ? `, ex.: ${item.examples.slice(0, 2).map((example) => `"${clip(example, 60)}"`).join(", ")}` : ""}. Aproveite o que funcionou (clareza, tom, tipo de imagem) com outra cena e outra composição; se outra linguagem vender melhor o benefício desta pauta, ela vale tanto quanto.${item.withReservations ? ` Ressalva (revisão automática, ${item.withReservations}x): aprovada com ${item.reservations?.map((code) => code.replace(/_/g, " ")).join(", ")} — a linguagem funcionou, essa execução não; não repita esse defeito.` : ""}${item.rejectionsSince ? ` Atenção: ${item.rejectionsSince} reprovação posterior nesta linguagem (isolada — ainda vale, com cuidado).` : ""}`) : [];
   return [...firm, ...good, ...soft];
 }
 
@@ -486,7 +495,8 @@ export function planRuleLines(rules: Partial<MemoryPlanRules> | undefined): stri
   if (!rules) return [];
   return [
     ...(rules.clarityFirst ? ["Clareza antes de metáfora: esta marca já reprovou imagem que precisava ser decifrada ou que não tinha relação com o texto."] : []),
-    ...(rules.preferRealMaterial ? ["Material real primeiro: esta marca pediu telas/fotos reais em vez de cena inventada."] : []),
+    // 08/12/2026: o pedido foi "não invente tela/produto" — não "mostre sempre a tela" (contexto, não obrigação).
+    ...(rules.preferRealMaterial ? ["Material real quando a peça mostrar produto ou tela: esta marca pediu telas/fotos reais em vez de tela ou produto inventado — isso não obriga a mostrar tela; quando outra imagem vender melhor o benefício, ela vale."] : []),
     ...(rules.noEmptyDevices ? ["Aparelho na cena só com a tela REAL dentro — nunca celular/computador vazio."] : []),
     ...(rules.distinctAssets ? ["Nenhuma tela/foto repetida no carrossel nem igual às peças recentes (já reprovado por 'mesmo print')."] : []),
     ...(rules.assetMatchesSlide ? ["Cada tela mostra a captura/imagem do PRÓPRIO assunto do seu texto."] : []),

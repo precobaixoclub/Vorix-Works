@@ -1569,6 +1569,20 @@ async function aiAction() {
       const { rows: [row] } = await client.query("select limit_run_usd, limit_day_usd, limit_month_usd from editorial_ai_settings where id='default'");
       const used = await aiWindows(client, request.runId);
       const limits = { run: Number(row.limit_run_usd), day: Number(row.limit_day_usd), month: Number(row.limit_month_usd) };
+      // LIMITE DE IMAGENS PAGAS DA EXECUÇÃO (08/12/2026): decidido sob a MESMA trava das reservas. Conta toda reserva de imagem
+      // desta execução que não terminou provando "nenhuma imagem e nenhum custo" (em andamento, com imagem, resultado
+      // desconhecido) — só a recusa da API (acerto 0, sem imagem) libera a vaga.
+      const maxImages = request.provider === "openai_images" && Number.isInteger(request.maxPaidImages) && request.maxPaidImages >= 0 ? request.maxPaidImages : undefined;
+      if (maxImages !== undefined) {
+        const runId = String(request.runId ?? "").slice(0, 120);
+        requireCondition(runId, "Limite de imagens sem a execução");
+        const { rows: [counted] } = await client.query(`select count(*)::int as n from editorial_ai_spend where run_id=$1 and provider='openai_images'
+          and not (status='settled' and coalesce(images,0)=0 and coalesce(cost_usd,0)=0)`, [runId]);
+        if (counted.n >= maxImages) {
+          await client.query("rollback");
+          return { ok: false, window: "images", used: { images: counted.n }, reason: `limite de ${maxImages} imagem(ns) paga(s) da execução: ${counted.n} já usada(s) ou com resultado desconhecido` };
+        }
+      }
       for (const [window, label] of [["run", "da execução"], ["day", "do dia"], ["month", "do mês"]]) {
         if (used[window] + estimate > limits[window] + 1e-9) {
           await client.query("rollback");

@@ -137,7 +137,9 @@ test("capacidade visual: o Diretor sabe até onde cada foto/tela amplia com niti
   // 08/12/2026: a regra do detalhe fino vai uma vez (antes repetida em cada foto de produto).
   assert.doesNotMatch(lines[1], /costura, textura do tecido/);
   assert.match(lines.at(-2), /Em qualquer foto de produto: .*costura, textura do tecido/);
-  assert.match(lines[2], /S1 \(1440×900, densidade 2×\)/);
+  // 08/12/2026: as telas vão numa linha só (tamanho e densidade já estão em TAMANHO E VIABILIDADE DAS TELAS).
+  assert.match(lines[2], /^- S1: textos pequenos da interface só ficam legíveis com ampliação de até 1\.6×/);
+  assert.match(assetCapacityLines({ screens: [{ key: "S1", width: 1440, height: 900 }, { key: "S2", width: 1440, height: 900 }] })[1], /^- S1, S2: /);
   assert.match(lines.at(-1), /A PROMESSA VISUAL CABE NO MATERIAL/);
   assert.match(assetCapacityLines({ products: [{ key: "P1", width: 600, height: 750 }] })[1], /a foto inteira já é o limite/);
   assert.deepEqual(assetCapacityLines({}), []);

@@ -291,6 +291,28 @@
       }
     },
     {
+      "id": "pbc-ben-oportunidades",
+      "category": "beneficio",
+      "text": "Encontrar boas oportunidades de compra.",
+      "commercial": true,
+      "source": {
+        "kind": "cliente",
+        "ref": "Orientação do cliente no chat de 08/12/2026 (benefícios listados pelo próprio cliente; os demais da lista já constavam: pbc-ben-tempo, pbc-ben-decisao, pbc-ben-comparar, pbc-dif-um-lugar)",
+        "checkedAt": "2026-12-08"
+      }
+    },
+    {
+      "id": "pbc-ben-historico",
+      "category": "beneficio",
+      "text": "Consultar informações e o histórico de preços, quando disponíveis.",
+      "commercial": true,
+      "source": {
+        "kind": "cliente",
+        "ref": "Orientação do cliente no chat de 08/12/2026 (benefícios listados pelo próprio cliente; os demais da lista já constavam: pbc-ben-tempo, pbc-ben-decisao, pbc-ben-comparar, pbc-dif-um-lugar)",
+        "checkedAt": "2026-12-08"
+      }
+    },
+    {
       "id": "pbc-res-afiliado",
       "category": "restricao",
       "text": "Links de afiliado: o Preço Baixo Club pode receber comissão; a compra e o pagamento acontecem diretamente na loja parceira.",

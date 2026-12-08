@@ -64,6 +64,47 @@ export function checkScreen(probe, must, logoFile) {
   return { problems, minFont: texts.length ? Math.min(...texts.map((t) => t.fontSize)) : null, texts: texts.length, toConfirm, intentional };
 }
 
+/**
+ * TEXTO REAL DAS CAPTURAS COBERTO (08/12/2026, PBC-036: cursor desenhado sobre "Ver oferta no Mercado Livre"). Puro, sobre
+ * três renders do MESMO quadro em RGBA cru: `art` (a peça), `caps` (só as capturas reais, como na peça) e `mask` (só as
+ * capturas trocadas pela máscara das palavras: B = 255 − índice da captura, R + 256·G = índice da palavra). Pixel de palavra
+ * em que a peça difere das capturas sozinhas = algo por cima do texto real. Devolve, por palavra vista, os pixels visíveis e
+ * os cobertos. `files` = arquivos na ordem de brief.captureText.
+ */
+export const COVER_DIFF = 72;
+export function captureCoverage({ art, caps, mask, channels = 4 }, files, captureText) {
+  const tally = new Map();
+  for (let i = 0; i + 2 < mask.length; i += channels) {
+    const b = mask[i + 2];
+    if (b < 248) continue;
+    const capIndex = 255 - b;
+    const file = files[capIndex];
+    const data = file ? captureText[file] : undefined;
+    if (!data) continue;
+    const index = mask[i] + 256 * mask[i + 1];
+    if (index >= data.words.length) continue;
+    const key = `${capIndex}:${index}`;
+    const item = tally.get(key) ?? { file, index, visible: 0, covered: 0 };
+    item.visible += 1;
+    if (Math.abs(art[i] - caps[i]) + Math.abs(art[i + 1] - caps[i + 1]) + Math.abs(art[i + 2] - caps[i + 2]) > COVER_DIFF) item.covered += 1;
+    tally.set(key, item);
+  }
+  return [...tally.values()].map((item) => {
+    const [, , , , relevant, text] = captureText[item.file].words[item.index];
+    return { file: item.file, text, relevant: relevant === 1, visible: item.visible, covered: item.covered, ratio: item.visible ? Math.round((item.covered / item.visible) * 100) / 100 : 0 };
+  });
+}
+/** Problemas (texto RELEVANTE coberto = defeito) e o que vai só à revisão (texto não relevante sob outro elemento). */
+export function captureCoverProblems(coverage, { minVisible = 6, minRatio = 0.3 } = {}) {
+  const hit = coverage.filter((item) => item.visible >= minVisible && item.ratio >= minRatio);
+  const byFile = (list) => { const map = new Map(); for (const item of list) map.set(item.file, [...(map.get(item.file) ?? []), item]); return [...map.entries()]; };
+  const words = (list) => list.slice(0, 6).map((item) => `"${item.text}" ${Math.round(item.ratio * 100)}%`).join(", ");
+  return {
+    problems: byFile(hit.filter((item) => item.relevant)).map(([file, list]) => `texto real da captura coberto por outro elemento (${file}): ${words(list)} — tire o elemento de cima do texto da tela real ou mude o trecho`),
+    toConfirm: byFile(hit.filter((item) => !item.relevant)).map(([file, list]) => `texto não relevante da captura sob outro elemento (${file}): ${words(list)}`),
+  };
+}
+
 // MEDIDAS COMPACTAS na própria saída do render (07/12/2026, eficiência): na 030b o designer gastou 2 chamadas abrindo o
 // checks.json (4,5 mil caracteres) para saber onde cada texto e imagem caíram. A saída agora traz o essencial em uma linha
 // por elemento — texto (início, corpo, caixa) e imagem (arquivo, caixa, ampliação) —, com teto de tamanho.
@@ -119,6 +160,22 @@ async function main() {
   const n = composition.durationInFrames;
   for (let f = 0; f < n; f += 1) await renderStill({ serveUrl, composition, frame: f, output: `/out/arte-${f + 1}.png`, imageFormat: "png", scale: 1, chromiumOptions, browserExecutable, puppeteerInstance: browser, onBrowserLog });
   t = lap("frames", t);
+  // TEXTO REAL DAS CAPTURAS: dois renders a mais por quadro que MOSTRA uma captura com palavras lidas (máscara e só capturas).
+  const captureText = brief.captureText ?? {};
+  const captureFiles = Object.keys(captureText).slice(0, 8);
+  const coverRenders = [];
+  if (captureFiles.length) {
+    for (let f = 0; f < n; f += 1) {
+      const shows = (probes.get(f)?.images ?? []).some((image) => captureFiles.includes(image.src));
+      if (!shows) continue;
+      try {
+        await renderStill({ serveUrl, composition, frame: f, output: `/tmp/mascara-${f + 1}.png`, imageFormat: "png", scale: 1, chromiumOptions, browserExecutable, puppeteerInstance: browser, inputProps: { vorixMode: "mask" } });
+        await renderStill({ serveUrl, composition, frame: f, output: `/tmp/capturas-${f + 1}.png`, imageFormat: "png", scale: 1, chromiumOptions, browserExecutable, puppeteerInstance: browser, inputProps: { vorixMode: "captures" } });
+        coverRenders.push(f);
+      } catch (error) { coverRenders.push({ frame: f, error: String(error?.message ?? error).slice(0, 160) }); }
+    }
+    t = lap("capturas", t);
+  }
   await browser.close({ silent: true }).catch(() => undefined);
   const sharp = createRequire("/app/package.json")("sharp");
   // Prancha da série (como o carrossel é visto, tela a tela) para o designer e a revisão olharem de uma vez.
@@ -128,9 +185,25 @@ async function main() {
     .jpeg({ quality: 82 }).toFile("/out/prancha.jpg");
   const screens = [];
   const problems = [];
+  const coverage = [];
+  const raw = async (file) => (await sharp(file).ensureAlpha().raw().toBuffer({ resolveWithObject: true }));
   for (let f = 0; f < n; f += 1) {
     const meta = await sharp(`/out/arte-${f + 1}.png`).metadata();
     const c = checkScreen(probes.get(f), brief.screens?.[f]?.mustInclude ?? brief.mustInclude, brief.logo);
+    if (coverRenders.includes(f)) {
+      try {
+        const [art, caps, mask] = await Promise.all([raw(`/out/arte-${f + 1}.png`), raw(`/tmp/capturas-${f + 1}.png`), raw(`/tmp/mascara-${f + 1}.png`)]);
+        if (art.data.length === caps.data.length && art.data.length === mask.data.length) {
+          const measured = captureCoverage({ art: art.data, caps: caps.data, mask: mask.data, channels: art.info.channels }, captureFiles, captureText);
+          const found = captureCoverProblems(measured);
+          c.problems.push(...found.problems);
+          c.toConfirm.push(...found.toConfirm);
+          coverage.push({ screen: f + 1, words: measured.length, covered: measured.filter((item) => item.ratio >= 0.3).map(({ file, text, relevant, ratio }) => ({ file, text, relevant, ratio })).slice(0, 30) });
+        } else coverage.push({ screen: f + 1, error: "renders de tamanhos diferentes" });
+      } catch (error) { coverage.push({ screen: f + 1, error: String(error?.message ?? error).slice(0, 160) }); }
+    }
+    const failed = coverRenders.find((item) => typeof item === "object" && item.frame === f);
+    if (failed) coverage.push({ screen: f + 1, error: `render da máscara falhou: ${failed.error}` });
     if (meta.width !== W || meta.height !== H) c.problems.push(`dimensão ${meta.width}x${meta.height}`);
     screens.push({ screen: f + 1, ...c });
     for (const p of c.problems) problems.push(`tela ${f + 1}: ${p}`);
@@ -138,7 +211,7 @@ async function main() {
   // PRÉVIA PARA OLHAR (07/12/2026, eficiência do designer): 720×900 em JPEG — cada imagem aberta fica no contexto de todos os
   // turnos seguintes; a arte inteira (1080×1350) só para conferir detalhe fino.
   await sharp("/out/arte-1.png").resize(720, 900).jpeg({ quality: 82 }).toFile("/out/previa.jpg").catch(() => undefined);
-  writeFileSync("/out/checks.json", JSON.stringify({ screens, problems, probes: [...probes.values()] }, null, 1));
+  writeFileSync("/out/checks.json", JSON.stringify({ screens, problems, probes: [...probes.values()], ...(coverage.length ? { captureText: coverage } : {}) }, null, 1));
   lap("post", t);
   timings.total = Date.now() - t0;
   // Tempos por fase no arquivo (medição), fora da linha que volta ao designer (cada caractere dela fica no contexto).

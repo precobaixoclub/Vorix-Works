@@ -219,7 +219,8 @@ export type CreativeBriefInput = {
   facts?: readonly string[];
   recentConcepts?: readonly RecentConcept[];
   lessons?: readonly string[];
-  references?: ReadonlyArray<{ name: string; guidance?: string }>;
+  /** `kind` (08/12/2026): peça estática não recebe referência de vídeo (ritmo, narração, transições). */
+  references?: ReadonlyArray<{ name: string; guidance?: string; kind?: "video" | "image" }>;
   /** Telas REAIS da empresa (capturas do site/sistema), anexadas como imagem nesta ordem — o Diretor escolhe qual mostrar. */
   screens?: ReadonlyArray<{ key: string; label: string; form?: "desktop" | "mobile" }>;
   /** Como as peças recentes mostraram a tela (diversidade: não trocar um padrão repetitivo por outro). */
@@ -244,6 +245,16 @@ export type CreativeBriefInput = {
    */
   layers?: ResolvedBrief;
 };
+
+/** Decisões que só existem em vídeo (fora do pedido de peça estática). */
+export const VIDEO_ONLY_DECISIONS: readonly string[] = ["ritmo e montagem", "trilha e efeitos sonoros", "animações e transições"];
+
+/**
+ * BENEFÍCIO ANTES DA FUNÇÃO (08/12/2026, PBC-036 avaliada 5,5 pelo cliente: "parece uma apresentação de funcionalidade").
+ * Genérico: o Diretor escolhe o ganho do público entre os benefícios verificados; a função vira prova — salvo pauta que
+ * pede a função. Nada de benefício inventado (a conferência do texto continua a mesma).
+ */
+export const BENEFIT_LINE = `BENEFÍCIO ANTES DA FUNÇÃO: publicidade vende o que o público GANHA, não demonstra como o sistema funciona. Antes dos conceitos, escolha em benefit o benefício principal desta pauta entre os benefícios e diferenciais VERIFICADOS (pauta, fatos, inteligência da empresa) — nunca invente um. Uma funcionalidade (tela, botão, filtro, fluxo, página) só é o argumento principal quando a pauta pede exatamente ela (mensagem ou objetivo falam da própria função — benefit.featureIsArgument = true); nos demais casos ela é prova coadjuvante ou fica fora, e a peça mostra o ganho (resultado, situação de quem compra, contraste, emoção). Peça com cara de apresentação de funcionalidade, tutorial ou slide de software é defeito de comunicação.`;
 
 const QUESTIONS: Record<CreativeMedium, string[]> = {
   video: [
@@ -285,6 +296,9 @@ export function creativeBriefLines(input: CreativeBriefInput): string[] {
     // 08/12/2026 (PBC-023, 4 de 5 produções em "demonstração com anotação"): "material REAL vem antes de cena inventada"
     // fazia da clareza um desempate a favor da escolha conservadora. Clareza continua obrigatória — como PISO.
     `CLAREZA É PISO, NÃO DESEMPATE: decida o que se entende em 1 segundo, depois a forma; a imagem é reconhecível e ligada ao texto da tela. Moedas, esferas, ícones 3D, balões e objetos soltos só com relação óbvia e justificada. Tela ou produto real é a melhor prova quando a mensagem é uma função, um dado ou o próprio produto; quando a mensagem é desejo, emoção, resultado ou transformação, uma imagem construída (símbolo de relação óbvia, tipografia como imagem, contraste, cena desenhada) pode vender mais. clarity (1–5): 5 = entende na hora; ≤2 = precisa decifrar (descartado). Entre conceitos claros (clarity ≥ 4), vence o de mais impacto, interesse e benefício comercial — não o mais literal.`,
+    // BENEFÍCIO ANTES DA FUNÇÃO (08/12/2026, PBC-036 nota 5,5: "parece uma apresentação de funcionalidade"). Princípio
+    // geral para qualquer empresa: o argumento é o ganho do público; a função é prova, salvo quando a pauta pede a função.
+    BENEFIT_LINE,
     ...list("REGRAS APRENDIDAS COM ESTA MARCA (aplique — vieram de reprovações reais):", input.rules ?? []),
     ...list("REPERTÓRIO ESPECIALIZADO (use o que servir a esta pauta):", input.expertise ?? []),
     `Intenção do cliente: ${briefing.intent}`,
@@ -296,19 +310,23 @@ export function creativeBriefLines(input: CreativeBriefInput): string[] {
       ...list("RESTRIÇÕES COMERCIAIS DA PAUTA (valem sempre — não são preferência; a revisão confere):", input.restrictions ?? []),
     ]),
     ...(briefing.requestedLanguages.length ? [`Linguagem pedida pelo cliente: ${briefing.requestedLanguages.map((id) => ADVERTISING_LANGUAGES.find((item) => item.id === id)?.label ?? id).join(", ")} — honre isso em todos os conceitos.`] : []),
-    `Decisões livres para você: ${briefing.free.join(", ") || "as que o briefing não fixou"}.`,
+    // Peça estática não recebe decisões de vídeo (trilha, montagem, animação) — contexto sem uso (08/12/2026).
+    `Decisões livres para você: ${(input.medium === "video" ? briefing.free : briefing.free.filter((item) => !VIDEO_ONLY_DECISIONS.includes(item))).join(", ") || "as que o briefing não fixou"}.`,
     ...list("FATOS COMPROVADOS (os únicos números, preços, prazos e benefícios que podem aparecer):", input.facts ?? []),
-    `Nunca invente preço, desconto, funcionalidade, depoimento, número ou benefício que não esteja na pauta ou nos fatos.`,
+    // Pauta em camadas (imagem): RESTRIÇÕES COMERCIAIS + FIDELIDADE COMERCIAL já dizem isto — a linha repetida saiu.
+    ...(input.layers && input.medium !== "video" ? [] : [`Nunca invente preço, desconto, funcionalidade, depoimento, número ou benefício que não esteja na pauta ou nos fatos.`]),
     ...list("MATERIAIS QUE JÁ EXISTEM:", inventory.have.length ? inventory.have : ["nenhum material próprio além da identidade da marca"]),
     ...list("O QUE A VORIX PRODUZ SOZINHA:", inventory.produceLocally),
     ...list("O QUE O MOTOR DE IMAGEM GERA:", inventory.imageEngine),
     ...list("NÃO DISPONÍVEL (troque por outra execução, nunca finja):", inventory.unavailable),
     // 07/12/2026 (CMKV-020): FOTOGRAFIA existente ≠ FILMAGEM inexistente — a foto do catálogo não torna o conceito inviável.
     `usesRealisticFootage: fotografia, filmagem e vídeo são materiais diferentes — marque true só quando o conceito depende de FILMAGEM ou VÍDEO realista de pessoas, gestos ou processo que não está em MATERIAIS QUE JÁ EXISTEM; usar a foto oficial do produto, uma captura de tela ou outra imagem existente é false.`,
-    ...list("REFERÊNCIAS DA MARCA (inspiram direção, ritmo e acabamento; não copie):", (input.references ?? []).map((item) => `${item.name}${item.guidance ? `: ${item.guidance}` : ""}`)),
+    ...list(input.medium === "video" ? "REFERÊNCIAS DA MARCA (inspiram direção, ritmo e acabamento; não copie):" : "REFERÊNCIAS DA MARCA (inspiram direção e acabamento; não copie):",
+      (input.references ?? []).filter((item) => input.medium === "video" || item.kind !== "video").map((item) => `${item.name}${item.guidance ? `: ${item.guidance}` : ""}`)),
     ...list("CONCEITOS RECENTES DESTA MARCA (não repita nem faça quase igual):", (input.recentConcepts ?? []).map((item) => `${item.name}${item.language ? ` (${item.language})` : ""}${item.idea ? ` — ${item.idea}` : ""}`)),
     ...list("APRENDIZADO DA MARCA (reprovações recorrentes — não repita o DEFEITO; o tipo indicado diz o que corrigir: falha de execução ou de composição se corrige na execução, sem abandonar a linguagem):", (input.lessons ?? []).filter((item) => !isPositiveLesson(item))),
-    ...list("ACERTOS DESTA MARCA (aprovados pelo cliente — referência do que funciona, nunca molde de layout):", (input.lessons ?? []).filter(isPositiveLesson)),
+    // 08/12/2026: acerto é linguagem aprovada NAQUELE contexto — referência, nunca obrigação nem preferência universal.
+    ...list("ACERTOS DESTA MARCA (aprovados pelo cliente em contextos específicos — o princípio que funcionou, nunca obrigação, preferência universal nem molde de layout):", (input.lessons ?? []).filter(isPositiveLesson)),
     `LINGUAGENS (repertório aberto — combine ou crie outra; nenhuma é obrigatória): ${ADVERTISING_LANGUAGES.map((item) => `${item.label} (${item.what})`).join("; ")}.`,
     `A ideia decide as ferramentas, não o contrário: não escolha um recurso (relógio, contagem, tela dividida, máscara…) só porque ele existe — ele entra quando é a melhor forma de contar ESTE conceito. Os 3 conceitos não podem depender do mesmo recurso central.`,
     ...stagingLines(input),
@@ -330,7 +348,7 @@ export function creativeBriefLines(input: CreativeBriefInput): string[] {
     // tinha como desenhar preço. O que a peça PRECISA mostrar agora é declarado num vocabulário fechado e conferido.
     `ELEMENTOS OBRIGATÓRIOS (em mustShow): liste só o que a peça PRECISA mostrar como dado real para a ideia funcionar — "preco" (preço público do catálogo), "nome_produto" (nome do produto do catálogo), "dado_real_da_tela" (informação que só a captura real prova). O sistema desenha esses elementos com o dado do catálogo/captura e reprova a arte que não os mostrar; nunca invente preço, número ou estatística. Se o conceito não depende de nenhum, use [].`,
     `Antes de decidir, responda para você: ${QUESTIONS[input.medium].join(" ")}`,
-    `Conceba 3 conceitos REALMENTE DIFERENTES entre si (linguagem, gancho e encenação distintos — não três variações do mesmo). Cada um precisa ser um candidato real à escolha — alternativa fraca, só para completar três, não ajuda a decidir. Para cada um dê notas inteiras de 1 a 5, com rigor (5 é excepcional e raro; notas iguais em tudo não ajudam a escolher): impact (para o scroll, desperta interesse, fica na memória e tem qualidade visual de campanha), originality (fora do óbvio do segmento e dos recentes), feasibility (executável com o que existe acima, sem material inexistente — 4 já é plenamente executável), brandFit (tom e posicionamento), clarity (entende-se em 1 segundo, sem decifrar — 4 já é claro). Escolha o melhor em chosen e justifique em rationale pelo que ele faz o público sentir e querer, não só pelo que demonstra. Evite como padrão "produto centralizado + título + fundo + logo", "tela com anotação apontando o detalhe" e "abrir com logotipo"; use só quando for a melhor ideia.`,
+    `Conceba 3 conceitos REALMENTE DIFERENTES entre si (linguagem, gancho e encenação distintos — não três variações do mesmo). Cada um precisa ser um candidato real à escolha — alternativa fraca, só para completar três, não ajuda a decidir. Notas inteiras de 1 a 5, com rigor (5 é excepcional e raro; notas iguais em tudo não ajudam a escolher). POTENCIAL COMERCIAL E ARTÍSTICO (decidem a escolha): impact (impacto visual — para o scroll e tem qualidade de campanha), interest (desperta curiosidade e vontade de saber mais), perceivedBenefit (o público percebe o GANHO dele — não só como a coisa funciona), originality (fora do óbvio do segmento e dos recentes), finish (potencial de acabamento: dá para executar com sofisticação de agência com as ferramentas desta execução), brandFit (tom e posicionamento), action (leva à chamada: clicar, visitar, salvar). PISO (≤ 2 descarta; acima disso não soma): feasibility (executável com o que existe acima; quando a geração de imagem está disponível, fotografia, cena, metáfora ou composição editorial geradas CONTAM como material — um conceito sem captura não é menos viável por isso; 4 já é plenamente executável) e clarity (entende-se em 1 segundo — 4 já é claro). Não favoreça o conceito mais fácil de montar nem force fotografia: vence o de maior potencial comercial e artístico entre os viáveis e claros. Em verdict, 1 frase por conceito: por que ele venceu ou por que foi descartado diante dos outros. Escolha o melhor em chosen e justifique em rationale pelo que ele faz o público sentir e querer, não só pelo que demonstra. Evite como padrão "produto centralizado + título + fundo + logo", "tela com anotação apontando o detalhe" e "abrir com logotipo"; use só quando for a melhor ideia.`,
   ];
 }
 
@@ -340,6 +358,29 @@ export function creativeBriefLines(input: CreativeBriefInput): string[] {
  * o que está PENDENTE de classificação (texto original preservado) e a INSPIRAÇÃO do Bolsão — que ele pode usar,
  * transformar ou ignorar. Nenhuma sugestão vira exigência por estar escrita no imperativo.
  */
+
+/**
+ * RESTRIÇÕES SEM REPETIÇÃO (08/12/2026, contexto do Diretor: "URL na legenda" aparecia 3 vezes e "nunca inventar preço" 4).
+ * Uma linha sai só quando outra já diz o mesmo: ≥ 75% dos radicais dela estão na outra, ou as duas tratam do mesmo tema
+ * fechado (endereço/URL na legenda). Determinístico; a primeira ocorrência (a mais completa vem antes) fica.
+ */
+const RESTRICTION_TOPICS: ReadonlyArray<ReadonlyArray<RegExp>> = [[/\b(urls?|links?|endere[cç]o)\b/i, /\blegenda\b/i]];
+const stems4 = (text: string) => new Set(text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().split(/[^a-z0-9]+/).filter((word) => word.length > 3).map((word) => word.slice(0, 4)));
+export function restrictionCovered(line: string, by: string): boolean {
+  if (RESTRICTION_TOPICS.some((topic) => topic.every((re) => re.test(line) && re.test(by)))) return true;
+  const own = stems4(line);
+  if (own.size < 3) return false;
+  const other = stems4(by);
+  let shared = 0;
+  for (const stem of own) if (other.has(stem)) shared += 1;
+  return shared / own.size >= 0.75;
+}
+export function dedupeRestrictions(lines: readonly string[], covered: readonly string[] = []): string[] {
+  const kept: string[] = [];
+  for (const line of lines) if (![...covered, ...kept].some((other) => restrictionCovered(line, other))) kept.push(line);
+  return kept;
+}
+
 export function layeredBriefLines(brief: ResolvedBrief): string[] {
   const list = (title: string, items: readonly string[], max = 8) => (items.length ? [title, ...items.slice(0, max).map((item) => `- ${item}`)] : []);
   const required = [
@@ -361,7 +402,7 @@ export function layeredBriefLines(brief: ResolvedBrief): string[] {
   ];
   return [
     ...list("OBRIGATÓRIO DA PAUTA (cumpra):", required, 12),
-    ...list("RESTRIÇÕES COMERCIAIS (valem sempre e a revisão confere — liberdade artística não é liberdade para inventar informação):", brief.restrictions.map((item) => item.text), 10),
+    ...list("RESTRIÇÕES COMERCIAIS (valem sempre e a revisão confere — liberdade artística não é liberdade para inventar informação):", dedupeRestrictions(brief.restrictions.map((item) => item.text)), 10),
     ...list("REGRAS DE FIDELIDADE (valem SE o elemento aparecer — não obrigam a mostrá-lo):", brief.requirements.filter((item) => item.kind === "fidelity").map((item) => item.text), 6),
     ...list("BENEFÍCIOS VERIFICÁVEIS (consequências reais para o público):", brief.benefits.map((item) => `${item.text}${item.source ? ` [${item.source}]` : ""}`), 8),
     ...list("A CLASSIFICAR (frases antigas da pauta com palavra de obrigação; o cliente ainda não disse se são exigência — preserve a INTENÇÃO, a forma é sua; em requiredCovered diga como tratou cada uma):", brief.pending.map((item) => item.text), 6),
@@ -404,15 +445,17 @@ const text = { type: "string" } as const;
 /** Schema ESTRITO (todas as chaves obrigatórias) para o `--output-schema` do Codex. */
 export const creativeDirectionSchema = {
   type: "object", additionalProperties: false,
-  required: ["intent", "objective", "emotion", "audienceInsight", "requiredCovered", "concepts", "chosen", "rationale", "staging", "typography", "mustShow"],
+  required: ["intent", "objective", "emotion", "audienceInsight", "benefit", "requiredCovered", "concepts", "chosen", "rationale", "staging", "typography", "mustShow"],
   properties: {
     intent: text, objective: text, emotion: text, audienceInsight: text,
+    // BENEFÍCIO ANTES DA FUNÇÃO (08/12/2026): o ganho escolhido, de onde vem e se a função é o argumento (só se a pauta pedir).
+    benefit: { type: "object", additionalProperties: false, required: ["main", "source", "featureIsArgument", "why"], properties: { main: text, source: text, featureIsArgument: { type: "boolean" }, why: text } },
     requiredCovered: { type: "array", items: text },
     concepts: {
       type: "array", minItems: 3, maxItems: 3,
       items: {
         type: "object", additionalProperties: false,
-        required: ["id", "name", "language", "idea", "hook", "story", "reveal", "closing", "visualDevice", "resources", "usesRealisticFootage", "impact", "originality", "feasibility", "brandFit", "clarity"],
+        required: ["id", "name", "language", "idea", "hook", "story", "reveal", "closing", "visualDevice", "resources", "usesRealisticFootage", "impact", "interest", "perceivedBenefit", "originality", "finish", "brandFit", "action", "feasibility", "clarity", "verdict"],
         properties: {
           id: { type: "string", enum: ["A", "B", "C"] }, name: text, language: text, idea: text, hook: text, story: text, reveal: text, closing: text, visualDevice: text,
           resources: { type: "array", items: text },
@@ -420,6 +463,8 @@ export const creativeDirectionSchema = {
           // catálogo — todos foram descartados como "filmagem inexistente" e a escolha virou "fallback".
           usesRealisticFootage: { type: "boolean", description: "true SOMENTE se o conceito depende de FILMAGEM/VÍDEO realista de pessoas, gestos ou processo (material que não existe). Usar foto oficial do produto, captura de tela ou outra imagem listada em MATERIAIS QUE JÁ EXISTEM é false." },
           impact: int15, originality: int15, feasibility: int15, brandFit: int15, clarity: int15,
+          // POTENCIAL COMERCIAL E ARTÍSTICO (08/12/2026): interesse, benefício percebido, acabamento e ação; e o motivo.
+          interest: int15, perceivedBenefit: int15, finish: int15, action: int15, verdict: text,
         },
       },
     },
@@ -500,7 +545,14 @@ export type CreativeConcept = {
   resources: string[]; usesRealisticFootage: boolean; impact: number; originality: number; feasibility: number; brandFit: number;
   /** 05/12/2026: quem vê entende a mensagem em 1 segundo, sem decifrar (ausente nas respostas antigas). */
   clarity?: number;
+  /** 08/12/2026: potencial comercial e artístico (ausentes nas respostas antigas → a nota antiga vale). */
+  interest?: number; perceivedBenefit?: number; finish?: number; action?: number;
+  /** Por que venceu ou foi descartado (escrito pelo Diretor). */
+  verdict?: string;
 };
+
+/** Benefício principal escolhido pelo Diretor (08/12/2026). */
+export type DirectorBenefit = { main: string; source: string; featureIsArgument: boolean; why: string };
 
 export type CreativeDirection = {
   intent: string; objective: string; emotion: string; audienceInsight: string;
@@ -509,8 +561,11 @@ export type CreativeDirection = {
   rationale: string;
   decision: "codex" | "override" | "fallback";
   score: number;
-  alternatives: Array<{ id: string; name: string; language: string; score: number; rejected?: string }>;
+  alternatives: Array<{ id: string; name: string; language: string; score: number; rejected?: string; verdict?: string }>;
   warnings: string[];
+  /** Benefício principal (08/12/2026) e por que o conceito escolhido venceu. */
+  benefit?: DirectorBenefit;
+  chosenVerdict?: string;
   /** Como a tela aparece e a narrativa dos slides (ausente = o motor segue o próprio plano). */
   staging?: CreativeStaging;
   /** Fonte, caixa e palavra de destaque do título (ausente = padrão do renderizador). */
@@ -545,11 +600,21 @@ export function conceptSimilarity(a: { name: string; idea?: string; visualDevice
 export const FLOOR_SCORE = 4;
 const floor = (value: number) => Math.min(FLOOR_SCORE, value);
 
+/**
+ * POTENCIAL COMERCIAL E ARTÍSTICO (08/12/2026, PBC-036 5,5): com os sete critérios presentes, a nota é só potencial —
+ * impacto, interesse, benefício percebido, originalidade, acabamento, marca e ação. Viabilidade e clareza viram PISO puro
+ * (≤ 2 descarta em selectCreativeDirection; acima disso não somam): o conceito mais fácil de montar não ganha por isso.
+ */
+export const COMMERCIAL_WEIGHTS = { impact: 0.2, interest: 0.12, perceivedBenefit: 0.2, originality: 0.14, finish: 0.12, brandFit: 0.08, action: 0.14 } as const;
+const hasCommercial = (c: Partial<CreativeConcept>) => typeof c.interest === "number" && typeof c.perceivedBenefit === "number" && typeof c.finish === "number" && typeof c.action === "number";
+
 /** Nota ponderada: impacto e originalidade pesam mais; viabilidade e marca garantem que dá para fazer bem. */
-export const conceptScore = (c: Pick<CreativeConcept, "impact" | "originality" | "feasibility" | "brandFit" | "clarity">) =>
+export const conceptScore = (c: Pick<CreativeConcept, "impact" | "originality" | "feasibility" | "brandFit" | "clarity"> & Partial<Pick<CreativeConcept, "interest" | "perceivedBenefit" | "finish" | "action">>) =>
+  hasCommercial(c)
+    ? Math.round(Object.entries(COMMERCIAL_WEIGHTS).reduce((sum, [key, weight]) => sum + weight * Number((c as Record<string, unknown>)[key]), 0) * 100) / 100
   // CLAREZA (05/12/2026): 58% das telas de 30 dias foram metáfora e o cliente reprovou o que "tem que se esforçar para
   // entender". Com a nota de clareza, ela pesa tanto quanto o impacto — originalidade sozinha não ganha mais a peça.
-  typeof c.clarity === "number"
+  : typeof c.clarity === "number"
     ? Math.round((0.3 * c.impact + 0.2 * c.originality + 0.15 * floor(c.feasibility) + 0.1 * c.brandFit + 0.25 * floor(c.clarity)) * 100) / 100
     : Math.round((0.35 * c.impact + 0.3 * c.originality + 0.2 * c.feasibility + 0.15 * c.brandFit) * 100) / 100;
 
@@ -574,6 +639,8 @@ export function selectCreativeDirection(raw: unknown, ctx: { inventory: Pick<Mat
     usesRealisticFootage: item.usesRealisticFootage === true,
     impact: clamp15(item.impact), originality: clamp15(item.originality), feasibility: clamp15(item.feasibility), brandFit: clamp15(item.brandFit),
     ...(item.clarity !== undefined ? { clarity: clamp15(item.clarity) } : {}),
+    ...(["interest", "perceivedBenefit", "finish", "action"] as const).reduce((acc, key) => (item[key] !== undefined ? { ...acc, [key]: clamp15(item[key]) } : acc), {} as Partial<CreativeConcept>),
+    ...(typeof item.verdict === "string" && item.verdict.trim() ? { verdict: cut(item.verdict, 300) } : {}),
   })).filter((item) => item.name && item.idea);
   if (!concepts.length) return undefined;
   const requested = ctx.requestedLanguages ?? [];
@@ -606,8 +673,13 @@ export function selectCreativeDirection(raw: unknown, ctx: { inventory: Pick<Mat
   return {
     intent: cut(value?.intent, 300), objective: cut(value?.objective, 200), emotion: cut(value?.emotion, 80), audienceInsight: cut(value?.audienceInsight, 240),
     concept: pick.concept, rationale: cut(value?.rationale, 500), decision, score: pick.score,
-    alternatives: judged.filter((item) => item !== pick).map((item) => ({ id: item.concept.id, name: item.concept.name, language: item.concept.language, score: item.score, ...(item.rejected ? { rejected: item.rejected } : {}) })),
+    alternatives: judged.filter((item) => item !== pick).map((item) => ({ id: item.concept.id, name: item.concept.name, language: item.concept.language, score: item.score, ...(item.rejected ? { rejected: item.rejected } : {}), ...(item.concept.verdict ? { verdict: item.concept.verdict } : {}) })),
     warnings,
+    ...((() => {
+      const b = value?.benefit as Record<string, unknown> | undefined;
+      return b && typeof b.main === "string" && b.main.trim() ? { benefit: { main: cut(b.main, 200), source: cut(b.source, 160), featureIsArgument: b.featureIsArgument === true, why: cut(b.why, 300) } } : {};
+    })()),
+    ...(pick.concept.verdict ? { chosenVerdict: pick.concept.verdict } : {}),
     ...((() => { const staging = sanitizeStaging(value?.staging, { screens: ctx.screens ?? [], slides: ctx.slides ?? 1 }); return staging ? { staging } : {}; })()),
     ...((() => { const typography = sanitizeTypography(value?.typography, { serifOnly: ctx.serifOnly, recent: ctx.recentFaces }); return typography ? { typography } : {}; })()),
     ...((() => { const copy = value?.copy && ctx.copySource !== undefined ? sanitizeAdvertisingCopy(value.copy, { source: ctx.copySource, originalCaption: ctx.originalCaption, slides: ctx.slides, requiredTexts: ctx.requiredTexts ?? [] }) : undefined; return copy ? { copy } : {}; })()),
@@ -664,6 +736,10 @@ export function directionRecord(direction: CreativeDirection) {
   return {
     name: direction.concept.name, language: direction.concept.language, idea: direction.concept.idea, hook: direction.concept.hook, visualDevice: direction.concept.visualDevice,
     emotion: direction.emotion, decision: direction.decision, score: direction.score, alternatives: direction.alternatives.map((item) => `${item.name}${item.rejected ? ` (descartado: ${item.rejected})` : ""}`),
+    // 08/12/2026: por que cada conceito venceu ou perdeu, com a nota, e o benefício escolhido (auditoria da escolha).
+    concepts: [{ id: direction.concept.id, name: direction.concept.name, score: direction.score, chosen: true, ...(direction.chosenVerdict ? { verdict: direction.chosenVerdict } : {}) },
+      ...direction.alternatives.map((item) => ({ id: item.id, name: item.name, score: item.score, chosen: false, ...(item.rejected ? { rejected: item.rejected } : {}), ...(item.verdict ? { verdict: item.verdict } : {}) }))],
+    ...(direction.benefit ? { benefit: direction.benefit } : {}),
     ...(direction.typography ? { typography: { face: direction.typography.face, case: direction.typography.case } } : {}),
     ...(direction.mustShow?.length ? { mustShow: direction.mustShow } : {}),
     // Composição livre: a estrutura (para a variedade) e o resumo (auditoria e memória).

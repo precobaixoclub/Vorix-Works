@@ -141,7 +141,8 @@ test("memória positiva: aprovação nova depois da reprovação reabilita a lin
   const spec = fs.readFileSync("src/application/creative-engine/creative-spec.ts", "utf8");
   assert.match(spec, /ACERTOS DESTA MARCA/);
   const director = fs.readFileSync("src/application/creative-engine/creative-director.ts", "utf8");
-  assert.match(director, /ACERTOS DESTA MARCA \(aprovados pelo cliente — referência do que funciona, nunca molde de layout\)/);
+  // 08/12/2026: acerto aprovado vale no contexto em que foi aprovado — princípio, não obrigação nem preferência universal.
+  assert.match(director, /ACERTOS DESTA MARCA \(aprovados pelo cliente em contextos específicos — o princípio que funcionou, nunca obrigação, preferência universal nem molde de layout\)/);
 });
 
 test("memória positiva: linguagem em texto livre agrupa pela família principal (a primeira citada)", async () => {

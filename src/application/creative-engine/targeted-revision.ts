@@ -99,7 +99,7 @@ export function planRevision(input: RevisionInput): RevisionPlan {
   if (!sceneMismatch && has(failures, "REPETITION")) {
     return { action: "switch_archetype", reason: `Composição repetida — trocando o arquétipo. ${reasons}`, estimatedCostUsd: 0 };
   }
-  if (!sceneMismatch && has(failures, "PRODUCT_CROPPED", "PRODUCT_FRAMING_UNVERIFIED", "PRODUCT_TOO_SMALL", "TEXT_OVER_PRODUCT", "TEXT_OVERFLOW", "TEXT_ILLEGIBLE", "MARGIN")) {
+  if (!sceneMismatch && has(failures, "PRODUCT_CROPPED", "PRODUCT_FRAMING_UNVERIFIED", "PRODUCT_TOO_SMALL", "TEXT_OVER_PRODUCT", "TEXT_OVERFLOW", "TEXT_ILLEGIBLE", "MARGIN", "CAPTURE_TEXT_COVERED")) {
     return { action: "recompose_text", reason: `Ajuste de enquadramento/texto sem gerar nova imagem. ${reasons}`, estimatedCostUsd: 0 };
   }
   if (!sceneMismatch && has(failures, "LOGO")) {

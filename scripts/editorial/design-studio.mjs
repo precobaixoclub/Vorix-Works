@@ -19,6 +19,7 @@ import { StringDecoder } from "node:string_decoder";
 import { fileURLToPath } from "node:url";
 import { commercialFidelityLines } from "./creative-contract.mjs";
 import { withDesignerLean } from "./designer-lean.mjs";
+import { relevantCaptureWords, captureTextBrief } from "./capture-text.mjs";
 
 const here = (path) => fileURLToPath(new URL(path, import.meta.url));
 
@@ -233,7 +234,7 @@ const sniff = (buffer) => (buffer[0] === 0x89 && buffer[1] === 0x50 ? ".png" : b
  * referências de excelência (R1…) e imagens geradas (G1…), o texto aprovado (texto.json → conferido no render) e um Art.tsx
  * vazio. Devolve o inventário (nome do arquivo, rótulo, tamanho) que o briefing descreve e a evidência usa.
  */
-export async function prepareDesignKit({ kit, brandName, palette = [], logos = [], captures = [], products = [], references = [], generated = [], copy, kitSource = artKitSource() }) {
+export async function prepareDesignKit({ kit, brandName, palette = [], logos = [], captures = [], products = [], references = [], generated = [], copy, kitSource = artKitSource(), captureWords }) {
   await rm(kit, { recursive: true, force: true });
   await mkdir(join(kit, "public", "fonts"), { recursive: true });
   await cp(join(kitSource, "src"), join(kit, "src"), { recursive: true });
@@ -279,7 +280,20 @@ export async function prepareDesignKit({ kit, brandName, palette = [], logos = [
   const text = { headline: copy?.headline ?? "", support: copy?.support ?? "", cta: copy?.cta ?? "" };
   const mustInclude = Object.fromEntries(Object.entries(text).filter(([, value]) => value));
   const primary = inventory.logos.find((item) => !(item.backgrounds ?? []).includes("DARK")) ?? inventory.logos[0];
-  const brief = { brand: brandName, palette, logo: primary?.file, logos: inventory.logos, materials: inventory.captures.map(({ file, label, width, height }) => ({ file, label, width, height })), screens: [{ mustInclude }] };
+  // TEXTO REAL DAS CAPTURAS (08/12/2026): palavras lidas localmente (OCR, sem IA) com posição e relevância — o render mede,
+  // pela máscara no próprio Chromium, se algum elemento da peça ficou por cima de texto relevante da tela real.
+  const captureText = {};
+  if (typeof captureWords === "function") {
+    for (const item of inventory.captures) {
+      try {
+        const boxes = await captureWords(join(kit, "public", item.file), item);
+        if (!boxes?.length) continue;
+        const words = relevantCaptureWords(boxes, { lines: item.reading ?? [], mustShow: Object.values(text) });
+        captureText[item.file] = captureTextBrief(words, { width: item.width, height: item.height });
+      } catch { /* sem leitura: a captura fica sem a medição (a revisão visual segue valendo) */ }
+    }
+  }
+  const brief = { brand: brandName, palette, logo: primary?.file, logos: inventory.logos, materials: inventory.captures.map(({ file, label, width, height }) => ({ file, label, width, height })), screens: [{ mustInclude }], ...(Object.keys(captureText).length ? { captureText } : {}) };
   await writeFile(join(kit, "src", "brief.json"), JSON.stringify(brief));
   await writeFile(join(kit, "src", "brief.ts"), `// Gerado pelo estúdio de design do motor.\nexport const BRIEF = ${JSON.stringify(brief, null, 1)} as const;\n`);
   await writeFile(join(kit, "src", "texto.json"), JSON.stringify(text, null, 1));
@@ -595,7 +609,10 @@ export function designEvidence(checks, inventory) {
   for (const item of inventory.captures) {
     const shown = images.filter((image) => image.src === item.file).sort((a, b) => b.box.w * b.box.h - a.box.w * a.box.h)[0];
     if (!shown) continue;
-    screens.push({ captureId: item.id, key: item.key, rect: shown.box, scale: shown.upscale, devicePixelRatio: item.devicePixelRatio ?? 1, feature: item.feature, sourceRegion: { x: 0, y: 0, w: shown.natural?.w ?? item.width, h: shown.natural?.h ?? item.height } });
+    // A parte que APARECE no quadro (08/12/2026, PBC-036: o <img> inteiro passava do quadro e a paleta acusava falta de
+    // fundo da marca); render antigo sem `visible` segue com a caixa inteira.
+    const visible = shown.visible && shown.visible.w > 0 && shown.visible.h > 0 ? shown.visible : shown.box;
+    screens.push({ captureId: item.id, key: item.key, rect: visible, scale: shown.upscale, devicePixelRatio: item.devicePixelRatio ?? 1, feature: item.feature, sourceRegion: { x: 0, y: 0, w: shown.natural?.w ?? item.width, h: shown.natural?.h ?? item.height } });
   }
   // O MAIOR produto mostrado (foto oficial ou recorte comprovado dela) — antes valia o primeiro da lista, e a miniatura
   // da P1 escondia o close em tela cheia.
@@ -606,12 +623,15 @@ export function designEvidence(checks, inventory) {
   const logoProblems = problems.filter((item) => /logo/i.test(item));
   const overflow = problems.some((item) => /cortado/i.test(item) && !/logo/i.test(item));
   const margin = problems.some((item) => /borda|fora do quadro/i.test(item) && !/logo/i.test(item));
-  const issues = problems.filter((item) => !/logo/i.test(item) && !/cortado|borda|fora do quadro/i.test(item));
+  // Texto real da captura coberto (medido pela máscara do render) tem código próprio no Gate — não é texto ilegível da peça.
+  const captureCovered = problems.filter((item) => /^texto real da captura coberto/i.test(item));
+  const issues = problems.filter((item) => !/logo/i.test(item) && !/cortado|borda|fora do quadro/i.test(item) && !captureCovered.includes(item));
   return {
     screens,
     ...(productShown ? { product: { coverage: Math.round(((productShown.image.box.w * productShown.image.box.h) / (1080 * 1350)) * 1000) / 1000, productCode: productShown.item.productCode, variantLabel: productShown.item.variantLabel } } : {}),
     logo: { ok: Boolean(logoImage) && !logoProblems.length, ...(logoImage ? { rect: logoImage.box, file: logoImage.src } : {}), ...(logoProblems.length ? { detail: logoProblems.join("; ") } : {}) },
-    text: { overflow, marginOk: !margin, issues },
+    text: { overflow, marginOk: !margin, issues, ...(captureCovered.length ? { captureCovered } : {}) },
+    ...(checks?.captureText ? { captureText: checks.captureText } : {}),
     texts: (probe.texts ?? []).map((item) => ({ text: item.text, size: item.fontSize, family: item.family, box: item.box })).slice(0, 20),
     // Fotos oficiais que o DOM mostrou (a revisão confere a fidelidade de cada uma contra a miniatura do catálogo).
     productsShown: [...new Set(inventory.products.filter((item) => images.some((image) => image.src === item.file)).map((item) => item.id))],

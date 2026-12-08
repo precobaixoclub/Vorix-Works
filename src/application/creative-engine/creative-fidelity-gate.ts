@@ -39,7 +39,10 @@ export type GateCode =
   | "BRAND_PALETTE_MISMATCH" | "VISUAL_DIRECTION_MISMATCH" | "SCENE_REVIEW_INCONCLUSIVE"
   // texto desenhado pelo gerador (09/12/2026): o OCR não confirmou a palavra (pendente da leitura visual — NÃO é erro de
   // grafia) × a leitura visual transcreveu outra coisa (erro real: grafia, palavra trocada, texto a mais)
-  | "TEXT_UNCONFIRMED" | "TEXT_MISMATCH";
+  | "TEXT_UNCONFIRMED" | "TEXT_MISMATCH"
+  // texto RELEVANTE de uma tela real coberto por outro elemento da peça (cursor, seta, ícone, anotação) — medido sobre o
+  // recorte, a escala, a rotação e a perspectiva reais (08/12/2026, PBC-036: cursor sobre "Ver oferta no Mercado Livre")
+  | "CAPTURE_TEXT_COVERED";
 
 /**
  * Pendências que a REVISÃO VISUAL resolve (09/12/2026): não reprovam antes dela — a revisão roda e o Gate dá o veredito
@@ -129,6 +132,8 @@ export type ScreenEvidence = {
 
 export type TextEvidence = {
   contrast?: number; issues?: string[]; overflow?: boolean; marginOk?: boolean; coversProduct?: boolean;
+  /** Texto relevante de captura real coberto por outro elemento (medição determinística do render/composição). */
+  captureCovered?: string[];
   /** Palavras do texto aprovado que a leitura automática não confirmou (pendente da leitura visual; não é erro). */
   unconfirmed?: string[];
   /** Divergências REAIS confirmadas pela leitura visual (grafia, palavra trocada, texto não aprovado). */
@@ -319,6 +324,7 @@ export function evaluateFidelityGate(spec: Pick<CreativeSpec, "mode" | "subject"
     if (text.coversProduct) fail("TEXT_OVER_PRODUCT", "O texto cobre o produto.");
     if (text.marginOk === false) fail("MARGIN", "Texto ou logo fora das margens seguras.");
     for (const issue of text.issues ?? []) fail("TEXT_ILLEGIBLE", issue);
+    for (const item of text.captureCovered ?? []) fail("CAPTURE_TEXT_COVERED", item);
     for (const item of text.mismatch ?? []) fail("TEXT_MISMATCH", item);
     if (text.unconfirmed?.length) fail("TEXT_UNCONFIRMED", `Texto não confirmado pela leitura automática (pendente da leitura visual, não é erro de grafia): ${text.unconfirmed.slice(0, 8).join(", ")}.`);
     if (!failures.some((item) => item.code.startsWith("TEXT") || item.code === "MARGIN")) passes.push("Texto legível, dentro das margens e fora do produto.");

@@ -17,7 +17,8 @@ export const STRATEGIES = {
     flag: undefined,
     needs: [],
     engine: "compositor livre",
-    strengths: "fidelidade por construção: tela, produto e logo entram pelo arquivo; texto medido caixa a caixa; barata e previsível",
+    strengths: "fidelidade por construção: tela, produto e logo entram pelo arquivo; texto medido caixa a caixa; previsível",
+    cost: "sem imagem paga quando não há foto; Diretor + revisões",
     risks: "linguagem presa ao que o compositor desenha (caixas, véus, molduras) — tende a parecer apresentação de sistema quando a ideia pede imagem",
   },
   composicao_deterministica: {
@@ -25,7 +26,8 @@ export const STRATEGIES = {
     flag: undefined,
     needs: [],
     engine: "arquétipos",
-    strengths: "o caminho mais seguro e barato; série consistente (carrossel); funciona sem direção de layout",
+    strengths: "o caminho mais seguro; série consistente (carrossel); funciona sem direção de layout",
+    cost: "sem imagem paga quando não há foto; Diretor + revisões",
     risks: "pouca autonomia artística; repetição de estrutura",
   },
   peca_completa_ia: {
@@ -34,7 +36,8 @@ export const STRATEGIES = {
     needs: ["fullAdImage"],
     engine: "GPT Image (anúncio inteiro) + ativos oficiais aplicados depois",
     strengths: "imagem, luz, cena e tipografia nascem juntas — maior impacto e sofisticação visual (melhor nota artística nas provas: 8,5)",
-    risks: "o texto é desenhado pelo gerador (conferido por OCR; erro de grafia reprova); tela real só como encaixe declarado; custo de geração",
+    risks: "o texto é desenhado pelo gerador (conferido por OCR; erro de grafia reprova); tela real só como encaixe declarado",
+    cost: "1 imagem paga por rodada (alta ≈ US$ 0,09–0,36) + Diretor + revisão; sessão curta",
   },
   designer_programatico: {
     label: "Designer programático (código)",
@@ -43,6 +46,7 @@ export const STRATEGIES = {
     engine: "designer em React/CSS/SVG com os ativos reais, renderizado, visto e corrigido por ele mesmo",
     strengths: "tipografia e hierarquia de agência, ativos reais exatos (tela, produto, logo), recortes, máscaras, perspectiva e profundidade sem gerar imagem; desenha em SVG/CSS ilustração vetorial, símbolos e objetos simples, tipografia como imagem, colagem, luz, gradientes e texturas",
     risks: "sem fotografia gerada não há pessoa nem ambiente fotográfico realista — a cena se faz com os ativos reais, desenho vetorial e tipografia; sessão mais longa (várias renderizações)",
+    cost: "nenhuma imagem paga, mas a sessão do designer (várias renderizações e leituras de imagem) consome muitos tokens — o custo TOTAL pode passar o de uma imagem paga",
   },
   producao_hibrida: {
     label: "Produção híbrida",
@@ -51,6 +55,7 @@ export const STRATEGIES = {
     engine: "o designer encomenda imagens ao gerador (sem texto, sem interface) e compõe em código com os ativos reais",
     strengths: "fotografia gerada com presença + texto, logo e telas exatos — junta o impacto da imagem ao controle do código",
     risks: "duas etapas (geração + composição) — mais tempo e consumo",
+    cost: "1 imagem paga + a sessão do designer",
   },
 };
 
@@ -118,10 +123,10 @@ export function assetCapacityLines({ products = [], screens = [], canvas = { w: 
     const { w, h, share } = fill(item);
     lines.push(`- ${item.key} (${item.width}×${item.height}): ${share >= 0.95 ? "a foto inteira já é o limite — não há close nítido além dela" : `o maior close nítido em arte inteira é um trecho de ${w}×${h} px da foto (≈ ${Math.round(share * 100)}% da largura)`}; num quadro menor, o trecho pode ser proporcionalmente menor.`);
   }
-  for (const item of sized(screens)) {
-    const dpr = Number(item.devicePixelRatio) > 1 ? item.devicePixelRatio : 1;
-    lines.push(`- ${item.key} (${item.width}×${item.height}${dpr > 1 ? `, densidade ${dpr}×` : ""}): textos pequenos da interface só ficam legíveis com ampliação de até ${MAX_ASSET_UPSCALE}× do arquivo — um trecho estreito esticado para a arte inteira fica borrado.`);
-  }
+  // 08/12/2026 (contexto do Diretor): a mesma frase ia repetida para cada tela (6× na PBC) — vai uma vez, com as chaves
+  // (tamanho e densidade de cada tela já estão em TAMANHO E VIABILIDADE DAS TELAS).
+  const shots = sized(screens);
+  if (shots.length) lines.push(`- ${shots.map((item) => item.key).join(", ")}: textos pequenos da interface só ficam legíveis com ampliação de até ${MAX_ASSET_UPSCALE}× do arquivo — um trecho estreito esticado para a arte inteira fica borrado.`);
   if (!lines.length) return [];
   // 08/12/2026 (custo do Diretor): a regra do detalhe fino ia repetida em cada foto de produto (3× na CMKV) — vai uma vez.
   const productRule = sized(products).length ? ["Em qualquer foto de produto: detalhe que ocupa menos do que o trecho indicado (costura, textura do tecido, etiqueta, acabamento fino) NÃO aparece com nitidez."] : [];
@@ -170,12 +175,18 @@ export function availableStrategies({ env = process.env, capabilities = {}, sing
  */
 export const fullAdExclusive = (env = process.env, capabilities = {}) => String(env.VORIX_STRATEGY_ONLY ?? "").trim() === "peca_completa_ia" && on(env.VORIX_STRATEGY_FULL_AD) && capabilities.fullAdImage === true;
 
-/** Linhas do pedido ao Diretor — só quando há escolha de verdade (alguma estratégia nova oferecida). */
-export function strategyBriefLines(offered) {
+/**
+ * Linhas do pedido ao Diretor — só quando há escolha de verdade (alguma estratégia nova oferecida).
+ * `evidence` (08/12/2026): linhas de strategy-history.mjs (nota, aprovação, tempo, chamadas e custo TOTAL por estratégia).
+ */
+export function strategyBriefLines(offered, { evidence = [] } = {}) {
   if (!offered.some((id) => NEW_STRATEGIES.includes(id))) return [];
   return [
-    "ESTRATÉGIA DE PRODUÇÃO DA ARTE (decisão sua, sem regra fixa): escolha COMO esta peça será produzida, pela ideia, pela empresa, pelos ativos que existem e pelo que cada caminho faz bem. Em strategy.id a escolhida; em strategy.reason por que ela serve a ESTA ideia (1–2 frases).",
-    ...offered.map((id) => `- ${id} — ${STRATEGIES[id].label} (${STRATEGIES[id].engine}). Forte em: ${STRATEGIES[id].strengths}. Risco: ${STRATEGIES[id].risks}.`),
+    "ESTRATÉGIA DE PRODUÇÃO DA ARTE (decisão sua, sem regra fixa): escolha COMO esta peça será produzida, pela ideia, pela empresa, pelos ativos que existem e pelo que cada caminho faz bem. Em strategy.id a escolhida; em strategy.reason por que ela serve a ESTA ideia (1–2 frases); em strategy.discarded, para CADA outra estratégia oferecida, o motivo de não usá-la (1 frase).",
+    // CUSTO TOTAL (08/12/2026, PBC-036: designer sem imagem paga = US$ 1,23 de equivalente; peça completa da CMKV-030b = US$ 0,62).
+    "CUSTO TOTAL, NÃO SÓ O GASTO DIRETO: não gerar imagem paga não torna um caminho barato — sessão longa de código, renderizações e leituras de imagem também custam. Pese o potencial artístico do conceito, a chance de aprovação e o custo total pela evidência abaixo; o mais barato só vence entre caminhos de qualidade equivalente, e nenhuma execução isolada é regra.",
+    ...offered.map((id) => `- ${id} — ${STRATEGIES[id].label} (${STRATEGIES[id].engine}). Forte em: ${STRATEGIES[id].strengths}. Risco: ${STRATEGIES[id].risks}.${STRATEGIES[id].cost ? ` Custo: ${STRATEGIES[id].cost}.` : ""}`),
+    ...evidence,
     `Em qualquer estratégia valem o conceito, o texto (título, apoio e chamada que você escreve), o contrato, a marca, o logo oficial e a fidelidade dos ativos reais.${offered.some((id) => id.startsWith("composicao_") || id === "designer_programatico" || id === "producao_hibrida") ? ` A composição (layout) que você devolve é obrigatória para o compositor e serve de INTENÇÃO para o designer${offered.includes("peca_completa_ia") ? "; na peça completa ela NÃO vai ao gerador (vale a direção publicitária de full_ad)" : ""}.` : ""}`,
   ];
 }
@@ -216,7 +227,9 @@ export function approvalDimensions({ gate, review, env = process.env } = {}) {
 export function withStrategy(schema, offered) {
   if (!schema || !offered.some((id) => NEW_STRATEGIES.includes(id))) return schema;
   const copy = structuredClone(schema);
-  copy.properties = { ...(copy.properties ?? {}), strategy: { type: "object", additionalProperties: false, required: ["id", "reason"], properties: { id: { type: "string", enum: offered }, reason: { type: "string" } } } };
+  // 08/12/2026: o motivo de cada estratégia descartada fica registrado (auditoria da escolha).
+  copy.properties = { ...(copy.properties ?? {}), strategy: { type: "object", additionalProperties: false, required: ["id", "reason", "discarded"], properties: { id: { type: "string", enum: offered }, reason: { type: "string" },
+    discarded: { type: "array", maxItems: 6, items: { type: "object", additionalProperties: false, required: ["id", "reason"], properties: { id: { type: "string", enum: offered }, reason: { type: "string" } } } } } } };
   copy.required = [...new Set([...(copy.required ?? []), "strategy"])];
   return copy;
 }
@@ -228,7 +241,9 @@ export function withStrategy(schema, offered) {
 export function pickStrategy(raw, offered, { freeLayout = true } = {}) {
   const fallback = freeLayout && offered.includes("composicao_ativos") ? "composicao_ativos" : "composicao_deterministica";
   const id = raw?.strategy?.id;
-  if (id && offered.includes(id)) return { id, reason: String(raw.strategy.reason ?? "").slice(0, 400), source: "diretor" };
+  const discarded = (Array.isArray(raw?.strategy?.discarded) ? raw.strategy.discarded : []).filter((item) => item && offered.includes(item.id) && item.id !== id)
+    .map((item) => ({ id: item.id, reason: String(item.reason ?? "").slice(0, 300) }));
+  if (id && offered.includes(id)) return { id, reason: String(raw.strategy.reason ?? "").slice(0, 400), source: "diretor", ...(discarded.length ? { discarded } : {}) };
   return { id: fallback, reason: id ? `escolha "${id}" indisponível nesta execução — caminho padrão` : "caminho padrão (sem escolha do Diretor)", source: "padrão" };
 }
 

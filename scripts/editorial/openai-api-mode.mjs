@@ -112,13 +112,37 @@ export function callCost({ model, usage, images = 0 }) {
  * Livro de gasto da execução: reserva no backend (trava + limites por execução/dia/mês) antes de cada chamada paga e
  * acerta depois. `call(request)` = callContainer(backend, …). Também guarda o resumo local para o relatório.
  */
-export function createSpendBook({ call, runId, workspaceId, ideaId, format, experimental = false, redo = false, purpose = "prova" }) {
+/**
+ * LIMITE NATIVO DE IMAGENS PAGAS POR EXECUÇÃO (08/12/2026, PBC-036: o teto de 1 imagem dependia de um vigia externo que zerava
+ * o limite da execução). `VORIX_MAX_PAID_IMAGES` = número inteiro ≥ 0; ausente/inválido = sem limite de quantidade (os limites
+ * em US$ continuam). Conta como imagem usada TODA reserva de imagem cujo resultado não provou "nenhuma imagem e nenhum custo":
+ * em andamento, acertada com imagem, e falha de resultado desconhecido (rede, tempo esgotado — fica o pior caso). Só a recusa
+ * da API (4xx com resposta, acerto 0) libera a vaga. Conferido aqui (antes de pedir a reserva) e no backend, sob a trava do
+ * livro de gasto (concorrência, chamadas duplicadas e novas tentativas da mesma execução).
+ */
+export function maxPaidImages(env = process.env) {
+  const raw = String(env.VORIX_MAX_PAID_IMAGES ?? "").trim();
+  if (!/^\d+$/.test(raw)) return undefined;
+  return Number(raw);
+}
+export const countsAsPaidImage = (entry) => entry?.provider === "openai_images" && !(entry.settledAt && (entry.images ?? 0) === 0 && entry.costUsd === 0);
+
+export function createSpendBook({ call, runId, workspaceId, ideaId, format, experimental = false, redo = false, purpose = "prova", maxImages = maxPaidImages() }) {
   const entries = [];
   return {
-    entries, runId,
+    entries, runId, maxImages,
+    /** Imagens pagas já usadas/comprometidas nesta execução (ver countsAsPaidImage). */
+    paidImages() { return entries.filter(countsAsPaidImage).length; },
+    /** Ainda cabe uma imagem paga? (sem limite configurado = sim) */
+    canGenerateImage() { return maxImages === undefined || entries.filter(countsAsPaidImage).length < maxImages; },
     // `extra` (08/12/2026, API direta de imagens): { provider: "openai_images", imageQuality, imageSize } — o registro diz o provedor real.
     async reserve(step, model, estimate = stepReserve(step), extra = {}) {
-      const result = await call({ workspaceId, action: "ai_spend_reserve", runId, ideaId, step, model, format, estimate, experimental, redo, purpose, ...extra });
+      const image = extra.provider === "openai_images";
+      if (image && maxImages !== undefined && entries.filter(countsAsPaidImage).length >= maxImages) {
+        throw Object.assign(new Error(`LIMITE_IMAGENS_PAGAS: ${maxImages} imagem(ns) paga(s) por execução já usada(s) ou com resultado desconhecido — nenhuma nova geração (VORIX_MAX_PAID_IMAGES)`), { kind: "limite_imagens" });
+      }
+      const result = await call({ workspaceId, action: "ai_spend_reserve", runId, ideaId, step, model, format, estimate, experimental, redo, purpose, ...extra, ...(image && maxImages !== undefined ? { maxPaidImages: maxImages } : {}) });
+      if (!result?.ok && result?.window === "images") throw Object.assign(new Error(`LIMITE_IMAGENS_PAGAS: ${result.reason ?? "limite de imagens pagas da execução"} — nenhuma nova geração`), { kind: "limite_imagens" });
       if (!result?.ok) throw new Error(`ORCAMENTO_IA: ${result?.reason ?? "reserva recusada"} — nenhuma chamada paga feita nesta etapa`);
       const entry = { id: result.id, step, model, estimate, reservedAt: new Date().toISOString(), used: result.used, ...(extra.provider ? { provider: extra.provider } : {}) };
       entries.push(entry);

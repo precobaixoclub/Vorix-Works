@@ -26,10 +26,16 @@ export function withFeasibility(schema) {
  * Linhas para o Diretor (puro): os materiais RELEVANTES à pauta com o que mostram (perfil visual), os demais só pelo nome,
  * as ferramentas desta execução e a regra de bloqueio. A Biblioteca inteira não entra no pedido.
  */
-export function productionFeasibilityLines(inventory, { imageGeneration, focus = "", provider = "" } = {}) {
-  const { relevant, others } = relevantAssets(Array.isArray(inventory) ? inventory : [], focus, 10);
-  const items = [...relevant.map((item) => `- ${item.name}${item.type ? ` (${item.type})` : ""}${item.seen ? ` — MOSTRA: ${String(item.seen).slice(0, 260)}` : item.notes ? ` — ${String(item.notes).slice(0, 160)}` : ""}`),
-    ...(others.length ? [`- outros ${others.length} materiais: ${others.slice(0, 25).map((item) => item.name).join("; ")}`] : [])];
+export const VIDEO_MATERIAL = /\b(video|v[ií]deo|screen_recording|gravac\w*|grava[cç][aã]o)\b/i;
+export function productionFeasibilityLines(inventory, { imageGeneration, focus = "", provider = "", attached = new Map(), still = false } = {}) {
+  // 08/12/2026 (contexto do Diretor): material já anexado como tela (S1…) vai só com a chave — a descrição já está acima; em
+  // peça estática, vídeo e gravação não entram (não viram imagem nesta execução).
+  const list = (Array.isArray(inventory) ? inventory : []).filter((item) => !still || !VIDEO_MATERIAL.test(`${item.type ?? ""} ${item.kind ?? ""}`));
+  const { relevant, others } = relevantAssets(list, focus, 10);
+  const line = (item) => attached.has(item.id) ? `- ${item.name} = ${attached.get(item.id)} (anexada e descrita acima)`
+    : `- ${item.name}${item.type ? ` (${item.type})` : ""}${item.seen ? ` — MOSTRA: ${String(item.seen).slice(0, 260)}` : item.notes ? ` — ${String(item.notes).slice(0, 160)}` : ""}`;
+  const items = [...relevant.map(line),
+    ...(others.length ? [`- outros ${others.length} materiais: ${others.slice(0, 25).map((item) => attached.has(item.id) ? `${item.name} (= ${attached.get(item.id)})` : item.name).join("; ")}`] : [])];
   return [
     ``,
     `VIABILIDADE DA PAUTA — confira junto com o conceito (campo feasibility):`,

@@ -5,7 +5,7 @@
 // corpo efetivo, recorte, cor), imagens (caixa, ampliação sobre o arquivo original) e áreas protegidas
 // (data-protect="product|face|screen|logo") — e entrega a medição ao render-art.mjs pelo console do navegador.
 import React, { useLayoutEffect, useRef, useState } from "react";
-import { Composition, continueRender, delayRender, registerRoot, staticFile, useCurrentFrame } from "remotion";
+import { Composition, continueRender, delayRender, getInputProps, registerRoot, staticFile, useCurrentFrame } from "remotion";
 import { Art } from "./art/Art";
 import { BRIEF } from "./brief";
 
@@ -40,6 +40,79 @@ const FontsLoader: React.FC<{ onReady: () => void }> = ({ onReady }) => {
 };
 
 type Box = { x: number; y: number; w: number; h: number };
+
+/**
+ * MODO DO RENDER (08/12/2026, texto real das capturas): "art" = a peça (medida pela Probe); "mask" = só as capturas, cada
+ * uma trocada pela MÁSCARA das palavras lidas pelo OCR (cor = número da palavra), sem opacidade/filtro e sem suavização;
+ * "captures" = só as capturas reais, como na peça. O Chromium aplica o MESMO recorte, escala, rotação e perspectiva nos três
+ * — render-art.mjs compara a peça com "captures" onde a máscara tem palavra: diferença = algo por cima do texto real.
+ */
+const MODE = String((getInputProps() as { vorixMode?: string })?.vorixMode ?? "art");
+type CaptureText = { w: number; h: number; words: [number, number, number, number, number, string][] };
+const CAPTURE_TEXT = ((BRIEF as unknown as { captureText?: Record<string, CaptureText> }).captureText ?? {}) as Record<string, CaptureText>;
+const fileOf = (img: HTMLImageElement) => (img.getAttribute("src") ?? "").split("/").pop()!.split("?")[0]!;
+
+/** Caixa VISÍVEL (recortada pelos ancestrais com overflow e pelo quadro) — a caixa do <img> inteiro pode passar do quadro. */
+const visibleRect = (el: Element, host: Element): DOMRect => {
+  let r = el.getBoundingClientRect();
+  let left = r.left, top = r.top, right = r.right, bottom = r.bottom;
+  for (let e = el.parentElement; e; e = e.parentElement) {
+    const s = getComputedStyle(e);
+    if (s.overflowX !== "visible" || s.overflowY !== "visible" || e === host) {
+      const c = e.getBoundingClientRect();
+      if (s.overflowX !== "visible" || e === host) { left = Math.max(left, c.left); right = Math.min(right, c.right); }
+      if (s.overflowY !== "visible" || e === host) { top = Math.max(top, c.top); bottom = Math.min(bottom, c.bottom); }
+    }
+    if (e === host) break;
+  }
+  return new DOMRect(left, top, Math.max(0, right - left), Math.max(0, bottom - top));
+};
+
+/** Prepara os modos "mask" e "captures" (sem medição): esconde o resto e, na máscara, troca a captura pelas palavras. */
+const CaptureModes: React.FC<{ root: React.RefObject<HTMLDivElement | null> }> = ({ root }) => {
+  const frame = useCurrentFrame();
+  const [handle] = useState(() => delayRender("modo-capturas"));
+  useLayoutEffect(() => {
+    const host = root.current;
+    const finish = () => continueRender(handle);
+    if (!host) return finish();
+    // Só a captura mostrada NÍTIDA e opaca é medida: cópia desfocada ou translúcida (fundo decorativo) não é leitura da tela
+    // e daria falso "coberto" (a máscara não tem o mesmo desfoque/transparência da peça).
+    const measurable = (img: HTMLImageElement) => {
+      let alpha = 1;
+      for (let e: Element | null = img; e; e = e.parentElement) {
+        const s = getComputedStyle(e);
+        alpha *= Number(s.opacity || 1);
+        if (/blur\(/.test(s.filter)) return false;
+        if (e === host) break;
+      }
+      return alpha >= 0.95;
+    };
+    const images = Array.from(host.querySelectorAll("img")).filter((img) => CAPTURE_TEXT[fileOf(img)] && measurable(img));
+    const loaded = (list: HTMLImageElement[]) => Promise.all(list.map((img) => (img.complete ? Promise.resolve() : new Promise((ok) => { img.onload = ok; img.onerror = ok; }))));
+    loaded(Array.from(host.querySelectorAll("img"))).then(async () => {
+      for (const img of images) img.setAttribute("data-vorix-capture", "1");
+      const style = document.createElement("style");
+      style.textContent = `html, body { background: #000 !important; } * { visibility: hidden !important; } img[data-vorix-capture] { visibility: visible !important; }${MODE === "mask" ? " * { opacity: 1 !important; filter: none !important; mix-blend-mode: normal !important; } img[data-vorix-capture] { image-rendering: pixelated !important; }" : ""}`;
+      document.head.appendChild(style);
+      if (MODE === "mask") {
+        for (const img of images) {
+          const data = CAPTURE_TEXT[fileOf(img)]!;
+          const canvas = document.createElement("canvas");
+          canvas.width = img.naturalWidth || data.w; canvas.height = img.naturalHeight || data.h;
+          const kx = canvas.width / (data.w || canvas.width), ky = canvas.height / (data.h || canvas.height);
+          const ctx = canvas.getContext("2d")!;
+          ctx.fillStyle = "#000"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+          const capIndex = Object.keys(CAPTURE_TEXT).indexOf(fileOf(img));
+          data.words.forEach(([x, y, w, h], index) => { ctx.fillStyle = `rgb(${index % 256},${Math.floor(index / 256)},${255 - capIndex})`; ctx.fillRect(Math.round(x * kx), Math.round(y * ky), Math.max(1, Math.round(w * kx)), Math.max(1, Math.round(h * ky))); });
+          img.src = canvas.toDataURL("image/png");
+        }
+        await loaded(images);
+      }
+    }).finally(finish);
+  }, [handle, frame]);
+  return null;
+};
 const effectiveOpacity = (el: Element | null, stop: Element): number => {
   let o = 1;
   for (let e = el; e && e !== stop.parentElement; e = e.parentElement) {
@@ -118,7 +191,9 @@ const Probe: React.FC<{ root: React.RefObject<HTMLDivElement | null> }> = ({ roo
         const cover = getComputedStyle(img).objectFit === "cover";
         const scaleX = img.naturalWidth ? (r.width * k) / img.naturalWidth : 0;
         const scaleY = img.naturalHeight ? (r.height * k) / img.naturalHeight : 0;
-        return { src, box: rel(r), opacity: Math.round(o * 100) / 100, natural: { w: img.naturalWidth, h: img.naturalHeight }, upscale: Math.round((cover ? Math.max(scaleX, scaleY) : Math.min(scaleX, scaleY)) * 100) / 100 };
+        // visible (08/12/2026, PBC-036): a caixa recortada pelo quadro e pelos ancestrais com overflow — a paleta e a medição
+        // da tela usam a parte que APARECE (o <img> inteiro tomava 85% do quadro e a paleta acusava falta de fundo).
+        return { src, box: rel(r), visible: rel(visibleRect(img, host)), opacity: Math.round(o * 100) / 100, natural: { w: img.naturalWidth, h: img.naturalHeight }, upscale: Math.round((cover ? Math.max(scaleX, scaleY) : Math.min(scaleX, scaleY)) * 100) / 100 };
       }).filter((i) => i.opacity >= 0.05 && i.box.w >= 4 && i.box.h >= 4);
       const protectedAreas = Array.from(host.querySelectorAll("[data-protect]")).map((el) => ({ kind: el.getAttribute("data-protect") ?? "object", box: rel(el.getBoundingClientRect()), overlapOk: overlapOk(el) }));
       // COLISÕES (07/12/2026, prova RA-NOVA-2026-038: as argolas do calendário encostavam no título e a medição só via texto
@@ -203,7 +278,7 @@ const Root: React.FC = () => {
     <>
       <FontsLoader onReady={() => setReady(true)} />
       <div ref={root} style={{ position: "absolute", inset: 0, width: WIDTH, height: HEIGHT, overflow: "hidden" }}>{ready ? <Art /> : null}</div>
-      {ready ? <Probe root={root} /> : null}
+      {ready ? (MODE === "art" ? <Probe root={root} /> : <CaptureModes root={root} />) : null}
     </>
   );
 };

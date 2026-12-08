@@ -737,7 +737,7 @@ export function logoAdjustment(reason, current = {}) {
 // ---------------------------------------------------------------- composição livre (08/12/2026)
 
 /** Códigos da prova sem custo da composição livre que voltam para o Diretor corrigir (nada é descartado em silêncio). */
-export const FREE_LAYOUT_BLOCKING = new Set(["MUST_SHOW_ABSENT", "MUST_SHOW_OFF_CANVAS", "INTERFACE_ILLEGIBLE", "INTERFACE_TRIMMED", "TEXT_OVERFLOW", "OVERLAP", "FOCAL_COMPETITION", "MISSING_HEADLINE", "MISSING_INTERFACE", "SOURCE_UNKNOWN", "OUT_OF_CANVAS", "TOO_SMALL", "PHOTO_MISSING_AREA", "LAYOUT_MISSING", "CAPTURE_NO_INTERFACE"]);
+export const FREE_LAYOUT_BLOCKING = new Set(["MUST_SHOW_ABSENT", "MUST_SHOW_OFF_CANVAS", "INTERFACE_ILLEGIBLE", "INTERFACE_TRIMMED", "TEXT_OVERFLOW", "OVERLAP", "FOCAL_COMPETITION", "MISSING_HEADLINE", "MISSING_INTERFACE", "SOURCE_UNKNOWN", "OUT_OF_CANVAS", "TOO_SMALL", "PHOTO_MISSING_AREA", "LAYOUT_MISSING", "CAPTURE_NO_INTERFACE", "CAPTURE_TEXT_COVERED"]);
 
 /**
  * Deslocamento da foto para tirar o assunto de baixo do texto (correção local, sem gerar): empurra a foto no sentido
@@ -768,7 +768,7 @@ export function sceneShiftAway(hits, current = { x: 0, y: 0 }) {
  * 5) revisão por critérios com a composição planejada; reprovação → correção na ordem local → foto → conceito.
  * Devolve o mesmo formato de produceScreen (+ `layoutBlocked`/`needsLayout` com os problemas para o Diretor).
  */
-export async function produceFreeScreen({ planned, brand, layout, captures, products = {}, history, render, generateAi, reviewScene, contract, locateMustShow, recapture, inspectCapture, reuse, maxGenerations = 2, maxRenders = 3, onRender, seriesKey, contested = [], previewOnly = false }) {
+export async function produceFreeScreen({ planned, brand, layout, captures, products = {}, history, render, generateAi, reviewScene, contract, locateMustShow, recapture, inspectCapture, captureWords, reuse, maxGenerations = 2, maxRenders = 3, onRender, seriesKey, contested = [], previewOnly = false }) {
   const attempts = [];
   // LEITURA INCERTA (09/12/2026, prova 028c): o que o OCR não confirmou NÃO é dado como ausente — vira item que a revisão
   // visual confere na captura original (imagem 2). `contested`: códigos de leitura que o Diretor contestou na revisão.
@@ -810,6 +810,16 @@ export async function produceFreeScreen({ planned, brand, layout, captures, prod
     }
     mustShowFound[element.id] = found;
   }
+  // TEXTO REAL DAS CAPTURAS (08/12/2026): palavras de cada tela usada (OCR local, com relevância) — o compositor confere se
+  // texto, anotação ou logo ficou por cima de texto relevante (CAPTURE_TEXT_COVERED, bloqueia já na prova sem custo).
+  const captureWordsById = {};
+  if (captureWords) {
+    for (const element of interfaces()) {
+      if (captureWordsById[element.source] || !available[element.source]?.data) continue;
+      const words = await captureWords(element.source, available[element.source], element.mustShow ?? []).catch(() => undefined);
+      if (words?.length) captureWordsById[element.source] = words.slice(0, 600).map(({ text, x, y, w, h, relevant }) => ({ text, x, y, w, h, relevant: Boolean(relevant) }));
+    }
+  }
   const requestBase = (extra = {}) => {
     const used = Object.fromEntries(interfaces().map((item) => [item.source, available[item.source]]).filter(([, item]) => item?.data));
     const ids = interfaces().map((item) => item.source);
@@ -833,7 +843,7 @@ export async function produceFreeScreen({ planned, brand, layout, captures, prod
         requiredReferences: ids.length ? ids.map((id) => ({ id, role: "software_capture", ...(available[id]?.label ? { label: available[id].label } : {}) })) : productRefs ?? (planSpec.mode === "software" ? [] : planSpec.requiredReferences), blockers: planSpec.blockers },
       operation, archetype: "livre", transmittedReferenceIds: [...ids, ...productIds], ...(seriesKey ? { seriesKey } : {}), revisionContext: { attempt: attempts.length + 1, maxAttempts: maxRenders, spentUsd: 0, budgetUsd: 0, aiAttemptCostUsd: 0 },
     };
-    return { ...brand, ...screen, presentation: planSpec.presentation, history, fidelity, layoutSpec: spec, layoutAdjustments: layout.adjustments ?? [], captures: used, ...(productIds.length ? { productPhotos } : {}), ...extra };
+    return { ...brand, ...screen, presentation: planSpec.presentation, history, fidelity, layoutSpec: spec, layoutAdjustments: layout.adjustments ?? [], captures: used, ...(productIds.length ? { productPhotos } : {}), ...(Object.keys(captureWordsById).length ? { captureWords: captureWordsById } : {}), ...extra };
   };
   // 2) PROVA SEM CUSTO: geometria, texto, mustShow e interface no trecho — sem a foto.
   let probe;

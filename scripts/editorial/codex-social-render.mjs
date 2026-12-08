@@ -842,6 +842,45 @@ export async function cropSheet(items, { width = 720, maxCell = 420 } = {}) {
  * onde o texto sobre a foto precisa (escalado e registrado), logo oficial na caixa dela, e o MESMO Quality Gate.
  * `layoutPreflight` (prova sem custo): sem a foto gerada — mede o que não depende dela antes de gastar a geração.
  */
+const coverInter = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+
+/**
+ * COMPOSITOR LIVRE (puro): palavras da captura dentro do trecho mostrado (`region`, px do arquivo) levadas para o quadro pela
+ * caixa do elemento (`rect`; rotação em graus em volta do centro) e conferidas contra os elementos POR CIMA (`covers`:
+ * [{ id, rect, rotate? }]). Devolve [{ text, relevant, by, ratio }] para palavras com ≥ `minRatio` da área coberta.
+ */
+export function coveredCaptureWords({ words, region, rect, rotate = 0, covers = [], minRatio = 0.3 }) {
+  if (!region?.w || !region?.h || !rect?.w || !rect?.h) return [];
+  const sx = rect.w / region.w, sy = rect.h / region.h;
+  const cx = rect.x + rect.w / 2, cy = rect.y + rect.h / 2;
+  const rad = (Number(rotate) || 0) * Math.PI / 180;
+  const turn = (x, y) => ({ x: cx + (x - cx) * Math.cos(rad) - (y - cy) * Math.sin(rad), y: cy + (x - cx) * Math.sin(rad) + (y - cy) * Math.cos(rad) });
+  const out = [];
+  for (const word of words ?? []) {
+    const centerX = word.x + word.w / 2, centerY = word.y + word.h / 2;
+    if (centerX < region.x || centerX > region.x + region.w || centerY < region.y || centerY > region.y + region.h) continue;
+    const corners = [[word.x, word.y], [word.x + word.w, word.y], [word.x, word.y + word.h], [word.x + word.w, word.y + word.h]]
+      .map(([x, y]) => turn(rect.x + (x - region.x) * sx, rect.y + (y - region.y) * sy));
+    const xs = corners.map((p) => p.x), ys = corners.map((p) => p.y);
+    const box = { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) };
+    const area = box.w * box.h;
+    if (area < 4) continue;
+    for (const cover of covers) {
+      const ratio = coverInter(box, cover.rect) / area;
+      if (ratio >= minRatio) { out.push({ text: word.text, relevant: Boolean(word.relevant), by: cover.id, ratio: Math.round(ratio * 100) / 100 }); break; }
+    }
+  }
+  return out;
+}
+
+/** Resumo legível (uma linha por elemento que cobre), relevantes primeiro. */
+export function coverSummary(covered, { label = "tela real" } = {}) {
+  const by = new Map();
+  for (const item of covered ?? []) by.set(item.by, [...(by.get(item.by) ?? []), item]);
+  return [...by.entries()].map(([id, list]) => ({ by: id, relevant: list.some((item) => item.relevant),
+    text: `${id} cobre texto da ${label}: ${list.sort((a, b) => Number(b.relevant) - Number(a.relevant)).slice(0, 6).map((item) => `"${item.text}"${item.relevant ? " (relevante)" : ""}`).join(", ")}` }));
+}
+
 export async function renderFreeArt(request) {
   const { profile } = request;
   const identity = profile?.identity;
@@ -1001,6 +1040,21 @@ export async function renderFreeArt(request) {
       if (share > 0.04 || textShare > 0.15) objectsUnderText.push({ text: item.element.id, kind: area.kind, ...(area.element ? { element: area.element } : {}), share: Math.round(share * 100) / 100, textShare: Math.round(textShare * 100) / 100 });
     }
   }
+  // TEXTO REAL DA CAPTURA COBERTO (08/12/2026): palavras da tela (OCR local, com relevância) levadas ao quadro pelo trecho,
+  // pela caixa e pela rotação do elemento; texto, anotação ou logo por cima de texto RELEVANTE = defeito, mesmo com a
+  // sobreposição declarada (sobreposição intencional sobre o resto da tela segue permitida — vai só como registro).
+  const captureCover = [];
+  const covers = [...texts.map((item) => ({ id: item.element.id, rect: item.ink })), ...texts.filter((item) => item.element.role === "label" && item.element.pointTo).map((item) => ({ id: `${item.element.id} (ponto da anotação)`, rect: { x: item.element.pointTo.x - 18, y: item.element.pointTo.y - 18, w: 36, h: 36 } })), { id: "logo", rect: logo.rect }];
+  for (const screen of composed.screens) {
+    const words = request.captureWords?.[screen.captureId];
+    if (!words?.length || !screen.sourceRegion || !screen.screenRect) continue;
+    const element = spec.elements.find((item) => item.id === screen.element);
+    const covered = coveredCaptureWords({ words, region: screen.sourceRegion, rect: screen.screenRect, rotate: element?.rotate ?? 0, covers });
+    for (const line of coverSummary(covered)) {
+      captureCover.push({ screen: screen.element, ...line });
+      if (line.relevant) issues.push({ code: "CAPTURE_TEXT_COVERED", element: screen.element, blocking: true, message: `${screen.element}: ${line.text} — mova o elemento ou mostre outro trecho` });
+    }
+  }
   const structure = layoutSignature(spec);
   const round = (value) => Math.round(value * 100) / 100;
   const focalScreen = composed.screens.find((item) => item.element === spec.focal) ?? composed.screens[0];
@@ -1014,7 +1068,7 @@ export async function renderFreeArt(request) {
     logo: { variant: logo.chosen.logo.variant, placement: `livre:${logoElement.align}`, fixedByBrand: false, treatment: logo.treatment, ...(logo.monoColor ? { color: logo.monoColor } : {}), contrast: round(logo.logoContrast), ...(logo.logoCheck.wordmark != null ? { wordmarkContrast: round(logo.logoCheck.wordmark), symbolContrast: round(logo.logoCheck.symbol) } : {}), rawContrast: round(logo.chosen.contrast), knockedOut: logo.chosen.logo.knockedOut, rect: logo.rect },
     texts: texts.map((item) => ({ id: item.element.id, role: item.element.role, text: String(item.content), size: item.size, color: item.color, contrast: round(item.contrast), ink: item.ink })),
     protectedAreas: composed.protectedRects.map((area) => ({ kind: area.kind, x: Math.round(area.x), y: Math.round(area.y), w: Math.round(area.w), h: Math.round(area.h) })),
-    objectsUnderText, issues: issues.filter((item) => item.code === "TEXT_ILLEGIBLE").map((item) => item.message),
+    objectsUnderText, issues: issues.filter((item) => item.code === "TEXT_ILLEGIBLE").map((item) => item.message), ...(captureCover.length ? { captureCover } : {}),
     executed: composed.executed, adjustments,
     warnings: [...logo.assetWarnings, ...logo.legibilityWarnings, ...(logo.chosen.contrast < logo.minimumLogoContrast ? [`logo com contraste ${round(logo.chosen.contrast)}:1 sem tratamento — falta uma versão oficial adequada a este fundo`] : [])],
   };
@@ -1022,7 +1076,8 @@ export async function renderFreeArt(request) {
     // Demais produtos (laterais de um leque…): o Gate confere o enquadramento de todos, não só o do destaque (06/12/2026).
     otherFramings: composed.products.filter((item) => item !== focalProduct && item.framing).map((item) => ({ element: item.element, label: `${item.element}${item.variantLabel ? ` (${item.variantLabel})` : ""}`, framing: item.framing })) } } : {}) } };
   const canvas = await sharp(layered).removeAlpha().raw().toBuffer({ resolveWithObject: true });
-  const textEvidence = { contrast: quality.textContrast, issues: quality.issues, overflow: issues.some((item) => item.code === "TEXT_OVERFLOW"), marginOk, coversProduct };
+  const captureCovered = issues.filter((item) => item.code === "CAPTURE_TEXT_COVERED").map((item) => item.message);
+  const textEvidence = { contrast: quality.textContrast, issues: quality.issues, overflow: issues.some((item) => item.code === "TEXT_OVERFLOW"), marginOk, coversProduct, ...(captureCovered.length ? { captureCovered } : {}) };
   const strictBackground = /fundo\s+sempre\s+(?:preto|escuro|azul[- ]marinho)/i.test(identity?.notes ?? "") ? "dark" : /fundo\s+sempre\s+claro|nunca\s+escuro/i.test(identity?.notes ?? "") ? "light" : undefined;
   const review = request.fidelity ? await fidelityReview({ request, jpeg, canvas, composition, protectedRects: composed.protectedRects.map((area) => ({ ...area })), plan: { text: { rect: textUnion }, layout: structure.textLayout }, quality, logoContrast: logo.logoContrast, logoCheck: logo.logoCheck, strictBackground, colors, textEvidence, structure }) : undefined;
   const preview = (await sharp(jpeg).resize({ width: 720 }).jpeg({ quality: 82 }).toBuffer()).toString("base64");
@@ -1079,7 +1134,8 @@ export async function renderFinishedArt(request) {
   if (art.product?.generated) evidence.product = { composited: false, generatedFromReference: true, referenceIds: (art.product.referenceIds ?? []).map(String).slice(0, 6), usedProductCode: art.product.productCode, usedVariant: art.product.variantLabel };
   else if (art.product) evidence.product = { composited: true, coverage: art.product.coverage, usedProductCode: art.product.productCode, usedVariant: art.product.variantLabel };
   evidence.text = { ...(art.text?.overflow ? { overflow: true } : {}), ...(art.text?.marginOk === false ? { marginOk: false } : {}), ...(art.text?.coversProduct ? { coversProduct: true } : {}), issues: (art.text?.issues ?? []).map(String).slice(0, 8),
-    ...(art.text?.unconfirmed?.length ? { unconfirmed: art.text.unconfirmed.map(String).slice(0, 12) } : {}), ...(art.text?.mismatch?.length ? { mismatch: art.text.mismatch.map(String).slice(0, 8) } : {}) };
+    ...(art.text?.unconfirmed?.length ? { unconfirmed: art.text.unconfirmed.map(String).slice(0, 12) } : {}), ...(art.text?.mismatch?.length ? { mismatch: art.text.mismatch.map(String).slice(0, 8) } : {}),
+    ...(art.text?.captureCovered?.length ? { captureCovered: art.text.captureCovered.map(String).slice(0, 8) } : {}) };
   evidence.logo = { ok: art.logo?.ok === true, warnings: art.logo?.detail ? [String(art.logo.detail).slice(0, 200)] : [] };
   const fingerprint = await fingerprintArt(jpeg, { archetype: art.archetype ?? "estrategia", textLayout: art.textLayout ?? "free", productCount: art.product ? 1 : 0, ...(fidelity?.seriesKey ? { seriesKey: fidelity.seriesKey } : {}) });  evidence.variety = assessVariety(fingerprint, request.history ?? []);
   if (fidelity?.aiReview) evidence.aiReview = fidelity.aiReview;

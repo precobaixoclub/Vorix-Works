@@ -406,11 +406,18 @@ function tooSmallHint(role: LayoutRole, item: Record<string, unknown>, rect: Box
  * cabe legível em caixas típicas. Medida pura (mesma conta de interfaceIssues), sem molde de posição.
  */
 export function screenFeasibilityLines(screens: readonly LayoutScreen[]): string[] {
-  return screens.filter((item) => item.width && item.height).map((item) => {
+  // 08/12/2026 (contexto do Diretor): telas com o mesmo tamanho, densidade e forma têm as mesmas medidas — uma linha só.
+  const groups = new Map<string, LayoutScreen[]>();
+  for (const item of screens.filter((entry) => entry.width && entry.height)) {
+    const id = `${item.width}x${item.height}@${item.devicePixelRatio ?? 1}:${item.form ?? ""}`;
+    groups.set(id, [...(groups.get(id) ?? []), item]);
+  }
+  return [...groups.values()].map((list) => {
+    const item = list[0]!;
     const dpr = item.devicePixelRatio ?? 1;
     const fullBox = Math.ceil((item.width! * MIN_INTERFACE_TEXT_PX) / (UI_TEXT_CSS_PX * dpr));
     const widths = [1080, 800, 540].map((box) => `caixa ${box} px → trecho até ${Math.min(item.width!, maxLegibleRegionWidth(box, dpr))} px (${Math.min(100, Math.round((maxLegibleRegionWidth(box, dpr) / item.width!) * 100))}%)`);
-    return `${item.key} ${item.width}×${item.height} px, densidade ${dpr}×${item.form === "mobile" ? ", celular" : ""}: inteira legível só numa caixa ≥ ${fullBox} px de largura${fullBox > W ? " (maior que o quadro: use um trecho)" : ""}; ${widths.join("; ")}.`;
+    return `${list.map((entry) => entry.key).join(", ")} ${item.width}×${item.height} px, densidade ${dpr}×${item.form === "mobile" ? ", celular" : ""}: inteira legível só numa caixa ≥ ${fullBox} px de largura${fullBox > W ? " (maior que o quadro: use um trecho)" : ""}; ${widths.join("; ")}.`;
   });
 }
 

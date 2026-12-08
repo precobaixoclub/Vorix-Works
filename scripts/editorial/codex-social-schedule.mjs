@@ -9,6 +9,7 @@ import { parseCodexEvents } from "./codex-events.mjs";
 import { keptTextDivergence, PENDING_VALIDATION_MAX_MS, previousReasonsOf, reasonIsRepetition, redoCriteria, redoDecision, redoPairs, redoVerdict, redoVerifyMode, redoVerifyPrompt, redoVerifySchema } from "./redo-verification.mjs";
 import { BLOCKING_CODES, finalReviewDecision, finalReviewMode, finalReviewPrompt, finalReviewSchema, parseFinalReview, requiredTextsCheck } from "./final-review.mjs";
 import { codexLoginFailure, essentialToolProblems } from "./essential-tools.mjs";
+import { ocrTextBoxes, relevantCaptureWords } from "./capture-text.mjs";
 import { assetReadingLines, factLines, locatePhrase, ocrCheck, ocrLines, ocrReadVariants, ocrWordBoxes, pricesIn, wordsInRegion } from "./ocr-check.mjs";
 import { createAudit, createLedger, findInterrupted, interruptionKind, pruneAudit, pruneLedger, tokenBreakdown } from "./run-ledger.mjs";
 import { addToReviewQueue, aiReviewFromVerdict, applyLayoutPatch, ART_CRITERIA, changedParts, explainIssues, outcomeText, repeatedFailure, strategyOutcome, ART_TARGET, betterVersion, compareVersions, deterministicLayoutFix, layoutFingerprint, logoAdjustment, produceFreeScreen, produceScreen, productReviewPrompt, causeOf, REVIEW_CAUSES, REVIEW_CRITERIA, REVIEW_EVIDENCE, REVIEW_STAGES, reviewSkipIds, sceneReviewFromVerdict, screenApprovals, strategyKey, versionOf } from "./creative-pipeline.mjs";
@@ -30,6 +31,7 @@ import { approvalDimensions, artImprovement, assetCapacityLines, availableStrate
 import { applyImageRoute } from "./ai-providers.mjs";
 import { directCanvas, directImageSize, fallbackSizeFor, directPhotoPrompt, generateDirectImage, imageReserveUsd, resolveImageRoute, RETRYABLE_KINDS } from "./openai-images.mjs";
 import { boxesFromVariants, chooseLogoCorner, copyBoxes, edgeCrowding, mapToFrame, planFrame, sizeRefused } from "./framing.mjs";
+import { appendStrategyHistory, loadStrategyHistory, strategyEvidenceLines } from "./strategy-history.mjs";
 import { authorizedCaptionCleared, loadRecordedRun, parseTextAuthorization, recordedArtMatches, recordedImage, recordedProvider, withAuthorizedTexts } from "./resume-run.mjs";
 import { adoptReturn, contactSheetFiles, designerBlocked, verifyDerivedProducts, copyDesignFiles, designEvidence, designerContainerSession, designerLimits, designerPreflight, designerPrompt, designerSmokeRender, designerSchema, designPackage, fullAdDirectorLines, fullAdDirectorPrompt, fullAdDirectorSchema, fullAdEvidence, fullAdImageRequest, requestTextConsistency, fullAdOps, fullAdPrompt, fullAdReferences, fullAdSchema, textVerification, transcriptionCheck, withFullAd, IMGTOOL, keepRejectedImages, keptApprovedText, loadDesignSource, missingReferences, ocrTextGaps, prepareDesignKit, referenceProblems, renderDesignKit, repairLogoReferences, restoreProtected, runCapture, sansMarginName, saveDesignSource, snapshotProtected } from "./design-studio.mjs";
 
@@ -64,6 +66,10 @@ import { adoptReturn, contactSheetFiles, designerBlocked, verifyDerivedProducts,
 
 const basedir = new URL("./", import.meta.url);
 const agentHome = "/var/lib/vorix-codex";
+// Histórico das estratégias (08/12/2026): execuções reais + a semente versionada (provas medidas antes do registro).
+// Prova/homologação (VORIX_HOMOLOG_OUT) grava o histórico na pasta da prova: evidência preservada, sem ensinar a produção.
+const STRATEGY_HISTORY_FILE = process.env.VORIX_HOMOLOG_OUT ? join(process.env.VORIX_HOMOLOG_OUT, "strategy-history.json") : join(agentHome, "strategy-history.json");
+const STRATEGY_HISTORY_SEED = new URL("strategy-history-seed.json", import.meta.url).pathname;
 // Fonte do design guardada para a refação (07/12/2026): produção na casa do agente; homologação na pasta da prova.
 const designSourceBase = process.env.VORIX_HOMOLOG_OUT ? join(process.env.VORIX_HOMOLOG_OUT, "design-sources") : join(agentHome, "design-sources");
 // Versões aprovadas (Gate + revisão) prontas para recuperar sem nova sessão criativa (ver version-store.mjs).
@@ -571,24 +577,33 @@ const loadCalibration = (workspaceId, jobDir) => loadCalibrationFrom(workspaceId
  * nunca gravadas na régua da marca nem na memória criativa. Papel separado de IDENTIDADE (cores, logo e clima DESTA
  * marca — vêm do Perfil) e de FIDELIDADE (telas e fotos reais — vêm do arquivo): aqui só o NÍVEL de acabamento.
  */
-async function loadExcellenceReferences(jobDir) {
+async function loadExcellenceReferences(jobDir, { workspaceId } = {}) {
   const dir = process.env.VORIX_ART_REFERENCES;
   if (!dir) return [];
   let index;
   try { index = JSON.parse(await readFile(join(dir, "index.json"), "utf8")); } catch { return []; }
+  // QUANTAS E QUAIS (08/12/2026): VORIX_ART_REFERENCES_MAX (1–4, padrão 2) e as MAIS RELEVANTES primeiro — desta marca, depois
+  // aprovada/publicada pelo cliente e a maior nota —, sem duplicar a mesma imagem (sha256).
+  const max = Math.min(4, Math.max(1, Number.parseInt(process.env.VORIX_ART_REFERENCES_MAX ?? "", 10) || 2));
+  const weight = (item) => (item?.workspaceId && item.workspaceId === workspaceId ? 100 : 0) + (Number(item?.grade) || (item?.approved ? 8 : 0));
+  const ranked = (Array.isArray(index) ? index : []).map((item, position) => ({ item, position })).sort((a, b) => weight(b.item) - weight(a.item) || a.position - b.position);
   const out = [];
-  for (const [position, item] of (Array.isArray(index) ? index : []).slice(0, 2).entries()) {
+  for (const { item } of ranked) {
+    if (out.length >= max) break;
     const file = String(item?.file ?? "");
     if (!/^[\w.-]+\.(jpe?g|png)$/i.test(file)) continue;
     try {
-      const target = join(jobDir, `excelencia-${position + 1}${file.slice(file.lastIndexOf("."))}`);
-      await writeFile(target, await readFile(join(dir, file)), { mode: 0o644 });
-      out.push({ path: target, grade: Number(item.grade) || undefined, note: String(item.note ?? "").slice(0, 200), brand: String(item.brand ?? "").slice(0, 60) });
+      const bytes = await readFile(join(dir, file));
+      const sha256 = createHash("sha256").update(bytes).digest("hex");
+      if (out.some((entry) => entry.sha256 === sha256)) continue;
+      const target = join(jobDir, `excelencia-${out.length + 1}${file.slice(file.lastIndexOf("."))}`);
+      await writeFile(target, bytes, { mode: 0o644 });
+      out.push({ path: target, sha256, grade: Number(item.grade) || undefined, note: String(item.note ?? "").slice(0, 200), brand: String(item.brand ?? "").slice(0, 60) });
     } catch { /* imagem ausente: fica fora */ }
   }
   return out;
 }
-const excellenceLine = (list, first, use) => `REFERÊNCIA DE EXCELÊNCIA PUBLICITÁRIA (experimental) — imagens ${list.map((_, index) => first + index).join(" e ")}: ${list.map((item, index) => `imagem ${first + index} = nota ${item.grade ?? "?"} do cliente${item.brand ? ` (peça de ${item.brand}, outra pauta)` : ""}: "${item.note}"`).join("; ")}. Elas mostram o NÍVEL que o cliente aprova: sofisticação, composição, integração entre imagem e texto, gancho comercial. ${use === "direcao" ? "NÃO copie layout, tema, objeto, cores nem frase delas: a identidade é a DESTA marca e a ideia tem de nascer DESTA pauta e dos ativos reais dela." : "Compare o NÍVEL de acabamento da imagem 1 com elas (não a semelhança): uma peça que imita o layout delas não ganha nota por isso."}`;
+const excellenceLine = (list, first, use) => `REFERÊNCIA DE EXCELÊNCIA PUBLICITÁRIA (experimental) — ${list.length > 1 ? "imagens" : "imagem"} ${list.map((_, index) => first + index).join(", ")}: ${list.map((item, index) => `imagem ${first + index} = nota ${item.grade ?? "?"} do cliente${item.brand ? ` (peça de ${item.brand}, outra pauta)` : ""}: "${item.note}"`).join("; ")}. Elas mostram o NÍVEL que o cliente aprova: sofisticação, composição, integração entre imagem e texto, gancho comercial. ${use === "direcao" ? "NÃO copie layout, tema, objeto, cores nem frase delas: a identidade é a DESTA marca e a ideia tem de nascer DESTA pauta e dos ativos reais dela." : "Compare o NÍVEL de acabamento da imagem 1 com elas (não a semelhança): uma peça que imita o layout delas não ganha nota por isso."}`;
 
 /** Revisão visual pelo Codex (mesmo plano, sem custo por imagem): foto original × imagem gerada. Falha = inconclusivo. */
 async function reviewWithCodex(jobDir, { images, prompt, schema: outputSchema, step = "revisao", engine = CODEX_ENGINE.routine, audit, auditName }) {
@@ -1091,9 +1106,10 @@ async function runWorkspace(workspaceId) {
     // ("não entendi", "sem relação com o texto"): aí o Diretor concebe de novo, na MESMA pauta (05/12/2026).
     // Sem resposta: segue o plano da pauta, como antes.
     let direction;
+    let strategyHistory = [];
     let directionPrompt = selection.creativeBrief?.prompt ?? "";
     const screenImages = [];
-    const excellence = await loadExcellenceReferences(jobDir);
+    const excellence = await loadExcellenceReferences(jobDir, { workspaceId });
     if (excellence.length) operations.push({ step: "referências de excelência", operation: "art_references", outcome: "ok", detail: `${excellence.length} referência(s) experimentais de nível artístico (VORIX_ART_REFERENCES) — só nesta execução, fora da régua e da memória` });
     // Uma consulta ao Diretor (a 1ª, e o replanejamento quando o preflight barra uma tela — ver o laço das telas).
     // Fonte do que o texto da peça PODE dizer (o backend confere o texto do Diretor contra ela: nada de número, preço,
@@ -1205,7 +1221,7 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
       // diferenciais que o Diretor PODE usar e que o texto pode afirmar; restrições da empresa valem sempre.
       if (selection.ideaBrief?.layered) {
         const knowledge = layeredKnowledge;
-        const lines = knowledgeLines(knowledge);
+        const lines = knowledgeLines(knowledge, { covered: selection.ideaBrief?.restrictions ?? [] });
         if (lines.length) {
           directionPrompt = `${directionPrompt}\n${lines.join("\n")}`;
           copySource = `${copySource}\n${knowledge.facts.map((fact) => fact.text).join("\n")}`;
@@ -1281,6 +1297,10 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
       // ou tela anexada pode ser ampliada com nitidez — a promessa visual precisa caber no material.
       const capacity = assetCapacityLines({ products: productShots, screens: selection.creativeBrief.screens?.length ? (selection.screenCatalog ?? []) : [] });
       if (capacity.length) directionPrompt = [directionPrompt, ...capacity].join(String.fromCharCode(10));
+      // AVALIAÇÃO DO CLIENTE NESTA MARCA (08/12/2026, PBC-036 nota 5,5): o Diretor recebe, em texto, o que puxou a nota para
+      // baixo e o que preservar — princípio da marca, não proibição de tela real nem de linguagem. A imagem fica na revisão.
+      const brandEvaluations = (await loadCalibration(workspaceId, jobDir).catch(() => [])).filter((item) => item.scope === "marca" && (item.reasons?.length || item.strengths?.length)).slice(0, 2);
+      if (brandEvaluations.length) directionPrompt = `${directionPrompt}\nAVALIAÇÃO DO CLIENTE NESTA MARCA (calibração — vale o princípio, não é proibição de tela real nem de linguagem): ${brandEvaluations.map((item) => `${item.grade !== undefined ? `nota ${item.grade}` : "reprovada"}${item.date ? ` em ${item.date}` : ""}${item.note ? ` (${item.note})` : ""}${item.reasons?.length ? ` — abaixo por: ${item.reasons.join("; ")}` : ""}${item.strengths?.length ? ` — pontos fortes a preservar: ${item.strengths.join("; ")}` : ""}`).join(" | ")}`;
       // REFERÊNCIAS DE EXCELÊNCIA (experimental, só com VORIX_ART_REFERENCES): nível de acabamento, nunca molde.
       if (excellence.length) {
         const first = screenImages.length + 1;
@@ -1292,7 +1312,9 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
         directionPrompt = `${directionPrompt}\n${NO_PHOTO_LINE}`;
         degradations.push({ step: "fotografia gerada (GPT Image)", required: false, reason: imageRoute.reason || "provedor sem geração de imagem", effect: "o Diretor recebe o limite e escolhe uma estratégia sem foto gerada" });
       }
-      const strategyLines = strategyBriefLines(strategyOffer.offered);
+      // EVIDÊNCIA POR ESTRATÉGIA (08/12/2026): nota, aprovação, tempo, chamadas e custo TOTAL das execuções anteriores.
+      strategyHistory = strategyOffer.choosing ? await loadStrategyHistory(STRATEGY_HISTORY_FILE, STRATEGY_HISTORY_SEED).catch(() => []) : [];
+      const strategyLines = strategyBriefLines(strategyOffer.offered, { evidence: strategyEvidenceLines(strategyHistory, strategyOffer.offered, { workspaceId }) });
       if (strategyLines.length) directionPrompt = [directionPrompt, ...strategyLines].join(String.fromCharCode(10));
       // PEÇA COMPLETA OFERECIDA: o Diretor escreve também a direção publicitária ao gerador (full_ad), na mesma resposta.
       if (strategyOffer.offered.includes("peca_completa_ia")) directionPrompt = [directionPrompt, ...fullAdDirectorLines({ products: productShots.map((item) => item.key), captures: selection.creativeBrief.screens?.length ? (selection.screenCatalog ?? []).map((item) => item.key) : [], exclusive: strategyOffer.exclusive === "peca_completa_ia" })].join(String.fromCharCode(10));
@@ -1304,6 +1326,8 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
       if (checkFeasibility) {
         productionInventory = (await callContainer(backend, { workspaceId, action: "asset_inventory" }).catch(() => undefined))?.assets ?? [];
         const lines = productionFeasibilityLines(productionInventory, { imageGeneration: providerCaps.imageGeneration, provider: provider.label,
+          // Telas já anexadas (S1…): só a chave; peça estática sem vídeo/gravação (08/12/2026, contexto do Diretor).
+          attached: new Map((selection.creativeBrief.screens?.length ? (selection.screenCatalog ?? []) : []).map((item) => [item.id, item.key])), still: idea.format !== "video",
           focus: [idea.title, idea.keyMessage, idea.visualDirection, idea.creativePrompt].filter(Boolean).join(" ") });
         directionPrompt = [directionPrompt, ...lines].join(String.fromCharCode(10));
       }
@@ -1345,7 +1369,27 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
     const redoDesign = redoJob?.previousDesign?.strategy && strategyOffer.offered.includes(redoJob.previousDesign.strategy) ? redoJob.previousDesign : undefined;
     const strategy = redoDesign ? { id: redoDesign.strategy, reason: "refação segue a estratégia da versão reprovada (código guardado)", source: "refação" } : pickStrategy({ strategy: direction?.strategyChoice }, strategyOffer.offered, { freeLayout: strategyFreeLayout });
     if (strategyOffer.choosing) operations.push({ step: "estratégia de produção", operation: "creative_strategy", engine: AI_ENGINE, outcome: "ok",
-      detail: `${strategy.id} — ${STRATEGIES[strategy.id]?.label ?? ""} (${strategy.source})${strategy.reason ? `: ${strategy.reason}` : ""} · oferecidas: ${strategyOffer.offered.join(", ")}${strategyOffer.refused.length ? ` · fora: ${strategyOffer.refused.map((item) => `${item.id} (${item.reason})`).join("; ")}` : ""}`.slice(0, 600) });
+      detail: `${strategy.id} — ${STRATEGIES[strategy.id]?.label ?? ""} (${strategy.source})${strategy.reason ? `: ${strategy.reason}` : ""} · oferecidas: ${strategyOffer.offered.join(", ")}${strategy.discarded?.length ? ` · descartadas pelo Diretor: ${strategy.discarded.map((item) => `${item.id} (${item.reason})`).join("; ")}` : ""}${strategyOffer.refused.length ? ` · fora: ${strategyOffer.refused.map((item) => `${item.id} (${item.reason})`).join("; ")}` : ""}`.slice(0, 900) });
+    // ESCOLHA AUDITÁVEL (08/12/2026): conceitos (nota, motivo), benefício, estratégia escolhida e descartadas, com a evidência.
+    if (strategyOffer.choosing || direction?.record) await audit.record("escolhas.json", { benefit: direction?.direction?.benefit ?? null, concepts: direction?.record?.concepts ?? [],
+      strategy: { chosen: strategy.id, source: strategy.source, reason: strategy.reason, discarded: strategy.discarded ?? [], offered: strategyOffer.offered, refused: strategyOffer.refused },
+      evidence: strategyOffer.choosing ? strategyEvidenceLines(strategyHistory, strategyOffer.offered, { workspaceId }) : [] }).catch(() => undefined);
+    // Registro da execução no histórico das estratégias (no fim: aprovada pelo motor ou retida/reprovada).
+    const recordStrategyRun = async (result) => {
+      if (!strategyOffer.choosing || plan.screens.length !== 1 || idea.format === "carousel" || redoJob || resumeRun) return;
+      try {
+      const review = result?.sceneReview ?? result?.generation?.sceneReview;
+      const usage = usageStore.getStore() ?? {};
+      const rows = Object.entries(usage).filter(([, row]) => row && typeof row === "object");
+      const equivalent = rows.filter(([step]) => !/^imagem-api/.test(step)).reduce((sum, [, row]) => sum + (Number.isFinite(row.costUSD) ? row.costUSD : 0), 0);
+      const book = spendBook();
+      await appendStrategyHistory(STRATEGY_HISTORY_FILE, { workspaceId, brand: brand.name, idea: idea.externalId, strategy: strategy.id, artMean: review?.art?.mean ?? null,
+        reviewMean: Number.isFinite(review?.mean) ? review.mean : null, approvedByEngine: Boolean(result?.ok), durationMs: ledger?.entry?.startedAt ? Date.now() - Date.parse(ledger.entry.startedAt) : null,
+        calls: rows.reduce((sum, [, row]) => sum + (row.calls ?? 0), 0), paidImages: book ? book.totals().images : 0,
+        directUsd: book ? book.totals().costUsd : 0, equivalentUsd: rows.some(([step, row]) => !/^imagem-api/.test(step) && Number.isFinite(row.costUSD)) ? Math.round(equivalent * 10000) / 10000 : null,
+        experimental: process.env.VORIX_APPROVAL_ONLY === "1" || Boolean(process.env.VORIX_HOMOLOG_OUT) });
+      } catch { /* o registro da evidência nunca derruba a peça */ }
+    };
     // SEM DIRETOR (07/12/2026): antes seguia "o plano da pauta" em silêncio — e o resgate conceitual decidia a peça. Fora do
     // produto físico (cuja peça é a foto real do catálogo), o conceito é obrigatório: a peça para e é retomada depois.
     const directorExpected = (!redo || redo.reconsiderConcept) && selection.creativeBrief && !loginError && !probeImage;
@@ -1544,8 +1588,11 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
       const anchors = pickCalibrationAnchors(calibration, 3);
       const anchorStart = images.length + 1;
       images.push(...anchors.map((item) => item.path));
+      // SEM DUPLICAR (08/12/2026, PBC-036: a Arte D entrou duas vezes — régua e excelência): a referência que já está na régua
+      // desta revisão (mesmo sha256) não é anexada de novo.
+      const reviewExcellence = excellence.filter((item) => !anchors.some((anchor) => anchor.sha256 && anchor.sha256 === item.sha256));
       const excellenceStart = images.length + 1;
-      images.push(...excellence.map((item) => item.path));
+      images.push(...reviewExcellence.map((item) => item.path));
       // FOTO ESSENCIAL (08/12/2026, YJ6G): o que decide se a fotografia conta é o CONCEITO desenhado pelo Diretor (fundo ou
       // camada de foto no layout, peça completa por IA) — não o fato de a foto existir. Pedida e ausente = defeito grave.
       const designedSpec = direction?.direction?.layout?.spec;
@@ -1606,8 +1653,8 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
         ...(fullAd?.text ? [`LEITURA DO TEXTO (textReading): transcreva EXATAMENTE o que está escrito na imagem 1, letra por letra, com acentos e eventuais erros como estiverem — não corrija nem complete com o texto do contrato. headline = o título como aparece; support = o texto de apoio; cta = a chamada; "" no que não houver. other = qualquer outra palavra desenhada FORA do logo oficial, da estampa/rótulo do próprio produto e da tela real colada — inclusive os complementares declarados no contrato (selo, chamada secundária), transcritos como aparecem ("" se nenhuma).`] : []),
         // 06/12/2026: a régua do cliente ancora a ESCALA, com papel explícito — nota abaixo do alvo é o piso (o que não basta), não o modelo.
         // 08/12/2026: + avaliações GERAIS do cliente (outra marca: calibram a escala, não o estilo) e peças REPROVADAS por ele.
-        ...(anchors.length ? [`RÉGUA DO CLIENTE (ESCALA, NÃO MODELO) — imagens ${anchors.map((_, index) => anchorStart + index).join(", ")}: ${anchors.map((item, index) => `imagem ${anchorStart + index} = ${item.verdict === "reprovada" ? "REPROVADA pelo cliente" : `nota ${item.grade} do cliente`}${item.scope === "geral" ? ` (outra marca${item.brand ? `: ${item.brand}` : ""} — vale só a régua, não o estilo)` : " (esta marca)"}${item.note ? ` ("${item.note}")` : ""} — ${item.verdict === "reprovada" ? "o que NÃO pode ser aprovado de novo" : item.grade < ART_TARGET ? "PISO: o que o cliente considera mediano" : "nível que o cliente aprova"}`).join("; ")}. Use só para calibrar as notas: não copie composição, cena nem tipografia dessas peças — cada peça tem a solução própria do conceito dela.`] : []),
-        ...(excellence.length ? [excellenceLine(excellence, excellenceStart, "revisao")] : []),
+        ...(anchors.length ? [`RÉGUA DO CLIENTE (ESCALA, NÃO MODELO) — imagens ${anchors.map((_, index) => anchorStart + index).join(", ")}: ${anchors.map((item, index) => `imagem ${anchorStart + index} = ${item.verdict === "reprovada" ? "REPROVADA pelo cliente" : `nota ${item.grade} do cliente`}${item.scope === "geral" ? ` (outra marca${item.brand ? `: ${item.brand}` : ""} — vale só a régua, não o estilo)` : " (esta marca)"}${item.note ? ` ("${item.note}")` : ""}${item.reasons?.length ? ` · abaixo por: ${item.reasons.join("; ")}` : ""}${item.strengths?.length ? ` · pontos fortes a preservar: ${item.strengths.join("; ")}` : ""} — ${item.verdict === "reprovada" ? "o que NÃO pode ser aprovado de novo" : item.grade < ART_TARGET ? "PISO: o que o cliente considera mediano" : "nível que o cliente aprova"}`).join("; ")}. Use só para calibrar as notas: não copie composição, cena nem tipografia dessas peças — cada peça tem a solução própria do conceito dela.`] : []),
+        ...(reviewExcellence.length ? [excellenceLine(reviewExcellence, excellenceStart, "revisao")] : []),
         `artCritique: 1–2 frases concretas — o que separa a imagem 1 de uma peça de agência excelente (o que mudar na composição, escala, tipografia ou cena).`,
         ...captionReviewLines(),
         `verdict "reject" se houver defeito grave, erro objetivo ou nota técnica abaixo de 6 (as notas de arte não reprovam: elas guiam a revisão de direção de arte). summary: 1–2 frases com o principal.`,
@@ -1666,6 +1713,21 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
         ocrCache.set(captureId, ocrWordBoxes(file).catch(() => undefined));
       }
       return ocrCache.get(captureId);
+    };
+    // TEXTO REAL DA CAPTURA COM RELEVÂNCIA (08/12/2026): palavras com posição e linha (número/preço, linha lida como fato da
+    // tela, frase exigida) — o compositor livre confere se algo da peça cobre texto relevante.
+    const textCache = new Map();
+    const captureWords = async (captureId, asset, mustShow = []) => {
+      const data = asset ?? assets[captureId];
+      if (!data?.data) return undefined;
+      if (!textCache.has(captureId)) {
+        const file = join(jobDir, `texto-captura-${textCache.size + 1}.png`);
+        await writeFile(file, Buffer.from(data.data, "base64"), { mode: 0o644 });
+        textCache.set(captureId, ocrTextBoxes(file).catch(() => undefined));
+      }
+      const boxes = await textCache.get(captureId);
+      const key = catalog.find((entry) => entry.id === captureId)?.key;
+      return boxes ? relevantCaptureWords(boxes, { lines: (key && assetReadings.get(key)) || [], mustShow }) : undefined;
     };
     const inspectCapture = async (captureId, region, asset) => {
       if (!region) return undefined;
@@ -1745,7 +1807,7 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
     const runFree = (i, planned, screenHistory, layout, generation, { tag = "", contested = [], previewOnly = false } = {}) => (async () => produceFreeScreen({
       planned, brand, layout, captures: layout?.spec ? await freeCaptures(layout.spec) : {}, products: freeProducts(), history: screenHistory, render: (request) => callContainer(renderer, request),
       generateAi: async (args) => { freeGenerations += 1; return generateAi(args); }, reviewScene: (args) => reviewScene({ ...args, screen: { index: i + 1, total: plan.screens.length } }),
-      contract, locateMustShow, recapture: recaptureScreen, inspectCapture, ...(generation ? { reuse: generation } : {}), seriesKey: planned.spec.seriesKey,
+      contract, locateMustShow, recapture: recaptureScreen, inspectCapture, captureWords, ...(generation ? { reuse: generation } : {}), seriesKey: planned.spec.seriesKey,
       maxGenerations: Math.max(0, 2 - freeGenerations), onRender: auditRender(i + 1, tag), contested, previewOnly,
     }))();
     // ESTRATÉGIAS FORA DO COMPOSITOR (07/12/2026, creative-strategies.mjs + design-studio.mjs): designer programático, peça
@@ -1809,7 +1871,7 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
         } else note("kept", "o layout do Diretor não pede fotografia — o designer compõe só com os ativos reais");
       }
       const palette = (brand.profile?.identity?.colors ?? []).filter((color) => color?.hex).map((color) => ({ name: color.name, hex: color.hex, role: color.role }));
-      const inventory = await prepareDesignKit({ kit, brandName: brand.name, palette, logos: brand.logos ?? [], captures, products, references, generated, copy });
+      const inventory = await prepareDesignKit({ kit, brandName: brand.name, palette, logos: brand.logos ?? [], captures, products, references, generated, copy, captureWords: (file) => ocrTextBoxes(file) });
       // Logo NEGATIVA (branca, mesma forma e alfa) quando não há versão oficial para fundo escuro.
       const primaryLogo = inventory.logos[0];
       if (primaryLogo && !inventory.logos.some((item) => (item.backgrounds ?? []).includes("DARK")) && primaryLogo.file.endsWith(".png")) {
@@ -1897,6 +1959,12 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
             if (imageRoute.route === "openai_images") {
               // API DIRETA (método da Arte D): o GPT Image gera pela rota oficial; logo e tela real entram depois (fullAdOps).
               if (imageBlocked) throw new Error(`ATIVO_ESSENCIAL: peça completa sem geração de imagem (${imageBlocked.slice(0, 200)})`);
+              // LIMITE DE IMAGENS PAGAS (08/12/2026): sem vaga, a correção da peça completa não roda — nem o diretor de arte da
+              // rodada é chamado; a melhor versão já produzida segue para a decisão (nada derrubado, nada gerado a mais).
+              if (round > 1 && !resumeRun && spendBook() && !spendBook().canGenerateImage()) {
+                note("kept", `rodada ${round}: não executada — limite de ${spendBook().maxImages} imagem(ns) paga(s) por execução atingido (VORIX_MAX_PAID_IMAGES); vale a melhor versão já produzida`);
+                break;
+              }
               // DIREÇÃO UNIFICADA (09/12/2026): na 1ª rodada vale a direção publicitária que o Diretor Criativo escreveu NA
               // MESMA chamada do conceito e do texto (full_ad) — sem a chamada separada de diretor de arte (US$ 0,19 na prova
               // CMKV-030). Correção e refação (há crítica nova a incorporar) ou Diretor sem full_ad: o diretor de arte entra.
@@ -2946,6 +3014,7 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
           result = { ...result, ok: false, reason: `QUALIDADE_MINIMA: ${dims.failed.join("; ")} — melhor versão preservada no registro da execução, sem aprovação automática` };
         }
       }
+      await recordStrategyRun(result);
       if (!result.ok) {
         const reason = `tela ${i + 1} reprovada pelo Quality Gate — ${result.reason}`.slice(0, 600);
         await ledger.checkpoint(`tela ${i + 1} reprovada`, { contract, ...runSnapshot({ operations, usage: usageStore.getStore() ?? {}, results, redo: Boolean(redoJob) }) });

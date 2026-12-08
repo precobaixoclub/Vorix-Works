@@ -6,7 +6,7 @@ import { Button } from "@/components/Button";
 import { Card, CardBody, CardHeader } from "@/components/Card";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { EmptyState } from "@/components/EmptyState";
-import { Input, MoneyInput } from "@/components/Field";
+import { Input, MoneyInput, Select, SelectItem } from "@/components/Field";
 import { PageHeader } from "@/components/PageHeader";
 import { ScreenGuide } from "@/components/ScreenGuide";
 import { Spinner } from "@/components/Spinner";
@@ -14,16 +14,22 @@ import { StatsGrid } from "@/components/StatsGrid";
 import { Switch } from "@/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import {
+  EDITORIAL_IMAGE_MODELS,
+  EDITORIAL_IMAGE_QUALITIES,
   fetchEditorialAi,
   fetchEditorialAiSpend,
   recheckEditorialOpenAiKey,
   setEditorialOpenAiKey,
   updateEditorialAiSettings,
   type EditorialAiSettings,
+  type EditorialImageModel,
+  type EditorialImageQuality,
   type EditorialProviderId,
   type EditorialSpendGroup,
   type EditorialSpendSummary,
 } from "@/features/platform-admin/editorial-ai-api";
+
+const QUALITY_LABELS: Record<EditorialImageQuality, string> = { low: "Baixa (teste)", medium: "Média", high: "Alta", xhigh: "Muito alta", max: "Máxima" };
 
 const PROVIDER_LABELS: Record<EditorialProviderId, string> = {
   codex_subscription: "Assinatura do Codex (GPT)",
@@ -204,6 +210,30 @@ export default function AdminCreativeEnginePage() {
                 <Switch checked={settings.apiContingencyEnabled} disabled={busy !== undefined || (!keyActive && !settings.apiContingencyEnabled)}
                   onCheckedChange={(checked) => void run("contingency", () => updateEditorialAiSettings({ apiContingencyEnabled: checked }))} />
               </DisabledHint>
+            </div>
+            <div className="flex flex-col gap-3 rounded-md border border-border p-3">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <p className="font-medium">Imagens pela API direta (GPT Image)</p>
+                  <p className="text-xs text-muted-foreground">Quando o raciocínio roda pela chave ou pelo Claude, a foto e a peça completa são geradas direto na API (paga por imagem). Pela assinatura, o Codex continua gerando sozinho.</p>
+                </div>
+                <DisabledHint disabled={!keyActive && !settings.apiImagesEnabled} reason="Cadastre e confira uma chave ativa antes de ligar.">
+                  <Switch checked={settings.apiImagesEnabled} disabled={busy !== undefined || (!keyActive && !settings.apiImagesEnabled)}
+                    onCheckedChange={(checked) => void run("images", () => updateEditorialAiSettings({ apiImagesEnabled: checked }))} />
+                </DisabledHint>
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <label className="flex flex-col gap-1 text-xs text-muted-foreground">Modelo de imagem
+                  <Select value={settings.imageModel} onValueChange={(value) => void run("imageModel", () => updateEditorialAiSettings({ imageModel: value as EditorialImageModel }))}>
+                    {EDITORIAL_IMAGE_MODELS.map((model) => <SelectItem key={model} value={model}>{model}</SelectItem>)}
+                  </Select>
+                </label>
+                <label className="flex flex-col gap-1 text-xs text-muted-foreground">Qualidade
+                  <Select value={settings.imageQuality} onValueChange={(value) => void run("imageQuality", () => updateEditorialAiSettings({ imageQuality: value as EditorialImageQuality }))}>
+                    {EDITORIAL_IMAGE_QUALITIES.map((quality) => <SelectItem key={quality} value={quality}>{QUALITY_LABELS[quality]}</SelectItem>)}
+                  </Select>
+                </label>
+              </div>
             </div>
             <div className="flex flex-col gap-2">
               <p className="text-xs text-muted-foreground">Ordem de preferência das produções automáticas</p>

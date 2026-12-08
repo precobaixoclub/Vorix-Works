@@ -5,8 +5,18 @@ export const EDITORIAL_PROVIDER_IDS: readonly EditorialProviderId[] = ["codex_su
 
 export type EditorialKeyStatus = "missing" | "unverified" | "active" | "invalid" | "no_credit" | "disabled";
 
+/** API direta de imagens (migração 0218): modelos e qualidades aceitos — nada fora da lista roda. */
+export const EDITORIAL_IMAGE_MODELS = ["gpt-image-2.6-sunburst", "gpt-image-2.6-flare", "gpt-image-2.5-sunburst", "gpt-image-2.5-flare", "gpt-image-2"] as const;
+export type EditorialImageModel = (typeof EDITORIAL_IMAGE_MODELS)[number];
+export const EDITORIAL_IMAGE_QUALITIES = ["low", "medium", "high", "xhigh", "max"] as const;
+export type EditorialImageQuality = (typeof EDITORIAL_IMAGE_QUALITIES)[number];
+
 export type EditorialAiSettings = {
   apiContingencyEnabled: boolean;
+  /** Imagens pela API direta da OpenAI (Codex por chave ou Claude raciocinando) — desligada por padrão. */
+  apiImagesEnabled: boolean;
+  imageModel: EditorialImageModel;
+  imageQuality: EditorialImageQuality;
   providerPriority: EditorialProviderId[];
   limits: { runUsd: number; dayUsd: number; monthUsd: number };
   key: { status: EditorialKeyStatus; masked?: string; updatedAt?: string; checkedAt?: string; checkMessage?: string };
@@ -34,7 +44,7 @@ export type EditorialSpendSummary = {
 
 export interface EditorialAiRepositoryPort {
   getSettings(): Promise<EditorialAiSettings>;
-  updateSettings(patch: Partial<Pick<EditorialAiSettings, "apiContingencyEnabled" | "providerPriority" | "limits">>, actor: string): Promise<EditorialAiSettings>;
+  updateSettings(patch: Partial<Pick<EditorialAiSettings, "apiContingencyEnabled" | "apiImagesEnabled" | "imageModel" | "imageQuality" | "providerPriority" | "limits">>, actor: string): Promise<EditorialAiSettings>;
   setKeyState(state: { status: EditorialKeyStatus; masked?: string | null; checkMessage?: string | null; touchUpdated?: boolean; touchChecked?: boolean }, actor: string): Promise<void>;
   spendSummary(period: { start: Date; end: Date }): Promise<EditorialSpendSummary>;
 }

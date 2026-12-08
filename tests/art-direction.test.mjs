@@ -169,9 +169,11 @@ test("piloto: revisão de direção de arte (1 por peça, mantém a melhor), con
   assert.match(src, /contest = true só no caso de leitura automática errada/);
   // Régua do cliente continua na revisão (imagens + nota + comentário), agora com o papel explícito (06/12/2026: a peça
   // 6,7 é o PISO, não o modelo; excelência é outra referência, experimental).
-  assert.match(src, /RÉGUA DO CLIENTE DESTA MARCA — imagens \$\{anchors\.map/);
-  assert.match(src, /imagem \$\{anchorStart \+ index\} = nota \$\{item\.grade\} do cliente \("\$\{item\.note\}"\)/);
-  assert.match(src, /item\.grade < ART_TARGET \? "PISO: o que o cliente considera mediano; não é o modelo" : "nível que o cliente aprova"/);
+  assert.match(src, /RÉGUA DO CLIENTE \(ESCALA, NÃO MODELO\) — imagens \$\{anchors\.map/);
+  // 08/12/2026: + reprovadas pelo cliente e avaliações gerais (outra marca vale só a régua, não o estilo).
+  assert.match(src, /imagem \$\{anchorStart \+ index\} = \$\{item\.verdict === "reprovada" \? "REPROVADA pelo cliente" : `nota \$\{item\.grade\} do cliente`\}/);
+  assert.match(src, /item\.grade < ART_TARGET \? "PISO: o que o cliente considera mediano" : "nível que o cliente aprova"/);
+  assert.match(src, /const anchors = pickCalibrationAnchors\(calibration, 3\);/);
   assert.match(src, /images\.push\(\.\.\.anchors\.map\(\(item\) => item\.path\)\)/);
   assert.match(src, /skip: photoApplies \? \[\] : \["fotografia"\]/);
   // O revisor não lê mais a justificativa do Diretor (ancorava a nota).

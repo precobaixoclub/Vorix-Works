@@ -7,7 +7,7 @@ import {
   updateEditorialAiSettings,
   type EditorialAiAdminDeps,
 } from "../../../../application/platform-admin/editorial-ai-admin.usecases.js";
-import { EDITORIAL_PROVIDER_IDS } from "../../../../application/ports/editorial-ai-repository.port.js";
+import { EDITORIAL_IMAGE_MODELS, EDITORIAL_IMAGE_QUALITIES, EDITORIAL_PROVIDER_IDS } from "../../../../application/ports/editorial-ai-repository.port.js";
 import { ValidationError } from "../../http/app-error.js";
 import { requirePlatformAdmin } from "../../http/require-principal.js";
 import { successEnvelope } from "../../http/response-envelope.js";
@@ -18,6 +18,9 @@ const SETTINGS_BODY_SCHEMA = {
   additionalProperties: false,
   properties: {
     apiContingencyEnabled: { type: "boolean" },
+    apiImagesEnabled: { type: "boolean" },
+    imageModel: { type: "string", enum: [...EDITORIAL_IMAGE_MODELS] },
+    imageQuality: { type: "string", enum: [...EDITORIAL_IMAGE_QUALITIES] },
     providerPriority: { type: "array", minItems: 3, maxItems: 3, items: { type: "string", enum: [...EDITORIAL_PROVIDER_IDS] } },
     limits: {
       type: "object",
@@ -54,7 +57,7 @@ export async function registerEditorialAiRoutes(app: FastifyInstance, deps: Edit
     return successEnvelope({ settings: await recheckEditorialOpenAiKey(deps, principal.userId) }, request.id);
   });
 
-  app.patch<{ Body: { apiContingencyEnabled?: boolean; providerPriority?: string[]; limits?: { runUsd?: number; dayUsd?: number; monthUsd?: number } } }>(
+  app.patch<{ Body: { apiContingencyEnabled?: boolean; apiImagesEnabled?: boolean; imageModel?: string; imageQuality?: string; providerPriority?: string[]; limits?: { runUsd?: number; dayUsd?: number; monthUsd?: number } } }>(
     "/admin/editorial-ai/settings",
     { schema: { body: SETTINGS_BODY_SCHEMA } },
     async (request) => {

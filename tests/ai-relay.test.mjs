@@ -102,7 +102,7 @@ test("piloto: relay só com a chave; produção continua no Codex e sem mudança
   // "hold": o pedido exato ao backend fica guardado até a proteção da memória ser autorizada.
   assert.match(schedule, /writeFile\(join\(dir, "envio-pendente\.json"\), JSON\.stringify\(request\)\)/);
   // O Diretor recebe o limite técnico (sem foto gerada) só no relay.
-  assert.match(schedule, /if \(relay\) \{\n\s+directionPrompt = `\$\{directionPrompt\}\\n\$\{NO_PHOTO_LINE\}`;/);
+  assert.match(schedule, /if \(!providerCaps\.imageGeneration\) \{\n\s+directionPrompt = `\$\{directionPrompt\}\\n\$\{NO_PHOTO_LINE\}`;/);
   // Pauta em camadas: inventário verificado com 3+ fatos dispensa a pesquisa.
   assert.match(schedule, /const wantsResearch = Boolean\(selection\.site && !redo && recentFacts\.length < 3 && !knowledgeEnough\);/);
   // …e a chamada da pesquisa continua presa a essa condição (comportamento original preservado).

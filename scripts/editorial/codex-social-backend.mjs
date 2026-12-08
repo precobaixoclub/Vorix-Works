@@ -1540,7 +1540,9 @@ async function aiAction() {
     const used = await aiWindows(db, "");
     const runLimit = Number(row.limit_run_usd);
     const budgetOk = used.day + runLimit <= Number(row.limit_day_usd) + 1e-9 && used.month + runLimit <= Number(row.limit_month_usd) + 1e-9;
+    // API DIRETA DE IMAGENS (08/12/2026, migração 0218): ligada só pelo painel; modelo e qualidade escolhidos lá.
     return { available: true, contingency: row.api_contingency_enabled === true, priority: row.provider_priority, keyStatus: row.key_status,
+      imagesEnabled: row.api_images_enabled === true, imageModel: row.image_model ?? null, imageQuality: row.image_quality ?? null,
       limits: { run: runLimit, day: Number(row.limit_day_usd), month: Number(row.limit_month_usd) }, used: { day: money(used.day), month: money(used.month) }, budgetOk,
       ...(budgetOk ? {} : { budgetReason: `usado/reservado hoje US$ ${used.day.toFixed(2)}, no mês US$ ${used.month.toFixed(2)}` }) };
   }
@@ -1549,6 +1551,8 @@ async function aiAction() {
     const row = await aiSettings();
     requireCondition(row?.key_status === "active", "Chave da API do motor não está ativa no painel");
     if (request.purpose === "contingencia") requireCondition(row.api_contingency_enabled === true, "Contingência pela API desligada no painel");
+    // IMAGENS (08/12/2026): a chave vai ao piloto SÓ para a rota direta de imagens, e só com a opção ligada no painel.
+    else if (request.purpose === "imagens") requireCondition(row.api_images_enabled === true, "Imagens pela API direta desligadas no painel");
     else requireCondition(request.purpose === "prova" && typeof request.onlyIdea === "string" && request.onlyIdea && request.approvalOnly === true, "Uso da chave fora da prova autorizada (uma pauta, somente aprovação)");
     const stored = await c.secretManager.get(EDITORIAL_OPENAI_SECRET).catch(() => undefined);
     requireCondition(typeof stored?.value?.apiKey === "string" && stored.value.apiKey.startsWith("sk-"), "Chave da API do motor ausente no cofre");
@@ -1572,9 +1576,13 @@ async function aiAction() {
         }
       }
       const id = `aispend-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-      await client.query(`insert into editorial_ai_spend (id, run_id, workspace_id, idea_id, provider, auth_mode, model, step, format, status, estimate_usd, redo, experimental)
-        values ($1,$2,$3,$4,'codex','api',$5,$6,$7,'reserved',$8,$9,$10)`,
-        [id, String(request.runId ?? "").slice(0, 120) || null, workspaceId ?? null, request.ideaId ?? null, String(request.model ?? "").slice(0, 60) || null, String(request.step ?? "").slice(0, 80) || null, request.format ?? null, estimate, request.redo === true, request.experimental === true]);
+      // Provedor real da chamada (08/12/2026): Codex por chave ou a API direta de imagens (com qualidade e tamanho pedidos).
+      const spendProvider = request.provider === "openai_images" ? "openai_images" : "codex";
+      const quality = spendProvider === "openai_images" && ["low", "medium", "high", "xhigh", "max"].includes(request.imageQuality) ? request.imageQuality : null;
+      const size = spendProvider === "openai_images" && /^\d{3,4}x\d{3,4}$/.test(String(request.imageSize ?? "")) ? request.imageSize : null;
+      await client.query(`insert into editorial_ai_spend (id, run_id, workspace_id, idea_id, provider, auth_mode, model, step, format, status, estimate_usd, redo, experimental, image_quality, image_size)
+        values ($1,$2,$3,$4,$11,'api',$5,$6,$7,'reserved',$8,$9,$10,$12,$13)`,
+        [id, String(request.runId ?? "").slice(0, 120) || null, workspaceId ?? null, request.ideaId ?? null, String(request.model ?? "").slice(0, 60) || null, String(request.step ?? "").slice(0, 80) || null, request.format ?? null, estimate, request.redo === true, request.experimental === true, spendProvider, quality, size]);
       await client.query("commit");
       return { ok: true, id, used: { run: money(used.run + estimate), day: money(used.day + estimate), month: money(used.month + estimate) } };
     } catch (error) {

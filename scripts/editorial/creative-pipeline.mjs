@@ -649,8 +649,12 @@ export function artScores(review) {
  */
 export const REVIEW_EVIDENCE = ["visto_na_arte", "ausente_comprovado", "nao_verificavel"];
 
-export function sceneReviewV2(review, { skip = [] } = {}) {
-  const scores = review.criteria && typeof review.criteria === "object" ? review.criteria : {};
+export function sceneReviewV2(review, { skip = [], missingPhoto } = {}) {
+  // FOTO ESSENCIAL AUSENTE (08/12/2026, YJ6G aprovada pela revisão): o conceito pedia fotografia e a peça saiu sem ela —
+  // antes o critério "fotografia" saía da conta justamente quando a foto faltava. Agora a ausência é nota 1 e defeito grave
+  // (a peça não é aprovada), seja qual for a nota que o revisor deu ao resto.
+  if (missingPhoto) skip = skip.filter((key) => key !== "fotografia");
+  const scores = { ...(review.criteria && typeof review.criteria === "object" ? review.criteria : {}), ...(missingPhoto ? { fotografia: 1 } : {}) };
   // Critério que não se aplica a esta peça (ex.: fotografia numa peça sem foto) fica fora da média — antes valia "10".
   const values = Object.keys(REVIEW_CRITERIA).filter((key) => !skip.includes(key)).map((key) => ({ key, label: REVIEW_CRITERIA[key], value: Number(scores[key]) })).filter((item) => Number.isFinite(item.value));
   if (!values.length || !["approve", "reject"].includes(review.verdict)) return { verdict: "unavailable" };
@@ -659,6 +663,7 @@ export function sceneReviewV2(review, { skip = [] } = {}) {
     .map((item) => `${String(item.element ?? item.code ?? "").slice(0, 80)}: ${String(item.problem ?? item.detail ?? "").slice(0, 200)}`).slice(0, 6);
   const elements = (Array.isArray(review.elements) ? review.elements : []).filter((item) => item && REVIEW_STAGES.includes(item.stage) && !unverifiable(item))
     .map((item) => ({ element: String(item.element ?? "").slice(0, 80), problem: String(item.problem ?? "").slice(0, 220), severity: ["grave", "media", "leve"].includes(item.severity) ? item.severity : "media", stage: item.stage, cause: causeOf(item) })).slice(0, 8);
+  if (missingPhoto) elements.unshift({ element: "fotografia essencial do conceito", problem: `ausente — ${String(missingPhoto).slice(0, 180)}`, severity: "grave", stage: "fotografia", cause: "conceito" });
   const objective = (Array.isArray(review.objective) ? review.objective : []).filter((item) => item && typeof item.code === "string" && !unverifiable(item)).map((item) => ({ code: item.code, detail: String(item.detail ?? "").slice(0, 200) })).slice(0, 6);
   const mean = values.reduce((sum, item) => sum + item.value, 0) / values.length;
   const low = values.filter((item) => item.value < 6);

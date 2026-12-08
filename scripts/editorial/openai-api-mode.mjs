@@ -116,15 +116,18 @@ export function createSpendBook({ call, runId, workspaceId, ideaId, format, expe
   const entries = [];
   return {
     entries, runId,
-    async reserve(step, model, estimate = stepReserve(step)) {
-      const result = await call({ workspaceId, action: "ai_spend_reserve", runId, ideaId, step, model, format, estimate, experimental, redo, purpose });
+    // `extra` (08/12/2026, API direta de imagens): { provider: "openai_images", imageQuality, imageSize } — o registro diz o provedor real.
+    async reserve(step, model, estimate = stepReserve(step), extra = {}) {
+      const result = await call({ workspaceId, action: "ai_spend_reserve", runId, ideaId, step, model, format, estimate, experimental, redo, purpose, ...extra });
       if (!result?.ok) throw new Error(`ORCAMENTO_IA: ${result?.reason ?? "reserva recusada"} — nenhuma chamada paga feita nesta etapa`);
-      const entry = { id: result.id, step, model, estimate, reservedAt: new Date().toISOString(), used: result.used };
+      const entry = { id: result.id, step, model, estimate, reservedAt: new Date().toISOString(), used: result.used, ...(extra.provider ? { provider: extra.provider } : {}) };
       entries.push(entry);
       return entry;
     },
-    async settle(entry, { usage, images = 0, ms, error }) {
-      const cost = callCost({ model: entry.model, usage, images });
+    // `computed` (API direta de imagens): custo já calculado pelo `usage` da resposta (imageCostFromUsage) — sem ele, o
+    // cálculo por modelo de texto do Codex, como antes.
+    async settle(entry, { usage, images = 0, ms, error, computed }) {
+      const cost = computed ? { costUsd: computed.usd, tokensUsd: computed.usd, imageUsd: computed.usd, basis: computed.basis } : callCost({ model: entry.model, usage, images });
       // Falha sem consumo informado: fica o PIOR CASO reservado (não medido ≠ zero).
       const costUsd = cost.costUsd ?? entry.estimate;
       const basis = cost.costUsd === undefined ? `não medido (${cost.basis}) — mantido o pior caso reservado` : cost.basis;

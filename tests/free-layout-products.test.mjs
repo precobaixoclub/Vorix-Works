@@ -86,7 +86,7 @@ test("referências de arte: papéis separados — excelência só por chave, nun
   const schedule = read("scripts/editorial/codex-social-schedule.mjs");
   assert.match(schedule, /const dir = process\.env\.VORIX_ART_REFERENCES;\n  if \(!dir\) return \[\];/);
   assert.match(schedule, /NÃO copie layout, tema, objeto, cores nem frase delas/);
-  assert.match(schedule, /PISO: o que o cliente considera mediano; não é o modelo/);
+  assert.match(schedule, /PISO: o que o cliente considera mediano.*não copie composição, cena nem tipografia dessas peças/);
   // Nada grava as referências: só leitura da pasta indicada.
   const loader = schedule.slice(schedule.indexOf("async function loadExcellenceReferences"), schedule.indexOf("const excellenceLine"));
   assert.doesNotMatch(loader, /calibration|saveCreativeMemory|recordDecision/);

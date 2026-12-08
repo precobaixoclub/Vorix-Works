@@ -1,5 +1,5 @@
 import type { SecretManagerPort } from "../ports/secret-manager.port.js";
-import { EDITORIAL_PROVIDER_IDS, type EditorialAiRepositoryPort, type EditorialAiSettings, type EditorialKeyStatus, type EditorialProviderId, type EditorialSpendSummary } from "../ports/editorial-ai-repository.port.js";
+import { EDITORIAL_IMAGE_MODELS, EDITORIAL_IMAGE_QUALITIES, EDITORIAL_PROVIDER_IDS, type EditorialAiRepositoryPort, type EditorialAiSettings, type EditorialImageModel, type EditorialImageQuality, type EditorialKeyStatus, type EditorialProviderId, type EditorialSpendSummary } from "../ports/editorial-ai-repository.port.js";
 
 /**
  * Provedores de IA do MOTOR CRIATIVO (08/12/2026). A chave da API da OpenAI do motor fica SÓ no cofre cifrado
@@ -34,8 +34,8 @@ export async function setEditorialOpenAiKey(deps: EditorialAiAdminDeps, input: {
   if (apiKey === "") {
     await deps.secretManager.delete(EDITORIAL_OPENAI_SECRET);
     await deps.repository.setKeyState({ status: "disabled", masked: null, checkMessage: "Chave removida pelo painel.", touchUpdated: true }, input.actor);
-    // Sem chave, a contingência não pode ficar ligada.
-    await deps.repository.updateSettings({ apiContingencyEnabled: false }, input.actor);
+    // Sem chave, nem a contingência nem as imagens pela API direta podem ficar ligadas.
+    await deps.repository.updateSettings({ apiContingencyEnabled: false, apiImagesEnabled: false }, input.actor);
     return deps.repository.getSettings();
   }
   if (!/^sk-[A-Za-z0-9_-]{20,}$/.test(apiKey)) throw new Error("EDITORIAL_AI_INVALID_KEY_FORMAT: a chave da OpenAI começa com sk- e não tem espaços.");
@@ -58,12 +58,12 @@ export async function recheckEditorialOpenAiKey(deps: EditorialAiAdminDeps, acto
   return deps.repository.getSettings();
 }
 
-export type EditorialSettingsPatch = { apiContingencyEnabled?: boolean; providerPriority?: string[]; limits?: { runUsd?: number; dayUsd?: number; monthUsd?: number } };
+export type EditorialSettingsPatch = { apiContingencyEnabled?: boolean; apiImagesEnabled?: boolean; imageModel?: string; imageQuality?: string; providerPriority?: string[]; limits?: { runUsd?: number; dayUsd?: number; monthUsd?: number } };
 
 /** Contingência, prioridade e limites. Valida tudo antes de gravar; contingência só liga com chave ativa. */
 export async function updateEditorialAiSettings(deps: EditorialAiAdminDeps, patch: EditorialSettingsPatch, actor: string): Promise<EditorialAiSettings> {
   const current = await deps.repository.getSettings();
-  const next: Partial<Pick<EditorialAiSettings, "apiContingencyEnabled" | "providerPriority" | "limits">> = {};
+  const next: Partial<Pick<EditorialAiSettings, "apiContingencyEnabled" | "apiImagesEnabled" | "imageModel" | "imageQuality" | "providerPriority" | "limits">> = {};
   if (patch.providerPriority !== undefined) {
     const list = patch.providerPriority;
     const valid = list.length === EDITORIAL_PROVIDER_IDS.length && new Set(list).size === list.length && list.every((id) => (EDITORIAL_PROVIDER_IDS as readonly string[]).includes(id));
@@ -79,6 +79,19 @@ export async function updateEditorialAiSettings(deps: EditorialAiAdminDeps, patc
   if (patch.apiContingencyEnabled !== undefined) {
     if (patch.apiContingencyEnabled && current.key.status !== "active") throw new Error("EDITORIAL_AI_KEY_NOT_ACTIVE: cadastre e confira a chave antes de ligar a contingência.");
     next.apiContingencyEnabled = patch.apiContingencyEnabled;
+  }
+  // API DIRETA DE IMAGENS (08/12/2026): liga só com chave ativa; modelo e qualidade só da lista (nada trocado em silêncio).
+  if (patch.imageModel !== undefined) {
+    if (!(EDITORIAL_IMAGE_MODELS as readonly string[]).includes(patch.imageModel)) throw new Error("EDITORIAL_AI_INVALID_IMAGE_MODEL: modelo de imagem fora da lista.");
+    next.imageModel = patch.imageModel as EditorialImageModel;
+  }
+  if (patch.imageQuality !== undefined) {
+    if (!(EDITORIAL_IMAGE_QUALITIES as readonly string[]).includes(patch.imageQuality)) throw new Error("EDITORIAL_AI_INVALID_IMAGE_QUALITY: qualidade de imagem inválida.");
+    next.imageQuality = patch.imageQuality as EditorialImageQuality;
+  }
+  if (patch.apiImagesEnabled !== undefined) {
+    if (patch.apiImagesEnabled && current.key.status !== "active") throw new Error("EDITORIAL_AI_KEY_NOT_ACTIVE: cadastre e confira a chave antes de ligar as imagens pela API.");
+    next.apiImagesEnabled = patch.apiImagesEnabled;
   }
   return deps.repository.updateSettings(next, actor);
 }

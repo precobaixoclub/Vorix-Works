@@ -116,16 +116,19 @@ export function assetCapacityLines({ products = [], screens = [], canvas = { w: 
   const sized = (list) => list.filter((item) => Number(item.width) > 0 && Number(item.height) > 0);
   for (const item of sized(products)) {
     const { w, h, share } = fill(item);
-    lines.push(`- ${item.key} (${item.width}×${item.height}): ${share >= 0.95 ? "a foto inteira já é o limite — não há close nítido além dela" : `o maior close nítido em arte inteira é um trecho de ${w}×${h} px da foto (≈ ${Math.round(share * 100)}% da largura)`}; num quadro menor, o trecho pode ser proporcionalmente menor. Detalhe que ocupa menos do que isso na foto (costura, textura do tecido, etiqueta, acabamento fino) NÃO aparece com nitidez.`);
+    lines.push(`- ${item.key} (${item.width}×${item.height}): ${share >= 0.95 ? "a foto inteira já é o limite — não há close nítido além dela" : `o maior close nítido em arte inteira é um trecho de ${w}×${h} px da foto (≈ ${Math.round(share * 100)}% da largura)`}; num quadro menor, o trecho pode ser proporcionalmente menor.`);
   }
   for (const item of sized(screens)) {
     const dpr = Number(item.devicePixelRatio) > 1 ? item.devicePixelRatio : 1;
     lines.push(`- ${item.key} (${item.width}×${item.height}${dpr > 1 ? `, densidade ${dpr}×` : ""}): textos pequenos da interface só ficam legíveis com ampliação de até ${MAX_ASSET_UPSCALE}× do arquivo — um trecho estreito esticado para a arte inteira fica borrado.`);
   }
   if (!lines.length) return [];
+  // 08/12/2026 (custo do Diretor): a regra do detalhe fino ia repetida em cada foto de produto (3× na CMKV) — vai uma vez.
+  const productRule = sized(products).length ? ["Em qualquer foto de produto: detalhe que ocupa menos do que o trecho indicado (costura, textura do tecido, etiqueta, acabamento fino) NÃO aparece com nitidez."] : [];
   return [
     "CAPACIDADE VISUAL DOS ATIVOS (o que cada um consegue provar com nitidez; ampliação máxima " + `${MAX_ASSET_UPSCALE}× do arquivo):`,
     ...lines,
+    ...productRule,
     "A PROMESSA VISUAL CABE NO MATERIAL: se a mensagem depende de um detalhe que nenhum ativo mostra com nitidez nessa escala, escolha outro ativo ou outra abordagem comercial (benefício, uso, estilo, resultado). Nunca amplie além disso, nunca desenhe o detalhe que a foto não tem e nunca prometa mostrar o que a imagem não sustenta.",
   ];
 }

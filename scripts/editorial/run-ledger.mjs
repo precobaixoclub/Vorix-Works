@@ -16,6 +16,8 @@ export function interruptionKind(message) {
   const text = String(message ?? "");
   // Pauta inviável (08/12/2026): não é pausa nem falha retomável — a pauta saiu da seleção (revisão ou espera do provedor).
   if (/^PAUTA_INVIAVEL/.test(text)) return "pauta_inviavel";
+  // Ativo essencial (08/12/2026): a capacidade que o conceito exige não produziu o ativo — a peça parou antes do designer.
+  if (/^ATIVO_ESSENCIAL/.test(text)) return "ativo_essencial";
   if (/^COTA_CODEX|cota|weekly limit|usage limit/i.test(text)) return "pausa_cota";
   if (/^QUALITY_GATE/.test(text)) return "reprovacao_quality_gate";
   if (/^REFACAO_VALIDACAO_PENDENTE/.test(text)) return "validacao_pendente";

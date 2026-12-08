@@ -4,8 +4,16 @@ import { apiClient } from "@/lib/api-client";
 export type EditorialProviderId = "codex_subscription" | "openai_api" | "claude_server";
 export type EditorialKeyStatus = "missing" | "unverified" | "active" | "invalid" | "no_credit" | "disabled";
 
+export const EDITORIAL_IMAGE_MODELS = ["gpt-image-2.6-sunburst", "gpt-image-2.6-flare", "gpt-image-2.5-sunburst", "gpt-image-2.5-flare", "gpt-image-2"] as const;
+export type EditorialImageModel = (typeof EDITORIAL_IMAGE_MODELS)[number];
+export const EDITORIAL_IMAGE_QUALITIES = ["low", "medium", "high", "xhigh", "max"] as const;
+export type EditorialImageQuality = (typeof EDITORIAL_IMAGE_QUALITIES)[number];
+
 export type EditorialAiSettings = {
   apiContingencyEnabled: boolean;
+  apiImagesEnabled: boolean;
+  imageModel: EditorialImageModel;
+  imageQuality: EditorialImageQuality;
   providerPriority: EditorialProviderId[];
   limits: { runUsd: number; dayUsd: number; monthUsd: number };
   key: { status: EditorialKeyStatus; masked?: string; updatedAt?: string; checkedAt?: string; checkMessage?: string };
@@ -38,7 +46,7 @@ export async function setEditorialOpenAiKey(apiKey: string): Promise<EditorialAi
 export async function recheckEditorialOpenAiKey(): Promise<EditorialAiSettings> {
   return (await apiClient.post<{ settings: EditorialAiSettings }>("/v1/admin/editorial-ai/openai-key/check", {})).settings;
 }
-export async function updateEditorialAiSettings(patch: { apiContingencyEnabled?: boolean; providerPriority?: EditorialProviderId[]; limits?: Partial<EditorialAiSettings["limits"]> }): Promise<EditorialAiSettings> {
+export async function updateEditorialAiSettings(patch: { apiContingencyEnabled?: boolean; apiImagesEnabled?: boolean; imageModel?: EditorialImageModel; imageQuality?: EditorialImageQuality; providerPriority?: EditorialProviderId[]; limits?: Partial<EditorialAiSettings["limits"]> }): Promise<EditorialAiSettings> {
   return (await apiClient.patch<{ settings: EditorialAiSettings }>("/v1/admin/editorial-ai/settings", patch)).settings;
 }
 export async function fetchEditorialAiSpend(period?: { periodStart?: string; periodEnd?: string }): Promise<EditorialSpendSummary> {

@@ -33,24 +33,53 @@ export async function storedBrandFacts(workspaceId, { root, now = Date.now() } =
  * RÉGUA REAL DO CLIENTE (09/12/2026): calibration/<workspace>/index.json = [{ file, grade, note, date }] com as imagens
  * na mesma pasta — peças desta marca que o cliente avaliou com nota. Copiadas para a pasta do job (o revisor lê de lá).
  * Sem pasta: lista vazia (a régua escrita continua valendo).
+ * 08/12/2026 (revisão da YJ6G): também (1) avaliações GERAIS do cliente em calibration/_geral (mesmo formato; peças de
+ * qualquer marca que calibram a ESCALA, ex.: a Arte D 8,5 e a do motor 6,5) e (2) peças REPROVADAS sem nota
+ * ({ file, verdict: "reprovada", note }) — o revisor sabe o que o cliente recusou. Marca primeiro, depois as gerais.
  */
-export async function loadCalibration(workspaceId, jobDir, root) {
-  if (!/^[\w-]{4,80}$/.test(String(workspaceId ?? ""))) return [];
-  const dir = join(root, workspaceId);
+export const GENERAL_CALIBRATION = "_geral";
+async function readCalibrationDir(dir, jobDir, prefix, scope) {
   let index;
   try { index = JSON.parse(await readFile(join(dir, "index.json"), "utf8")); } catch { return []; }
   const out = [];
   for (const [position, item] of (Array.isArray(index) ? index : []).entries()) {
-    const grade = Number(item?.grade);
+    const grade = item?.grade === undefined || item?.grade === null ? undefined : Number(item.grade);
+    const verdict = item?.verdict === "reprovada" ? "reprovada" : undefined;
     const file = String(item?.file ?? "");
-    if (!Number.isFinite(grade) || grade < 1 || grade > 10 || !/^[\w.-]+\.(jpe?g|png)$/i.test(file)) continue;
+    const graded = Number.isFinite(grade) && grade >= 1 && grade <= 10;
+    if ((!graded && !verdict) || !/^[\w.-]+\.(jpe?g|png)$/i.test(file)) continue;
     try {
-      const target = join(jobDir, `regua-${position + 1}${file.slice(file.lastIndexOf("."))}`);
+      const target = join(jobDir, `${prefix}-${position + 1}${file.slice(file.lastIndexOf("."))}`);
       await writeFile(target, await readFile(join(dir, file)), { mode: 0o644 });
-      out.push({ path: target, grade, note: String(item.note ?? "").slice(0, 200), date: String(item.date ?? "").slice(0, 10) });
+      out.push({ path: target, ...(graded ? { grade } : {}), ...(verdict ? { verdict } : {}), note: String(item.note ?? "").slice(0, 200), date: String(item.date ?? "").slice(0, 10), scope, ...(item.brand ? { brand: String(item.brand).slice(0, 60) } : {}), ...(item.workspaceId ? { workspaceId: String(item.workspaceId).slice(0, 80) } : {}) });
     } catch { /* imagem ausente: fica fora */ }
   }
   return out;
+}
+export async function loadCalibration(workspaceId, jobDir, root) {
+  if (!/^[\w-]{4,80}$/.test(String(workspaceId ?? ""))) return [];
+  const brand = await readCalibrationDir(join(root, workspaceId), jobDir, "regua", "marca");
+  const general = await readCalibrationDir(join(root, GENERAL_CALIBRATION), jobDir, "regua-geral", "geral");
+  // Avaliação geral feita sobre peça DESTA marca (workspaceId): conta como da marca.
+  return [...brand, ...general.map((item) => item.workspaceId === workspaceId ? { ...item, scope: "marca" } : item)];
+}
+
+/**
+ * Âncoras da revisão (08/12/2026): até `max` imagens que CALIBRAM a escala sem virar modelo — a reprovada mais recente da
+ * marca (o que não pode voltar), a de nota mais alta e a de nota mais baixa (marca primeiro, depois as gerais).
+ */
+export function pickCalibrationAnchors(calibration = [], max = 3) {
+  const items = calibration.filter((item) => item?.path);
+  const chosen = [];
+  const add = (item) => { if (item && !chosen.includes(item) && chosen.length < max) chosen.push(item); };
+  const rejected = items.filter((item) => item.verdict === "reprovada");
+  add(rejected.find((item) => item.scope === "marca") ?? rejected[0]);
+  const graded = items.filter((item) => Number.isFinite(item.grade));
+  const byScope = (list) => [...list.filter((item) => item.scope === "marca"), ...list.filter((item) => item.scope !== "marca")];
+  add(byScope([...graded].sort((a, b) => b.grade - a.grade))[0]);
+  add(byScope([...graded].sort((a, b) => a.grade - b.grade))[0]);
+  for (const item of byScope(graded)) add(item);
+  return chosen;
 }
 
 /**

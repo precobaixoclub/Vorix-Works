@@ -15,7 +15,7 @@ import { addToReviewQueue, aiReviewFromVerdict, applyLayoutPatch, ART_CRITERIA, 
 import { buildCreativeContract, commercialFidelityLines, contractBrief, requiresRealScreen } from "./creative-contract.mjs";
 import { imageLeanArgs, leanArgs } from "./codex-lean.mjs";
 import { imageSize, resolveGeneratedImage } from "./generated-image.mjs";
-import { loadCalibration as loadCalibrationFrom, recordResearchAttempt, researchSkipReason, saveBrandFacts as saveBrandFactsTo, storedBrandFacts as storedBrandFactsFrom } from "./brand-memory-files.mjs";
+import { loadCalibration as loadCalibrationFrom, pickCalibrationAnchors, recordResearchAttempt, researchSkipReason, saveBrandFacts as saveBrandFactsTo, storedBrandFacts as storedBrandFactsFrom } from "./brand-memory-files.mjs";
 import { quotaBlocked, readQuotaState, readRateLimits, recordQuotaExhausted } from "./codex-quota.mjs";
 import { knowledgeForIdea, knowledgeLines, loadBrandKnowledge } from "./brand-knowledge.mjs";
 import { loadCreativeReferences, referenceLines } from "./creative-references.mjs";
@@ -27,7 +27,9 @@ import { CLAUDE_QUOTA_FILE, claudeLimitState, createRelay, createServerClaude, N
 import { capabilitiesForBrief, claudeFallbackEnv, describeProvider, directorSchemaFor } from "./ai-providers.mjs";
 import { saveVersion } from "./version-store.mjs";
 import { artImprovement, assetCapacityLines, availableStrategies, commercialProblems, kitAssetGaps, ownKitStrategiesOn, pickStrategy, STRATEGIES, strategyBriefLines, usesOwnProduction, versionChoice, withStrategy } from "./creative-strategies.mjs";
-import { adoptReturn, contactSheetFiles, designerBlocked, verifyDerivedProducts, copyDesignFiles, designEvidence, designerContainerSession, designerLimits, designerPreflight, designerPrompt, designerSmokeRender, designerSchema, designPackage, fullAdEvidence, fullAdOps, fullAdPrompt, fullAdSchema, IMGTOOL, keepRejectedImages, keptApprovedText, loadDesignSource, missingReferences, ocrTextGaps, prepareDesignKit, referenceProblems, renderDesignKit, repairLogoReferences, restoreProtected, runCapture, sansMarginName, saveDesignSource, snapshotProtected } from "./design-studio.mjs";
+import { applyImageRoute } from "./ai-providers.mjs";
+import { directImageSize, directPhotoPrompt, generateDirectImage, imageReserveUsd, resolveImageRoute, RETRYABLE_KINDS } from "./openai-images.mjs";
+import { adoptReturn, contactSheetFiles, designerBlocked, verifyDerivedProducts, copyDesignFiles, designEvidence, designerContainerSession, designerLimits, designerPreflight, designerPrompt, designerSmokeRender, designerSchema, designPackage, fullAdDirectorPrompt, fullAdDirectorSchema, fullAdEvidence, fullAdOps, fullAdPrompt, fullAdSchema, IMGTOOL, keepRejectedImages, keptApprovedText, loadDesignSource, missingReferences, ocrTextGaps, prepareDesignKit, referenceProblems, renderDesignKit, repairLogoReferences, restoreProtected, runCapture, sansMarginName, saveDesignSource, snapshotProtected } from "./design-studio.mjs";
 
 // RESERVA AUTOMÁTICA (07/12/2026): cota do Codex esgotada (estado gravado) → esta mesma execução roda de novo, já com o
 // Claude do servidor (claudeFallbackEnv), ANTES de qualquer trabalho; saída e código do filho passam direto (o executor de
@@ -68,6 +70,16 @@ const designVersionBase = process.env.VORIX_HOMOLOG_OUT ? join(process.env.VORIX
 // openai-api-mode.mjs. Sem a variável, tudo como antes (assinatura em ~/.codex).
 const API_MODE = apiModeOf(process.env);
 const codexHome = codexHomeFor(agentHome, process.env);
+/**
+ * ROTA DE IMAGEM DESTA EXECUÇÃO (08/12/2026, openai-images.mjs): resolvida antes de qualquer pauta e aplicada às
+ * capacidades do provedor (ai-providers.mjs#applyImageRoute) — o Diretor só recebe estratégias que a execução executa.
+ * `imageKey`: a chave da API, só em memória e só quando a rota é a API direta. `imageBlocked`: erro definitivo da API
+ * (autenticação, permissão/verificação, saldo) — nenhuma nova chamada de imagem nesta execução.
+ */
+let imageRoute = { route: "codex_native", reason: "padrão" };
+let imageKey;
+let imageBlocked;
+const imageRouteLabel = () => imageRoute.route === "openai_images" ? `API direta da OpenAI — ${imageRoute.model}, qualidade ${imageRoute.quality}` : imageRoute.route === "codex_native" ? "ferramenta nativa do Codex" : "nenhuma";
 const generatedDir = join(codexHome, "generated_images");
 const executable = "/opt/vorix-editorial/tools/node_modules/.bin/codex";
 const container = "zuno-zuno-api-1";
@@ -314,14 +326,14 @@ async function readAiPolicy() {
  * registro de tokens). Fora do modo API, nada disso roda.
  */
 function spendBook() {
-  if (!API_MODE) return undefined;
+  if (!API_MODE && imageRoute.route !== "openai_images") return undefined;
   const store = usageStore.getStore();
   if (!store) return undefined;
   if (!store.spend) {
     const workspaceId = store.workspaceId;
     const ledgerEntry = ledgers.get(workspaceId)?.ledger?.entry;
     Object.defineProperty(store, "spend", { value: createSpendBook({ call: (request) => callContainer(backend, request), runId: ledgerEntry?.runId ?? `${workspaceId}-${Date.now().toString(36)}`, workspaceId, ideaId: ledgerEntry?.idea?.id ?? null,
-      format: process.env.VORIX_EDITORIAL_FORMAT || null, experimental: process.env.VORIX_APPROVAL_ONLY === "1" || Boolean(process.env.VORIX_HOMOLOG_OUT), redo: Boolean(process.env.VORIX_REDO_JOB), purpose: process.env.VORIX_API_PURPOSE || "prova" }), enumerable: false });
+      format: process.env.VORIX_EDITORIAL_FORMAT || null, experimental: process.env.VORIX_APPROVAL_ONLY === "1" || Boolean(process.env.VORIX_HOMOLOG_OUT), redo: Boolean(process.env.VORIX_REDO_JOB), purpose: API_MODE ? process.env.VORIX_API_PURPOSE || "prova" : imageRoute.purpose ?? "imagens" }), enumerable: false });
   }
   return store.spend;
 }
@@ -332,7 +344,8 @@ async function apiOutcome(book, { outcome, publicationId }) {
 }
 /** Chamada paga: reserva antes; recusa = ORCAMENTO_IA (nenhuma chamada feita nesta etapa). */
 async function apiReserve(step, model) {
-  const book = spendBook();
+  // Só as chamadas do Codex POR CHAVE são pagas; pela assinatura não há reserva (o livro pode existir só pela API de imagens).
+  const book = API_MODE ? spendBook() : undefined;
   return book ? book.reserve(step, model, stepReserve(step)) : undefined;
 }
 /** Acerto depois da chamada + classificação do erro da API (saldo/autenticação param tudo; nada é repetido às cegas). */
@@ -344,6 +357,48 @@ async function apiSettle(entry, { stdout, error, ms, threadId, images }) {
   await spendBook()?.settle(entry, { usage, images: generated, ms, error: error ? String(error?.message ?? error) : undefined });
   const kind = error ? classifyOpenAiError(error?.message ?? error) : undefined;
   if (kind === "saldo" || kind === "autenticacao") codexQuota ??= `API_OPENAI_${kind.toUpperCase()}: ${redactKey(error?.message ?? error).slice(0, 200)}`;
+}
+
+/**
+ * UMA geração pela API DIRETA de imagens (08/12/2026): reserva o pior caso antes (livro de gasto, provedor
+ * "openai_images"), chama a rota oficial, grava o arquivo em `dir` e acerta pelo `usage` real. Erro recusado pela API
+ * (4xx com resposta) = nenhuma imagem produzida: acerto 0 com o motivo; rede/5xx sem resposta = fica o pior caso
+ * (não medido ≠ zero). Erro definitivo bloqueia as próximas chamadas de imagem desta execução. Nada é repetido aqui.
+ */
+async function generateViaApi({ dir, prompt, references = [], size = "1024x1536", step = "imagem-api" }) {
+  if (imageRoute.route !== "openai_images" || !imageKey) throw Object.assign(new Error("GERACAO_INDISPONIVEL: API direta de imagens não autorizada nesta execução"), { kind: "permissao" });
+  if (imageBlocked) throw Object.assign(new Error(`GERACAO_INDISPONIVEL: ${imageBlocked}`), { kind: "permissao" });
+  const book = spendBook();
+  if (!book) throw Object.assign(new Error("ORCAMENTO_IA: livro de gasto indisponível — nenhuma chamada paga sem reserva"), { kind: "permissao" });
+  const estimate = imageReserveUsd({ quality: imageRoute.quality, references: references.length, promptChars: prompt.length });
+  const entry = await book.reserve(step, imageRoute.model, estimate, { provider: "openai_images", imageQuality: imageRoute.quality, imageSize: size });
+  try {
+    const made = await generateDirectImage({ apiKey: imageKey, model: imageRoute.model, prompt, size, quality: imageRoute.quality, references, readFileImpl: readFile });
+    const path = join(dir, `api-imagem-${Date.now().toString(36)}.png`);
+    await writeFile(path, made.bytes, { mode: 0o644 });
+    const usage = made.usage ? { inputTokens: made.usage.input_tokens ?? 0, cachedInputTokens: made.usage.input_tokens_details?.cached_tokens ?? 0, outputTokens: made.usage.output_tokens ?? 0 } : undefined;
+    await book.settle(entry, { usage, images: 1, ms: made.ms, computed: made.cost });
+    recordImageApiUsage(step, made, usage);
+    return { asset: path, ...made, bytes: undefined };
+  } catch (error) {
+    const refused = Number(error?.status) >= 400 && Number(error?.status) < 500;
+    if (!entry.settledAt) await book.settle(entry, { images: 0, ms: error?.ms, error: redactKey(error?.message ?? error), ...(refused ? { computed: { usd: 0, basis: `recusado pela API (HTTP ${error.status}, ${error.kind}) — nenhuma imagem produzida` } } : {}) });
+    if (["autenticacao", "permissao", "verificacao", "saldo"].includes(error?.kind)) {
+      imageBlocked = `API de imagens: ${error.kind} — ${redactKey(error?.message ?? error).slice(0, 200)}`;
+      // O resto da execução já sabe que não há geração de imagem (o Diretor das próximas peças não recebe "foto").
+      applyImageRoute(provider, { route: null, reason: imageBlocked });
+    }
+    throw error;
+  }
+}
+/** Consumo da API de imagens no registro da execução (mesma tabela do Codex; custo CALCULADO pelo usage). */
+function recordImageApiUsage(step, made, usage) {
+  const store = usageStore.getStore();
+  if (!store) return;
+  const row = store[step] ??= { calls: 0, model: made.model, effort: `api ${made.quality} ${made.size}`, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, costUSD: 0 };
+  row.calls += 1; row.inputTokens += usage?.inputTokens ?? 0; row.cachedInputTokens += usage?.cachedInputTokens ?? 0; row.outputTokens += usage?.outputTokens ?? 0;
+  if (Number.isFinite(made.cost?.usd)) row.costUSD = Math.round((row.costUSD + made.cost.usd) * 1e6) / 1e6;
+  if (Number.isFinite(made.ms)) row.ms = (row.ms ?? 0) + made.ms;
 }
 
 function processOutput(program, args, stdin, timeout, extra = {}) {
@@ -554,6 +609,8 @@ async function reviewWithCodex(jobDir, { images, prompt, schema: outputSchema, s
 
 async function generate(jobDir, schema, prompt, references, engine = CODEX_ENGINE.image, { lean = false } = {}) {
   if (relay) throw new Error("GERACAO_INDISPONIVEL: a fotografia gerada é a ferramenta nativa de imagem do Codex (GPT Image) — sem equivalente no provedor Claude desta execução");
+  // 08/12/2026: a ferramenta nativa só existe no Codex pela ASSINATURA (por chave ela não é oferecida) — nenhuma chamada paga às cegas.
+  if (imageRoute.route !== "codex_native") throw new Error(`GERACAO_INDISPONIVEL: ferramenta nativa de imagem fora desta execução (${imageRoute.reason || "sem rota"})`);
   quotaGuard();
   const args = [...agent, "--ask-for-approval", "never", "exec", ...(lean ? imageLeanArgs() : []), ...engineArgs(engine), "--ephemeral", "--sandbox", "read-only", "--skip-git-repo-check",
     "--cd", jobDir, "--json", "--output-schema", schema, ...references.flatMap(file => ["--image", file]), "-"];
@@ -981,7 +1038,7 @@ async function runWorkspace(workspaceId) {
     const operations = [];
     // PROVEDOR (06/12/2026): capacidades e limitações registradas ANTES de produzir.
     operations.push({ step: "provedor de IA", operation: "provider_capabilities", engine: provider.label, outcome: "ok",
-      detail: `${provider.label}${provider.automated ? "" : " (experimental, operado)"} · gera imagem: ${providerCaps.imageGeneration ? "sim" : "não"}${provider.limitations.length ? ` · limites: ${provider.limitations.map((item) => `${item.capability} — ${item.effect}`).join("; ")}` : ""}`.slice(0, 500) });
+      detail: `${provider.label}${provider.automated ? "" : " (experimental, operado)"} · gera imagem: ${providerCaps.imageGeneration ? `sim (${imageRouteLabel()})` : `não (${imageRoute.reason || "sem rota"})`}${provider.limitations.length ? ` · limites: ${provider.limitations.map((item) => `${item.capability} — ${item.effect}`).join("; ")}` : ""}`.slice(0, 500) });
     // REGISTRO PROGRESSIVO: plano e memória já no 1º checkpoint (se a execução parar adiante, isso fica).
     await pruneLedger(LEDGER_DIR);
     const ledger = createLedger({ dir: LEDGER_DIR, workspaceId, slot, idea, redoJobId: redoJob?.id, resumeOf: await findInterrupted(LEDGER_DIR, workspaceId, idea.id) });
@@ -1026,7 +1083,7 @@ async function runWorkspace(workspaceId) {
     // ESTRATÉGIAS DE PRODUÇÃO (07/12/2026, creative-strategies.mjs): o que esta execução oferece ao Diretor. Sem estratégia
     // nova ligada, nada muda (nem o pedido, nem o schema, nem o caminho).
     const strategyFreeLayout = FREE_LAYOUT && Boolean(selection.creativeBrief?.freeLayout);
-    const strategyOffer = availableStrategies({ capabilities: providerCaps, singleImage: plan.screens.length === 1 && idea.format !== "carousel", redo: Boolean(redo), redoStrategy: redoJob?.previousDesign?.strategy, freeLayout: strategyFreeLayout, quotaBlocked: Boolean(codexQuota) });
+    const strategyOffer = availableStrategies({ capabilities: providerCaps, singleImage: plan.screens.length === 1 && idea.format !== "carousel", redo: Boolean(redo), redoStrategy: redoJob?.previousDesign?.strategy, freeLayout: strategyFreeLayout, quotaBlocked: Boolean(codexQuota) && imageRoute.route === "codex_native" });
     // Leitura OCR de cada tela real (S1…): vai também ao designer.
     const assetReadings = new Map();
     // Última resposta válida do Diretor (base da revisão de arte enxuta: só o layout muda; conceito, texto e legenda ficam).
@@ -1193,9 +1250,10 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
         screenImages.push(...excellence.map((item) => item.path));
         directionPrompt = `${directionPrompt}\n${excellenceLine(excellence, first, "direcao")}`;
       }
-      if (relay) {
+      // SEM ROTA DE IMAGEM (Claude sem API direta, Codex por chave sem API direta): o Diretor recebe o limite ANTES.
+      if (!providerCaps.imageGeneration) {
         directionPrompt = `${directionPrompt}\n${NO_PHOTO_LINE}`;
-        degradations.push({ step: "fotografia gerada (GPT Image)", required: false, reason: "provedor Claude (relay) não gera imagem", effect: "o Diretor recebe o limite e escolhe uma estratégia sem foto gerada" });
+        degradations.push({ step: "fotografia gerada (GPT Image)", required: false, reason: imageRoute.reason || "provedor sem geração de imagem", effect: "o Diretor recebe o limite e escolhe uma estratégia sem foto gerada" });
       }
       const strategyLines = strategyBriefLines(strategyOffer.offered);
       if (strategyLines.length) directionPrompt = [directionPrompt, ...strategyLines].join(String.fromCharCode(10));
@@ -1331,16 +1389,30 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
         ? makeFreePrompt(instruction, direction.layoutScene, correction)
         : makePrompt(redoLines.length ? `${instruction}\n\n${redoLines.join("\n")}` : instruction, correction);
       const started = Date.now();
+      // API DIRETA (08/12/2026): sem Codex no meio — o pedido declara a composição (o gerador não responde JSON) e a
+      // geração vai à rota oficial /v1/images; foto de produto anexada = edição com referência.
+      const direct = imageRoute.route === "openai_images";
+      const directPrompt = direct ? directPhotoPrompt({ instruction, scene: layoutSpec && direction?.layoutScene?.length ? direction.layoutScene : [], correction, redo: redoLines }) : undefined;
+      if (!imageRoute.route) { operations.push({ step: "base visual", operation: "image_generation", engine: "nenhuma rota de imagem", outcome: "failed", detail: String(imageRoute.reason ?? "sem rota de geração de imagem nesta execução").slice(0, 300) }); if (redo) throw new Error(`REFACAO_SEM_IA: ${String(imageRoute.reason ?? "sem rota de imagem").slice(0, 160)}`); return undefined; }
+      if (direct && imageBlocked) { operations.push({ step: "base visual", operation: "image_generation", engine: "openai:images (API direta)", model: imageRoute.model, outcome: "failed", detail: imageBlocked.slice(0, 300) }); if (redo) throw new Error(`REFACAO_SEM_IA: ${imageBlocked.slice(0, 160)}`); return undefined; }
+      const imageLabel = direct ? "openai:images (API direta)" : "codex:ferramenta nativa de imagem";
       // 04/12/2026 (Vorix, 12:55): o Codex respondeu SEM imagem uma vez e a marca inteira caiu. A geração tem uma nova
       // tentativa; falhando de novo, é "IA indisponível" e o pipeline segue com a composição controlada (nunca derruba a peça).
       let plan;
       const engine = imageEngineFor({ escalate, redo: Boolean(redo) });
       for (let tries = 1; !plan; tries += 1) {
         // Perfil enxuto (opt-in) só na 1ª tentativa: falhou, a 2ª vai no perfil completo (o enxuto ainda não foi medido aqui).
-        try { plan = await generate(jobDir, schema, prompt, refs, engine, { lean: LEAN_IMAGE && tries === 1 }); }
+        try {
+          if (direct) {
+            const made = await generateViaApi({ dir: jobDir, prompt: directPrompt, references: refs.slice(0, 4), size: directImageSize(layoutSpec), step: tries === 1 ? "imagem-api" : "imagem-api-nova-tentativa" });
+            plan = { asset: made.asset, layout: "top", logoPlacement: "bottom_right", protectedAreas: [], api: made };
+          } else plan = await generate(jobDir, schema, prompt, refs, engine, { lean: LEAN_IMAGE && tries === 1 });
+        }
         catch (error) {
           const detail = String(error?.message ?? error).slice(0, 300);
-          operations.push({ step: "base visual", operation: refs.length ? "image_edit" : "image_generation", engine: "codex:ferramenta nativa de imagem", model: engine.model, durationMs: Date.now() - started, outcome: "failed", detail: `tentativa ${tries}: ${detail}` });
+          operations.push({ step: "base visual", operation: refs.length ? "image_edit" : "image_generation", engine: imageLabel, model: direct ? imageRoute.model : engine.model, durationMs: Date.now() - started, outcome: "failed", detail: `tentativa ${tries}: ${detail}` });
+          // API direta: erro definitivo (pedido, permissão, verificação, saldo, política) não se repete às cegas.
+          if (direct && !RETRYABLE_KINDS.includes(error?.kind)) { if (redo) throw new Error(`REFACAO_SEM_IA: a imagem pedida na refação não pôde ser gerada (${detail.slice(0, 160)}).`); return undefined; }
           // SEM COTA não vira peça pior (05/12/2026, pedido do usuário: "a ausência de cota não deverá resultar
           // automaticamente em uma produção de qualidade inferior"): a peça para e volta no próximo horário com cota.
           // Exceção: produto físico, cuja alternativa é a foto REAL do catálogo (composição aprovada com frequência).
@@ -1350,10 +1422,12 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
           if (tries >= 2 || /excedeu o horário/.test(detail) || codexQuota) return undefined;
         }
       }
-      operations.push({ step: "base visual", operation: refs.length ? "image_edit" : "image_generation", engine: "codex:ferramenta nativa de imagem", model: engine.model, ...(escalate ? { escalated: "mesmo defeito fotográfico depois da correção" } : {}),
-        inputs: transmitted.filter(item => !(composited && item.role === "software_capture")).map(item => item.id), promptChars: prompt.length, promptSha256: sha(prompt), durationMs: Date.now() - started, outcome: "ok", cause: String(cause ?? (correction ? "correção" : "primeira geração")).slice(0, 160) });
+      const sent = direct ? directPrompt : prompt;
+      operations.push({ step: "base visual", operation: refs.length ? "image_edit" : "image_generation", engine: imageLabel, model: direct ? imageRoute.model : engine.model, ...(escalate && !direct ? { escalated: "mesmo defeito fotográfico depois da correção" } : {}),
+        ...(direct ? { quality: plan.api.quality, size: plan.api.size, requestId: plan.api.requestId, costUsd: plan.api.cost?.usd ?? null, costBasis: plan.api.cost?.basis ?? "não medido" } : {}),
+        inputs: transmitted.filter(item => !(composited && item.role === "software_capture")).map(item => item.id), promptChars: sent.length, promptSha256: sha(sent), durationMs: Date.now() - started, outcome: "ok", cause: String(cause ?? (correction ? "correção" : "primeira geração")).slice(0, 160) });
       if (plan.recovered) operations.push({ step: "base visual", operation: "image_recovered", engine: "piloto", outcome: "ok", detail: String(plan.recovered).slice(0, 300) });
-      await audit.record(`pedido-imagem-${sha(prompt)}.txt`, prompt);
+      await audit.record(`pedido-imagem-${sha(sent)}.txt`, sent);
       // Produto gerado pela IA: revisão visual contra a foto original antes do Quality Gate (sem ela = inconclusivo).
       const product = transmitted.find(item => item.role === "product_photo");
       let aiReview;
@@ -1363,7 +1437,8 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
         aiReview = aiReviewFromVerdict(review);
         operations.push({ step: "revisão visual", operation: "ai_review", engine: AI_ENGINE, model: relay ? providerLabel(CODEX_ENGINE.routine) : "gpt-6.2-sol", inputs: [product.id, "base gerada"], durationMs: Date.now() - reviewStarted, outcome: aiReview.verdict === "approve" ? "ok" : aiReview.verdict === "reject" ? "rejected" : "failed" });
       }
-      return { base: (await readFile(plan.asset)).toString("base64"), layout: plan.layout, logoPlacement: plan.logoPlacement, protectedAreas: plan.protectedAreas, costUsd: 0, ...(aiReview ? { aiReview } : {}) };
+      // Custo: nativa pela assinatura = 0 por chamada (cota); API direta = o calculado pelo usage (sem medida = o pior caso reservado, nunca zero).
+      return { base: (await readFile(plan.asset)).toString("base64"), layout: plan.layout, logoPlacement: plan.logoPlacement, protectedAreas: plan.protectedAreas, costUsd: direct ? (plan.api.cost?.usd ?? imageReserveUsd({ quality: imageRoute.quality, references: refs.length, promptChars: sent.length })) : 0, ...(aiReview ? { aiReview } : {}) };
     };
     /**
      * REVISÃO DA CENA POR CRITÉRIOS (07/12/2026). Antes: a instrução INTEIRA do gerador (~6 mil caracteres), a arte em
@@ -1399,12 +1474,18 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
         await writeFile(name, Buffer.from(item.thumb, "base64"), { mode: 0o644 });
         images.push(name);
       }
-      const anchors = calibration.filter((item) => item.path).slice(0, 2);
+      // Até 3 âncoras (08/12/2026): a reprovada da marca, a melhor e a pior nota (marca primeiro, depois as avaliações gerais).
+      const anchors = pickCalibrationAnchors(calibration, 3);
       const anchorStart = images.length + 1;
       images.push(...anchors.map((item) => item.path));
       const excellenceStart = images.length + 1;
       images.push(...excellence.map((item) => item.path));
-      const photoApplies = hasPhoto ?? !layout;
+      // FOTO ESSENCIAL (08/12/2026, YJ6G): o que decide se a fotografia conta é o CONCEITO desenhado pelo Diretor (fundo ou
+      // camada de foto no layout, peça completa por IA) — não o fato de a foto existir. Pedida e ausente = defeito grave.
+      const designedSpec = direction?.direction?.layout?.spec;
+      const photoEssential = designedSpec?.background?.kind === "photo" || (designedSpec?.elements ?? []).some((element) => element?.role === "photo" || element?.kind === "photo");
+      const photoMissing = photoEssential && hasPhoto === false;
+      const photoApplies = photoEssential || (hasPhoto ?? !layout);
       const started = Date.now();
       const index = (screen?.index ?? 1) - 1;
       const slide = direction?.direction?.staging ? (plan.screens.length > 1 ? direction.direction.staging.slides?.[index] : direction.direction.staging) : undefined;
@@ -1432,7 +1513,7 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
         ...(learnedRejections.length ? [`O CLIENTE JÁ REPROVOU NESTA MARCA (repetir é defeito): ${learnedRejections.join(" | ")}`] : []),
         redoCheck,
         ``,
-        `NOTAS TÉCNICAS em criteria (inteiros 1–10; 10 = campanha nacional; medem correção e fidelidade${photoApplies ? "" : "; esta peça NÃO tem foto gerada — a tela real é ativo, não fotografia: não há critério de fotografia"}):`,
+        `NOTAS TÉCNICAS em criteria (inteiros 1–10; 10 = campanha nacional; medem correção e fidelidade${photoMissing ? "; ATENÇÃO: o conceito aprovado pede FOTOGRAFIA e esta peça saiu SEM a foto gerada — a ausência conta como defeito (critério fotografia e conceito), não é estilo" : photoApplies ? "" : "; esta peça NÃO tem foto gerada — a tela real é ativo, não fotografia: não há critério de fotografia"}):`,
         `- pauta: comunica o objetivo e a mensagem da pauta para o público dela;`,
         `- obrigatorios: cada item de OBRIGATÓRIOS está visível e reconhecível;`,
         `- produto: o produto/serviço anunciado aparece como é (não outro, não genérico);`,
@@ -1454,14 +1535,15 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
         `- direcao_arte: parece peça de agência ou slide/apresentação do produto; - originalidade: solução visual própria ou o óbvio do segmento; - impacto: para o scroll no feed; - tipografia: contraste de escala e peso, título trabalhado, hierarquia profissional; - equilibrio: equilíbrio e aproveitamento do espaço (vazio com função × sobra); - integracao: os elementos (tela/produto real, foto, formas, texto) formam uma imagem só ou estão apenas colocados lado a lado.`,
         ...(usedProducts.length ? [`FIDELIDADE DO PRODUTO — imagens ${usedProducts.map((_, index) => productStart + index).join(" e ")}: foto(s) OFICIAL(is) do catálogo (${usedProducts.map((item) => `${item.key} = ${item.label}`).join("; ")}). A camiseta da arte tem de ser esta: mesma cor, mesma estampa, sem redesenho.`] : []),
         // 06/12/2026: a régua do cliente ancora a ESCALA, com papel explícito — nota abaixo do alvo é o piso (o que não basta), não o modelo.
-        ...(anchors.length ? [`RÉGUA DO CLIENTE DESTA MARCA — imagens ${anchors.map((_, index) => anchorStart + index).join(" e ")}: ${anchors.map((item, index) => `imagem ${anchorStart + index} = nota ${item.grade} do cliente ("${item.note}") — ${item.grade < ART_TARGET ? "PISO: o que o cliente considera mediano; não é o modelo" : "nível que o cliente aprova"}`).join("; ")}. Use para calibrar a escala das notas de arte.`] : []),
+        // 08/12/2026: + avaliações GERAIS do cliente (outra marca: calibram a escala, não o estilo) e peças REPROVADAS por ele.
+        ...(anchors.length ? [`RÉGUA DO CLIENTE (ESCALA, NÃO MODELO) — imagens ${anchors.map((_, index) => anchorStart + index).join(", ")}: ${anchors.map((item, index) => `imagem ${anchorStart + index} = ${item.verdict === "reprovada" ? "REPROVADA pelo cliente" : `nota ${item.grade} do cliente`}${item.scope === "geral" ? ` (outra marca${item.brand ? `: ${item.brand}` : ""} — vale só a régua, não o estilo)` : " (esta marca)"}${item.note ? ` ("${item.note}")` : ""} — ${item.verdict === "reprovada" ? "o que NÃO pode ser aprovado de novo" : item.grade < ART_TARGET ? "PISO: o que o cliente considera mediano" : "nível que o cliente aprova"}`).join("; ")}. Use só para calibrar as notas: não copie composição, cena nem tipografia dessas peças — cada peça tem a solução própria do conceito dela.`] : []),
         ...(excellence.length ? [excellenceLine(excellence, excellenceStart, "revisao")] : []),
         `artCritique: 1–2 frases concretas — o que separa a imagem 1 de uma peça de agência excelente (o que mudar na composição, escala, tipografia ou cena).`,
         ...captionReviewLines(),
         `verdict "reject" se houver defeito grave, erro objetivo ou nota técnica abaixo de 6 (as notas de arte não reprovam: elas guiam a revisão de direção de arte). summary: 1–2 frases com o principal.`,
       ].filter((line) => line !== undefined).join("\n");
       const rawReview = await reviewWithCodex(jobDir, { images, schema: sceneReviewSchemaFor({ photo: photoApplies }), step: "revisao-cena", prompt, engine: SCENE_REVIEW_ENGINE, audit, auditName: `revisao-cena-${String(reviewCount).padStart(2, "0")}-tela${screen?.index ?? 1}` });
-      const review = sceneReviewFromVerdict(rawReview, { skip: photoApplies ? [] : ["fotografia"] });
+      const review = sceneReviewFromVerdict(rawReview, { skip: photoApplies ? [] : ["fotografia"], ...(photoMissing ? { missingPhoto: "o conceito desenhado pelo Diretor pede fotografia e a peça saiu sem ela" } : {}) });
       if (proposedCaption && rawReview?.captionChoice) review.caption = { choice: rawReview.captionChoice === "proposta" ? "proposta" : "original", reason: String(rawReview.captionReason ?? "").slice(0, 300) };
       operations.push({ step: "revisão visual da cena", operation: "ai_review", engine: AI_ENGINE, model: providerLabel(SCENE_REVIEW_ENGINE), inputs: capturePreview ? ["prévia da arte", "trecho real da tela"] : ["prévia da arte"], durationMs: Date.now() - started,
         outcome: review.verdict === "approve" ? "ok" : review.verdict === "reject" ? "rejected" : "failed",
@@ -1638,7 +1720,17 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
           await writeFile(path, Buffer.from(made.base, "base64"));
           const size = imageSize(await readFile(path));
           generated.push({ path, label: `fotografia gerada para esta peça (cena do conceito, sem texto)${size ? ` ${size.width}×${size.height}` : ""}`, width: size?.width, height: size?.height });
-        } else note("kept", photo ? "foto da cena indisponível — o designer compõe só com os ativos reais" : "o layout do Diretor não pede fotografia — o designer compõe só com os ativos reais");
+        } else if (photo) {
+          // ATIVO ESSENCIAL (08/12/2026, YJ6G): a fotografia que o Diretor desenhou é a base da composição — sem ela o designer
+          // montava uma peça genérica, que ainda passava na revisão. Reavaliação: a única alternativa automática seria a foto
+          // real do catálogo, e foi exatamente ela que produziu a YJ6G reprovada (não é compatível com o conceito). Então a peça
+          // PARA aqui, sem designer e sem nova tentativa; sem a capacidade na execução, a pauta espera a geração voltar.
+          const missing = imageBlocked || !providerCaps.imageGeneration;
+          const why = imageBlocked ?? (providerCaps.imageGeneration ? "a geração da fotografia falhou nesta execução" : imageRoute.reason || "sem rota de geração de imagem");
+          note("blocked", `fotografia essencial do conceito indisponível (${why}) — sem alternativa compatível; a peça não vai ao designer`);
+          if (missing && submitting && !redo) await writeProviderWaits(addProviderWait(await readProviderWaits(), { workspaceId, ideaId: idea.id, idea: idea.externalId, capability: "imageGeneration", reason: String(why).slice(0, 300) }));
+          throw new Error(`ATIVO_ESSENCIAL: fotografia do conceito não produzida (${String(why).slice(0, 200)}) — peça interrompida antes do designer`);
+        } else note("kept", "o layout do Diretor não pede fotografia — o designer compõe só com os ativos reais");
       }
       const palette = (brand.profile?.identity?.colors ?? []).filter((color) => color?.hex).map((color) => ({ name: color.name, hex: color.hex, role: color.role }));
       const inventory = await prepareDesignKit({ kit, brandName: brand.name, palette, logos: brand.logos ?? [], captures, products, references, generated, copy });
@@ -1716,9 +1808,31 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
             const schemaFile = join(root, "peca-schema.json");
             await writeFile(schemaFile, JSON.stringify(fullAdSchema), { mode: 0o644 });
             const refs = [...inventory.captures.map((item) => join(kit, "public", item.file)), ...inventory.products.map((item) => join(kit, "public", item.file)), ...(primaryLogo ? [join(kit, "public", primaryLogo.file)] : []), ...inventory.references.map((item) => join(kit, "public", item.file)), ...(previousRaw ? [previousRaw] : [])];
-            const prompt = fullAdPrompt({ pkgText, brandName: brand.name, inventory, fixes, previous: Boolean(previousRaw) });
-            await audit.record(`estrategia-peca-r${round}.txt`, prompt);
-            const gen = await generate(jobDir, schemaFile, prompt, refs, CODEX_ENGINE.image);
+            let gen;
+            if (imageRoute.route === "openai_images") {
+              // API DIRETA (método da Arte D): o provedor do raciocínio dirige e escreve o pedido; o GPT Image gera pela rota
+              // oficial; logo e tela real entram depois (fullAdOps). Sem Codex como intermediário da geração.
+              if (imageBlocked) throw new Error(`ATIVO_ESSENCIAL: peça completa sem geração de imagem (${imageBlocked.slice(0, 200)})`);
+              const prompt = fullAdDirectorPrompt({ pkgText, brandName: brand.name, inventory, fixes, previous: Boolean(previousRaw) });
+              await audit.record(`estrategia-peca-r${round}.txt`, prompt);
+              const directed = await reviewWithCodex(jobDir, { images: refs, prompt, schema: fullAdDirectorSchema, step: `diretor-arte-peca-r${round}`, engine: CODEX_ENGINE.creative, audit, auditName: `peca-diretor-arte-r${round}` });
+              if (!String(directed?.image_prompt ?? "").trim()) throw new Error("diretor de arte da peça completa não devolveu o pedido da imagem");
+              await audit.record(`estrategia-peca-pedido-r${round}.txt`, directed.image_prompt);
+              const productRefs = inventory.products.slice(0, 3).map((item) => join(kit, "public", item.file));
+              try {
+                const made = await generateViaApi({ dir: out, prompt: directed.image_prompt, references: [...productRefs, ...(previousRaw ? [previousRaw] : [])].slice(0, 4), size: "1024x1536", step: `imagem-api-peca-r${round}` });
+                note("ok", `rodada ${round}: GPT Image pela API direta (${made.model}, ${made.quality}, ${made.size}, ${Math.round(made.ms / 100) / 10} s, ${Number.isFinite(made.cost?.usd) ? `US$ ${made.cost.usd.toFixed(4)}` : "custo não medido"})`, { requestId: made.requestId });
+                gen = { asset: made.asset, answer: { ...directed, image: made.asset } };
+              } catch (error) {
+                // A imagem É a peça: erro definitivo = a peça para (sem outro método por trás); temporário = a próxima rodada tenta.
+                if (!RETRYABLE_KINDS.includes(error?.kind)) throw new Error(`ATIVO_ESSENCIAL: a imagem da peça completa não pôde ser gerada (${redactKey(error?.message ?? error).slice(0, 200)})`);
+                throw error;
+              }
+            } else {
+              const prompt = fullAdPrompt({ pkgText, brandName: brand.name, inventory, fixes, previous: Boolean(previousRaw) });
+              await audit.record(`estrategia-peca-r${round}.txt`, prompt);
+              gen = await generate(jobDir, schemaFile, prompt, refs, CODEX_ENGINE.image);
+            }
             answer = gen.answer ?? {};
             const raw = join(out, "bruta.png");
             await writeFile(raw, await readFile(gen.asset));
@@ -1869,6 +1983,7 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
           const detail = String(error?.message ?? error);
           attempts.push({ attempt: round, archetype: id, outcome: "failed", reason: detail.slice(0, 300) });
           note("failed", `rodada ${round}: ${detail}`);
+          if (/^ATIVO_ESSENCIAL:/.test(detail)) throw error;
           // Verificação prévia barrou (aqui ou no operador do relay): problema mecânico previsível — nenhuma nova sessão.
           if (/^(Relay: )?(COTA|ORCAMENTO_IA|PREFLIGHT|IMPEDIMENTO)/.test(detail) || codexQuota) break;
           // Falha mecânica (referência, código recusado, render): a mensagem EXATA (arquivo, linha, o que trocar) vai ao designer.
@@ -2295,7 +2410,7 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
       const images = [...assetShots, ...shots];
       const levels = layoutSchema ? ["localizada", "direcao_arte", "conceito"] : ["localizada"];
       const prompt = [
-        ...(layoutSchema ? [brief.prompt, ...(relay ? [NO_PHOTO_LINE] : []), "", "— — — ESTE PEDIDO É A REFAÇÃO DE UMA PEÇA REPROVADA: o briefing acima descreve a peça e o formato da composição; o que vale é o que está abaixo — — —"] : []),
+        ...(layoutSchema ? [brief.prompt, ...(!providerCaps.imageGeneration ? [NO_PHOTO_LINE] : []), "", "— — — ESTE PEDIDO É A REFAÇÃO DE UMA PEÇA REPROVADA: o briefing acima descreve a peça e o formato da composição; o que vale é o que está abaixo — — —"] : []),
         `Você é o DIRETOR DE ARTE da REFAÇÃO de uma peça de Instagram/Facebook que o cliente REPROVOU. Resolva a CAUSA do motivo do cliente, no nível de intervenção que ele exige:`,
         `- "localizada": o problema é pontual (posição, escala, corte ou cor de um elemento) — escolha a melhor versão guardada (base) e devolva só as mudanças (changes).`,
         ...(layoutSchema ? [
@@ -2477,7 +2592,11 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
       const freeRedo = FREE_LAYOUT_REDO && redo && !redoDesign && !redo.reconsiderConcept && singleImage && i === 0 && redoJob?.previousLayouts?.length ? await redoFreeScreen(i, planned, runningHistory, logAttempts) : undefined; // correção localizada: parecida com a reprovada de propósito (a prova de correção confere a mudança)
       // ESTRATÉGIA PRÓPRIA (07/12/2026): designer programático, peça completa por IA ou híbrida — escolhida pelo Diretor.
       // Falhou: volta ao caminho de antes nesta mesma tela (VORIX_STRATEGY_FALLBACK=off: a peça para, sem outro caminho).
-      const strategyResult = !freeRedo && usesOwnProduction(strategy.id) && singleImage && i === 0 ? await produceStrategy(i, planned, screenHistory).catch((error) => ({ ok: false, strategyFailed: true, attempts: [], localFixes: [], reason: `${strategy.id}: ${String(error?.message ?? error).slice(0, 300)}` })) : undefined;
+      const strategyResult = !freeRedo && usesOwnProduction(strategy.id) && singleImage && i === 0 ? await produceStrategy(i, planned, screenHistory).catch((error) => {
+        // Ativo essencial indisponível: nenhum outro caminho compensa a capacidade que falta (08/12/2026).
+        if (/^ATIVO_ESSENCIAL:/.test(String(error?.message ?? ""))) throw error;
+        return { ok: false, strategyFailed: true, attempts: [], localFixes: [], reason: `${strategy.id}: ${String(error?.message ?? error).slice(0, 300)}` };
+      }) : undefined;
       // Refação com impedimento declarado: para aqui (nenhum outro caminho troca o pedido do cliente por outra ideia).
       if (strategyResult?.impediment && redo) throw new Error(`IMPEDIMENTO: ${strategyResult.impediment}`);
       const strategyStop = Boolean(strategyResult && !strategyResult.ok && process.env.VORIX_STRATEGY_FALLBACK === "off");
@@ -2811,6 +2930,26 @@ if (API_MODE && !relay && !probeImage) {
     await removeApiLogin(codexHome).catch(() => undefined);
   }
 }
+// ROTA DE IMAGEM (08/12/2026): decidida ANTES de qualquer pauta e aplicada às capacidades do provedor — o Diretor só
+// recebe estratégias que esta execução executa. Assinatura do Codex = nativa (como antes, sem custo por chamada). Chave da
+// OpenAI ou Claude = só a API direta, e só quando autorizada (prova/contingência desta execução ou a opção do painel,
+// DESLIGADA por padrão). A chave fica só na memória do processo; nunca é registrada.
+if (!probeImage && (API_MODE || relay || String(process.env.VORIX_IMAGE_ROUTE ?? "").toLowerCase() === "openai" || String(process.env.VORIX_IMAGE_ROUTE ?? "").toLowerCase() === "off")) {
+  const policy = API_MODE || relay || process.env.VORIX_IMAGE_ROUTE === "openai" ? await readAiPolicy().catch(() => undefined) : undefined;
+  imageRoute = resolveImageRoute({ apiMode: API_MODE, relay: Boolean(relay), policy, purpose: API_MODE ? apiPurpose : undefined });
+  if (imageRoute.route === "openai_images" && (apiLoginError || toolError)) imageRoute = { route: null, reason: "execução sem preparação válida — nenhuma chamada paga" };
+  if (imageRoute.route === "openai_images") {
+    try {
+      const key = await callContainer(backend, { action: "ai_openai_key", purpose: imageRoute.purpose, onlyIdea: onlyIdea ?? null, approvalOnly: process.env.VORIX_APPROVAL_ONLY === "1" && mode === "validate" });
+      if (!/^sk-[A-Za-z0-9_-]{20,}$/.test(String(key?.apiKey ?? ""))) throw new Error("chave em formato inválido");
+      imageKey = key.apiKey;
+    } catch (error) {
+      imageRoute = { route: null, reason: `API direta de imagens não liberada — ${redactKey(error?.message ?? error).slice(0, 200)}` };
+    }
+  }
+  applyImageRoute(provider, imageRoute);
+  console.error(JSON.stringify({ time: new Date().toISOString(), slot, imageRoute: { route: imageRoute.route, model: imageRoute.model ?? null, quality: imageRoute.quality ?? null, purpose: imageRoute.purpose ?? null, reason: imageRoute.reason } }));
+}
 // Estado em uso para o painel (provedor, modalidade, cotas) — melhor esforço, nunca derruba a execução.
 if (!probeImage && (submitting || mode === "validate")) {
   const codexState = quotaBlocked(await readQuotaState(QUOTA_FILE).catch(() => undefined));
@@ -2823,6 +2962,7 @@ if (!probeImage && (submitting || mode === "validate")) {
     codex: { status: codexState ? "sem cota" : "disponível", until: codexState ? await quotaUntil(QUOTA_FILE) : null, detail: codexState ?? null },
     claude: { status: claudeState ? "sem cota" : existsSync("/etc/vorix-claude/oauth-token") ? "disponível" : "sem token", until: claudeState ? await quotaUntil(CLAUDE_QUOTA_FILE) : null, detail: claudeState ?? null },
     api: { status: API_MODE ? (apiLoginError ? "falhou" : "em uso") : "reserva", detail: apiLoginError ? String(apiLoginError.message).slice(0, 200) : null },
+    images: { route: imageRoute.route, label: imageRouteLabel(), detail: String(imageRoute.reason ?? "").slice(0, 200) },
   } }).catch(() => undefined);
 }
 // Login do Codex: só quando o Codex vai trabalhar (o relay usa o Claude) e só se o runuser existe; AUTENTICAÇÃO é só a
@@ -2854,7 +2994,7 @@ for (const pair of [targets.slice(0,2), targets.slice(2)]) {
           const kind = interruptionKind(error?.message);
           await state.ledger.finish("interrupted", {
             interruption: { kind, message: String(error?.message ?? error).replace(/([?&]sig=)[^&\s]+/g, "$1[redacted]").slice(0, 400) },
-            resumeState: { stage: state.ledger.entry.stage, screensDone: state.results.length, resumable: kind === "pausa_cota" || kind === "interrompida_tempo" || kind === "falha" },
+            resumeState: { stage: state.ledger.entry.stage, screensDone: state.results.length, resumable: kind === "pausa_cota" || kind === "interrompida_tempo" || kind === "falha" || kind === "ativo_essencial" },
             ...runSnapshot({ operations: state.operations, usage: codexUsage, results: state.results, redo: state.redo, interrupted: true }),
           });
           ledgers.delete(workspaceId);
@@ -2867,15 +3007,16 @@ for (const pair of [targets.slice(0,2), targets.slice(2)]) {
       console.error(JSON.stringify({ time: new Date().toISOString(), ...values, error: error.message.replace(/([?&]sig=)[^&\s]+/g, "$1[redacted]") }));
       process.exitCode = 1;
       // Reprovação do Quality Gate já gerou o alerta de revisão (único por pauta).
-      if (submitting && !/^(?:QUALITY_GATE|REFACAO_NAO_COMPROVADA|REFACAO_VALIDACAO_PENDENTE|MATERIAL_PENDENTE|IMPEDIMENTO|PAUTA_INVIAVEL):/.test(error.message)) {
+      if (submitting && !/^(?:QUALITY_GATE|REFACAO_NAO_COMPROVADA|REFACAO_VALIDACAO_PENDENTE|MATERIAL_PENDENTE|IMPEDIMENTO|PAUTA_INVIAVEL|ATIVO_ESSENCIAL):/.test(error.message)) {
         await callContainer(backend, { workspaceId, slot, action: "report_failure", code: authError ? "codex_auth" : "preparation", ...(/^PREFLIGHT:/.test(error.message) ? { detail: error.message.replace(/^PREFLIGHT:\s*/, "") } : {}) })
           .catch(() => console.error(JSON.stringify({ ...values, error: "Falha ao registrar o alerta por e-mail" })));
       }
     }
   }));
 }
-// Modo API: a credencial da chave não fica no disco depois da execução.
+// Modo API: a credencial da chave não fica no disco depois da execução. A chave da rota de imagens sai da memória.
 if (API_MODE) await removeApiLogin(codexHome).catch(() => undefined);
+imageKey = undefined;
 // Cota DESCOBERTA nesta execução (uma chamada falhou por limite): grava até quando — a próxima rodada, a refação e a prova
 // experimental nem tentam. O horário vem da conta (leitura sem custo); sem leitura, recuo curto. Falha aqui não muda nada.
 if (codexQuota && !storedQuota && !probeImage && !relay && !API_MODE) {

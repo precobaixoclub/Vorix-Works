@@ -1,8 +1,8 @@
 import type { Pool } from "pg";
-import type { EditorialAiRepositoryPort, EditorialAiSettings, EditorialKeyStatus, EditorialProviderId, EditorialSpendGroup, EditorialSpendSummary } from "../../../application/ports/editorial-ai-repository.port.js";
+import type { EditorialAiRepositoryPort, EditorialAiSettings, EditorialImageModel, EditorialImageQuality, EditorialKeyStatus, EditorialProviderId, EditorialSpendGroup, EditorialSpendSummary } from "../../../application/ports/editorial-ai-repository.port.js";
 
 type SettingsRow = {
-  api_contingency_enabled: boolean; provider_priority: string[]; limit_run_usd: string; limit_day_usd: string; limit_month_usd: string;
+  api_contingency_enabled: boolean; api_images_enabled: boolean | null; image_model: string | null; image_quality: string | null; provider_priority: string[]; limit_run_usd: string; limit_day_usd: string; limit_month_usd: string;
   key_status: string; key_masked: string | null; key_updated_at: Date | null; key_checked_at: Date | null; key_check_message: string | null;
   runtime: Record<string, unknown> | null; updated_at: Date | null; updated_by: string | null;
 };
@@ -18,6 +18,9 @@ export class PostgresEditorialAiRepository implements EditorialAiRepositoryPort 
     const { rows: [row] } = await this.pool.query<SettingsRow>("select * from editorial_ai_settings where id='default'");
     return {
       apiContingencyEnabled: row.api_contingency_enabled,
+      apiImagesEnabled: row.api_images_enabled === true,
+      imageModel: (row.image_model ?? "gpt-image-2.6-sunburst") as EditorialImageModel,
+      imageQuality: (row.image_quality ?? "high") as EditorialImageQuality,
       providerPriority: row.provider_priority as EditorialProviderId[],
       limits: { runUsd: Number(row.limit_run_usd), dayUsd: Number(row.limit_day_usd), monthUsd: Number(row.limit_month_usd) },
       key: { status: row.key_status as EditorialKeyStatus, masked: row.key_masked ?? undefined, updatedAt: iso(row.key_updated_at), checkedAt: iso(row.key_checked_at), checkMessage: row.key_check_message ?? undefined },
@@ -27,16 +30,19 @@ export class PostgresEditorialAiRepository implements EditorialAiRepositoryPort 
     };
   }
 
-  async updateSettings(patch: Partial<Pick<EditorialAiSettings, "apiContingencyEnabled" | "providerPriority" | "limits">>, actor: string): Promise<EditorialAiSettings> {
+  async updateSettings(patch: Partial<Pick<EditorialAiSettings, "apiContingencyEnabled" | "apiImagesEnabled" | "imageModel" | "imageQuality" | "providerPriority" | "limits">>, actor: string): Promise<EditorialAiSettings> {
     await this.getSettings();
     await this.pool.query(
       `update editorial_ai_settings set
          api_contingency_enabled = coalesce($1, api_contingency_enabled),
          provider_priority = coalesce($2, provider_priority),
          limit_run_usd = coalesce($3, limit_run_usd), limit_day_usd = coalesce($4, limit_day_usd), limit_month_usd = coalesce($5, limit_month_usd),
+         api_images_enabled = coalesce($7, api_images_enabled),
+         image_model = coalesce($8, image_model), image_quality = coalesce($9, image_quality),
          updated_at = now(), updated_by = $6
        where id='default'`,
-      [patch.apiContingencyEnabled ?? null, patch.providerPriority ?? null, patch.limits?.runUsd ?? null, patch.limits?.dayUsd ?? null, patch.limits?.monthUsd ?? null, actor],
+      [patch.apiContingencyEnabled ?? null, patch.providerPriority ?? null, patch.limits?.runUsd ?? null, patch.limits?.dayUsd ?? null, patch.limits?.monthUsd ?? null, actor,
+        patch.apiImagesEnabled ?? null, patch.imageModel ?? null, patch.imageQuality ?? null],
     );
     return this.getSettings();
   }

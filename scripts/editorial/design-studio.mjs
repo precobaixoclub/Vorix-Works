@@ -848,6 +848,29 @@ export function fullAdPrompt({ pkgText, brandName, inventory, fixes = [], previo
   ]);
 }
 
+/**
+ * PEÇA COMPLETA PELA API DIRETA (08/12/2026 — método da "Arte D", nota 8,5 do cliente): o gerador de imagem da rota
+ * /v1/images só vê o PEDIDO e as fotos anexas — não lê o pacote, não responde JSON, não escolhe canto. Então o raciocínio
+ * (GPT ou Claude, o provedor da execução) faz a direção de arte e escreve o pedido completo; o motor gera pela API e
+ * aplica depois, com fidelidade, só o que precisa (logo oficial, tela real). Mesmo contrato de fullAdSchema, com
+ * `image_prompt` no lugar de `image`.
+ */
+export function fullAdDirectorPrompt({ pkgText, brandName, inventory, fixes = [], previous = false }) {
+  const products = inventory.products.map((item) => item.file);
+  return list([
+    `Você é o DIRETOR DE ARTE de uma grande agência. Vai dirigir UM anúncio de feed (4:5) COMPLETO para ${brandName} — imagem, luz, composição, elementos gráficos e a TIPOGRAFIA com o texto aprovado — que será GERADO por um modelo de imagem (GPT Image) a partir do pedido que você escrever.`,
+    pkgText,
+    `AUTONOMIA: a cena, a linguagem visual, a composição, a tipografia e o uso das cores são decisão sua. Publicidade de alto nível que vende, não apresentação de software, slide ou template.`,
+    `O GERADOR SÓ VÊ O SEU PEDIDO (image_prompt)${products.length ? ` e, anexadas, as fotos oficiais do produto (${products.slice(0, 3).join(", ")}) — descreva no pedido como o produto aparece, fiel à foto` : ""}${previous ? " e a versão anterior da peça (corrija sobre ela)" : ""}. Ele não conhece a marca, o pacote nem as telas: tudo o que importa vai escrito no pedido — cena, enquadramento, luz, paleta (com os hex da marca), hierarquia, estilo e posição da tipografia, e o TEXTO EXATO entre aspas, com acentos.`,
+    `IMAGENS ANEXAS A VOCÊ (na ordem): ${[...inventory.captures.map((item) => `${item.file} (tela real: ${item.label ?? item.key})`), ...inventory.products.map((item) => `${item.file} (foto oficial do produto)`), "logo oficial (só para conhecer a marca)", ...inventory.references.map((item) => `${item.file} (referência de excelência — não copiar)`)].join(" | ")}${previous ? " | por último: a versão anterior" : ""}.`,
+    `FORMATO: a geração sai em retrato 1024×1536; a peça final é um recorte 4:5 (1080×1350) que perde ~17% da altura. Você decide ONDE fica o recorte: frame_offset = 0 (topo), 0.5 (centro) ou 1 (embaixo). Peça ao gerador margem de segurança no texto.`,
+    `TEXTO NA IMAGEM: só o texto aprovado, com ortografia e acentos corretos, tipografia profissional e legível no celular; o pedido proíbe qualquer outra palavra, letra solta ou logotipo inventado.`,
+    `ATIVOS OFICIAIS APLICADOS DEPOIS, COM FIDELIDADE: (1) LOGO — o pedido proíbe desenhar logotipo; escolha um canto (logo_corner) e peça ali uma área limpa (~24% da largura × 10% da altura) — o sistema aplica o arquivo oficial. (2) TELA REAL (opcional) — se a ideia mostrar o produto digital, o pedido NÃO desenha interface: pede um espaço (tela de aparelho, janela, quadro) com a tela apagada/lisa, e você declara em screen_insert.use=true o retângulo box (frações 0..1 do quadro FINAL 4:5), a captura (material) e o recorte crop (mesma proporção do box); o sistema cola a captura real. Sem tela: use=false.`,
+    fixes.length ? `CORREÇÃO DESTA RODADA (revisão da versão anterior): ${fixes.slice(0, 8).join(" | ")} — o pedido corrige isso sem perder o que estava bom.` : "",
+    `Não leia arquivos nem habilidades. Responda JSON: concept, copy (o texto exato), image_prompt (o pedido completo ao gerador, em português ou inglês, até ~3.500 caracteres), logo_corner, screen_insert, frame_offset (0..1), decisions.`,
+  ]);
+}
+
 const fraction = { type: "object", additionalProperties: false, required: ["x", "y", "w", "h"], properties: { x: { type: "number" }, y: { type: "number" }, w: { type: "number" }, h: { type: "number" } } };
 export const fullAdSchema = {
   type: "object", additionalProperties: false, required: ["concept", "copy", "image", "logo_corner", "screen_insert", "frame_offset", "decisions"],
@@ -857,6 +880,12 @@ export const fullAdSchema = {
     screen_insert: { type: "object", additionalProperties: false, required: ["use", "material", "crop", "box", "radius"], properties: { use: { type: "boolean" }, material: { type: "string" }, crop: fraction, box: fraction, radius: { type: "integer" } } },
     decisions: { type: "array", items: { type: "string" } },
   },
+};
+/** Contrato do diretor de arte da peça completa pela API direta: o mesmo de fullAdSchema, com o pedido no lugar da imagem. */
+export const fullAdDirectorSchema = {
+  ...fullAdSchema,
+  required: fullAdSchema.required.map((key) => key === "image" ? "image_prompt" : key),
+  properties: Object.fromEntries(Object.entries(fullAdSchema.properties).map(([key, value]) => key === "image" ? ["image_prompt", { type: "string" }] : [key, value])),
 };
 
 /**

@@ -170,7 +170,7 @@ test("produção inicial: piloto liga a viabilidade ao Diretor, separa os tipos 
   assert.match(schedule, /throw new Error\(`PAUTA_INVIAVEL: /);
   assert.match(schedule, /providerWaitIds\(await readProviderWaits\(\), workspaceId, providerCaps\)/);
   assert.match(schedule, /if \(!\/\^PAUTA_INVIAVEL:\/\.test\(first\?\.message \?\? ""\) \|\| onlyIdea \|\| redoJob \|\| !submitting\) throw first;/);
-  assert.match(schedule, /MATERIAL_PENDENTE\|IMPEDIMENTO\|PAUTA_INVIAVEL\):/, "sem e-mail de falha duplicado");
+  assert.match(schedule, /MATERIAL_PENDENTE\|IMPEDIMENTO\|PAUTA_INVIAVEL\|ATIVO_ESSENCIAL\):/, "sem e-mail de falha duplicado");
   assert.equal(interruptionKind("PAUTA_INVIAVEL: falta material do cliente: sem cota de fotos"), "pauta_inviavel");
 });
 

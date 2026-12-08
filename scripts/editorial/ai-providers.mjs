@@ -62,6 +62,33 @@ export function describeProvider(env = process.env) {
 }
 
 /**
+ * ROTA DE IMAGEM (08/12/2026) — capacidade INDEPENDENTE do provedor do raciocínio: o catálogo acima diz o que o
+ * provedor faz sozinho; esta função aplica o que a execução REALMENTE tem (openai-images.mjs#resolveImageRoute), antes
+ * de qualquer escolha de estratégia. Codex pela assinatura → nativa (como antes). Codex pela chave → NÃO tem a nativa
+ * (o Codex 0.171 não oferece a ferramenta com login por chave — diagnóstico de 08/12): só a API direta, se autorizada.
+ * Claude → só a API direta, se autorizada. Muta o provedor (cópia da execução) e devolve a descrição da rota.
+ */
+export function applyImageRoute(provider, route) {
+  const caps = provider.capabilities;
+  const has = route?.route === "codex_native" || route?.route === "openai_images";
+  caps.imageGeneration = has;
+  caps.imageEdit = has;
+  caps.fullAdImage = has;
+  caps.imageRoute = route?.route ?? null;
+  const imageLimits = ["imageGeneration", "fullAdImage", "imageEdit"];
+  provider.limitations = provider.limitations.filter((item) => !imageLimits.includes(item.capability));
+  if (!has) {
+    const reason = route?.reason ?? "sem rota de geração de imagem nesta execução";
+    provider.limitations.push(
+      { capability: "imageGeneration", reason, effect: "sem fundo de foto gerada e sem aparelho dentro de foto; estratégias com tela real, produto real, formas e tipografia" },
+      { capability: "fullAdImage", reason, effect: "a estratégia peça completa por IA não é oferecida ao Diretor" },
+      { capability: "imageEdit", reason, effect: "correção visual só por recomposição local" },
+    );
+  }
+  return { route: route?.route ?? null, label: route?.route === "openai_images" ? `API direta da OpenAI (${route.model}, qualidade ${route.quality})` : route?.route === "codex_native" ? "ferramenta nativa do Codex (assinatura)" : "nenhuma", reason: route?.reason ?? "" };
+}
+
+/**
  * Capacidades que a execução vai precisar e que o provedor não tem — conferido ANTES de produzir. `needs`: papéis exigidos
  * (ex.: refação de foto exige imageGeneration). Devolve [] quando tudo existe.
  */

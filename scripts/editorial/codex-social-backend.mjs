@@ -1963,7 +1963,10 @@ async function run() {
   const pieceRedoScope = typeof request.redoJobId === "string" ? redoScopeFor(idea) : undefined;
   const captionAllowed = !pieceRedoScope || pieceRedoScope.caption;
   const baseCaption = captionAllowed && typeof request.captionOverride === "string" && request.captionOverride.trim() ? request.captionOverride.trim().slice(0, 2200) : idea.caption;
-  const campaignCta = brandConfig.creative?.presentation === "fashion_campaign" && idea.cta && !baseCaption.includes(idea.cta) ? idea.cta : undefined;
+  // Legenda AUTORIZADA pelo cliente (11/12/2026, CMKV-030b): vai como ele escreveu — a chamada da pauta não é anexada por cima
+  // da chamada dele (ficaria com duas chamadas). As travas de fato/promessa já correram no piloto (conferência do texto).
+  const clientCaption = request.captionSource === "cliente" && captionAllowed && typeof request.captionOverride === "string" && request.captionOverride.trim();
+  const campaignCta = !clientCaption && brandConfig.creative?.presentation === "fashion_campaign" && idea.cta && !baseCaption.includes(idea.cta) ? idea.cta : undefined;
   const joinedCaption = campaignCta ? `${baseCaption}\n\n${campaignCta}` : baseCaption;
   // Pauta que PROÍBE URL na legenda (06/12/2026: o Preço Baixo escreve "Nenhuma URL…"): endereço sai da legenda aqui, no
   // último ponto antes de publicar — vale para piloto, refação e recuperação. Restrição da pauta não é preferência.

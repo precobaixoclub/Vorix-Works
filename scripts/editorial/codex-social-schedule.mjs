@@ -30,7 +30,8 @@ import { approvalDimensions, artImprovement, assetCapacityLines, availableStrate
 import { applyImageRoute } from "./ai-providers.mjs";
 import { directCanvas, directImageSize, fallbackSizeFor, directPhotoPrompt, generateDirectImage, imageReserveUsd, resolveImageRoute, RETRYABLE_KINDS } from "./openai-images.mjs";
 import { boxesFromVariants, chooseLogoCorner, copyBoxes, edgeCrowding, mapToFrame, planFrame, sizeRefused } from "./framing.mjs";
-import { adoptReturn, contactSheetFiles, designerBlocked, verifyDerivedProducts, copyDesignFiles, designEvidence, designerContainerSession, designerLimits, designerPreflight, designerPrompt, designerSmokeRender, designerSchema, designPackage, fullAdDirectorLines, fullAdDirectorPrompt, fullAdDirectorSchema, fullAdEvidence, fullAdImageRequest, fullAdOps, fullAdPrompt, fullAdReferences, fullAdSchema, textVerification, transcriptionCheck, withFullAd, IMGTOOL, keepRejectedImages, keptApprovedText, loadDesignSource, missingReferences, ocrTextGaps, prepareDesignKit, referenceProblems, renderDesignKit, repairLogoReferences, restoreProtected, runCapture, sansMarginName, saveDesignSource, snapshotProtected } from "./design-studio.mjs";
+import { authorizedCaptionCleared, loadRecordedRun, parseTextAuthorization, recordedArtMatches, recordedImage, recordedProvider, withAuthorizedTexts } from "./resume-run.mjs";
+import { adoptReturn, contactSheetFiles, designerBlocked, verifyDerivedProducts, copyDesignFiles, designEvidence, designerContainerSession, designerLimits, designerPreflight, designerPrompt, designerSmokeRender, designerSchema, designPackage, fullAdDirectorLines, fullAdDirectorPrompt, fullAdDirectorSchema, fullAdEvidence, fullAdImageRequest, requestTextConsistency, fullAdOps, fullAdPrompt, fullAdReferences, fullAdSchema, textVerification, transcriptionCheck, withFullAd, IMGTOOL, keepRejectedImages, keptApprovedText, loadDesignSource, missingReferences, ocrTextGaps, prepareDesignKit, referenceProblems, renderDesignKit, repairLogoReferences, restoreProtected, runCapture, sansMarginName, saveDesignSource, snapshotProtected } from "./design-studio.mjs";
 
 // RESERVA AUTOMÁTICA (07/12/2026): cota do Codex esgotada (estado gravado) → esta mesma execução roda de novo, já com o
 // Claude do servidor (claudeFallbackEnv), ANTES de qualquer trabalho; saída e código do filho passam direto (o executor de
@@ -158,9 +159,15 @@ const engineArgs = ({ model, effort }) => ["-c", `model_reasoning_effort="${effo
  */
 // 07/12/2026: "claude" = o Claude do SERVIDOR responde as mesmas etapas sem operador (createServerClaude, mesmo contrato do
 // relay) e o designer roda no contêiner isolado com o agente Claude. A cota do Codex não vale para nenhum dos dois.
-const relay = process.env.VORIX_AI_PROVIDER === "relay" ? createRelay({ dir: process.env.VORIX_RELAY_DIR })
+// RETOMADA GRAVADA (11/12/2026, resume-run.mjs): VORIX_RESUME_AUDIT=<auditoria de uma execução> reproduz a peça sem chamada
+// nova — respostas de IA e imagem original vêm da auditoria; o determinístico (enquadramento, logo, OCR, Gate) roda de novo.
+const resumeRun = process.env.VORIX_RESUME_AUDIT ? await loadRecordedRun(process.env.VORIX_RESUME_AUDIT) : undefined;
+// AUTORIZAÇÃO DE TEXTO DO CLIENTE (VORIX_TEXT_AUTHORIZATION=<arquivo>): textos complementares e legenda aprovados por ele.
+const textAuthorization = process.env.VORIX_TEXT_AUTHORIZATION ? parseTextAuthorization(await readFile(process.env.VORIX_TEXT_AUTHORIZATION, "utf8")) : undefined;
+const relay = resumeRun ? recordedProvider(resumeRun)
+  : process.env.VORIX_AI_PROVIDER === "relay" ? createRelay({ dir: process.env.VORIX_RELAY_DIR })
   : process.env.VORIX_AI_PROVIDER === "claude" ? createServerClaude() : undefined;
-const AI_ENGINE = relay?.server ? "claude (servidor)" : relay ? "claude-code (relay)" : "codex";
+const AI_ENGINE = resumeRun ? `retomada gravada (${resumeRun.runId})` : relay?.server ? "claude (servidor)" : relay ? "claude-code (relay)" : "codex";
 // Auditoria (06/12/2026): "codex" no contrato do Diretor quer dizer "a escolha da IA foi mantida" (× override/fallback),
 // não o provedor — no texto da operação mostra o provedor real desta execução.
 const directionDecisionLabel = (decision) => decision === "codex" ? `escolha da IA (${AI_ENGINE}) mantida` : decision === "override" ? "escolha da IA ajustada pelo motor" : decision === "fallback" ? "plano da pauta (sem escolha válida da IA)" : String(decision ?? "");
@@ -367,6 +374,8 @@ async function apiSettle(entry, { stdout, error, ms, threadId, images }) {
  * (não medido ≠ zero). Erro definitivo bloqueia as próximas chamadas de imagem desta execução. Nada é repetido aqui.
  */
 async function generateViaApi({ dir, prompt, references = [], size = directCanvas(imageRoute.model).size, fallbackSize, step = "imagem-api", audit }) {
+  // RETOMADA: a imagem é a ORIGINAL gravada (sha256 conferido) — nenhuma chamada ao gerador, nenhuma reserva, nada pago.
+  if (resumeRun) return recordedImage(resumeRun, step, dir);
   if (imageRoute.route !== "openai_images" || !imageKey) throw Object.assign(new Error("GERACAO_INDISPONIVEL: API direta de imagens não autorizada nesta execução"), { kind: "permissao" });
   if (imageBlocked) throw Object.assign(new Error(`GERACAO_INDISPONIVEL: ${imageBlocked}`), { kind: "permissao" });
   const book = spendBook();
@@ -1123,7 +1132,9 @@ async function runWorkspace(workspaceId) {
       const extraLine = extraImages.length ? `\nIMAGENS FINAIS DESTE PEDIDO (depois das citadas acima): ${extraImages.map((item, index) => `imagem ${screenImages.length + index + 1} = ${item.label}`).join("; ")}.` : "";
       const raw = await reviewWithCodex(jobDir, { images: [...screenImages, ...extraImages.map((item) => item.path)], prompt: note ? `${directionPrompt}\n\n${note}${extraLine}` : directionPrompt, schema: directorSchemaWithOffer(checkFeasibility && (step === "diretor" || step === "diretor-nova-tentativa")), step, engine: CODEX_ENGINE.creative, audit, auditName: `${String(directorCalls).padStart(2, "0")}-${step}` });
       if (raw?.feasibility) { directorFeasibility ??= raw.feasibility; delete raw.feasibility; }
-      const chosen = raw ? await directionFrom(raw) : undefined;
+      // Textos e legenda autorizados pelo cliente entram como texto DECLARADO — a mesma conferência do backend decide.
+      const authorized = textAuthorization && raw ? withAuthorizedTexts(raw, textAuthorization) : raw;
+      const chosen = authorized ? await directionFrom(authorized) : undefined;
       if (chosen?.direction) lastDirectorRaw = raw;
       return chosen?.direction ? { ...chosen, ...(raw?.strategy ? { strategyChoice: raw.strategy } : {}), ...(raw?.full_ad?.image_prompt ? { fullAd: raw.full_ad } : {}) } : undefined;
     };
@@ -1363,17 +1374,18 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
         operations.push({ step: "texto da peça", operation: "required_text", outcome: "kept", detail: `texto do Diretor sem o texto exigido pela pauta (${missing.map((text) => `"${text}"`).join("; ")}) — mantido o texto da pauta`.slice(0, 300) });
         return false;
       }
-      target.screen = { ...target.screen, headline: copy.headline, body: copy.support || undefined, ...(cta ? { cta } : {}), copySource: source };
+      // Textos complementares DECLARADOS e conferidos pelo backend (selo, chamada secundária, tipografia, info comercial).
+      target.screen = { ...target.screen, headline: copy.headline, body: copy.support || undefined, ...(cta ? { cta } : {}), ...(copy.extras?.length ? { extras: copy.extras } : {}), copySource: source };
       return true;
     };
     const directorCopy = direction?.direction?.copy;
     const copyFrom = plan.screens[0]?.screen ? { headline: plan.screens[0].screen.headline, body: plan.screens[0].screen.body } : undefined;
     const copyApplied = applyDirectorCopy(plan.screens[0], directorCopy, "diretor");
     let proposedCaption = !redo && CAPTION_REFINE !== "off" && directorCopy?.caption ? directorCopy.caption : undefined;
-    const copyRecord = directorCopy ? { headline: directorCopy.headline, support: directorCopy.support, rationale: directorCopy.rationale, rejected: directorCopy.rejected ?? [], ...(directorCopy.internalRemoved?.length ? { internalRemoved: directorCopy.internalRemoved } : {}), source: copyApplied ? "diretor" : "pauta",
+    const copyRecord = directorCopy ? { headline: directorCopy.headline, support: directorCopy.support, ...(directorCopy.extras?.length ? { extras: directorCopy.extras } : {}), rationale: directorCopy.rationale, rejected: directorCopy.rejected ?? [], ...(directorCopy.internalRemoved?.length ? { internalRemoved: directorCopy.internalRemoved } : {}), source: copyApplied ? "diretor" : "pauta",
       replaced: copyApplied ? copyFrom : undefined, caption: { mode: CAPTION_REFINE, original: idea.caption ?? "", ...(proposedCaption ? { proposed: proposedCaption, applied: CAPTION_REFINE === "apply" } : { proposed: null }) } } : undefined;
     if (directorCopy) operations.push({ step: "texto da peça", operation: "advertising_copy", engine: "diretor criativo", outcome: copyApplied ? "ok" : "kept",
-      detail: `${copyApplied ? `título: "${directorCopy.headline}"${directorCopy.support ? ` · apoio: "${directorCopy.support}"` : ""}` : "texto da pauta mantido"}${directorCopy.rejected?.length ? ` · descartado: ${directorCopy.rejected.map((item) => `${item.field} (${item.reason})`).join("; ")}` : ""}${directorCopy.internalRemoved?.length ? ` · instrução interna retirada: ${directorCopy.internalRemoved.map((item) => `${item.field} "${item.text}"`).join("; ")}` : ""}${proposedCaption ? ` · legenda proposta (${CAPTION_REFINE})` : ""}`.slice(0, 300) });
+      detail: `${copyApplied ? `título: "${directorCopy.headline}"${directorCopy.support ? ` · apoio: "${directorCopy.support}"` : ""}${directorCopy.extras?.length ? ` · complementares: ${directorCopy.extras.map((item) => `${item.kind} "${item.text}"${item.source === "cliente" ? " (autorizado pelo cliente)" : ""}`).join("; ")}` : ""}` : "texto da pauta mantido"}${directorCopy.rejected?.length ? ` · descartado: ${directorCopy.rejected.map((item) => `${item.field} (${item.reason})`).join("; ")}` : ""}${directorCopy.internalRemoved?.length ? ` · instrução interna retirada: ${directorCopy.internalRemoved.map((item) => `${item.field} "${item.text}"`).join("; ")}` : ""}${proposedCaption ? ` · legenda proposta (${CAPTION_REFINE})` : ""}`.slice(0, 500) });
     // CONTRATO CRIATIVO: o que a peça TEM de entregar, montado uma vez e conferido em cada etapa (ver creative-contract.mjs).
     const contract = buildCreativeContract({ idea, mode: plan.mode, format: idea.format, direction, screens: plan.screens.map((item) => item.screen),
       screensAvailable: (selection.screenCatalog?.length ?? 0) > 0 || plan.screens.some((item) => item.transmitted.some((ref) => ref.role === "software_capture")),
@@ -1383,6 +1395,25 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
     contract.degradations = degradations;
     await ledger.checkpoint("contrato", { contract });
     await audit.record("contrato.json", contract);
+    // AUTORIZAÇÃO DO CLIENTE: o que ele aprovou, o que a conferência aceitou e (retomada) de onde veio cada coisa — com o
+    // histórico da execução original (vereditos e reprovação) preservado neste registro.
+    let clientCaption;
+    if (textAuthorization) {
+      const checked = directorCopy ?? {};
+      const accepted = (checked.extras ?? []).filter((item) => item.source === "cliente").map((item) => item.text);
+      const refused = textAuthorization.texts.filter((item) => !accepted.some((text) => plainText(text) === plainText(item.text)));
+      clientCaption = authorizedCaptionCleared(textAuthorization, checked);
+      await audit.record("autorizacao-cliente.json", { ...textAuthorization, checkedAt: new Date().toISOString(), accepted, refused: refused.map((item) => ({ text: item.text, reasons: (checked.rejected ?? []).filter((entry) => entry.field === "extra" && entry.reason.includes(item.text.slice(0, 20))).map((entry) => entry.reason) })), caption: clientCaption });
+      operations.push({ step: "autorização do cliente", operation: "client_text_authorization", engine: "conferência do backend (sem IA)", outcome: refused.length || clientCaption.ok === false ? "rejected" : "ok",
+        detail: `${textAuthorization.authorizedBy} em ${textAuthorization.authorizedAt}${textAuthorization.channel ? ` (${textAuthorization.channel})` : ""}: ${accepted.length ? `aceitos ${accepted.map((text) => `"${text}"`).join(", ")}` : "nenhum texto"}${refused.length ? ` · recusados ${refused.map((item) => `"${item.text}"`).join(", ")}` : ""}${clientCaption.applies ? ` · legenda ${clientCaption.ok ? "conferida" : `recusada (${clientCaption.reason})`}` : ""}`.slice(0, 600) });
+      if (refused.length || clientCaption.ok === false) throw new Error(`AUTORIZACAO: o que o cliente autorizou não passou na conferência de fatos/promessas — ${[...refused.map((item) => `"${item.text}"`), ...(clientCaption.ok === false ? [`legenda: ${clientCaption.reason}`] : [])].join("; ").slice(0, 300)}; nada foi produzido nem enviado`);
+    }
+    if (resumeRun) {
+      await audit.record("retomada.json", { from: resumeRun.dir, runId: resumeRun.runId, originals: [...resumeRun.originals.entries()].map(([step, item]) => ({ step, file: item.file, sha256: item.sha256, model: item.model, quality: item.quality, sizeReturned: item.sizeReturned, requestId: item.requestId })),
+        compositions: resumeRun.compositions.map((item) => ({ file: item.file, sha256: item.sha256, originalGateFailures: item.failures, reviewVerdict: item.reviewVerdict })), responses: resumeRun.responses.map((item) => ({ file: item.file, step: item.step, model: item.model })) });
+      operations.push({ step: "retomada", operation: "resume_recorded_run", engine: "local (sem IA, sem geração)", outcome: "ok",
+        detail: `execução ${resumeRun.runId}: respostas gravadas ${resumeRun.responses.map((item) => item.step).join(", ")} · imagem original ${[...resumeRun.originals.values()].map((item) => `${item.file} (${item.sha256.slice(0, 12)})`).join(", ")} · veredito original: ${resumeRun.compositions.map((item) => `${item.file} ${item.failures.join(", ") || "aprovada"}`).join("; ")}`.slice(0, 600) });
+    }
     // Cota acabou já na direção: nada de gerar a peça pela metade nem cair em composição sem cena (ver generateAi).
     if (codexQuota && plan.mode !== "physical_product") throw new Error(`COTA_CODEX: ${codexQuota} — peça pausada antes de gerar, para não sair pior.`);
     // REFAÇÃO herda a fonte que o Diretor escolheu na versão reprovada (04/12/2026, Preço Baixo AZ4J: a refação não
@@ -1572,7 +1603,7 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
         // PEÇA COMPLETA (09/12/2026): o gerador FOTOGRAFOU o produto de novo a partir das fotos oficiais — a fidelidade é
         // conferida aqui, elemento por elemento (antes: Quality Gate reprovava por falta de medição de pixels, sem revisão).
         ...(usedProducts.length && fullAd?.product ? [`FIDELIDADE DO PRODUTO FOTOGRAFADO DE NOVO (productFidelity) — imagens ${usedProducts.map((_, index) => productStart + index).join(" e ")}: fotos OFICIAIS de ${usedProducts.map((item) => `${item.key} = ${item.label}`).join("; ")}. A arte é uma fotografia nova (cena, pose, luz e enquadramento livres); compare SÓ o produto, elemento por elemento (cada desenho, palavra e cor da estampa/rótulo/acabamento) e a cor principal e a modelagem/formato. garmentMatches = é o mesmo produto/modelo; fabricColorMatches = mesma cor principal; printElementsMatch = mesmos elementos de estampa/desenho/rótulo; printPositionMatches = no mesmo lugar e proporção. DIFERENÇA MATERIAL (reprova): elemento faltando ou a mais, desenho ou texto trocado, outra cor comercial, estampa em outro lugar, outro tipo de produto. VARIAÇÃO ACEITÁVEL: luz, sombra, ângulo, pose, caimento, dobras, perspectiva, nitidez do traço. productFidelity.verdict = "reject" se e somente se houver diferença material.`] : []),
-        ...(fullAd?.text ? [`LEITURA DO TEXTO (textReading): transcreva EXATAMENTE o que está escrito na imagem 1, letra por letra, com acentos e eventuais erros como estiverem — não corrija nem complete com o texto do contrato. headline = o título como aparece; support = o texto de apoio; cta = a chamada; "" no que não houver. other = qualquer outra palavra desenhada FORA do logo oficial e da estampa/rótulo do próprio produto ("" se nenhuma).`] : []),
+        ...(fullAd?.text ? [`LEITURA DO TEXTO (textReading): transcreva EXATAMENTE o que está escrito na imagem 1, letra por letra, com acentos e eventuais erros como estiverem — não corrija nem complete com o texto do contrato. headline = o título como aparece; support = o texto de apoio; cta = a chamada; "" no que não houver. other = qualquer outra palavra desenhada FORA do logo oficial, da estampa/rótulo do próprio produto e da tela real colada — inclusive os complementares declarados no contrato (selo, chamada secundária), transcritos como aparecem ("" se nenhuma).`] : []),
         // 06/12/2026: a régua do cliente ancora a ESCALA, com papel explícito — nota abaixo do alvo é o piso (o que não basta), não o modelo.
         // 08/12/2026: + avaliações GERAIS do cliente (outra marca: calibram a escala, não o estilo) e peças REPROVADAS por ele.
         ...(anchors.length ? [`RÉGUA DO CLIENTE (ESCALA, NÃO MODELO) — imagens ${anchors.map((_, index) => anchorStart + index).join(", ")}: ${anchors.map((item, index) => `imagem ${anchorStart + index} = ${item.verdict === "reprovada" ? "REPROVADA pelo cliente" : `nota ${item.grade} do cliente`}${item.scope === "geral" ? ` (outra marca${item.brand ? `: ${item.brand}` : ""} — vale só a régua, não o estilo)` : " (esta marca)"}${item.note ? ` ("${item.note}")` : ""} — ${item.verdict === "reprovada" ? "o que NÃO pode ser aprovado de novo" : item.grade < ART_TARGET ? "PISO: o que o cliente considera mediano" : "nível que o cliente aprova"}`).join("; ")}. Use só para calibrar as notas: não copie composição, cena nem tipografia dessas peças — cada peça tem a solução própria do conceito dela.`] : []),
@@ -1744,7 +1775,7 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
       };
       const note = (outcome, detail, extra = {}) => operations.push({ step: `tela ${i + 1}`, operation: "creative_strategy_production", engine: STRATEGIES[id].engine, outcome, durationMs: Date.now() - started, detail: String(detail).slice(0, 600), ...extra });
       const target = plan.screens[i].screen ?? {};
-      const copy = { headline: target.headline ?? "", support: target.body ?? "", cta: target.cta ?? "" };
+      const copy = { headline: target.headline ?? "", support: target.body ?? "", cta: target.cta ?? "", ...(target.extras?.length ? { extras: target.extras } : {}) };
       // Ativos reais: as telas oferecidas ao Diretor (capturas inteiras + leitura OCR) e as fotos oficiais do produto.
       const captures = [];
       for (const item of catalog.slice(0, 6)) {
@@ -1887,8 +1918,15 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
               // pixels") + requisitos fixos (texto exato, área do logo, fidelidade do produto, tela apagada, recorte 4:5).
               // FORMATO FINAL DESDE A ORIGEM (10/12/2026): 4:5 em 1088×1360 quando o modelo aceita tamanho livre — só redução, nada cortado.
               const canvas = directCanvas(imageRoute.model, "4:5");
-              const request = fullAdImageRequest({ direction: directed.image_prompt, copy, brandName: brand.name, logoCorner: directed.logo_corner, frameOffset: directed.frame_offset, screenInsert: directed.screen_insert, products: chosen.map((item) => item.label ?? item.key), palette, canvas, requiredTexts });
+              // MENÇÕES PERMITIDAS entre aspas (vêm do arquivo, não são texto publicitário): marca, produto/estampa e tela real.
+              const mentions = [...inventory.products.flatMap((item) => [item.label, item.key]), ...inventory.captures.flatMap((item) => [item.label, item.key])].filter(Boolean);
+              const request = fullAdImageRequest({ direction: directed.image_prompt, copy, brandName: brand.name, logoCorner: directed.logo_corner, frameOffset: directed.frame_offset, screenInsert: directed.screen_insert, products: chosen.map((item) => item.label ?? item.key), palette, canvas, requiredTexts, mentions });
               await audit.record(`estrategia-peca-pedido-r${round}.txt`, request.prompt);
+              // TEXTO DECLARADO × PEDIDO (11/12/2026, CMKV-030b): frase que pedia texto fora do copy saiu — registrada ANTES do gasto.
+              if (request.undeclared?.length) note("kept", `rodada ${round}: texto não declarado no copy retirado do pedido antes da geração: ${request.undeclared.map((item) => `"${item.quote}"`).join(", ")} — só o texto aprovado é desenhado`);
+              const consistency = requestTextConsistency(request.prompt, { copy, requiredTexts, mentions: [brand.name, ...chosen.map((item) => item.label ?? item.key), ...mentions] });
+              await audit.record(`verificacao-pedido-r${round}.json`, { declared: request.declared, undeclaredRemoved: request.undeclared ?? [], consistency });
+              if (!consistency.ok) throw new Error(`PREFLIGHT: pedido ao gerador inconsistente com o texto aprovado — ${consistency.problems.join("; ").slice(0, 300)} (nada foi gasto)`);
               if (request.removed.length) {
                 await audit.record(`estrategia-peca-limpeza-r${round}.json`, request.removed);
                 note("kept", `rodada ${round}: ${request.removed.length} trecho(s) de diagramação removidos da direção (coordenadas, caixas, percentuais, pixels ou cópia da foto de catálogo) — a composição fica com o gerador`);
@@ -1896,7 +1934,8 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
               try {
                 const refFiles = [...chosen.map((item) => join(kit, "public", item.file)), ...(previousRaw ? [previousRaw] : [])].slice(0, 4);
                 const made = await generateViaApi({ dir: out, prompt: request.prompt, references: refFiles, size: canvas.size, fallbackSize: fallbackSizeFor(canvas.size), step: `imagem-api-peca-r${round}`, audit });
-                note("ok", `rodada ${round}: GPT Image pela API direta (${made.model}, ${made.quality}, pedido ${made.size}${made.returnedSize && made.returnedSize !== made.size ? `, devolvido ${made.returnedSize}` : ""}, ${Math.round(made.ms / 100) / 10} s, ${Number.isFinite(made.cost?.usd) ? `US$ ${made.cost.usd.toFixed(4)}` : "custo não medido"}; referências: ${chosen.map((item) => item.key ?? item.file).join(", ") || "nenhuma"}${previousRaw ? " + versão anterior" : ""})`, { requestId: made.requestId });
+                if (made.resumed) note("ok", `rodada ${round}: RETOMADA — imagem ORIGINAL gravada (${made.model}, ${made.quality}, ${made.returnedSize}, sha256 ${made.sha256.slice(0, 12)}, pedido ${made.requestId ?? "?"}) reaproveitada; nenhuma chamada ao gerador (${made.cost.basis})`, { requestId: made.requestId });
+                else note("ok", `rodada ${round}: GPT Image pela API direta (${made.model}, ${made.quality}, pedido ${made.size}${made.returnedSize && made.returnedSize !== made.size ? `, devolvido ${made.returnedSize}` : ""}, ${Math.round(made.ms / 100) / 10} s, ${Number.isFinite(made.cost?.usd) ? `US$ ${made.cost.usd.toFixed(4)}` : "custo não medido"}; referências: ${chosen.map((item) => item.key ?? item.file).join(", ") || "nenhuma"}${previousRaw ? " + versão anterior" : ""})`, { requestId: made.requestId });
                 if (made.refusedBefore) note("kept", `rodada ${round}: o provedor recusou ${made.refusedBefore.size} (nenhuma imagem, nenhum custo) — gerada em ${made.size}; enquadramento planejado pelo texto lido`);
                 sentProducts = chosen;
                 // REFERÊNCIAS USADAS (evidência sem duplicar arquivo: os ativos ficam na Biblioteca; aqui o id, o arquivo e o sha256).
@@ -2136,6 +2175,13 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
           continue;
         }
         let gated = await gateFor(image, evidence);
+        // RETOMADA: a revisão gravada só vale para a MESMA arte — recomposição diferente (byte a byte) para tudo aqui.
+        if (resumeRun) {
+          const same = recordedArtMatches(resumeRun, gated.image);
+          operations.push({ step: `tela ${i + 1}`, operation: "resume_art_check", engine: "local:sha256 (sem IA)", outcome: same.ok ? "ok" : "rejected",
+            detail: same.ok ? `arte recomposta = arte gravada ${same.recorded} (sha256 ${same.sha256.slice(0, 16)}) — a revisão gravada vale para ela` : `arte recomposta ${same.sha256.slice(0, 16)} ≠ gravadas (${same.known.join("; ")})` });
+          if (!same.ok) throw new Error(`RETOMADA: a arte recomposta (sha256 ${same.sha256.slice(0, 12)}) não é a arte gravada — a revisão gravada não vale para ela; nada foi enviado`);
+        }
         let sceneReview;
         // PENDÊNCIAS QUE A REVISÃO VISUAL RESOLVE (09/12/2026): fidelidade do produto fotografado de novo e texto que o OCR
         // não confirmou não reprovam ANTES da revisão — ela roda e o Gate dá o veredito definitivo com o resultado dela.
@@ -3029,7 +3075,9 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
     if (copyRecord?.caption) Object.assign(copyRecord.caption, { proposed: proposedCaption ?? null, applied: captionApplied, ...(captionVote ? { chosen: captionVote.choice, reason: captionVote.reason } : {}) });
     if (proposedCaption) operations.push({ step: "legenda", operation: "caption_choice", engine: CAPTION_REFINE === "auto" ? "revisão da peça" : `modo ${CAPTION_REFINE}`, outcome: captionApplied ? "ok" : "kept",
       detail: `${captionApplied ? "publicada a proposta do Diretor" : "mantida a do Bolsão"}${captionVote?.reason ? ` — ${captionVote.reason}` : ""}`.slice(0, 300) });
-    const captionExtra = captionApplied ? { captionOverride: proposedCaption } : {};
+    // LEGENDA AUTORIZADA PELO CLIENTE (conferida pelo backend como qualquer texto): vai como ele escreveu, quebras de linha incluídas.
+    const captionExtra = clientCaption?.ok ? { captionOverride: textAuthorization.caption, captionSource: "cliente" } : captionApplied ? { captionOverride: proposedCaption } : {};
+    if (clientCaption?.ok && copyRecord?.caption) Object.assign(copyRecord.caption, { applied: true, source: "cliente", authorizedBy: textAuthorization.authorizedBy, authorizedAt: textAuthorization.authorizedAt });
     const submitted = await submitArt(key, idea, brand, final, qualityReports, { creative, productCodes, bases, ...captionExtra, ...redoExtra });
     // Homologação não envia nada: o registro diz isso (antes ficava "complete/enviada").
     await ledger.finish(homolog ? "homolog" : "complete", { stage: homolog ? "homologacao: nada enviado" : mode === "validate" ? "validada (nada enviado)" : "enviada",
@@ -3070,7 +3118,7 @@ const QUOTA_FILE = join(agentHome, "codex-quota.json");
 const storedQuota = probeImage || API_MODE ? undefined : quotaBlocked(await readQuotaState(QUOTA_FILE));
 if (storedQuota && !relay) { codexQuota = storedQuota; console.error(JSON.stringify({ time: new Date().toISOString(), slot, quota: storedQuota })); }
 // Claude do servidor com a cota gravada ainda valendo: nenhuma chamada (pausa como cota; o executor devolve a refação à fila).
-const claudeStored = relay?.server && !probeImage ? quotaBlocked(await readQuotaState(CLAUDE_QUOTA_FILE)) : undefined;
+const claudeStored = relay?.server && !relay.resumed && !probeImage ? quotaBlocked(await readQuotaState(CLAUDE_QUOTA_FILE)) : undefined;
 if (claudeStored) { codexQuota = `COTA_CLAUDE: ${claudeStored}`; console.error(JSON.stringify({ time: new Date().toISOString(), slot, quota: codexQuota })); }
 // FERRAMENTAS ESSENCIAIS (07/12/2026): ferramenta do servidor ausente é falha de PREPARAÇÃO com o nome dela — antes um
 // "spawn runuser ENOENT" (PATH sem /usr/sbin) virava o e-mail "O Codex precisa ser autorizado novamente".
@@ -3106,7 +3154,13 @@ if (API_MODE && !relay && !probeImage) {
 // recebe estratégias que esta execução executa. Assinatura do Codex = nativa (como antes, sem custo por chamada). Chave da
 // OpenAI ou Claude = só a API direta, e só quando autorizada (prova/contingência desta execução ou a opção do painel,
 // DESLIGADA por padrão). A chave fica só na memória do processo; nunca é registrada.
-if (!probeImage && (API_MODE || relay || String(process.env.VORIX_IMAGE_ROUTE ?? "").toLowerCase() === "openai" || String(process.env.VORIX_IMAGE_ROUTE ?? "").toLowerCase() === "off")) {
+if (resumeRun && !probeImage) {
+  // RETOMADA: a rota é a da imagem gravada (mesmo modelo e qualidade) — sem chave, sem política de gasto, nada pago.
+  const original = [...resumeRun.originals.values()][0];
+  imageRoute = { route: "openai_images", resumed: true, model: original.model, quality: original.quality, purpose: "retomada", reason: `retomada gravada: imagem original de ${resumeRun.runId} (nenhuma chamada paga)` };
+  applyImageRoute(provider, imageRoute);
+  console.error(JSON.stringify({ time: new Date().toISOString(), slot, imageRoute: { route: imageRoute.route, model: imageRoute.model ?? null, quality: imageRoute.quality ?? null, purpose: "retomada", reason: imageRoute.reason } }));
+} else if (!probeImage && (API_MODE || relay || String(process.env.VORIX_IMAGE_ROUTE ?? "").toLowerCase() === "openai" || String(process.env.VORIX_IMAGE_ROUTE ?? "").toLowerCase() === "off")) {
   const policy = API_MODE || relay || process.env.VORIX_IMAGE_ROUTE === "openai" ? await readAiPolicy().catch(() => undefined) : undefined;
   imageRoute = resolveImageRoute({ apiMode: API_MODE, relay: Boolean(relay), policy, purpose: API_MODE ? apiPurpose : relay && process.env.VORIX_API_PURPOSE === "prova" ? "prova" : undefined });
   if (imageRoute.route === "openai_images" && (apiLoginError || toolError)) imageRoute = { route: null, reason: "execução sem preparação válida — nenhuma chamada paga" };

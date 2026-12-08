@@ -89,7 +89,7 @@ test("resumo da execução: chamadas reais do relay com só o total do agente N�
 
 test("piloto: relay só com a chave; produção continua no Codex e sem mudança de comportamento", () => {
   const schedule = readFileSync("scripts/editorial/codex-social-schedule.mjs", "utf8").replace(/\r\n/g, "\n");
-  assert.match(schedule, /const relay = process\.env\.VORIX_AI_PROVIDER === "relay" \? createRelay\(/);
+  assert.match(schedule, /const relay = resumeRun \? recordedProvider\(resumeRun\)\n  : process\.env\.VORIX_AI_PROVIDER === "relay" \? createRelay\(/);
   assert.match(schedule, /: process\.env\.VORIX_AI_PROVIDER === "claude" \? createServerClaude\(\) : undefined;/);
   assert.match(schedule, /if \(codexQuota\) return undefined;\n  if \(relay\) \{/);
   assert.match(schedule, /if \(relay\) throw new Error\("GERACAO_INDISPONIVEL:/);

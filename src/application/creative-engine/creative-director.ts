@@ -668,7 +668,7 @@ export function directionRecord(direction: CreativeDirection) {
     ...(direction.mustShow?.length ? { mustShow: direction.mustShow } : {}),
     // Composição livre: a estrutura (para a variedade) e o resumo (auditoria e memória).
     ...(direction.layout?.spec ? { layout: { signature: layoutSignature(direction.layout.spec).archetype, summary: layoutSummary(direction.layout.spec).slice(0, 400), rationale: direction.layout.spec.rationale, blocking: direction.layout.issues.filter((item) => item.blocking).map((item) => item.code) } } : {}),
-    ...(direction.copy ? { copy: { headline: direction.copy.headline, support: direction.copy.support, captionProposed: Boolean(direction.copy.caption), rejected: direction.copy.rejected } } : {}),
+    ...(direction.copy ? { copy: { headline: direction.copy.headline, support: direction.copy.support, ...(direction.copy.extras?.length ? { extras: direction.copy.extras } : {}), captionProposed: Boolean(direction.copy.caption), rejected: direction.copy.rejected } } : {}),
     // Como a tela apareceu (a memória conta aparelho × janela × sem tela para pedir variedade ao Diretor).
     ...(direction.staging ? { staging: { screenUse: direction.staging.screenUse, ...(direction.staging.device ? { device: direction.staging.device } : {}), slides: direction.staging.slides.map((item) => ({ role: item.role, screenUse: item.screenUse, ...(item.device ? { device: item.device } : {}) })) } } : {}),
   };

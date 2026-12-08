@@ -122,7 +122,9 @@ export function mapToFrame(box, plan) {
 const normWord = (text) => String(text ?? "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^a-z0-9]+/g, "");
 /** Palavras (≥ 3 letras) do texto aprovado — só elas contam como TEXTO da peça (textura e estampa não). */
 export function copyWords(copy = {}) {
-  return [...new Set(["headline", "support", "cta"].flatMap((key) => String(copy?.[key] ?? "").split(/\s+/).map(normWord)).filter((word) => word.length >= 3))];
+  // + os textos complementares declarados (selo, chamada secundária): também são texto da peça — protegidos no enquadramento.
+  const texts = [...["headline", "support", "cta"].map((key) => copy?.[key]), ...(Array.isArray(copy?.extras) ? copy.extras.map((item) => item?.text) : [])];
+  return [...new Set(texts.flatMap((text) => String(text ?? "").split(/\s+/).map(normWord)).filter((word) => word.length >= 3))];
 }
 /** Caixas do OCR que são palavras do texto aprovado (tolerante a uma letra no fim), como `keep` do tipo "text". */
 export function copyBoxes(boxes = [], copy = {}) {

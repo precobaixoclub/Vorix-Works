@@ -318,7 +318,7 @@ export function designPackage({ contractText, concept, layoutIntent, strategyRea
     const contractLines = String(contractText ?? "").split("\n").filter((line) => /^(OBRIGATÓRIOS|RESTRIÇÕES):/.test(line));
     return list([
       ...contractLines,
-      copy ? `TEXTO APROVADO (use EXATAMENTE estas palavras): título "${copy.headline}"${copy.support ? `; apoio "${copy.support}"` : ""}${copy.cta ? `; chamada "${copy.cta}"` : ""}. Nenhuma outra frase de venda.` : "",
+      copy ? `TEXTO APROVADO (use EXATAMENTE estas palavras): título "${copy.headline}"${copy.support ? `; apoio "${copy.support}"` : ""}${copy.cta ? `; chamada "${copy.cta}"` : ""}${copy.extras?.length ? `; complementares declarados (opcionais, exatamente assim): ${copy.extras.map((item) => `${String(item.kind ?? "").replace(/_/g, " ")} "${item.text}"`).join("; ")}` : ""}. Nenhuma outra frase de venda.` : "",
       `CORES DA MARCA: ${colors.join(", ") || "do Perfil da Marca"}.`,
       inventory ? assetsText(inventory) : "",
       `REGRAS DE CONTEÚDO: português do Brasil; sem URL, endereço ou QR code; nada de função, número, preço, depoimento, prazo ou resultado fora da pauta e dos fatos verificados; tela real é sempre a captura (pode recortar, ampliar com nitidez, emoldurar, pôr em perspectiva) — nunca interface inventada ou redesenhada; logo oficial nunca redesenhado, distorcido ou recolorido (fora a versão negativa fornecida).`,
@@ -329,7 +329,7 @@ export function designPackage({ contractText, concept, layoutIntent, strategyRea
     concept?.name || concept?.idea ? `CONCEITO APROVADO PELO DIRETOR CRIATIVO: "${concept.name ?? ""}" — ${concept.idea ?? ""}${concept.hook ? ` Gancho: ${concept.hook}.` : ""}` : "",
     layoutIntent ? `INTENÇÃO DO DIRETOR (hierarquia e peso de cada elemento — ele planejou sem ver a arte; posição, escala exata, recorte, ritmo e grid são decisão SUA, olhando o render): ${compositionIntent(layoutIntent)}` : "",
     strategyReason ? `POR QUE ESTA ESTRATÉGIA: ${strategyReason}` : "",
-    copy ? `TEXTO APROVADO (já conferido contra os fatos; use EXATAMENTE estas palavras — pode quebrar linhas, mudar a caixa e destacar palavras): título "${copy.headline}"${copy.support ? `; apoio "${copy.support}"` : ""}${copy.cta ? `; chamada "${copy.cta}"` : ""}. Nenhuma outra frase de venda. Eles NÃO precisam virar blocos separados empilhados (título, apoio, chamada, logo): título e apoio podem formar um bloco tipográfico só, a chamada pode ser selo, pílula ou assinatura junto ao logo, um texto pode entrar na cena — desde que cada palavra apareça legível.` : "",
+    copy ? `TEXTO APROVADO (já conferido contra os fatos; use EXATAMENTE estas palavras — pode quebrar linhas, mudar a caixa e destacar palavras): título "${copy.headline}"${copy.support ? `; apoio "${copy.support}"` : ""}${copy.cta ? `; chamada "${copy.cta}"` : ""}${copy.extras?.length ? `; complementares declarados (opcionais, exatamente assim): ${copy.extras.map((item) => `${String(item.kind ?? "").replace(/_/g, " ")} "${item.text}"`).join("; ")}` : ""}. Nenhuma outra frase de venda. Eles NÃO precisam virar blocos separados empilhados (título, apoio, chamada, logo): título e apoio podem formar um bloco tipográfico só, a chamada pode ser selo, pílula ou assinatura junto ao logo, um texto pode entrar na cena — desde que cada palavra apareça legível.` : "",
     // Mesma regra de fidelidade comercial da direção, do texto, da legenda e da revisão (creative-contract.mjs).
     ...commercialFidelityLines(facts, { max: 14 }),
     restrictions.length ? `RESTRIÇÕES (valem sempre): ${restrictions.slice(0, 10).join(" | ")}` : "",
@@ -888,6 +888,7 @@ function fullAdRuleLines({ products = [], captures = [] }) {
   return [
     `image_prompt = a DIREÇÃO PUBLICITÁRIA para o gerador (português ou inglês, até ~2.500 caracteres): a ideia visual, o assunto e a ação, a cena, a atmosfera, a luz e a linguagem fotográfica, as cores pelo NOME e o clima da marca, o estilo da tipografia e o acabamento — e COMO o texto vive na imagem (a relação dele com o assunto, a luz e a profundidade da cena; o que conduz o olhar até o título e a chamada): a peça é uma criação só, não uma foto com texto posto na área vazia. É direção de agência, não diagramação: NADA de coordenadas, caixas, percentuais, pixels, grades ou posições exatas — a fotografia, a composição, o enquadramento, a tipografia e o acabamento ficam com o gerador, que trabalha melhor com intenção do que com medidas. O motor acrescenta sozinho o TEXTO EXATO aprovado, a área livre do logo, a regra de fidelidade do produto e o formato: não gaste palavras repetindo isso.`,
     products.length ? `references = as fotos oficiais que o gerador recebe (entre ${products.join(", ")}): só as que mostram o produto desta peça, até 3, a principal primeiro. ${PRODUCT_REFERENCE_RULE}` : `references = [] (não há foto oficial de produto).`,
+    `TEXTO: tudo o que estiver escrito na imagem é o que você declarou no copy (título, apoio, chamada e os complementares em extras — selo, chamada secundária, elemento tipográfico). Na direção, cite entre aspas só esses textos; frase que pede um texto fora do copy é retirada do pedido antes da geração (estampa do produto e tela real vêm do arquivo).`,
     `logo_corner = o canto que fica calmo para o logo oficial (aplicado depois pelo arquivo; se o texto ocupar esse canto, o motor usa outro canto livre). frame_offset = só vale se o gerador não puder entregar o formato final 4:5: a parte preferida do quadro (0 topo, 0.5 centro, 1 base) — o motor enquadra pelo texto lido, nunca cortando o essencial.`,
     captures.length ? `screen_insert: só se a ideia mostrar a tela real — use=true com box (frações 0..1 do quadro final 4:5), material (${captures.join(", ")}), crop (frações da captura, mesma proporção do box) e radius; a captura real é colada ali, exata, e a direção pede só uma tela apagada/lisa nesse lugar. Sem tela: use=false (zeros).` : `screen_insert.use = false (zeros).`,
     `O título da pauta ("Pauta: …") é rótulo interno de organização, e as sugestões de composição e de direção visual da pauta são opcionais: nenhum dos dois decide o conceito, a cena nem o texto da peça.`,
@@ -969,18 +970,65 @@ export function internalNotice(text, requiredTexts = []) {
 }
 
 /**
- * Limpa a direção escrita pelo raciocínio: frases com coordenadas, caixas, percentuais, pixels ou ordem de colar a foto de
- * catálogo saem (ficam registradas); hex da paleta vira o NOME da cor. Determinístico, sem IA. Devolve { text, removed }.
+ * TEXTO DECLARADO × TEXTO PEDIDO AO GERADOR (11/12/2026, prova CMKV-030b: a direção pedia um selo "COLEÇÃO 01" fora do texto
+ * aprovado; o gerador desenhou e o Gate reprovou DEPOIS do gasto). Todo texto visível da peça é declarado no copy (título,
+ * apoio, chamada e os complementares em `extras`). Antes de gastar, a direção é conferida: cada trecho ENTRE ASPAS é um texto
+ * declarado (ou parte dele), o exigido pela pauta, ou uma MENÇÃO ao que vem do arquivo (nome da marca, produto/estampa, tela
+ * real) — senão a frase que pede aquele texto sai do pedido e fica registrada. Proibições ("não escreva 'X'") ficam.
  */
-export function cleanImageDirection(text, { palette = [], requiredTexts = [] } = {}) {
+const plainText = (text) => String(text ?? "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+const QUOTED = /["“”«»]([^"“”«»\n]{1,120})["“”«»]|(?<!\p{L})['‘’]([^'‘’\n]{1,80})['‘’](?!\p{L})/gu;
+// Proibição explícita ("não escreva 'X'", "never write 'X'") — "no" fica de fora (é "em o" em português: "no estilo").
+const NEGATED = /(?<!\p{L})(?:n[ãa]o|nunca|sem|nenhum\w*|evite|jamais|proib\w*|never|without|avoid|don'?t|do not)(?!\p{L})/iu;
+/** Os textos visíveis declarados pelo copy, com o papel de cada um (título, apoio, chamada, complementares). */
+export function declaredTexts(copy = {}) {
+  const roles = { selo_editorial: "selo editorial", chamada_secundaria: "chamada secundária", tipografico: "elemento tipográfico", informacao_comercial: "informação comercial" };
+  return [
+    ...(copy.headline ? [{ role: "título", text: copy.headline }] : []),
+    ...(copy.support ? [{ role: "apoio", text: copy.support }] : []),
+    ...(copy.cta ? [{ role: "chamada", text: copy.cta }] : []),
+    ...(Array.isArray(copy.extras) ? copy.extras : []).filter((item) => String(item?.text ?? "").trim()).map((item) => ({ role: roles[item.kind] ?? "texto complementar", text: String(item.text).trim(), extra: true })),
+  ];
+}
+// A frase fala de TEXTO na imagem (o trecho entre aspas é algo a escrever, não uma cor ou um clima citado).
+const TEXT_CUE = /(?<!\p{L})(?:text\w*|t[íi]tulo|subt[íi]tulo|selo|carimbo|escri\w*|escreva|palavr\w*|frase|letreiro|lettering|letras?|tipogr\w*|legenda|chamada|r[óo]tulo|etiqueta|slogan|manchete|headline|title|label|badge|stamp|says|reads|written|wordmark|n[úu]mero|edi[çc][ãa]o|tag|caption|copy)(?!\p{L})/iu;
+/** Trechos entre aspas que NÃO são texto declarado, exigido ou menção a ativo real. Devolve [{ quote, sentence }]. */
+export function undeclaredQuotes(sentence, { declared = [], mentions = [] } = {}) {
+  const allowed = [...declared, ...mentions].map(plainText).filter(Boolean);
+  const found = [];
+  const textual = TEXT_CUE.test(String(sentence ?? ""));
+  for (const match of String(sentence ?? "").matchAll(QUOTED)) {
+    const quote = (match[1] ?? match[2] ?? "").trim();
+    const plain = plainText(quote);
+    if (!plain || !/[a-z0-9]/.test(plain)) continue;
+    // Só é pedido de texto quando a frase fala de texto ou o trecho vem em CAIXA-ALTA/número (letreiro, selo).
+    const shouted = /\p{Lu}{2}/u.test(quote) && quote === quote.toUpperCase() || /\d/.test(quote);
+    if (!textual && !shouted) continue;
+    if (allowed.some((item) => item === plain || item.includes(plain))) continue;
+    found.push({ quote, sentence: String(sentence).trim().slice(0, 300) });
+  }
+  return found;
+}
+
+/**
+ * Limpa a direção escrita pelo raciocínio: frases com coordenadas, caixas, percentuais, pixels ou ordem de colar a foto de
+ * catálogo saem (ficam registradas); hex da paleta vira o NOME da cor. Com `declared` (os textos do copy): frase que pede um
+ * texto entre aspas fora do declarado também sai (`undeclared`). Determinístico, sem IA. Devolve { text, removed, undeclared }.
+ */
+export function cleanImageDirection(text, { palette = [], requiredTexts = [], declared, mentions = [] } = {}) {
   const names = new Map(palette.filter((color) => /^#[\da-f]{6}$/i.test(color?.hex ?? "")).map((color) => [color.hex.toLowerCase(), color.name ?? color.role ?? "cor da marca"]));
   const removed = [];
+  const undeclared = [];
   const kept = [];
   for (const block of String(text ?? "").split(/\n+/)) {
     const sentences = block.split(/(?<=[.!?;])\s+/).filter((item) => item.trim());
     const out = [];
     for (const sentence of sentences) {
       if (LAYOUT_SPEC.some((pattern) => pattern.test(sentence)) || PIXEL_COPY.test(sentence) || CATALOG_COPY.some((pattern) => pattern.test(sentence)) || internalNotice(sentence, requiredTexts)) { removed.push(sentence.trim().slice(0, 300)); continue; }
+      if (declared && !NEGATED.test(sentence)) {
+        const quotes = undeclaredQuotes(sentence, { declared: [...declared, ...requiredTexts], mentions });
+        if (quotes.length) { removed.push(sentence.trim().slice(0, 300)); undeclared.push(...quotes); continue; }
+      }
       // Hex da paleta vira o NOME da cor; hex fora da paleta sai quando já vem depois de uma palavra ("dourado #C9A227").
       out.push(sentence.replace(/(\p{L})?(\s*)\(?#([\da-f]{6})\)?/giu, (match, letter, space, hex) => {
         const name = names.get(`#${hex.toLowerCase()}`);
@@ -990,7 +1038,7 @@ export function cleanImageDirection(text, { palette = [], requiredTexts = [] } =
     }
     if (out.length) kept.push(out.join(" "));
   }
-  return { text: kept.join("\n").replace(/[ \t]{2,}/g, " ").trim(), removed };
+  return { text: kept.join("\n").replace(/[ \t]{2,}/g, " ").trim(), removed, undeclared };
 }
 
 const CORNER_PT = { top_left: "superior esquerdo", top_right: "superior direito", bottom_left: "inferior esquerdo", bottom_right: "inferior direito" };
@@ -1007,11 +1055,12 @@ function regionWords(box = {}) {
  * escolha criativa — o texto exato aprovado, a área livre do logo oficial, a fidelidade do produto físico pelas
  * referências anexas, o espaço da tela real (quando declarado) e o recorte do formato. Devolve { prompt, removed }.
  */
-export function fullAdImageRequest({ direction, copy = {}, brandName, logoCorner, frameOffset, screenInsert, products = [], palette = [], canvas, requiredTexts = [] }) {
-  const cleaned = cleanImageDirection(direction, { palette, requiredTexts });
+export function fullAdImageRequest({ direction, copy = {}, brandName, logoCorner, frameOffset, screenInsert, products = [], palette = [], canvas, requiredTexts = [], mentions = [] }) {
+  const declared = declaredTexts(copy);
+  const cleaned = cleanImageDirection(direction, { palette, requiredTexts, declared: declared.map((item) => item.text), mentions: [brandName, ...products, ...mentions].filter(Boolean) });
   const offset = Number.isFinite(Number(frameOffset)) ? Number(frameOffset) : 0.5;
   const kept = offset <= 0.25 ? "a parte de cima" : offset >= 0.75 ? "a parte de baixo" : "o centro";
-  const texts = [copy.headline && `título "${copy.headline}"`, copy.support && `apoio "${copy.support}"`, copy.cta && `chamada "${copy.cta}"`].filter(Boolean);
+  const texts = declared.map((item) => `${item.role} "${item.text}"`);
   // FORMATO (10/12/2026): gerada no formato final (canvas exato) = a imagem É a peça, nada é cortado; senão, a faixa 4:5.
   const format = canvas?.exact
     ? `- Anúncio de feed para ${brandName}, no formato final 4:5 (retrato): a imagem gerada é a peça inteira — nada é cortado depois. Texto, produto e rostos com margem de segurança das bordas.`
@@ -1027,7 +1076,23 @@ export function fullAdImageRequest({ direction, copy = {}, brandName, logoCorner
     `- LOGO: não desenhe logotipo, marca nem assinatura; deixe o canto ${CORNER_PT[logoCorner] ?? "inferior direito"} limpo e calmo (cerca de um quarto da largura) — o logo oficial é aplicado depois.`,
     screenInsert?.use ? `- TELA: ${regionWords(screenInsert.box)}, uma tela de aparelho ou janela APAGADA e lisa, sem interface desenhada — a tela real é aplicada depois.` : "- Não desenhe interface de software, site ou tela com conteúdo.",
   ]);
-  return { prompt, removed: cleaned.removed };
+  return { prompt, removed: cleaned.removed, undeclared: cleaned.undeclared, declared };
+}
+
+/**
+ * CONSISTÊNCIA ANTES DE GASTAR (11/12/2026): o pedido final ao gerador × os textos aprovados — cada texto entre aspas do
+ * pedido é declarado/exigido/menção e cada texto declarado está nos requisitos. Problema = o pedido NÃO é enviado.
+ */
+export function requestTextConsistency(prompt, { copy = {}, requiredTexts = [], mentions = [] } = {}) {
+  const declared = declaredTexts(copy);
+  const problems = [];
+  const [direction, requirements = ""] = String(prompt ?? "").split("REQUISITOS FIXOS DA PEÇA:");
+  for (const block of direction.split(/\n+/)) for (const sentence of block.split(/(?<=[.!?;])\s+/)) {
+    if (NEGATED.test(sentence)) continue;
+    for (const item of undeclaredQuotes(sentence, { declared: [...declared.map((entry) => entry.text), ...requiredTexts], mentions })) problems.push(`texto não declarado pedido ao gerador: "${item.quote}"`);
+  }
+  for (const item of declared) if (!requirements.includes(`"${item.text}"`)) problems.push(`texto declarado ausente dos requisitos: ${item.role} "${item.text}"`);
+  return { ok: !problems.length, problems };
 }
 
 /** Fotos oficiais que vão ao gerador: as escolhidas pelo raciocínio (válidas), com a exigida pela pauta primeiro; até 3. */
@@ -1155,6 +1220,9 @@ const spelled = (text) => String(text ?? "").normalize("NFC").toLowerCase().repl
  */
 export function transcriptionCheck(approved, reading, { ocrConfirmed = [] } = {}) {
   if (!reading || typeof reading !== "object") return { mismatch: [], confirmed: [], unavailable: true };
+  // TEXTOS COMPLEMENTARES DECLARADOS (11/12/2026): o selo/chamada secundária aprovados saem de "other" (são texto aprovado);
+  // o que sobra continua sendo texto não aprovado. Declarado e não desenhado não é defeito (o complementar é opcional).
+  const extras = (Array.isArray(approved?.extras) ? approved.extras : []).map((item) => String(item?.text ?? "").trim()).filter(Boolean);
   const labels = { headline: "título", support: "apoio", cta: "chamada" };
   const mismatch = [], confirmed = [];
   for (const field of ["headline", "support", "cta"]) {
@@ -1167,8 +1235,15 @@ export function transcriptionCheck(approved, reading, { ocrConfirmed = [] } = {}
     if (ocrConfirmed.includes(field) && plainWords(got).join(" ") !== plainWords(want).join(" ")) { confirmed.push(field); continue; }
     mismatch.push(got ? `${labels[field]} na arte "${String(reading[field]).slice(0, 160)}" ≠ aprovado "${String(approved[field]).slice(0, 160)}"` : `${labels[field]} aprovado ausente na arte ("${String(approved[field]).slice(0, 160)}")`);
   }
+  let rest = ` ${plainWords(reading.other).join(" ")} `;
+  const extrasRead = [];
+  for (const text of extras) {
+    const words = plainWords(text).join(" ");
+    if (words && rest.includes(` ${words} `)) { rest = rest.replace(` ${words} `, " "); extrasRead.push(text); }
+  }
   const other = String(reading.other ?? "").trim();
-  if (other && plainWords(other).some((word) => word.length >= 2)) mismatch.push(`texto não aprovado desenhado na arte: "${other.slice(0, 160)}"`);
+  if (other && rest.trim().split(" ").some((word) => word.length >= 2)) mismatch.push(`texto não aprovado desenhado na arte: "${(extrasRead.length ? rest.trim() : other).slice(0, 160)}"`);
+  if (extrasRead.length) confirmed.push(...extrasRead.map((text) => `complementar "${text}"`));
   return { mismatch, confirmed };
 }
 

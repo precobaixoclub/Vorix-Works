@@ -19,11 +19,35 @@ export type AdvertisingCopy = {
   /** Pauta em camadas: a CHAMADA escrita pelo Diretor (o destino é da pauta; texto literal só quando o cliente exige). */
   cta?: string;
   rationale?: string;
+  /**
+   * TEXTOS COMPLEMENTARES DECLARADOS (11/12/2026, prova CMKV-030b: o Diretor pediu na direção da imagem um selo "COLEÇÃO 01"
+   * que não estava no texto aprovado — o gerador desenhou e o Gate reprovou depois do gasto). Todo texto publicitário
+   * VISÍVEL além de título, apoio e chamada é declarado aqui, com o tipo e a função, e passa pelas mesmas travas.
+   */
+  extras?: DeclaredExtra[];
   /** Campos descartados e por quê (auditoria). */
-  rejected: Array<{ field: "headline" | "support" | "caption" | "cta"; reason: string }>;
+  rejected: Array<{ field: "headline" | "support" | "caption" | "cta" | "extra"; reason: string }>;
   /** Trechos de instrução INTERNA tirados de um campo que continuou (auditoria). */
-  internalRemoved?: Array<{ field: "headline" | "support" | "caption" | "cta"; text: string }>;
+  internalRemoved?: Array<{ field: "headline" | "support" | "caption" | "cta" | "extra"; text: string }>;
 };
+
+/**
+ * Tipos de texto complementar que o Diretor pode criar. Ficam FORA desta lista (não são texto publicitário do Diretor): o
+ * texto da estampa/rótulo do próprio produto e o da tela real (vêm do arquivo), a instrução interna (nunca aparece) e o
+ * aviso exigido literalmente pela pauta (texto obrigatório, conferido à parte).
+ */
+export const EXTRA_KINDS = ["selo_editorial", "chamada_secundaria", "tipografico", "informacao_comercial"] as const;
+export type ExtraKind = typeof EXTRA_KINDS[number];
+export type DeclaredExtra = { text: string; kind: ExtraKind; purpose?: string; source?: "diretor" | "cliente" };
+export const MAX_EXTRAS = 3;
+
+/**
+ * MARCADOR EDITORIAL (selo/tipografia): "Coleção 01", "Drop 02", "Vol. 3", "Edição 1" — número de EDIÇÃO como recurso de
+ * linguagem, sem unidade, preço, prazo nem quantidade. Fora disso, todo número continua precisando estar na pauta/fatos.
+ * Ranking ("nº 1", "top 10", "mais vendido") nunca é marcador.
+ */
+const EDITION_MARKER_RE = /\b(?:colecao|drop|edicao|ed\.?|vol\.?|volume|capitulo|temporada|parte|ato|serie|issue|look)\s*(?:n[ºo°]\.?\s*|#\s*)?0?\d{1,2}\b(?!\s*(?:%|x\b|vezes|dias?|horas?|min|reais|pecas?|unidades?|anos?|meses?|semanas?))/g;
+const RANKING_RE = /\b(?:n[ºo°]\.?\s*1|numero 1|top \d+|mais vendid\w*|melhor\w*|lider\w*|primeir[oa] lugar|campea\w*|exclusiv\w*)\b/;
 
 /**
  * INSTRUÇÃO INTERNA ≠ TEXTO PUBLICITÁRIO (10/12/2026, prova CMKV-030: a sugestão da pauta "escreva Edição de demonstração"
@@ -68,15 +92,21 @@ export function stripInternalNotices(text: string, requiredTexts: readonly strin
   return { text: cleaned.charAt(0).toUpperCase() + cleaned.slice(1), removed };
 }
 
+/** Textos complementares visíveis (lista vazia quando a peça não tem). */
+export const declaredExtrasSchema = {
+  type: "array", maxItems: MAX_EXTRAS,
+  items: { type: "object", additionalProperties: false, required: ["text", "kind", "purpose"], properties: { text: { type: "string" }, kind: { type: "string", enum: [...EXTRA_KINDS] }, purpose: { type: "string" } } },
+} as const;
+
 export const advertisingCopySchema = {
-  type: "object", additionalProperties: false, required: ["headline", "support", "caption", "rationale"],
-  properties: { headline: { type: "string" }, support: { type: "string" }, caption: { type: "string" }, rationale: { type: "string" } },
+  type: "object", additionalProperties: false, required: ["headline", "support", "caption", "rationale", "extras"],
+  properties: { headline: { type: "string" }, support: { type: "string" }, caption: { type: "string" }, rationale: { type: "string" }, extras: declaredExtrasSchema },
 } as const;
 
 /** Pauta em camadas: + a chamada (cta). */
 export const advertisingCopyWithCtaSchema = {
-  type: "object", additionalProperties: false, required: ["headline", "support", "cta", "caption", "rationale"],
-  properties: { headline: { type: "string" }, support: { type: "string" }, cta: { type: "string" }, caption: { type: "string" }, rationale: { type: "string" } },
+  type: "object", additionalProperties: false, required: ["headline", "support", "cta", "caption", "rationale", "extras"],
+  properties: { headline: { type: "string" }, support: { type: "string" }, cta: { type: "string" }, caption: { type: "string" }, rationale: { type: "string" }, extras: declaredExtrasSchema },
 } as const;
 
 /**
@@ -99,6 +129,8 @@ export function copyBriefLines(input: { slides: number; keyMessage?: string; cap
     `Fale com quem compra, não sobre como a peça foi feita: evite linguagem de bastidor (foto do catálogo, arquivo, captura, recorte, "imagem real", nomes internos) quando ela não acrescenta valor ao consumidor — troque pelo benefício real do produto ou da empresa. Use-a só se a prova de autenticidade for o próprio argumento de venda desta pauta.`,
     // INFORMAÇÃO INTERNA × TEXTO AO CONSUMIDOR (10/12/2026, CMKV-030: "Edição de demonstração" virou o apoio da peça).
     `SEPARE O QUE É DO MOTOR DO QUE É DO CONSUMIDOR: (1) instrução interna (funcionamento do motor e da organização: demonstração, dados fictícios, material de referência, amostra autorizada, uso interno, rótulos da pauta) orienta você e NUNCA vira texto da peça; (2) aviso obrigatório ao consumidor (simulação, imagem ilustrativa, condição comercial, prazo, regra exigida pela pauta) — quando a peça precisa dele para não enganar, ele aparece, claro e adequado, sem esconder nem dramatizar; (3) restrição comercial (o que não prometer, o que evitar) orienta o texto e não aparece; (4) argumento de venda — o que o público ganha — é a matéria do título, do apoio e da chamada.`,
+    // TEXTOS COMPLEMENTARES (11/12/2026, CMKV-030b): autonomia para selo, chamada secundária e tipografia — DECLARADOS.
+    ...(single ? [`extras = os textos publicitários VISÍVEIS além de título, apoio e chamada que a sua criação usa (selo editorial, chamada secundária, elemento tipográfico, informação comercial) — liberdade criativa total, com uma regra: TUDO o que estiver escrito na peça está no copy. Cada um com o texto exato (curto, até 6 palavras), kind e purpose (a função dele na peça); [] quando não houver; até ${MAX_EXTRAS}. Texto que não estiver declarado não é desenhado (a direção da imagem não pode pedir palavra fora do copy). Número só como marcador de edição do conceito ("Coleção 01", "Drop 02") — nunca ranking, quantidade, preço, percentual ou prazo; informacao_comercial (preço, condição, prazo) só exatamente como está na pauta ou nos fatos comprovados. Não entram aqui o texto da estampa/rótulo do próprio produto e o da tela real (vêm do arquivo) nem instrução interna.`] : []),
     // LEGENDA ORIGINAL (07/12/2026): o Diretor era instruído a refinar a legenda sem nunca vê-la.
     ...(input.caption?.trim() ? [`LEGENDA ORIGINAL DA PAUTA (base para o refinamento): "${input.caption.trim().slice(0, 1200)}"`] : []),
     `caption = a legenda da pauta refinada para publicidade, SÓ se houver ganho real (mesmo conteúdo e intenção, mesma chamada; "" para manter a original). Nunca acrescente URL/endereço se a legenda original não tem, nem benefício, função, número, preço, prazo ou promessa que não estejam na pauta ou nos fatos comprovados. rationale = por que esse texto vende para este público.`,
@@ -266,5 +298,49 @@ export function sanitizeAdvertisingCopy(raw: unknown, ctx: { source: string; ori
   const cta = single && typeof value.cta === "string" ? check("cta", clean(value.cta, 200), 60) : undefined;
   const captionText = clean(value.caption, 2600);
   const caption = captionText && norm(captionText) !== norm(ctx.originalCaption ?? "") ? check("caption", captionText, 2200) : undefined;
-  return { ...(headline ? { headline } : {}), ...(support ? { support } : {}), ...(cta ? { cta } : {}), ...(caption ? { caption } : {}), ...(clean(value.rationale, 300) ? { rationale: clean(value.rationale, 300) } : {}), rejected, ...(internalRemoved.length ? { internalRemoved } : {}) };
+  const extras = single && headline ? sanitizeExtras(value.extras, { ...ctx, allowUrl, taken: [headline, support, cta].filter((item): item is string => Boolean(item)) }, rejected, internalRemoved) : [];
+  return { ...(headline ? { headline } : {}), ...(support ? { support } : {}), ...(cta ? { cta } : {}), ...(caption ? { caption } : {}), ...(clean(value.rationale, 300) ? { rationale: clean(value.rationale, 300) } : {}), ...(extras.length ? { extras } : {}), rejected, ...(internalRemoved.length ? { internalRemoved } : {}) };
+}
+
+/**
+ * Confere os textos complementares (Diretor ou autorização do cliente) com as MESMAS travas do título: instrução interna sai,
+ * sem URL proibida, sem número/preço/prazo/promessa fora da pauta e dos fatos, sem orientação de produção. Diferenças: curto
+ * (até 6 palavras / 40 caracteres), tipo declarado e, em selo editorial e elemento tipográfico, o marcador de edição do
+ * conceito ("Coleção 01") não é afirmação comercial — ranking nunca é. Informação comercial não tem exceção nenhuma.
+ */
+export function sanitizeExtras(raw: unknown, ctx: { source: string; allowUrl?: boolean; requiredTexts?: readonly string[]; taken?: readonly string[] },
+  rejected: AdvertisingCopy["rejected"] = [], internalRemoved: NonNullable<AdvertisingCopy["internalRemoved"]> = []): DeclaredExtra[] {
+  const list = Array.isArray(raw) ? raw : [];
+  const out: DeclaredExtra[] = [];
+  const seen = new Set((ctx.taken ?? []).map((item) => norm(item).replace(/[^a-z0-9]+/g, " ").trim()));
+  for (const item of list) {
+    const value = item as Record<string, unknown> | undefined;
+    const text = String(value?.text ?? "").replace(/\s+/g, " ").trim();
+    if (!text) continue;
+    const kind = (EXTRA_KINDS as readonly string[]).includes(String(value?.kind)) ? String(value?.kind) as ExtraKind : undefined;
+    const purpose = String(value?.purpose ?? "").replace(/\s+/g, " ").trim().slice(0, 160);
+    const source = value?.source === "cliente" ? "cliente" as const : "diretor" as const;
+    const reject = (reason: string) => { rejected.push({ field: "extra", reason: `"${text.slice(0, 60)}": ${reason}` }); };
+    if (out.length >= MAX_EXTRAS) { reject(`além do limite de ${MAX_EXTRAS} textos complementares`); continue; }
+    if (!kind) { reject("tipo não declarado (selo_editorial, chamada_secundaria, tipografico ou informacao_comercial)"); continue; }
+    const stripped = stripInternalNotices(text, ctx.requiredTexts ?? []);
+    if (stripped.removed.length) {
+      if (!stripped.text) { reject("instrução interna do motor, não texto para o consumidor"); continue; }
+      internalRemoved.push(...stripped.removed.map((part) => ({ field: "extra" as const, text: part })));
+    }
+    const kept = stripped.text;
+    if (kept.length > 40 || kept.split(" ").length > 6) { reject("longo demais para texto complementar (até 6 palavras / 40 caracteres)"); continue; }
+    if (!ctx.allowUrl && URL_RE.test(kept)) { reject("contém URL/endereço, proibido pela regra da marca"); continue; }
+    const plain = norm(kept);
+    if (RANKING_RE.test(plain)) { reject("ranking/superlativo sem comprovação"); continue; }
+    const editorial = kind === "selo_editorial" || kind === "tipografico";
+    const claim = unsupported(editorial ? plain.replace(EDITION_MARKER_RE, " ") : kept, ctx.source);
+    if (claim) { reject(claim); continue; }
+    if (producerInstruction(kept)) { reject("é orientação de produção, não texto para o público"); continue; }
+    const key = plain.replace(/[^a-z0-9]+/g, " ").trim();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ text: kept, kind, ...(purpose ? { purpose } : {}), source });
+  }
+  return out;
 }

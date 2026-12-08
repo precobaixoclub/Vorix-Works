@@ -458,7 +458,7 @@ test("motor do GPT por etapa: criação no modelo mais capaz (raciocínio alto),
   assert.match(src, /reviewWithCodex\(jobDir, \{ images, prompt, schema, step: "diretor-arte", engine: CODEX_ENGINE\.creative/, "a revisão de arte enxuta também usa o motor de criação");
   assert.doesNotMatch(src, /"exec", "--model", "gpt-6\.2-sol"/, "nenhuma chamada fica sem o motor explícito");
   assert.match(src, /usageStore\.run\(codexUsage, \(\) => runWorkspaceOrNext\(workspaceId, codexUsage, values\)\)/, "consumo separado por marca");
-  assert.match(src, /\.\.\.output, codexUsage \}/, "o consumo sai na linha final de cada marca");
+  assert.match(src, /\.\.\.output, codexUsage(, \.\.\.\(codexUsage\.spend \?[^\n]*)? \}/, "o consumo sai na linha final de cada marca");
 });
 
 test("motor AUTO do GPT: rápido primeiro, forte só com diagnóstico (mesmo defeito voltou) ou refação; cota esgotada para de chamar (04/12 e 07/12/2026)", async () => {

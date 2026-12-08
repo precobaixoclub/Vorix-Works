@@ -29,6 +29,9 @@ import { registerAdminTenantContractRoutes } from "./admin-tenant-contract.route
 import { registerTenantContractGuard } from "../../http/tenant-contract-guard.js";
 import { resolveEffectiveEntitlements } from "../../../../application/billing/entitlement-use-cases.js";
 import { registerAiProvidersRoutes } from "./ai-providers.route.js";
+import { registerEditorialAiRoutes } from "./editorial-ai.route.js";
+import { PostgresEditorialAiRepository } from "../../../../infrastructure/storage/postgres/postgres-editorial-ai-repository.js";
+import { verifyOpenAiKey } from "../../../../infrastructure/ai-providers/openai-key-verifier.js";
 import { registerAssetsRoutes } from "./assets.route.js";
 import { registerProductionSettingsRoutes } from "./production-settings.route.js";
 import { registerEditorialIdeasRoutes } from "./editorial-ideas.route.js";
@@ -1025,6 +1028,14 @@ export async function registerV1Routes(app: FastifyInstance): Promise<void> {
       aiProvidersRepository: identity.aiProvidersRepository,
       aiMediaProviderRegistry: app.zunoContainer.aiMediaProviderRegistry,
       secretManager: app.zunoContainer.secretManager,
+      now: () => new Date(),
+    });
+
+    // Provedores do MOTOR CRIATIVO (08/12/2026): chave dedicada da API da OpenAI, contingência, prioridade, limites e consumo.
+    await registerEditorialAiRoutes(app, {
+      repository: new PostgresEditorialAiRepository(identity.pool),
+      secretManager: app.zunoContainer.secretManager,
+      verifyKey: (apiKey) => verifyOpenAiKey(apiKey),
       now: () => new Date(),
     });
 

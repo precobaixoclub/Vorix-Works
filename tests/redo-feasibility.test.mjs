@@ -141,7 +141,7 @@ test("cota do Claude: a chamada grava o estado e falha como COTA_CLAUDE; o custo
 test("reserva: os dois provedores sem cota = nenhuma alternância (a refação volta à fila sem abrir o piloto)", () => {
   assert.equal(claudeFallbackEnv({}, "cota codex", { claudeReady: false }), undefined);
   const schedule = read("../scripts/editorial/codex-social-schedule.mjs");
-  assert.match(schedule, /claudeReady: existsSync\("\/etc\/vorix-claude\/oauth-token"\) && !quotaBlocked\(await readQuotaState\(CLAUDE_QUOTA_FILE\)/);
+  assert.match(schedule, /const claudeReady = existsSync\("\/etc\/vorix-claude\/oauth-token"\) && !quotaBlocked\(await readQuotaState\(CLAUDE_QUOTA_FILE\)/);
   assert.match(schedule, /if \(\/COTA_CLAUDE\/\.test\(String\(error\?\.message\)\)\) codexQuota \?\?= /);
   assert.match(schedule, /const claudeStored = relay\?\.server && !probeImage \? quotaBlocked\(await readQuotaState\(CLAUDE_QUOTA_FILE\)\)/);
   const redo = read("../scripts/editorial/codex-social-redo.mjs");

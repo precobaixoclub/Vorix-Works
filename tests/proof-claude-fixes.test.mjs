@@ -163,7 +163,7 @@ test("tentativa repetida: mesma reprovação depois da mesma correção para sem
 
 test("cota descoberta é gravada na hora; logo: assinatura completa antes do símbolo sozinho", () => {
   const schedule = read("scripts/editorial/codex-social-schedule.mjs");
-  assert.match(schedule, /function noteQuota\(text\) \{\n\s+if \(codexQuota\) return;\n\s+codexQuota = quotaMessage\(text\);\n\s+if \(codexQuota && !relay && !probeImage\) recordQuotaExhausted\(QUOTA_FILE, codexQuota, \{\}\)/);
+  assert.match(schedule, /function noteQuota\(text\) \{\n\s+if \(codexQuota\) return;\n\s+codexQuota = quotaMessage\(text\);\n(\s+\/\/[^\n]*\n)?\s+if \(codexQuota && !relay && !probeImage && !API_MODE\) recordQuotaExhausted\(QUOTA_FILE, codexQuota, \{\}\)/);
   assert.doesNotMatch(schedule, /codexQuota \?\?= quotaMessage/);
   assert.match(read("scripts/editorial/codex-social-render.mjs"), /\+ Number\(entry\.logo\.variant !== "SYMBOL"\) \* 4/);
 });

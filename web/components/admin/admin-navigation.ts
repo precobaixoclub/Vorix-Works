@@ -1,4 +1,4 @@
-import { Bot, Cpu, CreditCard, Globe, Mail, Mic, Share2, Video } from "lucide-react";
+import { Bot, Cpu, CreditCard, Globe, Mail, Mic, Share2, Sparkles, Video } from "lucide-react";
 import type { HubItem } from "@/components/HubPage";
 
 /**
@@ -8,6 +8,7 @@ import type { HubItem } from "@/components/HubPage";
  */
 export const ADMIN_SETTINGS_ITEMS: HubItem[] = [
   { id: "ai-providers", title: "Provedores de IA", tagline: "Inteligência artificial", description: "Chaves e modelos da OpenAI e do Gemini usados pela IA da plataforma.", icon: Bot, route: "/admin/ai-providers", accent: "violet" },
+  { id: "creative-engine", title: "Provedores do motor criativo", tagline: "Inteligência artificial", description: "Assinatura do Codex, API da OpenAI (contingência paga), Claude, limites financeiros e consumo das produções.", icon: Sparkles, route: "/admin/motor-criativo", accent: "violet" },
   { id: "ai-gateway", title: "Gateway e extração de IA", tagline: "Inteligência artificial", description: "Chave da Anthropic e opções globais do gateway de IA.", icon: Cpu, route: "/admin/settings", accent: "violet" },
   { id: "billing", title: "Cobrança", tagline: "Pagamentos", description: "Credenciais do Mercado Pago usadas nas assinaturas e compras.", icon: CreditCard, route: "/admin/billing-provider", accent: "emerald" },
   { id: "email-notifications", title: "Notificações por e-mail", tagline: "Alertas da plataforma", description: "Configure quem recebe alertas de cadastros, assinaturas e publicações.", icon: Mail, route: "/admin/email-notifications", accent: "amber" },
@@ -37,7 +38,7 @@ export const ADMIN_NAV_GROUPS: AdminNavGroup[] = [
     ],
   },
   { label: "Clientes", items: [{ href: "/admin/tenants", label: "Empresas e planos", matches: exact("/admin/tenants") }] },
-  { label: "Inteligência artificial", items: [setting("ai-providers", "Provedores de IA"), setting("ai-gateway", "Gateway de IA")] },
+  { label: "Inteligência artificial", items: [setting("ai-providers", "Provedores de IA"), setting("creative-engine", "Motor criativo: provedores"), setting("ai-gateway", "Gateway de IA")] },
   { label: "Cobrança e avisos", items: [setting("billing", "Cobrança (Mercado Pago)"), setting("email-notifications", "Notificações por e-mail")] },
   {
     label: "Ferramentas",

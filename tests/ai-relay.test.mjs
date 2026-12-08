@@ -95,7 +95,7 @@ test("piloto: relay só com a chave; produção continua no Codex e sem mudança
   assert.match(schedule, /if \(relay\) throw new Error\("GERACAO_INDISPONIVEL:/);
   // Cota do Codex não vale para o relay e o relay nunca grava o estado da cota do Codex.
   assert.match(schedule, /if \(storedQuota && !relay\) \{ codexQuota = storedQuota;/);
-  assert.match(schedule, /if \(codexQuota && !storedQuota && !probeImage && !relay\) \{/);
+  assert.match(schedule, /if \(codexQuota && !storedQuota && !probeImage && !relay && !API_MODE\) \{/);
   // Registro da prova em pasta própria; envio só para aprovação apenas em validate + homologação.
   assert.match(schedule, /const LEDGER_DIR = process\.env\.VORIX_LEDGER_DIR \|\| join\(agentHome, "run-ledger"\);/);
   assert.match(schedule, /if \(\["1", "hold"\]\.includes\(process\.env\.VORIX_APPROVAL_ONLY\) && mode === "validate"\) \{/);
@@ -233,8 +233,9 @@ test("reserva automática: Codex sem cota → Claude do servidor com o perfil da
   // O piloto troca ANTES de qualquer trabalho (reexecuta com o ambiente somado); o executor de refação não devolve à fila.
   const schedule = readFileSync("scripts/editorial/codex-social-schedule.mjs", "utf8").replace(/\r\n/g, "\n");
   const head = schedule.slice(0, schedule.indexOf("const basedir = "));
-  assert.match(head, /const fallback = claudeFallbackEnv\(process\.env, quotaBlocked\(await readQuotaState\("\/var\/lib\/vorix-codex\/codex-quota\.json"\)/);
+  assert.match(head, /const codexBlocked = quotaBlocked\(await readQuotaState\("\/var\/lib\/vorix-codex\/codex-quota\.json"\)/);
+  assert.match(head, /let fallback = process\.env\.VORIX_CODEX_AUTH \? undefined : claudeFallbackEnv\(process\.env, codexBlocked, \{ claudeReady \}\);/);
   assert.match(head, /spawn\(process\.execPath, process\.argv\.slice\(1\), \{ stdio: "inherit", env: \{ \.\.\.process\.env, \.\.\.fallback \} \}\)/);
   const runner = readFileSync("scripts/editorial/codex-social-redo.mjs", "utf8").replace(/\r\n/g, "\n");
-  assert.match(runner, /: codexBlocked && !claudeFallbackEnv\(process\.env, codexBlocked, \{ claudeReady \}\) \? `COTA_CODEX: \$\{codexBlocked\}/);
+  assert.match(runner, /: codexBlocked && !apiReady && !claudeFallbackEnv\(process\.env, codexBlocked, \{ claudeReady \}\) \? `COTA_CODEX: \$\{codexBlocked\}/);
 });

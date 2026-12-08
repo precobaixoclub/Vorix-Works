@@ -1079,7 +1079,10 @@ export async function designerContainerSession({ agent, kit, out, prompt, deps, 
   let lastWrite = 0, lastCalls = -1;
   await writeStatus(monitor.status());
   const timer = setInterval(() => { const status = monitor.tick(); if (Date.now() - lastWrite > 4000) { lastWrite = Date.now(); writeStatus(status); } }, 2000);
-  let result;
+  // API DA OPENAI (08/12/2026): teto de CUSTO ao vivo da sessão GPT (registro da sessão do Codex em <home>/sessions);
+  // passou do teto → encerra o contêiner como os outros limites (a última versão válida é preservada).
+  const costWatch = agent !== "claude" && typeof codex?.costWatch === "function" ? codex.costWatch({ home, sinceMs: started, onLimit: (reason) => stop(reason) }) : undefined;
+  let result, apiUsage;
   try {
     result = await run("timeout", [String(minutes * 60 + 30), "docker", ...args], { input: prompt, timeoutMs: minutes * 60_000 + 90_000, env,
       onStdout: (chunk) => { monitor.feed(chunk); const status = monitor.status(); if (status.modelCalls !== lastCalls || Date.now() - lastWrite > 4000) { lastCalls = status.modelCalls; lastWrite = Date.now(); writeStatus(status); } } });
@@ -1087,6 +1090,7 @@ export async function designerContainerSession({ agent, kit, out, prompt, deps, 
     clearInterval(timer);
     await run("docker", ["rm", "-f", id]);
     await rm(join(home, "auth.json"), { force: true });
+    if (costWatch) apiUsage = await costWatch.stop().catch(() => undefined);
   }
   const ms = Date.now() - started;
   if (!limitHit && ms > minutes * 60_000) limitHit = { kind: "minutes", value: Math.round(ms / 6000) / 10, limit: minutes };
@@ -1106,7 +1110,7 @@ export async function designerContainerSession({ agent, kit, out, prompt, deps, 
   await keepRejectedImages(source, adoption.rejected, join(out, "recusados"));
   await rm(work, { recursive: true, force: true });
   return { stdout: result.stdout, stderr: result.stderr, code: result.code, ms, ...adoption, returnedText, source: from, limitHit: limitHit ?? null, finalIssues: finalCheck.issues, budget: monitor.status(),
-    ...(agent === "claude" ? { trace: designerTrace(result.stdout) } : {}) };
+    ...(agent === "claude" ? { trace: designerTrace(result.stdout) } : {}), ...(apiUsage ? { apiUsage } : {}) };
 }
 
 /** Copia as imagens recusadas na adoção para `dest` (nome seguro, só PNG/JPEG/WebP) — nunca para o kit. */

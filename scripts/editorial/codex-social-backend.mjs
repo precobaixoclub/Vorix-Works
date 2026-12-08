@@ -1514,7 +1514,105 @@ async function swapVersion() {
   return { replaced: plan.id, awaitingApproval: summarizes(created), imageSha256: sha, slot };
 }
 
+/**
+ * PROVEDORES DO MOTOR (08/12/2026, migração 0217): política do painel, chave da API (só para o login do piloto, nunca em
+ * log), reserva/acerto do gasto com TRAVA (chamadas concorrentes não furam os limites) e o estado em uso para o painel.
+ */
+const EDITORIAL_OPENAI_SECRET = "editorial:openai-api";
+const money = (value) => Math.round(Number(value ?? 0) * 1e6) / 1e6;
+async function aiSettings() {
+  const { rows: [row] } = await db.query("select * from editorial_ai_settings where id='default'");
+  return row;
+}
+/** Usado + reservado (aberto) por janela: execução, dia e mês (fuso do banco, o mesmo do painel). */
+async function aiWindows(client, runId) {
+  const { rows: [row] } = await client.query(`select
+      coalesce(sum(case when run_id=$1 then (case when status='reserved' then estimate_usd else coalesce(cost_usd, estimate_usd) end) end), 0)::float as run,
+      coalesce(sum(case when created_at >= date_trunc('day', now()) then (case when status='reserved' then estimate_usd else coalesce(cost_usd, estimate_usd) end) end), 0)::float as day,
+      coalesce(sum(case when created_at >= date_trunc('month', now()) then (case when status='reserved' then estimate_usd else coalesce(cost_usd, estimate_usd) end) end), 0)::float as month
+    from editorial_ai_spend where created_at >= date_trunc('month', now()) or run_id=$1`, [runId ?? ""]);
+  return row;
+}
+async function aiAction() {
+  if (mode === "ai_provider_policy") {
+    const row = await aiSettings().catch(() => undefined);
+    if (!row) return { available: false };
+    const used = await aiWindows(db, "");
+    const runLimit = Number(row.limit_run_usd);
+    const budgetOk = used.day + runLimit <= Number(row.limit_day_usd) + 1e-9 && used.month + runLimit <= Number(row.limit_month_usd) + 1e-9;
+    return { available: true, contingency: row.api_contingency_enabled === true, priority: row.provider_priority, keyStatus: row.key_status,
+      limits: { run: runLimit, day: Number(row.limit_day_usd), month: Number(row.limit_month_usd) }, used: { day: money(used.day), month: money(used.month) }, budgetOk,
+      ...(budgetOk ? {} : { budgetReason: `usado/reservado hoje US$ ${used.day.toFixed(2)}, no mês US$ ${used.month.toFixed(2)}` }) };
+  }
+  if (mode === "ai_openai_key") {
+    // Só o piloto pede (host do servidor). PROVA: uma pauta, somente aprovação. CONTINGÊNCIA: só com a opção ligada no painel.
+    const row = await aiSettings();
+    requireCondition(row?.key_status === "active", "Chave da API do motor não está ativa no painel");
+    if (request.purpose === "contingencia") requireCondition(row.api_contingency_enabled === true, "Contingência pela API desligada no painel");
+    else requireCondition(request.purpose === "prova" && typeof request.onlyIdea === "string" && request.onlyIdea && request.approvalOnly === true, "Uso da chave fora da prova autorizada (uma pauta, somente aprovação)");
+    const stored = await c.secretManager.get(EDITORIAL_OPENAI_SECRET).catch(() => undefined);
+    requireCondition(typeof stored?.value?.apiKey === "string" && stored.value.apiKey.startsWith("sk-"), "Chave da API do motor ausente no cofre");
+    return { apiKey: stored.value.apiKey };
+  }
+  if (mode === "ai_spend_reserve") {
+    const estimate = money(request.estimate);
+    requireCondition(Number.isFinite(estimate) && estimate > 0 && estimate <= 50, "Reserva inválida");
+    const client = await db.connect();
+    try {
+      await client.query("begin");
+      // Trava única do gasto: reservas concorrentes (marcas em paralelo, refação) são decididas uma de cada vez.
+      await client.query("select pg_advisory_xact_lock(hashtext('editorial_ai_spend'))");
+      const { rows: [row] } = await client.query("select limit_run_usd, limit_day_usd, limit_month_usd from editorial_ai_settings where id='default'");
+      const used = await aiWindows(client, request.runId);
+      const limits = { run: Number(row.limit_run_usd), day: Number(row.limit_day_usd), month: Number(row.limit_month_usd) };
+      for (const [window, label] of [["run", "da execução"], ["day", "do dia"], ["month", "do mês"]]) {
+        if (used[window] + estimate > limits[window] + 1e-9) {
+          await client.query("rollback");
+          return { ok: false, window, used: { run: money(used.run), day: money(used.day), month: money(used.month) }, reason: `limite ${label} (US$ ${limits[window].toFixed(2)}): já usado/reservado US$ ${used[window].toFixed(4)} + esta chamada até US$ ${estimate.toFixed(2)}` };
+        }
+      }
+      const id = `aispend-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+      await client.query(`insert into editorial_ai_spend (id, run_id, workspace_id, idea_id, provider, auth_mode, model, step, format, status, estimate_usd, redo, experimental)
+        values ($1,$2,$3,$4,'codex','api',$5,$6,$7,'reserved',$8,$9,$10)`,
+        [id, String(request.runId ?? "").slice(0, 120) || null, workspaceId ?? null, request.ideaId ?? null, String(request.model ?? "").slice(0, 60) || null, String(request.step ?? "").slice(0, 80) || null, request.format ?? null, estimate, request.redo === true, request.experimental === true]);
+      await client.query("commit");
+      return { ok: true, id, used: { run: money(used.run + estimate), day: money(used.day + estimate), month: money(used.month + estimate) } };
+    } catch (error) {
+      await client.query("rollback").catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+  if (mode === "ai_spend_settle") {
+    const usage = request.usage && typeof request.usage === "object" ? request.usage : {};
+    const int = (value) => Number.isFinite(Number(value)) ? Math.round(Number(value)) : null;
+    const cost = money(request.costUsd);
+    requireCondition(typeof request.id === "string" && Number.isFinite(cost) && cost >= 0, "Acerto inválido");
+    const { rowCount } = await db.query(`update editorial_ai_spend set status='settled', cost_usd=$2, cost_basis=$3, input_tokens=$4, cached_input_tokens=$5, output_tokens=$6, reasoning_tokens=$7,
+        images=$8, duration_ms=$9, error=$10, settled_at=now() where id=$1 and status='reserved'`,
+      [request.id, cost, String(request.costBasis ?? "").slice(0, 300) || null, int(usage.inputTokens), int(usage.cachedInputTokens), int(usage.outputTokens), int(usage.reasoningTokens), int(request.images) ?? 0, int(request.durationMs), request.error ? String(request.error).slice(0, 300) : null]);
+    return { settled: rowCount === 1 };
+  }
+  if (mode === "ai_spend_outcome") {
+    requireCondition(typeof request.runId === "string" && request.runId, "Execução inválida");
+    const { rowCount } = await db.query("update editorial_ai_spend set outcome=$2, outcome_publication_id=coalesce($3, outcome_publication_id) where run_id=$1",
+      [request.runId, String(request.outcome ?? "").slice(0, 120) || null, typeof request.publicationId === "string" ? request.publicationId : null]);
+    return { updated: rowCount };
+  }
+  if (mode === "ai_runtime_report") {
+    const runtime = request.runtime && typeof request.runtime === "object" ? request.runtime : {};
+    const text = JSON.stringify(runtime);
+    requireCondition(text.length <= 8000, "Estado em uso grande demais");
+    await db.query("update editorial_ai_settings set runtime=$1::jsonb where id='default'", [text]);
+    return { reported: true };
+  }
+  throw new Error("Operação de provedores inválida");
+}
+
 async function run() {
+  // Provedores do motor: não dependem de uma marca (a reserva registra a marca quando informada).
+  if (typeof mode === "string" && mode.startsWith("ai_")) return aiAction();
   const brandConfig = brands.get(workspaceId);
   requireCondition(brandConfig, "Workspace fora da automação editorial");
   const accounts = brandConfig.accounts;

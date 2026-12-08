@@ -143,8 +143,13 @@ for (const workspaceId of onlyWorkspace ? workspaces.filter((item) => item === o
     const codexBlocked = job.video || serverClaude ? undefined : quotaBlocked(await readQuotaState(join(agentHome, "codex-quota.json")));
     const claudeBlocked = job.video ? undefined : quotaBlocked(await readQuotaState(join(agentHome, "claude-quota.json")));
     const claudeReady = existsSync("/etc/vorix-claude/oauth-token") && !claudeBlocked;
+    // CONTINGÊNCIA PELA API (08/12/2026): sem o Claude, mas com a contingência ligada no painel (chave ativa e folga), o
+    // piloto troca sozinho para a API — a refação NÃO volta para a fila. Desligada (padrão): exatamente como antes.
+    const apiReady = !serverClaude && codexBlocked && !claudeFallbackEnv(process.env, codexBlocked, { claudeReady }) && !process.env.VORIX_CODEX_AUTH
+      ? await callContainer({ action: "ai_provider_policy" }).then((policy) => policy?.available === true && policy.contingency === true && policy.keyStatus === "active" && policy.budgetOk === true).catch(() => false)
+      : false;
     const quota = serverClaude ? (claudeBlocked ? `COTA_CLAUDE: ${claudeBlocked}` : undefined)
-      : codexBlocked && !claudeFallbackEnv(process.env, codexBlocked, { claudeReady }) ? `COTA_CODEX: ${codexBlocked}${claudeBlocked ? ` | Claude: ${claudeBlocked}` : ""}` : undefined;
+      : codexBlocked && !apiReady && !claudeFallbackEnv(process.env, codexBlocked, { claudeReady }) ? `COTA_CODEX: ${codexBlocked}${claudeBlocked ? ` | Claude: ${claudeBlocked}` : ""}` : undefined;
     if (quota) {
       await callContainer({ workspaceId, action: "finish_redo", jobId: job.id, status: "pending", detail: quota.slice(0, 600) })
         .catch((error) => console.error(JSON.stringify({ workspace: workspaceId, redo: job.id, error: `falha ao devolver à fila: ${error.message}`.slice(0, 300) })));

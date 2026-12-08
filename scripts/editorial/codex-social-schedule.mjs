@@ -19,17 +19,18 @@ import { loadCalibration as loadCalibrationFrom, recordResearchAttempt, research
 import { quotaBlocked, readQuotaState, readRateLimits, recordQuotaExhausted } from "./codex-quota.mjs";
 import { knowledgeForIdea, knowledgeLines, loadBrandKnowledge } from "./brand-knowledge.mjs";
 import { loadCreativeReferences, referenceLines } from "./creative-references.mjs";
-import { createRelay, createServerClaude, NO_PHOTO_LINE, relayModelFor, relayUsageRow } from "./ai-relay.mjs";
+import { feasibilityLines, redoImpediment } from "./redo-feasibility.mjs";
+import { CLAUDE_QUOTA_FILE, claudeLimitState, createRelay, createServerClaude, NO_PHOTO_LINE, relayModelFor, relayUsageRow } from "./ai-relay.mjs";
 import { capabilitiesForBrief, claudeFallbackEnv, describeProvider, directorSchemaFor } from "./ai-providers.mjs";
 import { saveVersion } from "./version-store.mjs";
 import { artImprovement, assetCapacityLines, availableStrategies, commercialProblems, kitAssetGaps, ownKitStrategiesOn, pickStrategy, STRATEGIES, strategyBriefLines, usesOwnProduction, versionChoice, withStrategy } from "./creative-strategies.mjs";
-import { adoptReturn, contactSheetFiles, verifyDerivedProducts, copyDesignFiles, designEvidence, designerContainerSession, designerLimits, designerPreflight, designerPrompt, designerSmokeRender, designerSchema, designPackage, fullAdEvidence, fullAdOps, fullAdPrompt, fullAdSchema, IMGTOOL, keepRejectedImages, keptApprovedText, loadDesignSource, missingReferences, ocrTextGaps, prepareDesignKit, referenceProblems, renderDesignKit, repairLogoReferences, restoreProtected, runCapture, sansMarginName, saveDesignSource, snapshotProtected } from "./design-studio.mjs";
+import { adoptReturn, contactSheetFiles, designerBlocked, verifyDerivedProducts, copyDesignFiles, designEvidence, designerContainerSession, designerLimits, designerPreflight, designerPrompt, designerSmokeRender, designerSchema, designPackage, fullAdEvidence, fullAdOps, fullAdPrompt, fullAdSchema, IMGTOOL, keepRejectedImages, keptApprovedText, loadDesignSource, missingReferences, ocrTextGaps, prepareDesignKit, referenceProblems, renderDesignKit, repairLogoReferences, restoreProtected, runCapture, sansMarginName, saveDesignSource, snapshotProtected } from "./design-studio.mjs";
 
 // RESERVA AUTOMÁTICA (07/12/2026): cota do Codex esgotada (estado gravado) → esta mesma execução roda de novo, já com o
 // Claude do servidor (claudeFallbackEnv), ANTES de qualquer trabalho; saída e código do filho passam direto (o executor de
 // refação lê a última linha). Cota de volta → segue no Codex, sem mudança. VORIX_CLAUDE_FALLBACK=off desliga.
 {
-  const fallback = claudeFallbackEnv(process.env, quotaBlocked(await readQuotaState("/var/lib/vorix-codex/codex-quota.json").catch(() => undefined)), { claudeReady: existsSync("/etc/vorix-claude/oauth-token") });
+  const fallback = claudeFallbackEnv(process.env, quotaBlocked(await readQuotaState("/var/lib/vorix-codex/codex-quota.json").catch(() => undefined)), { claudeReady: existsSync("/etc/vorix-claude/oauth-token") && !quotaBlocked(await readQuotaState(CLAUDE_QUOTA_FILE).catch(() => undefined)) });
   if (fallback) {
     console.error(JSON.stringify({ time: new Date().toISOString(), fallback: "claude (servidor)", reason: fallback.VORIX_AI_FALLBACK_REASON }));
     const child = spawn(process.execPath, process.argv.slice(1), { stdio: "inherit", env: { ...process.env, ...fallback } });
@@ -259,7 +260,7 @@ function recordRelayUsage(step, meta) {
   const row = store[step] ??= { calls: 0, model: meta.model, effort: "relay", inputTokens: null, cachedInputTokens: null, outputTokens: null, totalTokens: null, toolUses: null, measured: usage.measured };
   // null = indisponível (não é zero): só soma o que foi medido.
   const add = (key) => { if (usage[key] !== null) row[key] = (row[key] ?? 0) + usage[key]; };
-  row.calls += 1; for (const key of ["inputTokens", "cachedInputTokens", "outputTokens", "totalTokens", "toolUses", "newInputTokens", "cacheWriteTokens", "thinkingTokens", "turns"]) add(key);
+  row.calls += 1; for (const key of ["inputTokens", "cachedInputTokens", "outputTokens", "totalTokens", "toolUses", "newInputTokens", "cacheWriteTokens", "thinkingTokens", "turns", "costUSD"]) add(key);
   // Chamadas auxiliares do CLI (outro modelo): registradas à parte, nunca somadas ao motor.
   for (const item of usage.auxiliary ?? []) {
     const aux = ((row.auxiliary ??= {})[item.model] ??= { calls: 0, inputTokens: 0, outputTokens: 0 });
@@ -267,7 +268,7 @@ function recordRelayUsage(step, meta) {
   }
   if (row.measured !== usage.measured) row.measured = "misto (ver perCall)";
   (row.perCall ??= []).length < 20 && row.perCall.push({ id: meta.id, total: usage.totalTokens, input: usage.inputTokens, output: usage.outputTokens, cached: usage.cachedInputTokens, ms: meta.durationMs, agentMs: meta.agentMs, toolUses: meta.toolUses,
-    ...(usage.newInputTokens !== null ? { newInput: usage.newInputTokens, cacheWrite: usage.cacheWriteTokens, thinking: usage.thinkingTokens, turns: usage.turns } : {}), ...(usage.auxiliary?.length ? { auxiliary: usage.auxiliary } : {}) });
+    ...(usage.newInputTokens !== null ? { newInput: usage.newInputTokens, cacheWrite: usage.cacheWriteTokens, thinking: usage.thinkingTokens, turns: usage.turns } : {}), ...(usage.costUSD !== null ? { costUSD: usage.costUSD } : {}), ...(usage.auxiliary?.length ? { auxiliary: usage.auxiliary } : {}) });
   Object.defineProperty(store, "lastCall", { value: { inputTokens: usage.inputTokens, cachedInputTokens: usage.cachedInputTokens, outputTokens: usage.outputTokens }, writable: true, configurable: true, enumerable: false });
 }
 const agent = ["-u", "vorix-codex", "--", "env", "-i", "PATH=/usr/local/bin:/usr/bin:/bin", `HOME=${agentHome}`, `CODEX_HOME=${agentHome}/.codex`, executable];
@@ -447,6 +448,8 @@ async function reviewWithCodex(jobDir, { images, prompt, schema: outputSchema, s
     } catch (error) {
       if (audit && auditName) await audit.record(`${auditName}.json`, { step, provider: relay.server ? "claude" : "relay", failed: String(error?.message ?? error).slice(0, 400), prompt: fullPrompt });
       console.error(JSON.stringify({ relay: step, error: String(error?.message ?? error).slice(0, 300) }));
+      // Cota do Claude esgotada: nenhuma outra chamada nesta execução (a peça pausa como cota, sem tentar de novo).
+      if (/COTA_CLAUDE/.test(String(error?.message))) codexQuota ??= String(error.message);
       return undefined;
     }
   }
@@ -549,14 +552,20 @@ const redoSchema = {
     criteria: { type: "array", items: { type: "string" } },
     // O problema é o CONCEITO da imagem (metáfora que não se entende, imagem sem relação com o texto)? Então o Diretor refaz o conceito.
     reconsiderConcept: { type: "boolean" },
+    // VIABILIDADE (07/12/2026, refação RAA-049: ~744 mil tokens gastos para descobrir que faltava a foto pedida): o que a
+    // correção exige, se existe (material da Biblioteca ou ferramenta desta execução) e, se não, o pedido ao cliente.
+    needs: { type: "array", items: { type: "object", additionalProperties: false, required: ["what", "available", "source"], properties: { what: { type: "string" }, available: { type: "boolean" }, source: { type: "string" } } } },
+    blocked: { type: "string" }, materialRequest: { type: "string" },
   },
 };
+redoSchema.required.push("needs", "blocked", "materialRequest");
+
 
 /**
  * O Codex lê o motivo da reprovação (e a arte reprovada) e devolve o que muda na nova versão: o texto da arte,
  * a legenda (só se o motivo falar dela), se troca a peça do catálogo e o ajuste da cena para o gerador.
  */
-async function rewriteForRedo(job) {
+async function rewriteForRedo(job, { inventory } = {}) {
   const dir = await mkdtemp(join(agentHome, "jobs", "redo-"));
   const user = (await readFile("/etc/passwd", "utf8")).split("\n").find(line => line.startsWith("vorix-codex:"))?.split(":");
   try {
@@ -606,6 +615,7 @@ async function rewriteForRedo(job) {
       `- criteria: de 1 a 4 critérios VERIFICÁVEIS OLHANDO a nova arte que provam que o motivo foi resolvido (ex.: "cada tela mostra uma captura diferente", "a tela 2 mostra a tela real de agendamento, não uma ilustração", "a imagem da capa mostra uma pessoa organizando o casamento, ligada ao título"). Nada de gosto ("ficar bonita").${job.reasons?.length > 1 ? " Inclua também critério para os motivos das versões anteriores que ainda se aplicam (nenhum problema já reprovado pode voltar); no máximo 6 critérios." : ""}`,
       `- reconsiderConcept: true só se o problema for a IDEIA da imagem (metáfora difícil de entender, imagem sem relação com o texto, desenho estranho); false se for detalhe (cor, corte, texto, produto, tela repetida).`,
       `Nunca invente preço, promoção, prazo ou característica que não esteja na pauta nem nos fatos verificados da empresa (dizer com outra palavra o que a pauta diz não é inventar).`,
+      ...feasibilityLines(inventory, { imageGeneration: providerCaps.imageGeneration !== false }),
     ].filter(line => line !== undefined).join("\n");
     // A reescrita da refação decide o que muda na arte (texto e imagem): é criação — motor de criação.
     const output = await reviewWithCodex(dir, { images, prompt, schema: redoSchema, step: "refacao", engine: CODEX_ENGINE.creative });
@@ -622,6 +632,7 @@ async function rewriteForRedo(job) {
       codex: { changeText: output.changeText === true, textScreens: screensList(output.textScreens), imageScreens: screensList(output.imageScreens), changeProduct: output.changeProduct === true, captionChanged: Boolean(caption) },
       criteria: redoCriteria(output.criteria, job.reason, previousReasonsOf(job.reasons, job.reason)),
       reconsiderConcept: output.reconsiderConcept === true,
+      feasibility: { needs: Array.isArray(output.needs) ? output.needs.slice(0, 4) : [], impediment: redoImpediment(output) },
     };
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -808,7 +819,15 @@ async function runWorkspace(workspaceId) {
   // Refação: o Codex decide o que muda (texto, legenda, peça, cena) a partir do motivo da reprovação.
   // Validação pendente desta refação (revisor estava indisponível): retoma com a arte guardada — sem reescrever nem gerar.
   const pendingRedo = redoJob && submitting ? await readPendingValidation(redoJob.id) : undefined;
-  const redo = pendingRedo?.redo ?? (redoJob ? await rewriteForRedo(redoJob) : undefined);
+  // Inventário da Biblioteca (sem IA) para a leitura conferir a viabilidade do pedido antes de qualquer produção.
+  const inventory = redoJob && !pendingRedo ? (await callContainer(backend, { workspaceId, action: "asset_inventory" }).catch(() => undefined))?.assets : undefined;
+  const redo = pendingRedo?.redo ?? (redoJob ? await rewriteForRedo(redoJob, { inventory }) : undefined);
+  // IMPEDIMENTO COMPROVADO NA LEITURA: nada de seleção, Diretor nem designer — o executor de refação guarda o pedido como
+  // "aguardando material" e o cliente recebe, uma vez, o pedido do material pelo WhatsApp.
+  if (redo?.feasibility?.impediment) {
+    console.error(JSON.stringify({ workspace: workspaceId, feasibility: { blocked: redo.feasibility.impediment.blocked, missing: redo.feasibility.impediment.missing, needs: redo.feasibility.needs } }));
+    throw new Error(`MATERIAL_PENDENTE: ${redo.feasibility.impediment.request}`);
+  }
   if (redo) console.error(JSON.stringify({ workspace: workspaceId, redoPlan: { headline: redo.text.headline, body: redo.text.body, changeProduct: redo.changeProduct, imageCorrection: redo.imageCorrection, captionChanged: Boolean(redo.caption), criteria: redo.criteria, reconsiderConcept: redo.reconsiderConcept } }));
   // Refação direcionada: o backend cruza o motivo com a leitura do Codex e devolve o escopo (o que muda, o que fica).
   const redoRequest = redo ? { textOverride: redo.text, ...(redoJob.previousCopy?.headline ? { previousCopy: redoJob.previousCopy } : {}), redoReason: redoJob.reason, redoCodex: redo.codex, previousProducts: redoJob.previousProducts ?? [], previousVersionProducts: redoJob.previousVersionProducts ?? [] } : {};
@@ -1524,10 +1543,13 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
         const loaded = await loadDesignSource({ base: designSourceBase, key: redoDesign.key, kit }).catch((error) => ({ found: false, adopted: [], rejected: [{ file: "fonte", reason: String(error?.message ?? error).slice(0, 200) }] }));
         if (redoJob.previousImage) await writeFile(join(kit, "public", "_anterior.jpg"), Buffer.from(redoJob.previousImage, "base64")).catch(() => undefined);
         redoBrief = { reason: redoJob.reason, criteria: redo?.criteria ?? [], keep: redoJob.scopeHint?.unclear ? undefined : redoJob.scopeHint?.kept, change: redoJob.scopeHint?.unclear ? undefined : redoJob.scopeHint?.changed, code: loaded.found && loaded.adopted.some((file) => file.startsWith("src/art/")) };
+        // REFAÇÃO LOCALIZADA: código da versão reprovada no kit e o motivo não pede outro conceito → pedido e pacote enxutos,
+        // perfil de limites próprio (design-studio.mjs: refacao_local).
+        redoBrief.localized = redoBrief.code && !redo?.reconsiderConcept;
         note(loaded.found ? "ok" : "kept", `refação: ${loaded.found ? `código da versão reprovada carregado (${loaded.adopted.length} arquivo(s))` : "código da versão reprovada indisponível — o designer parte da arte reprovada"}${loaded.rejected?.length ? `; recusados: ${loaded.rejected.map((item) => `${item.file} (${item.reason})`).join(", ")}` : ""}`);
       }
       const pkgText = designPackage({ contractText: contractBrief(contract, { screenIndex: i, total: plan.screens.length }), concept: direction?.record, layoutIntent: direction?.layoutSummary, strategyReason: strategy.reason,
-        copy, identity: brand.profile?.identity ?? {}, facts: [...new Set(verifiedFacts.map(String))], memory: [...(planned.spec?.learned ?? []), ...learnedRejections].slice(0, 8), inventory });
+        copy, identity: brand.profile?.identity ?? {}, facts: [...new Set(verifiedFacts.map(String))], memory: [...(planned.spec?.learned ?? []), ...learnedRejections].slice(0, 8), inventory, compact: Boolean(redoBrief?.localized) });
       const byId = Object.fromEntries(captures.map((item) => [item.id, { data: item.data, key: item.key }]));
       // Quality Gate da arte pronta (renderFinishedArt) — 1º sem revisão; aprovado tecnicamente, revisão por critérios e o
       // Gate de novo com ela (o hash confere: a imagem é a mesma).
@@ -1551,12 +1573,13 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
       // Erro mecânico que o reparo determinístico não resolveu → a próxima rodada é o pedido MÍNIMO (modo "mecanico").
       let mechanical = false;
       let lastAnswer;
+      let blockedBy;
       for (let round = 1; round <= STRATEGY_ROUNDS; round += 1) {
         const out = join(root, `rodada-${round}`);
         await mkdir(out, { recursive: true });
         let image, evidence, answer;
         let returnedText, adoption = { adopted: [], rejected: [] };
-        const mode = round === 1 && redoBrief ? "refacao" : improving ? "melhoria" : mechanical ? "mecanico" : fixes.length ? "correcao" : undefined;
+        const mode = round === 1 && redoBrief ? (redoBrief.localized ? "refacao_local" : "refacao") : improving ? "melhoria" : mechanical ? "mecanico" : fixes.length ? "correcao" : undefined;
         mechanical = false;
         try {
           if (id === "peca_completa_ia") {
@@ -1628,12 +1651,18 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
                 let res; try { res = JSON.parse(session.stdout.trim().split("\n").filter((line) => line.startsWith("{")).at(-1) ?? "null"); } catch { res = undefined; }
                 answer = res?.structured_output;
                 if (answer?.concept) lastAnswer = answer;
+                // Limite de uso da assinatura no designer: grava a cota do Claude (a reserva não volta a ele até o horário).
+                const limitState = !answer && (res?.is_error || session.code) ? claudeLimitState(`${res?.result ?? ""} ${String(session.stderr ?? "").slice(-600)}`) : undefined;
+                if (limitState) {
+                  await (await import("./codex-quota.mjs")).writeQuotaState(CLAUDE_QUOTA_FILE, limitState).catch(() => undefined);
+                  codexQuota ??= `COTA_CLAUDE: ${limitState.message} — bloqueada até ${limitState.blockedUntil}`;
+                }
                 // Consumo do designer no contêiner (Claude): o resultado do CLI, com sessão válida ou não (registrado igual).
                 if (res?.usage) {
                   const usage = claudeAsk.claudeUsage(res, session.ms);
                   const detail = claudeAsk.claudeUsageDetail(res);
                   recordRelayUsage(answer ? "designer" : "designer (descartada)", { id: `designer-r${round}`, model: detail.model, inputTokens: usage.inputTokens, cachedInputTokens: usage.cachedInputTokens, outputTokens: usage.outputTokens, totalTokens: usage.inputTokens + usage.outputTokens, toolUses: Math.max(0, detail.turns - 1), agentMs: session.ms,
-                    newInputTokens: detail.newInputTokens, cacheWriteTokens: detail.cacheWriteTokens, thinkingTokens: detail.thinkingTokens, turns: detail.turns, auxiliary: detail.auxiliary });
+                    newInputTokens: detail.newInputTokens, cacheWriteTokens: detail.cacheWriteTokens, thinkingTokens: detail.thinkingTokens, turns: detail.turns, auxiliary: detail.auxiliary, costUSD: detail.costUSD });
                 }
               }
               returnedText = session.returnedText;
@@ -1641,6 +1670,14 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
               if (session.limitHit) note("kept", `designer encerrado pelo executor no limite (${session.limitHit.kind}: ${session.limitHit.value} de ${session.limitHit.limit}) — adotada a ${session.source === "ultima-valida" ? "última versão válida" : "versão final"}`);
               else if (session.source === "ultima-valida") note("kept", `versão final do designer inválida (${session.finalIssues.join("; ").slice(0, 300)}) — adotada a última versão válida`);
               await audit.record(`estrategia-designer-r${round}.json`, { provider: agentName, ms: session.ms, code: session.code, ...adoption, limits, budget: session.budget, limitHit: session.limitHit, source: session.source, finalIssues: session.finalIssues, trace: session.trace ?? null, prompt, response: answer ?? null, stderr: session.stderr.slice(-1500) });
+            }
+            // IMPEDIMENTO DECLARADO (07/12/2026): o designer diz o que falta (material, capacidade, ferramenta) → nenhuma outra
+            // rodada; na refação a execução para com o motivo (o cliente recebe o pedido do material, ver codex-social-redo.mjs).
+            const impediment = designerBlocked(answer);
+            if (impediment) {
+              blockedBy = impediment;
+              operations.push({ step: `tela ${i + 1}`, operation: "designer_blocked", engine: "designer", outcome: "blocked", detail: `rodada ${round}: ${impediment}` });
+              throw new Error(`IMPEDIMENTO: ${impediment}`);
             }
             // Retorno recusado (código fora dos limites, credencial, ativo oficial trocado): a rodada falha com o motivo,
             // que volta ao designer como correção. Imagem recusada só é registrada (o render acusa se faltar).
@@ -1693,7 +1730,7 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
           attempts.push({ attempt: round, archetype: id, outcome: "failed", reason: detail.slice(0, 300) });
           note("failed", `rodada ${round}: ${detail}`);
           // Verificação prévia barrou (aqui ou no operador do relay): problema mecânico previsível — nenhuma nova sessão.
-          if (/^(Relay: )?(COTA|ORCAMENTO_IA|PREFLIGHT)/.test(detail) || codexQuota) break;
+          if (/^(Relay: )?(COTA|ORCAMENTO_IA|PREFLIGHT|IMPEDIMENTO)/.test(detail) || codexQuota) break;
           // Falha mecânica (referência, código recusado, render): a mensagem EXATA (arquivo, linha, o que trocar) vai ao designer.
           fixes = [/^MECANICO: /.test(detail) ? detail.replace(/^MECANICO: /, "").slice(0, 900) : `a rodada anterior falhou: ${detail.slice(0, 400)}`];
           // O código do designer foi adotado e só falta a correção mecânica → pedido mínimo (não a sessão inteira de novo).
@@ -1755,6 +1792,7 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
           ...(sceneReview?.artCritique ? [`[direção de arte] ${sceneReview.artCritique}`] : [])].slice(0, 8);
         if (redoBrief) fixes = [`[refação] motivo do cliente: "${String(redoBrief.reason ?? "").slice(0, 200)}"`, ...fixes].slice(0, 9);
       }
+      if (blockedBy) return { ok: false, strategyFailed: true, attempts, localFixes: [], impediment: blockedBy, reason: `IMPEDIMENTO: ${blockedBy}` };
       if (!best?.gate?.approved) {
         const reason = best ? `${id}: melhor versão (rodada ${best.round}) reprovada — ${(best.gate?.failures ?? []).map((item) => item.code).join(", ") || "sem veredito"}` : `${id}: nenhuma versão produzida (${attempts.map((item) => item.reason).filter(Boolean).join(" | ").slice(0, 300)})`;
         return { ok: false, strategyFailed: true, attempts, localFixes: [], reason, ...(best ? { image: best.image, preview: best.preview, gate: best.gate, sceneReview: best.sceneReview } : {}) };
@@ -2300,6 +2338,8 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
       // ESTRATÉGIA PRÓPRIA (07/12/2026): designer programático, peça completa por IA ou híbrida — escolhida pelo Diretor.
       // Falhou: volta ao caminho de antes nesta mesma tela (VORIX_STRATEGY_FALLBACK=off: a peça para, sem outro caminho).
       const strategyResult = !freeRedo && usesOwnProduction(strategy.id) && singleImage && i === 0 ? await produceStrategy(i, planned, screenHistory).catch((error) => ({ ok: false, strategyFailed: true, attempts: [], localFixes: [], reason: `${strategy.id}: ${String(error?.message ?? error).slice(0, 300)}` })) : undefined;
+      // Refação com impedimento declarado: para aqui (nenhum outro caminho troca o pedido do cliente por outra ideia).
+      if (strategyResult?.impediment && redo) throw new Error(`IMPEDIMENTO: ${strategyResult.impediment}`);
       const strategyStop = Boolean(strategyResult && !strategyResult.ok && process.env.VORIX_STRATEGY_FALLBACK === "off");
       if (strategyResult && !strategyResult.ok) operations.push({ step: `tela ${i + 1}`, operation: "creative_strategy", engine: "piloto", outcome: strategyStop ? "rejected" : "kept", detail: `${strategyResult.reason} — ${strategyStop ? "peça parada (sem caminho alternativo nesta execução)" : "segue pelo caminho anterior"}`.slice(0, 600) });
       const freeChoice = freeRedo || strategyResult?.ok || strategyStop ? { use: false, why: "estratégia própria" } : freeLayoutFor(planned);
@@ -2575,6 +2615,9 @@ const targets = workspace ? [workspace] : workspaces;
 const QUOTA_FILE = join(agentHome, "codex-quota.json");
 const storedQuota = probeImage ? undefined : quotaBlocked(await readQuotaState(QUOTA_FILE));
 if (storedQuota && !relay) { codexQuota = storedQuota; console.error(JSON.stringify({ time: new Date().toISOString(), slot, quota: storedQuota })); }
+// Claude do servidor com a cota gravada ainda valendo: nenhuma chamada (pausa como cota; o executor devolve a refação à fila).
+const claudeStored = relay?.server && !probeImage ? quotaBlocked(await readQuotaState(CLAUDE_QUOTA_FILE)) : undefined;
+if (claudeStored) { codexQuota = `COTA_CLAUDE: ${claudeStored}`; console.error(JSON.stringify({ time: new Date().toISOString(), slot, quota: codexQuota })); }
 // FERRAMENTAS ESSENCIAIS (07/12/2026): ferramenta do servidor ausente é falha de PREPARAÇÃO com o nome dela — antes um
 // "spawn runuser ENOENT" (PATH sem /usr/sbin) virava o e-mail "O Codex precisa ser autorizado novamente".
 const toolProblems = submitting && !probeImage ? await essentialToolProblems({ codex: !relay }) : [];
@@ -2617,7 +2660,7 @@ for (const pair of [targets.slice(0,2), targets.slice(2)]) {
       console.error(JSON.stringify({ time: new Date().toISOString(), ...values, error: error.message.replace(/([?&]sig=)[^&\s]+/g, "$1[redacted]") }));
       process.exitCode = 1;
       // Reprovação do Quality Gate já gerou o alerta de revisão (único por pauta).
-      if (submitting && !/^(?:QUALITY_GATE|REFACAO_NAO_COMPROVADA|REFACAO_VALIDACAO_PENDENTE):/.test(error.message)) {
+      if (submitting && !/^(?:QUALITY_GATE|REFACAO_NAO_COMPROVADA|REFACAO_VALIDACAO_PENDENTE|MATERIAL_PENDENTE|IMPEDIMENTO):/.test(error.message)) {
         await callContainer(backend, { workspaceId, slot, action: "report_failure", code: authError ? "codex_auth" : "preparation", ...(/^PREFLIGHT:/.test(error.message) ? { detail: error.message.replace(/^PREFLIGHT:\s*/, "") } : {}) })
           .catch(() => console.error(JSON.stringify({ ...values, error: "Falha ao registrar o alerta por e-mail" })));
       }

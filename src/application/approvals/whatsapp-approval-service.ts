@@ -48,6 +48,8 @@ export interface WhatsappApprovalRepositoryPort {
   /** Refações que falharam e ainda não foram avisadas ao aprovador (com o pedido original para saber para quem). */
   listFailedRedosToNotify?(limit: number): Promise<Array<{ id: string; workspaceId: string; detail?: string; connectionId: string; approverPhone: string }>>;
   markRedoNotified?(id: string): Promise<void>;
+  /** Refação parada por falta de material (detail MATERIAL_PENDENTE: <pedido>), ainda não avisada. */
+  listMaterialRequestsToNotify?(limit: number): Promise<Array<{ id: string; workspaceId: string; request: string; connectionId: string; approverPhone: string }>>;
   listMembers(tenantId: string): Promise<ApprovalMember[]>;
   /** Publicações aguardando aprovação em marcas com a regra ligada e ainda sem pedido. */
   listPublicationsToRequest(limit: number): Promise<Array<{ tenantId: string; workspaceId: string; publicationId: string }>>;
@@ -459,7 +461,24 @@ export class WhatsappApprovalService {
       .catch((error) => { this.deps.log?.(`ideias publicadas não marcadas como feitas: ${error instanceof Error ? error.message : error}`); return 0; });
     const redoFailures = await this.notifyFailedRedos()
       .catch((error) => { this.deps.log?.(`aviso de refação não enviado: ${error instanceof Error ? error.message : error}`); return 0; });
-    return { sent, applied, expired, completed, redoFailures };
+    const materialRequests = await this.notifyMaterialRequests()
+      .catch((error) => { this.deps.log?.(`pedido de material não enviado: ${error instanceof Error ? error.message : error}`); return 0; });
+    return { sent, applied, expired, completed, redoFailures, materialRequests };
+  }
+
+  /**
+   * Refação que precisa de um material que a marca não tem (07/12/2026): o motor parou ANTES do designer e disse o que
+   * falta; o aprovador recebe o pedido uma vez (um pedido novo, com outro texto, avisa de novo). A refação fica na fila e
+   * continua sozinha quando o material chega na biblioteca — o motivo da reprovação e o progresso ficam guardados.
+   */
+  async notifyMaterialRequests(): Promise<number> {
+    const pending = await this.deps.repository.listMaterialRequestsToNotify?.(10) ?? [];
+    for (const redo of pending) {
+      const brand = (await this.deps.workspaces.getById(redo.workspaceId))?.name ?? "marca";
+      await this.sendText(redo.connectionId, redo.approverPhone, approvalAckText.materialNeeded(brand, redo.request)).catch(() => undefined);
+      await this.deps.repository.markRedoNotified?.(redo.id);
+    }
+    return pending.length;
   }
 
   /** Refação que não deu certo (Quality Gate, Codex indisponível…): avisa o aprovador uma vez; a ideia já está no Bolsão. */

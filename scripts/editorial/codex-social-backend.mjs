@@ -761,7 +761,11 @@ async function claimRedo(onlyId) {
       where n.tenant_id=r.tenant_id and n.workspace_id=r.workspace_id and n.idea_id=r.idea_id and n.status='pending' and n.created_at > r.created_at)`, [tenantId, workspaceId]);
   const { rows: [job] } = await db.query(`update publication_redo_requests set status='running', updated_at=now() where id = (
       select id from publication_redo_requests where tenant_id=$1 and workspace_id=$2 and status='pending' and ($3::text is null or id=$3)
-        and not ((coalesce(detail, '') like 'COTA_CODEX%' or coalesce(detail, '') like 'VALIDACAO_PENDENTE%') and updated_at > now() - interval '30 minutes') order by created_at limit 1 for update skip locked)
+        and not ((coalesce(detail, '') like 'COTA_CODEX%' or coalesce(detail, '') like 'COTA_CLAUDE%' or coalesce(detail, '') like 'VALIDACAO_PENDENTE%') and updated_at > now() - interval '30 minutes')
+        -- AGUARDANDO MATERIAL (07/12/2026): só volta quando a Biblioteca da marca recebe material novo depois do pedido.
+        and not (coalesce(detail, '') like 'MATERIAL_PENDENTE%' and not exists (select 1 from assets a join asset_libraries l on l.id=a.library_id
+          where l.workspace_id=publication_redo_requests.workspace_id and a.status='active' and greatest(a.created_at, a.updated_at) > publication_redo_requests.updated_at))
+        order by created_at limit 1 for update skip locked)
     returning id, publication_id, idea_id, reason, attempt, slot`, [tenantId, workspaceId, typeof onlyId === "string" ? onlyId : null]);
   if (!job) return { job: null };
   const idea = await c.editorialIdeaRepository.get(workspaceId, job.idea_id);
@@ -1521,6 +1525,14 @@ async function run() {
   if (typeof mode === "string" && mode.startsWith("video_")) return videoAction(workspace, brandConfig);
   // Consulta (só leitura): o que a marca já ensinou ao piloto.
   if (mode === "memory") return { brand: workspace.name, memory: memorySummary(await brandMemory()) };
+  // INVENTÁRIO DE MATERIAIS (07/12/2026, viabilidade antes da produção): o que a Biblioteca da marca tem — nome, tipo e a
+  // orientação que o cliente escreveu. Só leitura; a leitura da refação confere com ele se o pedido pode ser atendido.
+  if (mode === "asset_inventory") {
+    const { rows } = await db.query(`select a.name, a.kind, a.material_type, a.tags, a.ai_instructions, a.usage_rule from assets a join asset_libraries l on l.id=a.library_id
+      where l.workspace_id=$1 and a.status='active' order by a.created_at desc limit 80`, [workspaceId]);
+    return { assets: rows.map((row) => ({ name: String(row.name ?? "").slice(0, 90), kind: row.kind ?? "", type: row.material_type ?? "",
+      notes: [row.ai_instructions, row.usage_rule].filter(Boolean).join(" ").replace(/\s+/g, " ").trim().slice(0, 160) })) };
+  }
   if (mode === "metrics") {
     // Somente leitura: aprovações decididas + refações desta marca na janela pedida (padrão 30 dias, máx. 120).
     const days = Math.min(120, Math.max(1, Number(request.days) || 30));
@@ -1537,8 +1549,11 @@ async function run() {
   if (mode === "finish_redo") {
     // "pending" = sem cota do Codex ou validação pendente (revisor indisponível, arte guardada): a refação volta para a
     // fila (sem aviso de falha ao cliente) e é retomada a cada 30 min.
-    requireCondition(typeof request.jobId === "string" && (["done", "failed"].includes(request.status) || (request.status === "pending" && /^(?:COTA_CODEX|VALIDACAO_PENDENTE)/.test(String(request.detail ?? "")))), "Conclusão de refação inválida");
-    await db.query(`update publication_redo_requests set status=$3, detail=$4, updated_at=now() where id=$1 and workspace_id=$2 and status='running'`,
+    requireCondition(typeof request.jobId === "string" && (["done", "failed"].includes(request.status) || (request.status === "pending" && /^(?:COTA_CODEX|COTA_CLAUDE|VALIDACAO_PENDENTE|MATERIAL_PENDENTE)/.test(String(request.detail ?? "")))), "Conclusão de refação inválida");
+    // Pedido de material: o aviso no WhatsApp sai UMA vez por refação (notified_at) — uma nova leitura que reescreve o pedido
+    // com outras palavras não duplica a mensagem ao cliente.
+    await db.query(`update publication_redo_requests set status=$3, detail=$4, updated_at=now()
+      where id=$1 and workspace_id=$2 and status='running'`,
       [request.jobId, workspaceId, request.status, typeof request.detail === "string" ? redactSecrets(request.detail).slice(0, 600) : null]);
     return { finished: true };
   }

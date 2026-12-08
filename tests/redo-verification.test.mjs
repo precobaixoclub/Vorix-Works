@@ -87,11 +87,11 @@ test("piloto: revisor indisponível guarda a arte (validação pendente) e a ret
   const backend = fs.readFileSync("scripts/editorial/codex-social-backend.mjs", "utf8");
   assert.match(schedule, /if \(decision === "pending_validation"\) \{[\s\S]{0,400}writeFile\(pendingFile\(redoJob\.id\)[\s\S]{0,300}throw new Error\("REFACAO_VALIDACAO_PENDENTE:/);
   assert.match(schedule, /const pendingRedo = redoJob && submitting \? await readPendingValidation\(redoJob\.id\) : undefined;/);
-  assert.match(schedule, /const redo = pendingRedo\?\.redo \?\? \(redoJob \? await rewriteForRedo\(redoJob\) : undefined\);/, "retomada não reescreve");
+  assert.match(schedule, /const redo = pendingRedo\?\.redo \?\? \(redoJob \? await rewriteForRedo\(redoJob, \{ inventory \}\) : undefined\);/, "retomada não reescreve");
   assert.match(schedule, /if \(pendingRedo\) \{[\s\S]{0,900}await proveCorrection\([\s\S]{0,700}return await submitArt\(/, "retomada: prova e envio, sem gerar");
-  assert.match(schedule, /QUALITY_GATE\|REFACAO_NAO_COMPROVADA\|REFACAO_VALIDACAO_PENDENTE\):/, "validação pendente não dispara e-mail de falha");
+  assert.match(schedule, /QUALITY_GATE\|REFACAO_NAO_COMPROVADA\|REFACAO_VALIDACAO_PENDENTE\|MATERIAL_PENDENTE\|IMPEDIMENTO\):/, "validação pendente e falta de material não disparam e-mail de falha");
   assert.match(redo, /REFACAO_VALIDACAO_PENDENTE[\s\S]{0,200}status: "pending", detail: `VALIDACAO_PENDENTE:/);
-  assert.match(backend, /\^\(\?:COTA_CODEX\|VALIDACAO_PENDENTE\)/, "o backend aceita devolver à fila só nesses dois casos");
+  assert.match(backend, /\^\(\?:COTA_CODEX\|COTA_CLAUDE\|VALIDACAO_PENDENTE\|MATERIAL_PENDENTE\)/, "o backend aceita devolver à fila só nesses casos (cota, validação, material)");
   assert.match(backend, /like 'VALIDACAO_PENDENTE%'\) and updated_at > now\(\) - interval '30 minutes'/, "retomada a cada 30 min, sem concorrência");
   // Motivos anteriores da pauta chegam ao gerador, à revisão da cena, aos critérios e ao revisor da prova.
   assert.match(schedule, /MOTIVOS DE VERSÕES ANTERIORES DESTA PAUTA/);

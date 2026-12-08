@@ -41,6 +41,15 @@ async function callContainer(request) {
   return JSON.parse(result.stdout.trim().split("\n").at(-1));
 }
 
+/**
+ * Impedimento na saída do piloto (puro): MATERIAL_PENDENTE (leitura provou que falta material — já é o pedido ao cliente) ou
+ * IMPEDIMENTO (o designer declarou o que falta). Devolve o texto do pedido ou undefined.
+ */
+function materialPending(stderr) {
+  const found = String(stderr ?? "").match(/(?:MATERIAL_PENDENTE|IMPEDIMENTO): ([^"\n\\]{8,400})/);
+  return found ? found[1].trim() : undefined;
+}
+
 const minutesUntil = (slot) => (Date.parse(`${slot}:00-03:00`) - Date.now()) / 60000;
 
 /**
@@ -83,10 +92,15 @@ for (const workspaceId of onlyWorkspace ? workspaces.filter((item) => item === o
     // o piloto — antes cada retomada (a cada 30 min) abria um processo só para descobrir a cota de novo. Vídeo segue.
     // RESERVA AUTOMÁTICA (07/12/2026): com o Claude do servidor disponível, a refação de imagem NÃO volta para a fila — o
     // piloto troca sozinho de provedor (claudeFallbackEnv). Sem o Claude (ou VORIX_CLAUDE_FALLBACK=off), segue como antes.
+    // COTA DO CLAUDE (07/12/2026): estado gravado pelo próprio Claude (ai-relay.mjs). Os dois sem cota = a refação volta
+    // para a fila SEM abrir o piloto (nada de alternar entre provedores indisponíveis); a fila tenta de novo em 30 min.
     const codexBlocked = job.video || serverClaude ? undefined : quotaBlocked(await readQuotaState(join(agentHome, "codex-quota.json")));
-    const quota = codexBlocked && !claudeFallbackEnv(process.env, codexBlocked, { claudeReady: existsSync("/etc/vorix-claude/oauth-token") }) ? codexBlocked : undefined;
+    const claudeBlocked = job.video ? undefined : quotaBlocked(await readQuotaState(join(agentHome, "claude-quota.json")));
+    const claudeReady = existsSync("/etc/vorix-claude/oauth-token") && !claudeBlocked;
+    const quota = serverClaude ? (claudeBlocked ? `COTA_CLAUDE: ${claudeBlocked}` : undefined)
+      : codexBlocked && !claudeFallbackEnv(process.env, codexBlocked, { claudeReady }) ? `COTA_CODEX: ${codexBlocked}${claudeBlocked ? ` | Claude: ${claudeBlocked}` : ""}` : undefined;
     if (quota) {
-      await callContainer({ workspaceId, action: "finish_redo", jobId: job.id, status: "pending", detail: `COTA_CODEX: ${quota}`.slice(0, 600) })
+      await callContainer({ workspaceId, action: "finish_redo", jobId: job.id, status: "pending", detail: quota.slice(0, 600) })
         .catch((error) => console.error(JSON.stringify({ workspace: workspaceId, redo: job.id, error: `falha ao devolver à fila: ${error.message}`.slice(0, 300) })));
       break;
     }
@@ -101,9 +115,12 @@ for (const workspaceId of onlyWorkspace ? workspaces.filter((item) => item === o
         timeout: 40 * 60000, env: { ...process.env, VORIX_EDITORIAL_IDEA: job.idea.externalId ?? job.idea.id, VORIX_REDO_JOB: file, ...(slotDate ? { VORIX_SLOT_DATE: slotDate } : {}) },
       });
       let result = await runOnce();
+      // IMPEDIMENTO (07/12/2026): a leitura provou que falta material (MATERIAL_PENDENTE) ou o designer declarou o que falta
+      // (IMPEDIMENTO) → nenhuma nova tentativa; o pedido fica aguardando material (ver o fim deste laço).
+      const impediment = !video && result.code !== 0 ? materialPending(result.stderr) : undefined;
       // PROVA DE CORREÇÃO: a refação não resolveu o motivo (o revisor comparou antes × depois) → UMA nova tentativa com o
       // que faltou. Na segunda, o piloto manda para revisão manual em vez de reenviar (ver redo-verification.mjs).
-      const unproven = !video && result.code !== 0 ? result.stderr.match(/REFACAO_NAO_COMPROVADA: ([^"\n]{1,400})/) : null;
+      const unproven = !video && !impediment && result.code !== 0 ? result.stderr.match(/REFACAO_NAO_COMPROVADA: ([^"\n]{1,400})/) : null;
       if (unproven) {
         console.error(JSON.stringify({ workspace: workspaceId, redo: job.id, retry: "refação não comprovada", feedback: unproven[1].slice(0, 300) }));
         await writeFile(file, JSON.stringify({ ...job, verifyFeedback: unproven[1].slice(0, 400) }), { mode: 0o600 });
@@ -118,6 +135,7 @@ for (const workspaceId of onlyWorkspace ? workspaces.filter((item) => item === o
         failure = (message || `a refação terminou sem publicação (${last.slice(0, 200)})`).replace(/^QUALITY_GATE:\s*/, "")
           .split("\n")[0].replace(/\bError:\s*/g, "").replace(/\bQUALITY_[A-Z_]+:\s*/g, "").trim();
         console.error(JSON.stringify({ workspace: workspaceId, redo: job.id, stderr: result.stderr.trim().split("\n").slice(-25).join("\n").slice(0, 4000) }));
+        if (impediment) failure = `MATERIAL_PENDENTE: ${impediment}`;
       }
       console.log(JSON.stringify({ time: new Date().toISOString(), workspace: workspaceId, redo: job.id, attempt: job.attempt, mode, hour, ok: !failure, ...(failure ? { error: failure.slice(0, 400) } : {}) }));
     } catch (error) {
@@ -129,6 +147,19 @@ for (const workspaceId of onlyWorkspace ? workspaces.filter((item) => item === o
     // verificação — a refação volta para a fila e a próxima rodada só confere e envia (sem gerar de novo).
     if (failure && /REFACAO_VALIDACAO_PENDENTE/.test(failure)) {
       await callContainer({ workspaceId, action: "finish_redo", jobId: job.id, status: "pending", detail: `VALIDACAO_PENDENTE: ${failure.replace(/^.*REFACAO_VALIDACAO_PENDENTE:\s*/, "")}`.slice(0, 600) })
+        .catch((error) => console.error(JSON.stringify({ workspace: workspaceId, redo: job.id, error: `falha ao devolver à fila: ${error.message}`.slice(0, 300) })));
+      break;
+    }
+    // AGUARDANDO MATERIAL: a refação NÃO falha nem volta ao Bolsão — fica pendente com o pedido do material; o aprovador
+    // recebe o pedido uma vez pelo WhatsApp e ela só volta quando a Biblioteca receber material novo (claim_redo).
+    if (failure && /^MATERIAL_PENDENTE: /.test(failure)) {
+      await callContainer({ workspaceId, action: "finish_redo", jobId: job.id, status: "pending", detail: failure.slice(0, 600) })
+        .catch((error) => console.error(JSON.stringify({ workspace: workspaceId, redo: job.id, error: `falha ao registrar a espera do material: ${error.message}`.slice(0, 300) })));
+      break;
+    }
+    // Sem cota do Claude (provedor da reserva): mesma espera da cota do Codex.
+    if (failure && /COTA_CLAUDE/.test(failure)) {
+      await callContainer({ workspaceId, action: "finish_redo", jobId: job.id, status: "pending", detail: `COTA_CLAUDE: ${failure.replace(/^.*COTA_CLAUDE:\s*/, "")}`.slice(0, 600) })
         .catch((error) => console.error(JSON.stringify({ workspace: workspaceId, redo: job.id, error: `falha ao devolver à fila: ${error.message}`.slice(0, 300) })));
       break;
     }

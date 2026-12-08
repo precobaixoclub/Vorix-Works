@@ -15,6 +15,9 @@ const BRANDS = [
 ];
 
 // Roda dentro do contêiner da API: confere a imagem (tamanho esperado, não vazia) e troca o arquivo da captura cadastrada.
+// SÓ MUDANÇA REAL (07/12/2026): a foto visualmente igual à cadastrada (impressão 24×30) não é regravada e não mexe em
+// updated_at — a fila de refação usa a data do material para retomar um pedido que aguarda material (claim_redo). A 1ª
+// passada só grava a impressão (sem a anterior não dá para saber se mudou: não conta como material novo).
 const UPDATE = `
 import sharp from "sharp";
 import { buildApiContainer } from "./dist/interfaces/api/di/container.js";
@@ -32,10 +35,17 @@ try {
     const key = \`assets/\${ws.tenantId}/\${ws.id}/captura-\${shot.file}\`;
     const { rows } = await c.pool.query("select a.id, a.storage_ref from assets a join asset_libraries l on l.id=a.library_id where l.workspace_id=$1 and a.status='active' and a.storage_ref->>'objectKey'=$2", [ws.id, key]);
     if (!rows.length) { out.push({ file: shot.file, kept: "captura não cadastrada" }); continue; }
+    // Impressão visual 24×30 em cinza: ruído de JPEG não conta como mudança (diferença média ≤ 3 de 255 e altura igual).
+    const print = Buffer.from(await sharp(body).resize(24, 30, { fit: "fill" }).greyscale().raw().toBuffer()).toString("hex");
+    const previous = rows[0].storage_ref.metadata?.visualPrint;
+    const prevBytes = previous ? Buffer.from(previous, "hex") : undefined;
+    const printBytes = Buffer.from(print, "hex");
+    const diff = prevBytes?.length === printBytes.length ? printBytes.reduce((sum, value, index) => sum + Math.abs(value - prevBytes[index]), 0) / printBytes.length : Infinity;
+    if (diff <= 3 && String(meta.height) === String(rows[0].storage_ref.metadata?.height)) { out.push({ file: shot.file, kept: "sem mudança" }); continue; }
     await c.objectStorage.put({ key, body, contentType: "image/jpeg" });
-    const ref = { ...rows[0].storage_ref, metadata: { ...(rows[0].storage_ref.metadata ?? {}), contentType: "image/jpeg", width: String(meta.width), height: String(meta.height) } };
-    await c.pool.query("update assets set storage_ref=$2, updated_at=now() where id=$1", [rows[0].id, ref]);
-    out.push({ file: shot.file, updated: true, height: meta.height });
+    const ref = { ...rows[0].storage_ref, metadata: { ...(rows[0].storage_ref.metadata ?? {}), contentType: "image/jpeg", width: String(meta.width), height: String(meta.height), visualPrint: print } };
+    await c.pool.query(previous ? "update assets set storage_ref=$2, updated_at=now() where id=$1" : "update assets set storage_ref=$2 where id=$1", [rows[0].id, ref]);
+    out.push({ file: shot.file, updated: true, changed: Boolean(previous), height: meta.height });
   }
 } finally { await c.pool?.end?.().catch(() => undefined); await c.identity?.pool?.end().catch(() => undefined); }
 console.log(JSON.stringify(out));

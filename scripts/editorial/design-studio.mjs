@@ -307,8 +307,22 @@ export function compositionIntent(summary) {
 }
 
 /** Pacote comum (texto) de uma peça: contrato, intenção do Diretor, marca, fatos, memória, ativos e referências. */
-export function designPackage({ contractText, concept, layoutIntent, strategyReason, copy, identity = {}, facts = [], restrictions = [], memory = [], inventory }) {
+export function designPackage({ contractText, concept, layoutIntent, strategyReason, copy, identity = {}, facts = [], restrictions = [], memory = [], inventory, compact = false }) {
   const colors = (identity.colors ?? []).filter((color) => color?.hex).map((color) => `${color.name ?? color.role ?? "cor"} ${color.hex}${color.role ? ` (${color.role})` : ""}`);
+  // PACOTE DA REFAÇÃO LOCALIZADA (07/12/2026, rastro da RAA-049: 14,3 mil caracteres com o texto aprovado em 3 lugares, a
+  // identidade em 2 e memória de "variedade: mude o enquadramento" contradizendo "mude só o que o cliente criticou"). A arte
+  // já existe no código: vai só o que a correção usa — obrigatórios e restrições do contrato, texto aprovado, cores, ativos
+  // e as regras de conteúdo. Conceito, intenção, estratégia, fidelidade (o texto não muda), diretrizes e memória ficam fora.
+  if (compact) {
+    const contractLines = String(contractText ?? "").split("\n").filter((line) => /^(OBRIGATÓRIOS|RESTRIÇÕES):/.test(line));
+    return list([
+      ...contractLines,
+      copy ? `TEXTO APROVADO (use EXATAMENTE estas palavras): título "${copy.headline}"${copy.support ? `; apoio "${copy.support}"` : ""}${copy.cta ? `; chamada "${copy.cta}"` : ""}. Nenhuma outra frase de venda.` : "",
+      `CORES DA MARCA: ${colors.join(", ") || "do Perfil da Marca"}.`,
+      inventory ? assetsText(inventory) : "",
+      `REGRAS DE CONTEÚDO: português do Brasil; sem URL, endereço ou QR code; nada de função, número, preço, depoimento, prazo ou resultado fora da pauta e dos fatos verificados; tela real é sempre a captura (pode recortar, ampliar com nitidez, emoldurar, pôr em perspectiva) — nunca interface inventada ou redesenhada; logo oficial nunca redesenhado, distorcido ou recolorido (fora a versão negativa fornecida).`,
+    ]);
+  }
   return list([
     `CONTRATO DA PEÇA (o que ela TEM de entregar — pauta, público, objetivo, obrigatórios, restrições):\n${contractText}`,
     concept?.name || concept?.idea ? `CONCEITO APROVADO PELO DIRETOR CRIATIVO: "${concept.name ?? ""}" — ${concept.idea ?? ""}${concept.hook ? ` Gancho: ${concept.hook}.` : ""}` : "",
@@ -364,6 +378,9 @@ export const DESIGNER_PROFILES = {
   complexa: { modelCalls: 22, toolOps: 60, renders: 5, minutes: 20, inputTokens: 990_000 },
   // Correção pontual e rodada de melhoria: parte do código existente, mudança localizada.
   ajuste: { modelCalls: 8, toolOps: 22, renders: 2, minutes: 8, inputTokens: 360_000 },
+  // REFAÇÃO LOCALIZADA (07/12/2026, refação RAA-049): o cliente criticou um ponto e o código da versão reprovada está no kit.
+  // Medido: 4–7 chamadas e 1–3 renders por sessão; o perfil "complexa" (22/5) deixava folga de criação do zero.
+  refacao: { modelCalls: 10, toolOps: 30, renders: 3, minutes: 10, inputTokens: 450_000 },
   // Erro mecânico que o código não conseguiu reparar (referência, código recusado): pedido mínimo com o erro exato.
   mecanico: { modelCalls: 4, toolOps: 8, renders: 1, minutes: 5, inputTokens: 180_000 },
 };
@@ -373,7 +390,7 @@ const LIMIT_KEYS = Object.keys(DESIGNER_PROFILES.padrao);
 export function designerLimits({ inventory = {}, mode, env = process.env } = {}) {
   const assets = (inventory.captures?.length ?? 0) + (inventory.products?.length ?? 0) + (inventory.generated?.length ?? 0);
   const byPauta = (inventory.generated?.length ?? 0) > 0 || assets >= 5 ? "complexa" : assets <= 1 ? "simples" : "padrao";
-  const profile = DESIGNER_PROFILES[env.VORIX_DESIGNER_PROFILE] ? env.VORIX_DESIGNER_PROFILE : mode === "mecanico" ? "mecanico" : mode === "melhoria" || mode === "correcao" ? "ajuste" : byPauta;
+  const profile = DESIGNER_PROFILES[env.VORIX_DESIGNER_PROFILE] ? env.VORIX_DESIGNER_PROFILE : mode === "mecanico" ? "mecanico" : mode === "melhoria" || mode === "correcao" ? "ajuste" : mode === "refacao_local" ? "refacao" : byPauta;
   let override = {};
   try { override = JSON.parse(env.VORIX_DESIGNER_LIMITS || "{}") ?? {}; } catch { override = {}; }
   const limits = { profile, ...DESIGNER_PROFILES[profile] };
@@ -410,7 +427,12 @@ export function createDesignerMonitor(limits, { onLimit, onStatus, now = Date.no
     if (stopped) return;
     const current = { ...status(), minutes: (now() - started) / 60_000 };
     for (const kind of LIMIT_KEYS) {
-      if (limits[kind] && current[kind] > limits[kind]) { stopped = { kind, value: kind === "minutes" ? Math.round(current.minutes * 10) / 10 : current[kind], limit: limits[kind] }; onLimit?.(stopped, status()); return; }
+      // RENDERS (07/12/2026, refação RAA-049 T1 r2: "renders 3 de 2"): o pedido de render é contado quando o designer o
+      // EMITE, antes da guarda responder — o executor matava a sessão no 3º pedido e a guarda (que já recusa o excedente com
+      // "finalize agora" e o devolve ao orçamento) nunca falava: a sessão morria sem resposta final. Agora o 1º excedente fica
+      // com a guarda; só um 2º excedente seguido (guarda ignorada) encerra a sessão.
+      const ceiling = kind === "renders" ? limits[kind] + 1 : limits[kind];
+      if (limits[kind] && current[kind] > ceiling) { stopped = { kind, value: kind === "minutes" ? Math.round(current.minutes * 10) / 10 : current[kind], limit: limits[kind] }; onLimit?.(stopped, status()); return; }
     }
   };
   const line = (text) => {
@@ -460,7 +482,10 @@ export const budgetLine = (limits) => `até ${limits.modelCalls} chamadas ao mod
 /** Pedido ao designer programático (Claude ou GPT). `render`/`look`: como ele renderiza e vê o resultado no ambiente dele. */
 export function designerPrompt({ pkgText, workdir = "/kit", render = "node /kit/render.mjs", look = "Abra /out/previa.jpg com Read", preview = "/out/previa.jpg", fixes = [], round = 1, tools = "", mode, budget, contact = [], redo, files = [], previous }) {
   const limits = budget?.modelCalls ? budget : { profile: "padrao", ...DESIGNER_PROFILES.padrao };
-  const kind = mode ?? (fixes.length ? "correcao" : "criacao");
+  // REFAÇÃO LOCALIZADA (07/12/2026): mesma sessão de refação, sem a "autonomia" de criação (que mandava recompor) — o
+  // cliente criticou um ponto; o resto fica como está.
+  const localRedo = mode === "refacao_local";
+  const kind = localRedo ? "refacao" : mode ?? (fixes.length ? "correcao" : "criacao");
   if (kind === "mecanico") return mechanicalPrompt({ workdir, render, fixes, files, previous, limits });
   // O código anterior existe nas rodadas que partem dele; na criação (e na refação sem código) o Art.tsx começa inexistente.
   const fromCode = kind === "melhoria" || kind === "correcao" || (kind === "refacao" && redo?.code !== false);
@@ -470,7 +495,7 @@ export function designerPrompt({ pkgText, workdir = "/kit", render = "node /kit/
   return list([
     `Você é DIRETOR DE ARTE e DESIGNER SÊNIOR de uma grande agência. Crie UM anúncio de feed (1080×1350, 4:5) em código React/CSS/SVG (Remotion, Chromium), como um designer no computador: componha, renderize, OLHE e corrija até estar no nível de campanha de grande agência que vende — não uma apresentação de software, um slide ou um template.`,
     pkgText,
-    `AUTONOMIA: a linguagem visual, a composição, a tipografia, o uso das cores, dos ativos e dos recursos gráficos são decisão sua. Nada é obrigatório quanto à forma (foto, tela, recorte, metáfora, tipografia pura, profundidade, máscaras, gradientes, blend modes, grid quebrado, perspectiva). Use o que servir à ideia — inclusive quantos e quais ativos usar (nenhum ativo listado é obrigatório; não repita a composição de outra peça só porque os ativos são os mesmos).`,
+    localRedo ? `PRESERVAÇÃO: a versão reprovada foi aprovada em tudo que o motivo não critica — composição, texto, cores, ativos e tipografia ficam como estão; mude só o que o motivo pede, no nível que ele exige.` : `AUTONOMIA: a linguagem visual, a composição, a tipografia, o uso das cores, dos ativos e dos recursos gráficos são decisão sua. Nada é obrigatório quanto à forma (foto, tela, recorte, metáfora, tipografia pura, profundidade, máscaras, gradientes, blend modes, grid quebrado, perspectiva). Use o que servir à ideia — inclusive quantos e quais ativos usar (nenhum ativo listado é obrigatório; não repita a composição de outra peça só porque os ativos são os mesmos).`,
     `ONDE ESTÁ TUDO: escreva ${workdir}/src/art/Art.tsx (pode criar ${workdir}/src/art/*.tsx). Arquivos em ${workdir}/public (staticFile("nome")) — os nomes estão no inventário acima.${contact.length ? ` ${workdir}/public/_contato.jpg mostra os ativos numa imagem só, nesta ordem (esquerda→direita, cima→baixo): ${contact.join(", ")}.` : ""} Fontes por nome: Inter, Archivo (wdth 62–125%), Bricolage Grotesque, Space Grotesk, Manrope, Sora, DM Sans, Fraunces, Playfair Display, Barlow Condensed (700), DM Serif Display (400).${tools ? ` ${tools}` : ""}`,
     `MARCAÇÕES: logo com <Img src={staticFile("logo-N.png")} data-protect="logo">; cada tela real com data-protect="screen"; produto/rosto com data-protect="product"/"face". Dê nome aos objetos da cena com data-el="nome" (ex.: data-el="calendario"). SOBREPOSIÇÃO INTENCIONAL (texto ou objeto sobre outro, de propósito) é declarada no elemento de cima ou no de baixo: data-overlap-ok="nome-do-outro" (texto = "texto"; "*" = qualquer) — sem declaração, a medição acusa texto encostado ou sobre objeto, objeto cobrindo texto e produto/tela/logo coberto. Use EXATAMENTE as palavras do texto aprovado acima.`,
     `LIMITES DO CÓDIGO: importe só react, remotion, @remotion/* e arquivos seus de src/art/; sem console, window, document, rede, require ou import dinâmico (o código roda na página que mede a arte e seria recusado). Imagens que você preparar ganham NOME NOVO em public/ (ex.: recorte-gola.png); nomes começando por logo, M1…, P1…, R1…, G1… ou _ são reservados do motor e recusados. O LOGO entra sempre por um arquivo do motor (logo-N.png, logo-negativo.png ou as versões "-sem-margem" já recortadas pelo motor), sem recorte nem edição sua — tamanho e respiro por CSS.`,
@@ -478,12 +503,16 @@ export function designerPrompt({ pkgText, workdir = "/kit", render = "node /kit/
     kind === "melhoria" ? `MELHORIA ARTÍSTICA (rodada ${round}): a sua versão anterior foi APROVADA tecnicamente, mas a direção de arte ficou abaixo do alvo. O código dela já está em ${workdir}/src/art/Art.tsx e a arte em ${workdir}/public/_anterior.jpg — parta dela (não recomece do zero) e eleve o que a revisão apontou: ${fixes.slice(0, 9).join(" | ")}. Uma mudança que piore a leitura ou o produto será descartada (a melhor versão é preservada).` : "",
     kind === "refacao" ? `REFAÇÃO — o cliente REPROVOU a versão anterior. Motivo literal: "${String(redo?.reason ?? "").slice(0, 500)}".${redo?.criteria?.length ? ` Critérios verificáveis que a nova arte precisa cumprir: ${redo.criteria.slice(0, 6).join(" | ")}.` : ""}${redo?.keep ? ` Manter igual: ${redo.keep}.` : ""}${redo?.change ? ` Mudar: ${redo.change}.` : ""}${redo?.code === false ? ` O código da versão reprovada não está disponível; a arte reprovada está em ${workdir}/public/_anterior.jpg —` : ` O código da versão reprovada está em ${workdir}/src/art/Art.tsx e a arte reprovada em ${workdir}/public/_anterior.jpg:`} corrija a CAUSA do motivo no nível que ele exige (ajuste pontual, nova composição ou nova ideia visual) e preserve o que o cliente não criticou.${fixes.length ? ` Também: ${fixes.slice(0, 6).join(" | ")}.` : ""}` : "",
     kind === "correcao" ? `CORREÇÃO OBRIGATÓRIA desta rodada ${round} (revisão da versão anterior, cujo código já está em ${workdir}/src/art/Art.tsx): ${fixes.slice(0, 8).join(" | ")} — corrija sem desmontar o que está bom.` : "",
+    // Rodadas seguintes de uma REFAÇÃO: o pedido do cliente continua sendo a tarefa (a T2 da RAA-049 trocou a tela por um
+    // formulário de cadastro para "variar" e a revisão reprovou: o pedido não foi atendido).
+    kind !== "refacao" && redo?.reason ? `PEDIDO DO CLIENTE (continua valendo nesta rodada): "${String(redo.reason).slice(0, 300)}"${redo.criteria?.length ? ` — critérios: ${redo.criteria.slice(0, 4).join(" | ")}` : ""}. Corrigir a rodada não autoriza trocar o pedido por outra ideia.` : "",
+    BLOCKED_LINE,
     // FLUXO DE UMA RESPOSTA POR ITERAÇÃO (07/12/2026, rastro da CMKV-030b): cada chamada reenvia o histórico inteiro; na r1
     // "escrever", "renderizar" e "olhar" foram chamadas separadas, e 13 de 24 chamadas não produziram arte. Ferramentas da
     // mesma resposta rodam em ordem (Write → Bash → Read vê o render novo) — testado no CLI.
-    `COMO TRABALHAR — cada resposta sua reenvia o histórico inteiro, então o custo cresce com o NÚMERO DE RESPOSTAS: faça cada passo numa ÚNICA resposta com várias ferramentas (elas rodam em ordem). ${first} Cada rodada seguinte = UMA resposta: TODAS as mudanças que a prévia pede (Edit pontual; reescreva o arquivo só se a composição mudar) + \`${render}\` + Read da prévia. Uma resposta só com Edit (sem render) é uma resposta perdida: junte todas as edições da rodada e termine no render + Read. Só rodam \`${render}\`${tools ? " e as ferramentas de imagem citadas acima" : ""}; qualquer outro comando (teste, espera, \`node -e\`, listagem) é recusado e gasta uma resposta inteira. Quando a prévia estiver no nível e o render sem problems → resposta final. Meta: ${fromCode ? "3 a 5" : "4 a 8"} respostas. Tudo de que você precisa está neste pedido e na linha de cada render: não liste pastas nem abra texto.json, brief, inventário, checks.json ou o código do kit (o executor bloqueia), e não releia arquivo que não mudou.`,
+    `COMO TRABALHAR — cada resposta sua reenvia o histórico inteiro, então o custo cresce com o NÚMERO DE RESPOSTAS: faça cada passo numa ÚNICA resposta com várias ferramentas (elas rodam em ordem). ${first} Cada rodada seguinte = UMA resposta: TODAS as mudanças que a prévia pede (Edit pontual; reescreva o arquivo só se a composição mudar) + \`${render}\` + Read da prévia. Uma resposta só com Edit (sem render) é uma resposta perdida: junte todas as edições da rodada e termine no render + Read. Só rodam \`${render}\`${tools ? " e as ferramentas de imagem citadas acima" : ""}; qualquer outro comando (teste, espera, \`node -e\`, listagem) é recusado e gasta uma resposta inteira. Quando a prévia estiver no nível e o render sem problems → resposta final. Meta: ${localRedo ? "2 a 4" : fromCode ? "3 a 5" : "4 a 8"} respostas. Tudo de que você precisa está neste pedido e na linha de cada render: não liste pastas nem abra texto.json, brief, inventário, checks.json ou o código do kit (o executor bloqueia), e não releia arquivo que não mudou.`,
     `LIMITES DESTA SESSÃO (impostos pelo executor): ${budgetLine(limits)}. Sem nenhum render até a chamada ${Math.ceil(limits.modelCalls * 0.4)}, só escrever o código e renderizar fica liberado; a chamada ${limits.modelCalls} é só para a resposta final; no limite a sessão é encerrada e vale a última versão renderizada sem problems (cada render mostra o orçamento gasto).`,
-    `No fim devolva: concept (name, idea, why_it_sells), copy (o texto exato da arte), summary (2 frases), decisions, fixes (o que viu no render e corrigiu), renders, done (true se o último render saiu sem problems).`,
+    `No fim devolva: concept (name, idea, why_it_sells), copy (o texto exato da arte), summary (2 frases), decisions, fixes (o que viu no render e corrigiu), renders, done (true se o último render saiu sem problems), blocked ("" ou o impedimento).`,
   ]);
 }
 
@@ -497,16 +526,28 @@ function mechanicalPrompt({ workdir, render, fixes, files, previous, limits }) {
     `Você é o designer desta peça (anúncio 1080×1350 em React/Remotion). A arte já está pronta em ${workdir}/src/art/. O motor encontrou um ERRO MECÂNICO que o código não conseguiu reparar sozinho. Corrija SÓ isto, sem mudar a composição: ${fixes.slice(0, 4).join(" | ")}`,
     files.length ? `Arquivos disponíveis em ${workdir}/public (staticFile("nome")): ${files.slice(0, 40).join(", ")}. Nomes começando por logo, M1…, P1…, R1…, G1… ou _ são do motor — você não cria arquivo com esses nomes; o logo entra só por um arquivo do motor.` : "",
     `COMO TRABALHAR: 1ª resposta: Read do arquivo citado no erro. 2ª resposta: o Edit + \`${render}\`. Render sem problems → resposta final. Não abra mais nada. Limites: ${budgetLine(limits)}.`,
-    `Resposta final: concept e copy IGUAIS aos da sua versão${previous?.concept ? ` (${JSON.stringify({ concept: previous.concept, copy: previous.copy }).slice(0, 900)})` : ""}; summary (1 frase), decisions [], fixes (o que corrigiu), renders, done.`,
+    `Resposta final: concept e copy IGUAIS aos da sua versão${previous?.concept ? ` (${JSON.stringify({ concept: previous.concept, copy: previous.copy }).slice(0, 900)})` : ""}; summary (1 frase), decisions [], fixes (o que corrigiu), renders, done, blocked "".`,
   ]);
 }
 
 const conceptSchema = { type: "object", additionalProperties: false, required: ["name", "idea", "why_it_sells"], properties: { name: { type: "string" }, idea: { type: "string" }, why_it_sells: { type: "string" } } };
 const copySchema = { type: "object", additionalProperties: false, required: ["headline", "support", "cta"], properties: { headline: { type: "string" }, support: { type: "string" }, cta: { type: "string" } } };
 export const designerSchema = {
-  type: "object", additionalProperties: false, required: ["concept", "copy", "summary", "decisions", "fixes", "renders", "done"],
-  properties: { concept: conceptSchema, copy: copySchema, summary: { type: "string" }, decisions: { type: "array", items: { type: "string" } }, fixes: { type: "array", items: { type: "string" } }, renders: { type: "integer" }, done: { type: "boolean" } },
+  type: "object", additionalProperties: false, required: ["concept", "copy", "summary", "decisions", "fixes", "renders", "done", "blocked"],
+  properties: { concept: conceptSchema, copy: copySchema, summary: { type: "string" }, decisions: { type: "array", items: { type: "string" } }, fixes: { type: "array", items: { type: "string" } }, renders: { type: "integer" }, done: { type: "boolean" },
+    // IMPEDIMENTO DECLARADO (07/12/2026, refação RAA-049): "" quando a peça foi feita; senão, o que falta (material,
+    // capacidade ou ferramenta). Com impedimento o motor PARA — nenhuma outra rodada troca o pedido por outra ideia.
+    blocked: { type: "string" } },
 };
+
+/** Impedimento declarado pelo designer (texto curto) ou undefined. */
+export const designerBlocked = (answer) => {
+  const text = typeof answer?.blocked === "string" ? answer.blocked.replace(/\s+/g, " ").trim() : "";
+  return text.length >= 8 ? text.slice(0, 400) : undefined;
+};
+
+/** Linha do pedido: como declarar impedimento (vale para toda rodada do designer). */
+export const BLOCKED_LINE = `IMPEDIMENTO: se o que este pedido exige não puder ser feito com os arquivos e as ferramentas desta sessão (falta um material, uma capacidade ou uma ferramenta), NÃO substitua o pedido por outra ideia nem entregue outra peça só para ter imagem: responda com blocked = o que falta, em uma frase que o cliente entenda (ex.: "falta uma fotografia de casal vestido de noivos"). Sem impedimento, blocked = "".`;
 
 /** Render final no contêiner isolado (sem rede, kit só leitura). `isolatedRun` de programmatic-video-host.mjs. */
 /**

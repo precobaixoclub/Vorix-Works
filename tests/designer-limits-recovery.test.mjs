@@ -267,7 +267,13 @@ test("render sem resultado vira falha de infraestrutura explícita e não gasta 
     assert.equal(monitor.status().renders, 1, "só o render de verdade conta");
     monitor.line(call("d")); monitor.line(result("d", '{"ok":true,"problems":[],"render":"2 de 2"}'));
     assert.deepEqual(hits, [], "2 renders reais dentro do limite de 2: a sessão segue até a resposta final");
+    // 07/12/2026 (refação RAA-049 T1 r2): o 3º pedido fica com a guarda (recusa com "finalize agora" e devolve ao
+    // orçamento) — antes o executor matava a sessão nele e ela morria sem resposta final.
     monitor.line(call("e"));
-    assert.deepEqual(hits, [{ kind: "renders", value: 3, limit: 2 }], "o 3º render de verdade continua barrado");
+    assert.deepEqual(hits, [], "o 3º pedido é recusado pela guarda, não pelo executor");
+    monitor.line(result("e", '{"ok":false,"kind":"budget","error":"limite de 2 renders desta sessão atingido — finalize agora com a resposta final; a última versão sem problemas está preservada (este pedido não contou como render)"}'));
+    assert.equal(monitor.status().renders, 2);
+    monitor.line(call("f")); monitor.line(call("g"));
+    assert.deepEqual(hits, [{ kind: "renders", value: 4, limit: 2 }], "guarda ignorada de novo: o executor encerra");
   } finally { await rm(dir, { recursive: true, force: true }); }
 });

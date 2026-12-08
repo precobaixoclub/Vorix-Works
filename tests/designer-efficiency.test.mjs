@@ -228,7 +228,7 @@ test("piloto: verificação prévia antes de qualquer sessão, sem nova tentativ
   const pre = src.indexOf("const pre = await designerPreflight({ kit, out, inventory, limits,");
   assert.ok(pre > 0 && pre < src.indexOf("const asked = await relay.ask({ step: `designer-r${round}`") && pre < src.indexOf("const session = await designerContainerSession("));
   assert.match(src, /if \(!pre\.ok\) throw new Error\(`PREFLIGHT: /);
-  assert.match(src, /if \(\/\^\(Relay: \)\?\(COTA\|ORCAMENTO_IA\|PREFLIGHT\)\/\.test\(detail\) \|\| codexQuota\) break;/);
+  assert.match(src, /if \(\/\^\(Relay: \)\?\(COTA\|ORCAMENTO_IA\|PREFLIGHT\|IMPEDIMENTO\)\/\.test\(detail\) \|\| codexQuota\) break;/);
   assert.match(src, /mechanical \? "mecanico" : fixes\.length \? "correcao"/);
   const studio = await readFile(new URL("../scripts/editorial/design-studio.mjs", import.meta.url), "utf8");
   assert.match(studio, /await prepareWorkCopy\(\{ kit, work, limits \}\);[\s\S]{0,400}designerPreflight\(\{ kit, work, out: studioOut, limits \}\)/);

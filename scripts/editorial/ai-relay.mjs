@@ -80,7 +80,21 @@ export function createRelay({ dir, timeoutMs = 45 * 60_000, pollMs = 3000, budge
  * (designerContainerSession) e só desconta o orçamento com `spend`. Liga com VORIX_AI_PROVIDER=claude; a produção não
  * define a chave (Codex continua o padrão). `ask` injetável nos testes.
  */
-export function createServerClaude({ budget = relayBudget(), ask, now = () => Date.now(), env = process.env } = {}) {
+export const CLAUDE_QUOTA_FILE = "/var/lib/vorix-codex/claude-quota.json";
+
+/**
+ * COTA DO CLAUDE (07/12/2026): erro de limite de uso do CLI → estado { blockedUntil, message } (puro). O CLI informa o
+ * reinício como "…limit reached|<epoch>"; sem horário, espera 60 min. Outros erros: undefined (não é cota).
+ */
+export function claudeLimitState(message, now = Date.now()) {
+  const text = String(message ?? "");
+  if (!/usage limit|limit reached|rate.?limit|hit your limit|out of (?:extra )?usage|\b429\b/i.test(text)) return undefined;
+  const epoch = Number(text.match(/\|(\d{10})\b/)?.[1]);
+  const until = Number.isFinite(epoch) && epoch * 1000 > now ? epoch * 1000 : now + 60 * 60_000;
+  return { blockedUntil: new Date(until).toISOString(), message: "Cota da assinatura do Claude do servidor esgotada", source: "claude-cli", recordedAt: new Date(now).toISOString() };
+}
+
+export function createServerClaude({ budget = relayBudget(), ask, now = () => Date.now(), env = process.env, recordQuota } = {}) {
   let calls = 0;
   const log = [];
   const charge = (step) => {
@@ -101,14 +115,25 @@ export function createServerClaude({ budget = relayBudget(), ask, now = () => Da
       const model = relayModelFor(role, env);
       const call = ask ?? (await import("./claude-ask.mjs")).claudeAsk;
       const started = now();
-      const res = await call({ prompt, schema, images, model, timeout: role === "creative" ? 900000 : 600000, tag: `imagem:${slug(step)}` });
+      let res;
+      try {
+        res = await call({ prompt, schema, images, model, timeout: role === "creative" ? 900000 : 600000, tag: `imagem:${slug(step)}` });
+      } catch (error) {
+        // Limite de uso: grava o estado (a reserva não escolhe um Claude sem cota) e a etapa falha como COTA_CLAUDE.
+        const state = claudeLimitState(error?.message, now());
+        if (state) {
+          await (recordQuota ?? (async (value) => (await import("./codex-quota.mjs")).writeQuotaState(CLAUDE_QUOTA_FILE, value)))(state).catch(() => undefined);
+          throw new Error(`COTA_CLAUDE: ${state.message} — bloqueada até ${state.blockedUntil}`);
+        }
+        throw error;
+      }
       const detail = res.detail ?? {};
       const usage = res.usage ?? {};
       const meta = { id, step, model: detail.model ?? usage.model ?? model, durationMs: now() - started, agentMs: res.ms ?? null,
         inputTokens: usage.inputTokens ?? null, cachedInputTokens: usage.cachedInputTokens ?? null, outputTokens: usage.outputTokens ?? null,
         totalTokens: usage.inputTokens !== undefined && usage.outputTokens !== undefined ? usage.inputTokens + usage.outputTokens : null,
         toolUses: Number.isFinite(detail.turns) ? Math.max(0, detail.turns - 1) : null, newInputTokens: detail.newInputTokens ?? null, cacheWriteTokens: detail.cacheWriteTokens ?? null,
-        thinkingTokens: detail.thinkingTokens ?? null, turns: detail.turns ?? null, auxiliary: detail.auxiliary ?? null };
+        thinkingTokens: detail.thinkingTokens ?? null, turns: detail.turns ?? null, auxiliary: detail.auxiliary ?? null, costUSD: detail.costUSD ?? null };
       log.push(meta);
       return { output: res.output, meta };
     },
@@ -127,7 +152,7 @@ export function relayUsageRow(meta) {
   // chamadas auxiliares do CLI, que ficam FORA da soma do motor.
   const aux = Array.isArray(meta?.auxiliary) ? meta.auxiliary.map((item) => ({ model: String(item?.model ?? ""), inputTokens: num(item?.inputTokens), outputTokens: num(item?.outputTokens) })) : null;
   return { inputTokens: input, cachedInputTokens: cached, outputTokens: output, totalTokens: total, toolUses: num(meta?.toolUses), agentMs: num(meta?.agentMs), measured,
-    newInputTokens: num(meta?.newInputTokens), cacheWriteTokens: num(meta?.cacheWriteTokens), thinkingTokens: num(meta?.thinkingTokens), turns: num(meta?.turns), auxiliary: aux };
+    newInputTokens: num(meta?.newInputTokens), cacheWriteTokens: num(meta?.cacheWriteTokens), thinkingTokens: num(meta?.thinkingTokens), turns: num(meta?.turns), auxiliary: aux, costUSD: num(meta?.costUSD) };
 }
 
 /** Pedidos ainda sem resposta (para o operador do relay). */

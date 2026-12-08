@@ -47,7 +47,7 @@ for (const file of files) hash.update(file).update(readFileSync(file));
 for (const file of pub.filter((item) => !own.has(item)).sort()) hash.update(file).update(readFileSync(join(K, "public", file)));
 const digest = hash.digest("hex");
 if (digest === state.last) say({ ok: false, kind: "budget", error: "nada mudou desde o último render — mude o código ou as imagens antes de renderizar (este pedido não contou como render)", budget: budgetText() });
-if (limits.renders && state.count >= limits.renders) say({ ok: false, kind: "budget", error: `limite de ${limits.renders} renders desta sessão atingido — finalize agora; a última versão sem problemas está preservada`, budget: budgetText() });
+if (limits.renders && state.count >= limits.renders) say({ ok: false, kind: "budget", error: `limite de ${limits.renders} renders desta sessão atingido — finalize agora com a resposta final; a última versão sem problemas está preservada (este pedido não contou como render)`, budget: budgetText() });
 state.count += 1;
 state.last = digest;
 mkdirSync(O, { recursive: true });

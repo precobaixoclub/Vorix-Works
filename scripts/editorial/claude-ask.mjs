@@ -81,6 +81,10 @@ export function claudeUsageDetail(res) {
     outputTokens: Number(u.output_tokens ?? 0),
     thinkingTokens: Number(u.output_tokens_details?.thinking_tokens ?? main?.[1]?.thinkingTokens ?? 0),
     turns: Number(res?.num_turns ?? 0),
+    // CUSTO (07/12/2026): valor de TABELA da API que o próprio CLI informa (com assinatura não é cobrado por token — é o
+    // custo que a mesma chamada teria com chave de API). Sem o campo, null (nunca estimado).
+    costUSD: Number.isFinite(Number(res?.total_cost_usd)) ? Number(res.total_cost_usd)
+      : models.length && models.every(([, v]) => Number.isFinite(Number(v?.costUSD))) ? models.reduce((sum, [, v]) => sum + Number(v.costUSD), 0) : null,
     auxiliary: models.filter(([name]) => name !== main?.[0]).map(([name, v]) => ({ model: name, inputTokens: Number(v?.inputTokens ?? 0) + Number(v?.cacheReadInputTokens ?? 0) + Number(v?.cacheCreationInputTokens ?? 0), outputTokens: Number(v?.outputTokens ?? 0) })),
   };
 }

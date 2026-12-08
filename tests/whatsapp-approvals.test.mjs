@@ -339,6 +339,26 @@ test("versão refeita chega marcada com o motivo; refação que falhou avisa o a
   assert.equal(await service.notifyFailedRedos(), 0, "aviso único");
 });
 
+// Viabilidade (07/12/2026): refação parada por falta de material pede o material ao aprovador uma vez, sem cancelar nada.
+test("refação sem o material necessário pede o material ao aprovador uma vez e explica que continua sozinha", async () => {
+  const { service, repository, sent } = setup();
+  await configure(service);
+  const pending = [{ id: "redo-9", workspaceId: "ws-cmkv", request: "Envie uma foto real e autorizada de um casal feliz (vertical, mín. 1080 px).", connectionId: "conn-vorix", approverPhone: PHONE }];
+  const notified = [];
+  repository.listMaterialRequestsToNotify = async () => pending.filter((item) => !notified.includes(item.id));
+  repository.markRedoNotified = async (id) => { notified.push(id); };
+  const before = sent.length;
+  assert.equal(await service.notifyMaterialRequests(), 1);
+  assert.equal(sent.length, before + 1);
+  assert.match(sent.at(-1).body, /📎 Para refazer a arte de CMKV Wears do jeito que você pediu, preciso de um material: Envie uma foto real e autorizada de um casal feliz/);
+  assert.match(sent.at(-1).body, /Marca › Materiais e referências/);
+  assert.match(sent.at(-1).body, /continua sozinha/);
+  assert.doesNotMatch(sent.at(-1).body, /MATERIAL_PENDENTE|Bolsão/);
+  assert.equal(await service.notifyMaterialRequests(), 0, "pedido único");
+  const ticked = await service.tick();
+  assert.equal(ticked.materialRequests, 0);
+});
+
 // Regressão (26/11/2026): "Pode refazer" depois do aviso de falha aprovou a versão refeita que tinha acabado de chegar.
 test("aprovação só com a palavra de aprovação: 'Pode refazer', 'Ok, mas…' perguntam de novo e nunca aprovam", async () => {
   assert.deepEqual(parseApprovalReply("1 obrigado"), { decision: "approve" });

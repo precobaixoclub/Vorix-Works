@@ -61,10 +61,10 @@ test("relay: modelo por papel e consumo no formato do registro", () => {
   assert.equal(relayModelFor("routine", {}), "sonnet");
   assert.equal(relayModelFor("routine", { VORIX_RELAY_ROUTINE_MODEL: "haiku" }), "haiku");
   // 06/12/2026: o que não foi medido é null ("indisponível"), nunca 0 nem estimado.
-  assert.deepEqual(relayUsageRow({ totalTokens: 500, toolUses: 3, agentMs: 9000 }), { inputTokens: null, cachedInputTokens: null, outputTokens: null, totalTokens: 500, toolUses: 3, agentMs: 9000, measured: "total do agente (entrada, cache e saída indisponíveis)", newInputTokens: null, cacheWriteTokens: null, thinkingTokens: null, turns: null, auxiliary: null });
+  assert.deepEqual(relayUsageRow({ totalTokens: 500, toolUses: 3, agentMs: 9000 }), { inputTokens: null, cachedInputTokens: null, outputTokens: null, totalTokens: 500, toolUses: 3, agentMs: 9000, measured: "total do agente (entrada, cache e saída indisponíveis)", newInputTokens: null, cacheWriteTokens: null, thinkingTokens: null, turns: null, auxiliary: null, costUSD: null });
   assert.equal(relayUsageRow({ inputTokens: 10, outputTokens: 5 }).measured, "por tipo");
   assert.equal(relayUsageRow({ inputTokens: 10, outputTokens: 5 }).totalTokens, 15);
-  assert.deepEqual(relayUsageRow({}), { inputTokens: null, cachedInputTokens: null, outputTokens: null, totalTokens: null, toolUses: null, agentMs: null, measured: "indisponível", newInputTokens: null, cacheWriteTokens: null, thinkingTokens: null, turns: null, auxiliary: null });
+  assert.deepEqual(relayUsageRow({}), { inputTokens: null, cachedInputTokens: null, outputTokens: null, totalTokens: null, toolUses: null, agentMs: null, measured: "indisponível", newInputTokens: null, cacheWriteTokens: null, thinkingTokens: null, turns: null, auxiliary: null, costUSD: null });
 });
 
 test("resumo da execução: chamadas reais do relay com só o total do agente NÃO viram consumo zero", () => {
@@ -236,5 +236,5 @@ test("reserva automática: Codex sem cota → Claude do servidor com o perfil da
   assert.match(head, /const fallback = claudeFallbackEnv\(process\.env, quotaBlocked\(await readQuotaState\("\/var\/lib\/vorix-codex\/codex-quota\.json"\)/);
   assert.match(head, /spawn\(process\.execPath, process\.argv\.slice\(1\), \{ stdio: "inherit", env: \{ \.\.\.process\.env, \.\.\.fallback \} \}\)/);
   const runner = readFileSync("scripts/editorial/codex-social-redo.mjs", "utf8").replace(/\r\n/g, "\n");
-  assert.match(runner, /const quota = codexBlocked && !claudeFallbackEnv\(process\.env, codexBlocked, \{ claudeReady: existsSync\("\/etc\/vorix-claude\/oauth-token"\) \}\) \? codexBlocked : undefined;/);
+  assert.match(runner, /: codexBlocked && !claudeFallbackEnv\(process\.env, codexBlocked, \{ claudeReady \}\) \? `COTA_CODEX: \$\{codexBlocked\}/);
 });

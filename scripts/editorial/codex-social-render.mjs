@@ -1038,11 +1038,14 @@ export async function renderFinishedArt(request) {
     const renderedTextPx = Number.isFinite(focal.scale) ? 13 * (focal.devicePixelRatio ?? 1) * focal.scale : undefined;
     evidence.screen = { composited: true, captureId: focal.captureId, luminanceStd: measured.luminanceStd, edgeDensity: measured.edgeDensity, legibilityScale: focal.scale, ...(renderedTextPx ? { renderedTextPx } : {}), captureFeature: focal.feature, ...(focal.sourceRegion ? { sourceRegion: focal.sourceRegion } : {}) };
   }
-  if (art.product) evidence.product = { composited: true, coverage: art.product.coverage, usedProductCode: art.product.productCode, usedVariant: art.product.variantLabel };
-  evidence.text = { ...(art.text?.overflow ? { overflow: true } : {}), ...(art.text?.marginOk === false ? { marginOk: false } : {}), ...(art.text?.coversProduct ? { coversProduct: true } : {}), issues: (art.text?.issues ?? []).map(String).slice(0, 8) };
+  // Peça completa (09/12/2026): produto FOTOGRAFADO DE NOVO pelo gerador a partir das fotos oficiais anexadas — não é
+  // composição (não há pixels da foto), e a fidelidade é decidida pela revisão visual (fidelity.aiReview).
+  if (art.product?.generated) evidence.product = { composited: false, generatedFromReference: true, referenceIds: (art.product.referenceIds ?? []).map(String).slice(0, 6), usedProductCode: art.product.productCode, usedVariant: art.product.variantLabel };
+  else if (art.product) evidence.product = { composited: true, coverage: art.product.coverage, usedProductCode: art.product.productCode, usedVariant: art.product.variantLabel };
+  evidence.text = { ...(art.text?.overflow ? { overflow: true } : {}), ...(art.text?.marginOk === false ? { marginOk: false } : {}), ...(art.text?.coversProduct ? { coversProduct: true } : {}), issues: (art.text?.issues ?? []).map(String).slice(0, 8),
+    ...(art.text?.unconfirmed?.length ? { unconfirmed: art.text.unconfirmed.map(String).slice(0, 12) } : {}), ...(art.text?.mismatch?.length ? { mismatch: art.text.mismatch.map(String).slice(0, 8) } : {}) };
   evidence.logo = { ok: art.logo?.ok === true, warnings: art.logo?.detail ? [String(art.logo.detail).slice(0, 200)] : [] };
-  const fingerprint = await fingerprintArt(jpeg, { archetype: art.archetype ?? "estrategia", textLayout: art.textLayout ?? "free", productCount: art.product ? 1 : 0, ...(fidelity?.seriesKey ? { seriesKey: fidelity.seriesKey } : {}) });
-  evidence.variety = assessVariety(fingerprint, request.history ?? []);
+  const fingerprint = await fingerprintArt(jpeg, { archetype: art.archetype ?? "estrategia", textLayout: art.textLayout ?? "free", productCount: art.product ? 1 : 0, ...(fidelity?.seriesKey ? { seriesKey: fidelity.seriesKey } : {}) });  evidence.variety = assessVariety(fingerprint, request.history ?? []);
   if (fidelity?.aiReview) evidence.aiReview = fidelity.aiReview;
   const strictBackground = /fundo\s+sempre\s+(?:preto|escuro|azul[- ]marinho)/i.test(identity?.notes ?? "") ? "dark" : /fundo\s+sempre\s+claro|nunca\s+escuro/i.test(identity?.notes ?? "") ? "light" : undefined;
   if (fidelity?.spec?.mode === "conceptual" || fidelity?.sceneReviewRequired === true) {

@@ -130,6 +130,35 @@ if (isMain) try {
       await sharp(buf).extract({ left: Math.round((rw - W) / 2), top: Math.round(o.offset * (rh - H)), width: W, height: H }).png().toFile(at(o.out));
     }
     if (o.op === "logo") extra = await placeLogo(o);
+    // LEITURA DE TEXTO GRANDE (09/12/2026, prova CMKV-030): o OCR não lia o título de display sobre a foto. Variantes para o
+    // Tesseract: a arte inteira ampliada em cinza com contraste normalizado, a mesma invertida (texto claro sobre escuro) e
+    // faixas horizontais sobrepostas (regiões) ampliadas, normais e invertidas. Só leitura: a arte não muda.
+    if (o.op === "ocrprep") {
+      const m = await sharp(at(o.in)).metadata();
+      const bands = Math.max(0, Math.min(6, o.bands ?? 4));
+      const files = [];
+      const variant = async (name, region, scale, invert) => {
+        let img = sharp(at(o.in)).flatten({ background: "#ffffff" });
+        if (region) img = img.extract(region);
+        const width = Math.round((region?.width ?? m.width) * scale);
+        img = img.resize({ width, kernel: "lanczos3" }).grayscale().normalise();
+        if (invert) img = img.negate({ alpha: false });
+        const out = `${o.out}-${name}.png`;
+        await img.png().toFile(at(out));
+        files.push(out);
+      };
+      await variant("inteira", undefined, o.scale ?? 2, false);
+      await variant("inteira-inv", undefined, o.scale ?? 2, true);
+      const h = Math.round(m.height / Math.max(1, bands) * 1.5);
+      for (let b = 0; b < bands; b += 1) {
+        const top = Math.max(0, Math.min(m.height - h, Math.round(b * (m.height - h) / Math.max(1, bands - 1))));
+        const region = { left: 0, top, width: m.width, height: Math.min(h, m.height - top) };
+        await variant(`faixa${b + 1}`, region, o.bandScale ?? 2.5, false);
+        await variant(`faixa${b + 1}-inv`, region, o.bandScale ?? 2.5, true);
+      }
+      results.push({ file: o.in, width: m.width, height: m.height, files });
+      continue;
+    }
     // Prova comparativa (06/12/2026): ativo oficial colado EXATO num retângulo declarado pelo método (frações do quadro 4:5).
     if (o.op === "paste") {
       const src = await sharp(at(o.src)).metadata();

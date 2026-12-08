@@ -162,7 +162,8 @@ test("produção inicial: pauta esperando o provedor sai da seleção só enquan
 test("produção inicial: piloto liga a viabilidade ao Diretor, separa os tipos e tenta outra pauta uma vez", () => {
   const schedule = src("scripts/editorial/codex-social-schedule.mjs");
   assert.match(schedule, /const checkFeasibility = !redoJob && !pendingRedo && !probeImage;/);
-  assert.match(schedule, /withFeasibility\(withStrategy\(/);
+  // 09/12/2026: a viabilidade continua ligada ao schema do Diretor (agora com a direção da peça completa na mesma chamada).
+  assert.match(schedule, /return feasibility \? withFeasibility\(base\) : base;/);
   assert.match(schedule, /if \(raw\?\.feasibility\) \{ directorFeasibility \?\?= raw\.feasibility; delete raw\.feasibility; \}/, "o campo não vai ao backend da direção");
   assert.match(schedule, /productionFeasibilityLines\(productionInventory/);
   assert.match(schedule, /if \(impediment\.kind === "provedor"\) \{/);

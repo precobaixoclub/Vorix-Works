@@ -75,7 +75,8 @@ test("contrato de provedor: capacidades declaradas ANTES; sem geração de image
   assert.ok(materialInventory({ medium: "image", screens: 2, logo: true }).imageEngine.length > 0);
   const schedule = read("scripts/editorial/codex-social-schedule.mjs");
   // 07/12/2026: o schema do Diretor ganha o campo da estratégia de produção só quando há oferta (creative-strategies.mjs).
-  assert.match(schedule, /withFeasibility\(withStrategy\(directorSchemaFor\(selection\.creativeBrief\.schema, providerCaps\), strategyOffer\.offered\)\) : withStrategy\(directorSchemaFor\(selection\.creativeBrief\.schema, providerCaps\), strategyOffer\.offered\)/);
+  // 09/12/2026: + a direção da peça completa (full_ad) na mesma chamada quando oferecida; exclusiva = campo obrigatório.
+  assert.match(schedule, /const base = withFullAd\(withStrategy\(directorSchemaFor\(selection\.creativeBrief\.schema, providerCaps\), strategyOffer\.offered\), strategyOffer\.offered, \{ exclusive: strategyOffer\.exclusive === "peca_completa_ia" \}\);/);
   assert.match(schedule, /operation: "provider_capabilities"/);
   assert.match(schedule, /provider: provider\.id,/);
   // Justificativa da reformulação vem do rationale (antes gravava "codex"/"override").

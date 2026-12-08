@@ -196,13 +196,15 @@ test("pedido da foto pela rota direta: sem texto/logo, composição do Diretor q
   assert.equal(directImageSize({ background: { kind: "solid" }, elements: [{ role: "photo", rect: { w: 0.9, h: 0.4 } }] }), "1536x1024");
 });
 
-test("peça completa pela API: o raciocínio dirige e escreve o pedido; mesmo contrato, com image_prompt", () => {
-  assert.deepEqual(fullAdDirectorSchema.required, fullAdSchema.required.map((key) => key === "image" ? "image_prompt" : key));
+test("peça completa pela API (correção/refação): o raciocínio escreve a DIREÇÃO publicitária; mesmo contrato, com image_prompt e references", () => {
+  assert.deepEqual(fullAdDirectorSchema.required, [...fullAdSchema.required.map((key) => key === "image" ? "image_prompt" : key), "references"]);
   assert.equal(fullAdDirectorSchema.properties.image, undefined);
-  const prompt = fullAdDirectorPrompt({ pkgText: "PACOTE", brandName: "Marca", inventory: { captures: [], products: [{ file: "p1.jpg" }], references: [] } });
-  assert.match(prompt, /GERADOR SÓ VÊ O SEU PEDIDO/);
+  const prompt = fullAdDirectorPrompt({ pkgText: "PACOTE", brandName: "Marca", inventory: { captures: [], products: [{ file: "p1.jpg", key: "P1" }], references: [] } });
+  assert.match(prompt, /DIREÇÃO PUBLICITÁRIA/);
   assert.match(prompt, /p1\.jpg/);
-  assert.match(prompt, /não desenhar logotipo|proíbe desenhar logotipo/);
+  assert.match(prompt, /NADA de coordenadas, caixas, percentuais, pixels/);
+  assert.match(prompt, /REFERÊNCIA DE FIDELIDADE/);
+  assert.doesNotMatch(prompt, /hex da marca|posição da tipografia/, "nada de diagramação herdada do compositor");
 });
 
 // ---------------------------------------------------------------- revisão: foto essencial e régua

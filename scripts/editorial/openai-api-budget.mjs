@@ -39,9 +39,13 @@ export function imageCost({ images = 0, quality, size } = {}) {
  * Reserva por chamada (pior caso, USD), da etapa: medida nas 9 execuções reais do Codex de 28/11 a 07/12 (máximo por
  * chamada × folga) — Diretor 0,33; imagem forte 0,27 + 1 imagem no pior caso; revisões 0,05; designer = sessão inteira.
  */
-export const STEP_RESERVE = { diretor: 0.6, "diretor-nova-tentativa": 0.6, "diretor-replanejamento": 0.6, "imagem-forte": 0.75, imagem: 0.4, designer: 2.5, default: 0.25 };
+// 09/12/2026 (prova CMKV-030): o diretor de arte da peça completa ("diretor-arte-peca-r1") casava com "diretor" e reservava
+// 0,60 para um gasto medido de 0,193 — agora vale a etapa MAIS ESPECÍFICA. Ele só roda em correção/refação (a 1ª rodada
+// usa a direção do Diretor unificado); 0,35 = 1,8× o medido. O Diretor unificado escreve também full_ad (+~600 tokens de
+// saída ≈ US$ 0,03 sobre os 0,30 medidos): 0,60 continua com folga de 1,8×.
+export const STEP_RESERVE = { diretor: 0.6, "diretor-nova-tentativa": 0.6, "diretor-replanejamento": 0.6, "diretor-arte-peca": 0.35, "imagem-forte": 0.75, imagem: 0.4, designer: 2.5, default: 0.25 };
 export function stepReserve(step) {
-  const key = Object.keys(STEP_RESERVE).find((name) => name !== "default" && String(step ?? "").startsWith(name));
+  const key = Object.keys(STEP_RESERVE).filter((name) => name !== "default" && String(step ?? "").startsWith(name)).sort((a, b) => b.length - a.length)[0];
   return STEP_RESERVE[key ?? "default"];
 }
 

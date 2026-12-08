@@ -308,7 +308,7 @@ export function compositionIntent(summary) {
 }
 
 /** Pacote comum (texto) de uma peça: contrato, intenção do Diretor, marca, fatos, memória, ativos e referências. */
-export function designPackage({ contractText, concept, layoutIntent, strategyReason, copy, identity = {}, facts = [], restrictions = [], memory = [], inventory, compact = false }) {
+export function designPackage({ contractText, concept, layoutIntent, strategyReason, copy, identity = {}, facts = [], restrictions = [], memory = [], inventory, compact = false, purpose = "designer" }) {
   const colors = (identity.colors ?? []).filter((color) => color?.hex).map((color) => `${color.name ?? color.role ?? "cor"} ${color.hex}${color.role ? ` (${color.role})` : ""}`);
   // PACOTE DA REFAÇÃO LOCALIZADA (07/12/2026, rastro da RAA-049: 14,3 mil caracteres com o texto aprovado em 3 lugares, a
   // identidade em 2 e memória de "variedade: mude o enquadramento" contradizendo "mude só o que o cliente criticou"). A arte
@@ -336,12 +336,21 @@ export function designPackage({ contractText, concept, layoutIntent, strategyRea
     `IDENTIDADE: cores ${colors.join(", ") || "do Perfil da Marca"}${identity.typography ? `; tipografia da marca ${JSON.stringify(identity.typography)}` : ""}${identity.toneOfVoice ? `; tom ${identity.toneOfVoice}` : ""}${identity.preferredPatterns?.length ? `; preferir ${identity.preferredPatterns.join(", ")}` : ""}${identity.forbiddenPatterns?.length ? `; evitar ${identity.forbiddenPatterns.join(", ")}` : ""}.`,
     identity.notes ? `DIRETRIZES DA MARCA: ${String(identity.notes).replace(/\s+/g, " ").slice(0, 1200)}` : "",
     memory.length ? `MEMÓRIA CRIATIVA DESTA MARCA (o que o cliente já aprovou ou reprovou — repetir uma reprovação é defeito):\n${memory.slice(0, 8).map((line) => `- ${String(line).slice(0, 240)}`).join("\n")}` : "",
-    inventory ? assetsText(inventory) : "",
+    inventory ? assetsText(inventory, { purpose }) : "",
     `REGRAS DE CONTEÚDO: português do Brasil; sem URL, endereço ou QR code; nada de função, número, preço, depoimento, prazo ou resultado fora da pauta e dos fatos verificados; tela real é sempre a captura (pode recortar, ampliar com nitidez, emoldurar, pôr em perspectiva) — nunca interface inventada ou redesenhada; logo oficial nunca redesenhado, distorcido ou recolorido (fora a versão negativa fornecida).`,
   ]);
 }
 
-function assetsText(inventory) {
+function assetsText(inventory, { purpose = "designer" } = {}) {
+  // PEÇA COMPLETA (09/12/2026): as fotos oficiais são REFERÊNCIA para uma fotografia nova (o gerador não cola pixels) —
+  // a instrução de recorte por CSS do designer levava o diretor de arte a pedir "preserve os pixels de P1" (prova CMKV-030).
+  if (purpose === "full_ad") {
+    return list([
+      `LOGO OFICIAL: aplicado depois pelo arquivo (${inventory.logos.filter((item) => !item.derived).map((item) => item.file).join(", ") || "logo da marca"}) — nunca desenhado pelo gerador.`,
+      inventory.captures.length ? `TELAS REAIS DO PRODUTO (capturas): ${inventory.captures.map((item) => `${item.file} = ${item.label ?? item.key}${item.seen ? ` — mostra: ${item.seen}` : ""}`).join(" | ")}. Entram só coladas pelo arquivo num espaço declarado (screen_insert); usar tela NÃO é obrigatório.` : "",
+      inventory.products.length ? `FOTOS OFICIAIS DO PRODUTO: ${inventory.products.map((item) => `${item.file} = ${item.label ?? item.key}`).join(" | ")}. ${PRODUCT_REFERENCE_RULE}` : "",
+    ]);
+  }
   const logos = inventory.logos.map((item) => `${item.file} = ${item.trimmedFrom ? `${item.trimmedFrom} SEM a margem transparente (mesmo logo, recortado pelo motor — use quando precisar do tamanho visível exato)` : `logo oficial${item.backgrounds?.length ? ` para fundo ${item.backgrounds.join("/").toLowerCase()}` : ""}${item.derived ? " (versão negativa derivada do arquivo oficial)" : ""}`}`);
   return list([
     `LOGO OFICIAL: ${logos.join(" | ")}.`,
@@ -849,26 +858,151 @@ export function fullAdPrompt({ pkgText, brandName, inventory, fixes = [], previo
 }
 
 /**
- * PEÇA COMPLETA PELA API DIRETA (08/12/2026 — método da "Arte D", nota 8,5 do cliente): o gerador de imagem da rota
- * /v1/images só vê o PEDIDO e as fotos anexas — não lê o pacote, não responde JSON, não escolhe canto. Então o raciocínio
- * (GPT ou Claude, o provedor da execução) faz a direção de arte e escreve o pedido completo; o motor gera pela API e
- * aplica depois, com fidelidade, só o que precisa (logo oficial, tela real). Mesmo contrato de fullAdSchema, com
- * `image_prompt` no lugar de `image`.
+ * PEÇA COMPLETA PELA API DIRETA — DIREÇÃO PUBLICITÁRIA, NÃO DIAGRAMAÇÃO (09/12/2026, prova CMKV-030 de 08/12).
+ * Antes: um diretor de arte separado (2ª chamada, US$ 0,19) recebia o pacote com a INTENÇÃO de layout do compositor e
+ * escrevia ao GPT Image posições, hex e "preserve os pixels de P1" — a foto de catálogo saiu colada numa capa (arte 5,0).
+ * Agora: o Diretor Criativo escreve a direção na MESMA chamada do conceito (fullAdDirectorLines + schema `full_ad`); esta
+ * função só existe para as rodadas de CORREÇÃO e a REFAÇÃO (onde há crítica nova a incorporar). Em todos os casos o motor
+ * monta o pedido final (fullAdImageRequest): direção limpa de coordenadas + requisitos fixos (texto exato, área do logo,
+ * fidelidade do produto, formato), sem que o raciocínio precise repeti-los.
  */
-export function fullAdDirectorPrompt({ pkgText, brandName, inventory, fixes = [], previous = false }) {
-  const products = inventory.products.map((item) => item.file);
+export function fullAdDirectorPrompt({ pkgText, brandName, inventory, fixes = [], previous = false, prior }) {
+  const products = inventory.products.map((item) => item.key ?? item.file);
   return list([
-    `Você é o DIRETOR DE ARTE de uma grande agência. Vai dirigir UM anúncio de feed (4:5) COMPLETO para ${brandName} — imagem, luz, composição, elementos gráficos e a TIPOGRAFIA com o texto aprovado — que será GERADO por um modelo de imagem (GPT Image) a partir do pedido que você escrever.`,
+    `Você é o DIRETOR DE ARTE de uma grande agência. Vai dirigir UM anúncio de feed COMPLETO para ${brandName}, que será GERADO por um modelo de imagem (GPT Image) a partir da DIREÇÃO PUBLICITÁRIA que você escrever.`,
     pkgText,
-    `AUTONOMIA: a cena, a linguagem visual, a composição, a tipografia e o uso das cores são decisão sua. Publicidade de alto nível que vende, não apresentação de software, slide ou template.`,
-    `O GERADOR SÓ VÊ O SEU PEDIDO (image_prompt)${products.length ? ` e, anexadas, as fotos oficiais do produto (${products.slice(0, 3).join(", ")}) — descreva no pedido como o produto aparece, fiel à foto` : ""}${previous ? " e a versão anterior da peça (corrija sobre ela)" : ""}. Ele não conhece a marca, o pacote nem as telas: tudo o que importa vai escrito no pedido — cena, enquadramento, luz, paleta (com os hex da marca), hierarquia, estilo e posição da tipografia, e o TEXTO EXATO entre aspas, com acentos.`,
-    `IMAGENS ANEXAS A VOCÊ (na ordem): ${[...inventory.captures.map((item) => `${item.file} (tela real: ${item.label ?? item.key})`), ...inventory.products.map((item) => `${item.file} (foto oficial do produto)`), "logo oficial (só para conhecer a marca)", ...inventory.references.map((item) => `${item.file} (referência de excelência — não copiar)`)].join(" | ")}${previous ? " | por último: a versão anterior" : ""}.`,
-    `FORMATO: a geração sai em retrato 1024×1536; a peça final é um recorte 4:5 (1080×1350) que perde ~17% da altura. Você decide ONDE fica o recorte: frame_offset = 0 (topo), 0.5 (centro) ou 1 (embaixo). Peça ao gerador margem de segurança no texto.`,
-    `TEXTO NA IMAGEM: só o texto aprovado, com ortografia e acentos corretos, tipografia profissional e legível no celular; o pedido proíbe qualquer outra palavra, letra solta ou logotipo inventado.`,
-    `ATIVOS OFICIAIS APLICADOS DEPOIS, COM FIDELIDADE: (1) LOGO — o pedido proíbe desenhar logotipo; escolha um canto (logo_corner) e peça ali uma área limpa (~24% da largura × 10% da altura) — o sistema aplica o arquivo oficial. (2) TELA REAL (opcional) — se a ideia mostrar o produto digital, o pedido NÃO desenha interface: pede um espaço (tela de aparelho, janela, quadro) com a tela apagada/lisa, e você declara em screen_insert.use=true o retângulo box (frações 0..1 do quadro FINAL 4:5), a captura (material) e o recorte crop (mesma proporção do box); o sistema cola a captura real. Sem tela: use=false.`,
-    fixes.length ? `CORREÇÃO DESTA RODADA (revisão da versão anterior): ${fixes.slice(0, 8).join(" | ")} — o pedido corrige isso sem perder o que estava bom.` : "",
-    `Não leia arquivos nem habilidades. Responda JSON: concept, copy (o texto exato), image_prompt (o pedido completo ao gerador, em português ou inglês, até ~3.500 caracteres), logo_corner, screen_insert, frame_offset (0..1), decisions.`,
+    prior?.image_prompt ? `DIREÇÃO DA VERSÃO ANTERIOR (base desta correção): ${String(prior.image_prompt).slice(0, 2500)}` : "",
+    ...fullAdRuleLines({ products, captures: inventory.captures.map((item) => item.key ?? item.file) }),
+    `IMAGENS ANEXAS A VOCÊ (na ordem): ${[...inventory.captures.map((item) => `${item.file} (tela real: ${item.label ?? item.key})`), ...inventory.products.map((item) => `${item.file} (foto oficial do produto)`), "logo oficial (só para conhecer a marca)", ...inventory.references.map((item) => `${item.file} (referência de excelência — nível, não modelo)`)].join(" | ")}${previous ? " | por último: a versão anterior" : ""}.`,
+    fixes.length ? `CORREÇÃO DESTA RODADA (revisão da versão anterior): ${fixes.slice(0, 8).join(" | ")} — a direção corrige isso sem perder o que estava bom.` : "",
+    `Não leia arquivos nem habilidades. Responda JSON: concept, copy (o texto exato), image_prompt (a direção publicitária), references, logo_corner, screen_insert, frame_offset (0..1), decisions.`,
   ]);
+}
+
+/** Regra genérica de fidelidade de PRODUTO FÍSICO quando o gerador fotografa o produto de novo (qualquer segmento). */
+export const PRODUCT_REFERENCE_RULE = "Essas fotos são REFERÊNCIA DE FIDELIDADE, não imagem a ser colada: o gerador cria uma fotografia publicitária NOVA (cena, pose, luz, ângulo e enquadramento próprios) em que o PRODUTO é o mesmo — desenho/estampa, cores, modelagem/formato, materiais, acabamento e detalhes relevantes iguais aos da foto. Não peça para preservar os pixels, o fundo ou o enquadramento da foto de catálogo; não invente outro modelo, cor ou estampa. Interfaces, telas reais, documentos e logotipos continuam intocáveis: entram depois pelo arquivo, nunca redesenhados.";
+
+/** As regras da direção da peça completa (as mesmas para o Diretor unificado e para a correção). */
+function fullAdRuleLines({ products = [], captures = [] }) {
+  return [
+    `image_prompt = a DIREÇÃO PUBLICITÁRIA para o gerador (português ou inglês, até ~2.500 caracteres): a ideia visual, o assunto e a ação, a cena, a atmosfera, a luz e a linguagem fotográfica, as cores pelo NOME e o clima da marca, o estilo da tipografia e o acabamento. É direção de agência, não diagramação: NADA de coordenadas, caixas, percentuais, pixels, grades ou posições exatas — a fotografia, a composição, o enquadramento, a tipografia e o acabamento ficam com o gerador, que trabalha melhor com intenção do que com medidas. O motor acrescenta sozinho o TEXTO EXATO aprovado, a área livre do logo, a regra de fidelidade do produto e o formato: não gaste palavras repetindo isso.`,
+    products.length ? `references = as fotos oficiais que o gerador recebe (entre ${products.join(", ")}): só as que mostram o produto desta peça, até 3, a principal primeiro. ${PRODUCT_REFERENCE_RULE}` : `references = [] (não há foto oficial de produto).`,
+    `logo_corner = o canto que fica calmo para o logo oficial (aplicado depois pelo arquivo). frame_offset = onde fica o recorte 4:5 da geração em retrato: 0 (topo), 0.5 (centro) ou 1 (embaixo).`,
+    captures.length ? `screen_insert: só se a ideia mostrar a tela real — use=true com box (frações 0..1 do quadro final 4:5), material (${captures.join(", ")}), crop (frações da captura, mesma proporção do box) e radius; a captura real é colada ali, exata, e a direção pede só uma tela apagada/lisa nesse lugar. Sem tela: use=false (zeros).` : `screen_insert.use = false (zeros).`,
+    `O título da pauta ("Pauta: …") é rótulo interno de organização, e as sugestões de composição e de direção visual da pauta são opcionais: nenhum dos dois decide o conceito, a cena nem o texto da peça.`,
+  ];
+}
+
+/**
+ * Linhas do pedido ao DIRETOR CRIATIVO quando a peça completa está entre as estratégias oferecidas: ele devolve `full_ad`
+ * na mesma resposta do conceito e do texto (elimina a 2ª chamada). `exclusive`: só esta estratégia na execução.
+ */
+export function fullAdDirectorLines({ products = [], captures = [], exclusive = false } = {}) {
+  return [
+    `PEÇA COMPLETA PELO GERADOR DE IMAGEM (peca_completa_ia)${exclusive ? " — a estratégia desta execução" : ""}: ${exclusive ? "preencha" : "se for a sua escolha, preencha"} full_ad NESTA resposta, com o conceito e o texto que você aprovou (não haverá outra chamada de direção de arte)${exclusive ? "" : "; em outra estratégia, full_ad = null"}. Campos de full_ad:`,
+    ...fullAdRuleLines({ products, captures }).map((line) => `- ${line}`),
+  ];
+}
+
+const fullAdField = () => ({
+  type: "object", additionalProperties: false, required: ["image_prompt", "references", "logo_corner", "frame_offset", "screen_insert"],
+  properties: {
+    image_prompt: { type: "string" }, references: { type: "array", items: { type: "string" } },
+    logo_corner: { type: "string", enum: ["top_left", "top_right", "bottom_left", "bottom_right"] }, frame_offset: { type: "number" },
+    screen_insert: { type: "object", additionalProperties: false, required: ["use", "material", "crop", "box", "radius"], properties: { use: { type: "boolean" }, material: { type: "string" }, crop: fraction, box: fraction, radius: { type: "integer" } } },
+  },
+});
+
+/** Schema do Diretor com `full_ad` (cópia) quando a peça completa é oferecida; obrigatório quando exclusiva, senão anulável. */
+export function withFullAd(schema, offered = [], { exclusive = false } = {}) {
+  if (!schema || !offered.includes("peca_completa_ia")) return schema;
+  const copy = structuredClone(schema);
+  copy.properties = { ...(copy.properties ?? {}), full_ad: exclusive ? fullAdField() : { anyOf: [fullAdField(), { type: "null" }] } };
+  copy.required = [...new Set([...(copy.required ?? []), "full_ad"])];
+  return copy;
+}
+
+// Especificação de diagramação herdada do compositor (não é direção de arte): sai do pedido ao gerador.
+const LAYOUT_SPEC = [
+  /\b\d{1,3}(?:[.,]\d+)?\s?%/, /\b\d{2,4}\s?px\b/i, /\b[xywh]\s*[=:]\s*-?\d*[.,]?\d+/i, /\b(?:coordenad\w*|bounding[ -]box|caixa (?:de|do|da) (?:texto|layout|t[ií]tulo)|grid de|grade de|margem de \d)/i,
+  /\b(?:top|left|width|height)\s*[:=]\s*\d/i, /\bframe_offset\b|\blogo_corner\b|\bscreen_insert\b/i,
+  /\b\d{3,4}\s?[×x]\s?\d{3,4}\b/, /\bposi[çc][õo]es (?:a seguir|indicadas)\b|\bcaixa indicada\b/i,
+];
+// "Preserve os pixels da foto" (prova CMKV-030): o gerador colou a foto de catálogo em vez de fotografar o produto.
+const PIXEL_COPY = /\b(?:preserv\w*|mantenha|manter|keep|reproduz\w*|copie|copy)\b[^.;\n]{0,40}\b(?:pixels?|pixel[- ]perfect|a mesma foto|the same photo|foto (?:original|do cat[aá]logo) (?:inteira|intacta|sem altera\w*))/i;
+// A mesma ordem em outras palavras (pedido gravado da CMKV-030): "use o próprio arquivo oficial como conteúdo, por recorte",
+// "não aplique filtro/luz à foto", "não reconstrua a modelo" — tudo pede a foto de catálogo colada, não uma foto nova.
+const CATALOG_COPY = [
+  /\b(?:use|usar|aproveite|utilize)\b[^.;\n]{0,40}\b(?:arquivo|foto|imagem)\b[^.;\n]{0,30}\b(?:como conte[úu]do|por recorte|recortad\w*|colad\w*)/i,
+  /\brecorte (?:proporcional )?da (?:regi[ãa]o|foto|imagem)\b/i,
+  /\bn[ãa]o (?:reconstrua|redesenhe|recrie|refotografe)\b[^.;\n]{0,40}\b(?:modelo|foto|pessoa)/i,
+  /\bn[ãa]o aplique\b[^.;\n]{0,80}\s(?:[àa]|na|sobre a) foto\b/i,
+];
+
+/**
+ * Limpa a direção escrita pelo raciocínio: frases com coordenadas, caixas, percentuais, pixels ou ordem de colar a foto de
+ * catálogo saem (ficam registradas); hex da paleta vira o NOME da cor. Determinístico, sem IA. Devolve { text, removed }.
+ */
+export function cleanImageDirection(text, { palette = [] } = {}) {
+  const names = new Map(palette.filter((color) => /^#[\da-f]{6}$/i.test(color?.hex ?? "")).map((color) => [color.hex.toLowerCase(), color.name ?? color.role ?? "cor da marca"]));
+  const removed = [];
+  const kept = [];
+  for (const block of String(text ?? "").split(/\n+/)) {
+    const sentences = block.split(/(?<=[.!?;])\s+/).filter((item) => item.trim());
+    const out = [];
+    for (const sentence of sentences) {
+      if (LAYOUT_SPEC.some((pattern) => pattern.test(sentence)) || PIXEL_COPY.test(sentence) || CATALOG_COPY.some((pattern) => pattern.test(sentence))) { removed.push(sentence.trim().slice(0, 300)); continue; }
+      // Hex da paleta vira o NOME da cor; hex fora da paleta sai quando já vem depois de uma palavra ("dourado #C9A227").
+      out.push(sentence.replace(/(\p{L})?(\s*)\(?#([\da-f]{6})\)?/giu, (match, letter, space, hex) => {
+        const name = names.get(`#${hex.toLowerCase()}`);
+        if (name) return `${letter ?? ""}${space || " "}(${name})`;
+        return letter ?? match;
+      }));
+    }
+    if (out.length) kept.push(out.join(" "));
+  }
+  return { text: kept.join("\n").replace(/[ \t]{2,}/g, " ").trim(), removed };
+}
+
+const CORNER_PT = { top_left: "superior esquerdo", top_right: "superior direito", bottom_left: "inferior esquerdo", bottom_right: "inferior direito" };
+/** Região aproximada, em palavras, de um retângulo em frações (para a tela apagada — requisito do ativo, não layout). */
+function regionWords(box = {}) {
+  const cx = (Number(box.x) || 0) + (Number(box.w) || 0) / 2, cy = (Number(box.y) || 0) + (Number(box.h) || 0) / 2;
+  const h = cx < 0.38 ? "à esquerda" : cx > 0.62 ? "à direita" : "ao centro";
+  const v = cy < 0.38 ? "na parte de cima" : cy > 0.62 ? "na parte de baixo" : "na altura do meio";
+  return `${v}, ${h}`;
+}
+
+/**
+ * PEDIDO FINAL AO GPT IMAGE (montado pelo motor): a direção publicitária do raciocínio (limpa) + os requisitos que NÃO são
+ * escolha criativa — o texto exato aprovado, a área livre do logo oficial, a fidelidade do produto físico pelas
+ * referências anexas, o espaço da tela real (quando declarado) e o recorte do formato. Devolve { prompt, removed }.
+ */
+export function fullAdImageRequest({ direction, copy = {}, brandName, logoCorner, frameOffset, screenInsert, products = [], palette = [] }) {
+  const cleaned = cleanImageDirection(direction, { palette });
+  const offset = Number.isFinite(Number(frameOffset)) ? Number(frameOffset) : 0.5;
+  const kept = offset <= 0.25 ? "a parte de cima" : offset >= 0.75 ? "a parte de baixo" : "o centro";
+  const texts = [copy.headline && `título "${copy.headline}"`, copy.support && `apoio "${copy.support}"`, copy.cta && `chamada "${copy.cta}"`].filter(Boolean);
+  const prompt = list([
+    cleaned.text,
+    "",
+    "REQUISITOS FIXOS DA PEÇA:",
+    `- Anúncio de feed para ${brandName}, em retrato. A peça publicada é um recorte 4:5 que mantém ${kept} da imagem: texto, produto e rostos ficam dentro desse recorte, com margem de segurança.`,
+    texts.length ? `- TEXTO NA IMAGEM, exatamente como escrito (ortografia e acentos do português do Brasil): ${texts.join("; ")}. Nenhuma outra palavra, letra solta, número, preço, URL ou marca. Tipografia profissional, legível no celular.` : "- Sem texto na imagem.",
+    products.length ? `- PRODUTO: as imagens anexas são fotos oficiais de ${products.join("; ")}. Fotografia publicitária NOVA com ESTE produto: estampa/desenho, cores, modelagem/formato, materiais e acabamento idênticos aos da foto; cena, pose, luz e enquadramento livres. Não reproduza o fundo nem o enquadramento da foto de catálogo; não invente outra estampa, cor ou peça.` : "",
+    `- LOGO: não desenhe logotipo, marca nem assinatura; deixe o canto ${CORNER_PT[logoCorner] ?? "inferior direito"} limpo e calmo (cerca de um quarto da largura) — o logo oficial é aplicado depois.`,
+    screenInsert?.use ? `- TELA: ${regionWords(screenInsert.box)}, uma tela de aparelho ou janela APAGADA e lisa, sem interface desenhada — a tela real é aplicada depois.` : "- Não desenhe interface de software, site ou tela com conteúdo.",
+  ]);
+  return { prompt, removed: cleaned.removed };
+}
+
+/** Fotos oficiais que vão ao gerador: as escolhidas pelo raciocínio (válidas), com a exigida pela pauta primeiro; até 3. */
+export function fullAdReferences(products = [], chosen = [], requiredIds = []) {
+  const byKey = (key) => products.find((item) => item.key === key || item.file === key || item.id === key || item.file?.replace(/\.\w+$/, "") === key);
+  const picked = [...new Set((Array.isArray(chosen) ? chosen : []).map(byKey).filter(Boolean))];
+  const required = products.filter((item) => requiredIds.includes(item.id));
+  const ordered = [...required, ...picked.filter((item) => !required.includes(item))];
+  return (ordered.length ? ordered : products).slice(0, 3);
 }
 
 const fraction = { type: "object", additionalProperties: false, required: ["x", "y", "w", "h"], properties: { x: { type: "number" }, y: { type: "number" }, w: { type: "number" }, h: { type: "number" } } };
@@ -887,6 +1021,9 @@ export const fullAdDirectorSchema = {
   required: fullAdSchema.required.map((key) => key === "image" ? "image_prompt" : key),
   properties: Object.fromEntries(Object.entries(fullAdSchema.properties).map(([key, value]) => key === "image" ? ["image_prompt", { type: "string" }] : [key, value])),
 };
+// Fotos oficiais escolhidas para o gerador (09/12/2026): só as relevantes — a correção também as declara.
+fullAdDirectorSchema.properties.references = { type: "array", items: { type: "string" } };
+fullAdDirectorSchema.required = [...fullAdDirectorSchema.required, "references"];
 
 /**
  * Montagem da peça completa: enquadra no 4:5 onde o gerador pediu, cola a tela real declarada (arquivo exato) e aplica o
@@ -911,14 +1048,17 @@ export function fullAdOps({ raw, answer, inventory, kitPublic, out }) {
 }
 
 /** Evidência da peça completa a partir dos resultados do imgtool (colagem medida e logo aplicado). */
-export function fullAdEvidence(results, capture) {
+export function fullAdEvidence(results, capture, { product } = {}) {
   const paste = capture ? results.find((item) => item.box && item.crop) : undefined;
   const logo = results.at(-1);
   // Escala da tela na arte = px da arte por px da captura (a colagem usa "cover": vale o maior fator).
   const screens = paste ? [{ captureId: capture.id, key: capture.key, rect: { x: paste.box.left, y: paste.box.top, w: paste.box.width, h: paste.box.height },
     scale: Math.max(paste.box.width / paste.crop.width, paste.box.height / paste.crop.height), devicePixelRatio: capture.devicePixelRatio ?? 1, feature: capture.feature,
     sourceRegion: { x: paste.crop.left, y: paste.crop.top, w: paste.crop.width, h: paste.crop.height } }] : [];
-  return { screens, logo: { ok: Boolean(logo?.box), rect: logo?.box ? { x: logo.box.x, y: logo.box.y, w: logo.box.w, h: logo.box.h } : undefined, detail: logo?.variant ? `versão ${logo.variant.split("/").pop()} (luminância do canto ${logo.lum})` : undefined } };
+  // PRODUTO FÍSICO (09/12/2026): as fotos oficiais EFETIVAMENTE anexadas ao pedido (referência enviada). A fidelidade é
+  // outra coisa — decidida pela revisão visual contra a foto (o Gate não a dá por comprovada só porque a foto foi enviada).
+  const productEvidence = product?.referenceIds?.length ? { generated: true, referenceIds: product.referenceIds, ...(product.productCode ? { productCode: product.productCode } : {}), ...(product.variantLabel ? { variantLabel: product.variantLabel } : {}) } : undefined;
+  return { screens, ...(productEvidence ? { product: productEvidence } : {}), logo: { ok: Boolean(logo?.box), rect: logo?.box ? { x: logo.box.x, y: logo.box.y, w: logo.box.w, h: logo.box.h } : undefined, detail: logo?.variant ? `versão ${logo.variant.split("/").pop()} (luminância do canto ${logo.lum})` : undefined } };
 }
 
 /** Texto desenhado pelo gerador conferido por OCR: o que falta do texto aprovado (palavras ≥ 3 letras). */
@@ -933,6 +1073,65 @@ export function ocrTextGaps(approved, ocrText) {
     if (missing.length / words.length > 0.25) gaps.push({ field: key, missing });
   }
   return gaps;
+}
+
+const plainWords = (text) => String(text ?? "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().split(" ").filter(Boolean);
+/** Distância de edição (Levenshtein) com teto — palavras curtas, custo desprezível. */
+function editDistance(a, b, cap = 3) {
+  if (Math.abs(a.length - b.length) > cap) return cap + 1;
+  let prev = Array.from({ length: b.length + 1 }, (_, index) => index);
+  for (let i = 1; i <= a.length; i += 1) {
+    const row = [i];
+    for (let j = 1; j <= b.length; j += 1) row[j] = Math.min(prev[j] + 1, row[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = row;
+  }
+  return prev[b.length];
+}
+
+/**
+ * TEXTO DESENHADO PELO GERADOR × LEITURA AUTOMÁTICA (09/12/2026, prova CMKV-030: o título grande, legível a olho nu, não foi
+ * lido e a peça foi reprovada como "texto ilegível"). O OCR só CONFIRMA: palavra lida = confirmada; palavra não lida ou
+ * lida parecida = NÃO CONFIRMADA (pendente da leitura visual) — nunca "erro de grafia" por conta própria. `readText` =
+ * a união das leituras (variantes de escala/contraste/regiões). Devolve { confirmed, unconfirmed: [{ field, words }] }.
+ */
+export function textVerification(approved, readText) {
+  const read = new Set(plainWords(readText));
+  const readList = [...read];
+  const confirmed = [], unconfirmed = [];
+  for (const field of ["headline", "support", "cta"]) {
+    const words = plainWords(approved?.[field]).filter((word) => word.length >= 3);
+    if (!words.length) continue;
+    // Uma letra de diferença em palavra longa é o erro típico do OCR (não da arte): conta como lida.
+    const missing = words.filter((word) => !read.has(word) && !(word.length >= 6 && readList.some((seen) => editDistance(seen, word, 1) <= 1)));
+    if (missing.length) unconfirmed.push({ field, words: [...new Set(missing)] });
+    else confirmed.push(field);
+  }
+  return { confirmed, unconfirmed };
+}
+
+const spelled = (text) => String(text ?? "").normalize("NFC").toLowerCase().replace(/[\s\n]+/g, " ").replace(/[“”"'‘’«»]/g, "").replace(/\s*([.,!?;:…])\s*/g, "$1 ").replace(/[.!…]+\s*$/, "").trim();
+/**
+ * LEITURA VISUAL (revisão por IA) do texto que está NA ARTE × texto aprovado — acentos contam; caixa, quebra de linha e
+ * pontuação final não. Divergência = erro real (bloqueia): grafia, palavra trocada/faltando, texto não aprovado.
+ * `reading` = { headline, support, cta, other } transcritos pela revisão. Devolve { mismatch: string[], confirmed: string[] }.
+ */
+export function transcriptionCheck(approved, reading, { ocrConfirmed = [] } = {}) {
+  if (!reading || typeof reading !== "object") return { mismatch: [], confirmed: [], unavailable: true };
+  const labels = { headline: "título", support: "apoio", cta: "chamada" };
+  const mismatch = [], confirmed = [];
+  for (const field of ["headline", "support", "cta"]) {
+    const want = spelled(approved?.[field]);
+    if (!want) continue;
+    const got = spelled(reading[field]);
+    if (got === want) { confirmed.push(field); continue; }
+    // Campo que o OCR leu palavra por palavra: a transcrição só o contesta em ACENTO (o OCR ignora acento); outra
+    // divergência nele é erro da transcrição, não da arte.
+    if (ocrConfirmed.includes(field) && plainWords(got).join(" ") !== plainWords(want).join(" ")) { confirmed.push(field); continue; }
+    mismatch.push(got ? `${labels[field]} na arte "${String(reading[field]).slice(0, 160)}" ≠ aprovado "${String(approved[field]).slice(0, 160)}"` : `${labels[field]} aprovado ausente na arte ("${String(approved[field]).slice(0, 160)}")`);
+  }
+  const other = String(reading.other ?? "").trim();
+  if (other && plainWords(other).some((word) => word.length >= 2)) mismatch.push(`texto não aprovado desenhado na arte: "${other.slice(0, 160)}"`);
+  return { mismatch, confirmed };
 }
 
 // ------------------------------------------------------------------------------------------------ preparo e verificação prévia

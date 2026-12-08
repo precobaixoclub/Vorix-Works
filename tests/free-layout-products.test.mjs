@@ -62,7 +62,8 @@ test("composição livre sem produto: pedido igual ao de antes (sem productPhoto
 test("piloto: produto na composição livre só com VORIX_FREE_LAYOUT_PRODUCTS=on (desligado por padrão)", () => {
   const schedule = read("scripts/editorial/codex-social-schedule.mjs");
   assert.match(schedule, /const FREE_LAYOUT_PRODUCTS = FREE_LAYOUT && process\.env\.VORIX_FREE_LAYOUT_PRODUCTS === "on";/);
-  assert.match(schedule, /\.\.\.\(FREE_LAYOUT_PRODUCTS \? \{ freeLayoutProducts: true \} : \{\}\)/);
+  // 09/12/2026: com a peça completa como estratégia exclusiva, o pedido de composição livre não sai (não há diagramação).
+  assert.match(schedule, /\.\.\.\(FREE_LAYOUT_PRODUCTS && !fullAdExclusive\(process\.env, providerCaps\) \? \{ freeLayoutProducts: true \} : \{\}\)/);
   // O modo produto só sai dos arquétipos quando o brief ofereceu as fotos oficiais.
   assert.match(schedule, /!\(planned\.spec\.mode === "physical_product" && selection\.creativeBrief\?\.products\?\.length\)/);
   // Diretor vê as fotos; a conferência da composição recebe os mesmos P1…; a revisão compara com a foto oficial.

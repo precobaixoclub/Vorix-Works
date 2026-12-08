@@ -29,7 +29,11 @@ export const IMAGE_SIZES = ["1024x1536", "1536x1024", "1024x1024"];
  * (US$ 0,020). O preço por imagem de 2.5/2.6 não é publicado em texto (só a calculadora); os tetos ficam folgados: alta
  * ≈ 15 mil tokens de saída, xhigh/max ainda mais. Referências de entrada: até 4 mil tokens cada (pior caso).
  */
-export const IMAGE_RESERVE = { low: 0.05, medium: 0.15, high: 0.45, xhigh: 0.9, max: 1.5 };
+// 09/12/2026 (recalibração): alta medida UMA vez = 1.372 tokens de saída (US$ 0,041 de saída, US$ 0,080 com 3 referências).
+// Uma medição não garante as próximas: o teto da alta fica acima do maior preço por imagem publicado para 1024×1536 na
+// tabela de referência (IMAGE_PRICES alta = US$ 0,165) com folga de 1,5× → 0,25 (antes 0,45, ~11× o medido). As referências
+// continuam no pior caso (4 mil tokens cada). xhigh/max não medidos: tetos mantidos.
+export const IMAGE_RESERVE = { low: 0.05, medium: 0.15, high: 0.25, xhigh: 0.9, max: 1.5 };
 export function imageReserveUsd({ quality = DEFAULT_IMAGE_QUALITY, references = 0, promptChars = 4000 } = {}) {
   const base = IMAGE_RESERVE[quality] ?? IMAGE_RESERVE.max;
   const textTokens = Math.ceil(Math.max(0, promptChars) / 2) + 200;

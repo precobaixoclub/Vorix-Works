@@ -150,8 +150,25 @@ export function availableStrategies({ env = process.env, capabilities = {}, sing
     if (quotaBlocked && item.needs.includes("fullAdImage")) { refused.push({ id, reason: "cota de geração de imagem esgotada" }); continue; }
     offered.push(id);
   }
+  // ESTRATÉGIA EXCLUSIVA (09/12/2026, configurável — antes só existia como remendo da cópia de prova): com
+  // VORIX_STRATEGY_ONLY=<id> e a estratégia disponível nesta pauta, ela é a única oferecida (o Diretor não recebe as
+  // outras nem o schema delas). Indisponível: a oferta normal continua, com o motivo registrado — nada para em silêncio.
+  const only = String(env.VORIX_STRATEGY_ONLY ?? "").trim();
+  if (only && STRATEGIES[only]) {
+    if (offered.includes(only)) {
+      for (const id of offered.filter((item) => item !== only)) refused.push({ id, reason: `execução fixada em ${only} (VORIX_STRATEGY_ONLY)` });
+      return { offered: [only], refused, choosing: NEW_STRATEGIES.includes(only), exclusive: only };
+    }
+    refused.push({ id: only, reason: `fixada (VORIX_STRATEGY_ONLY) mas indisponível nesta pauta — oferta normal` });
+  }
   return { offered, refused, choosing: offered.some((id) => NEW_STRATEGIES.includes(id)) };
 }
+
+/**
+ * A execução vai rodar SÓ a peça completa? (decidido antes da seleção, para não pedir ao backend a composição programática
+ * — layout livre, schema e instruções do compositor — que essa estratégia não usa.)
+ */
+export const fullAdExclusive = (env = process.env, capabilities = {}) => String(env.VORIX_STRATEGY_ONLY ?? "").trim() === "peca_completa_ia" && on(env.VORIX_STRATEGY_FULL_AD) && capabilities.fullAdImage === true;
 
 /** Linhas do pedido ao Diretor — só quando há escolha de verdade (alguma estratégia nova oferecida). */
 export function strategyBriefLines(offered) {
@@ -159,8 +176,40 @@ export function strategyBriefLines(offered) {
   return [
     "ESTRATÉGIA DE PRODUÇÃO DA ARTE (decisão sua, sem regra fixa): escolha COMO esta peça será produzida, pela ideia, pela empresa, pelos ativos que existem e pelo que cada caminho faz bem. Em strategy.id a escolhida; em strategy.reason por que ela serve a ESTA ideia (1–2 frases).",
     ...offered.map((id) => `- ${id} — ${STRATEGIES[id].label} (${STRATEGIES[id].engine}). Forte em: ${STRATEGIES[id].strengths}. Risco: ${STRATEGIES[id].risks}.`),
-    "Em qualquer estratégia valem o conceito, o texto (título, apoio e chamada que você escreve), o contrato, a marca, o logo oficial e a fidelidade dos ativos reais. A composição (layout) que você devolve é obrigatória para o compositor e serve de INTENÇÃO para as outras estratégias (o designer ou o gerador executam a ideia com liberdade).",
+    `Em qualquer estratégia valem o conceito, o texto (título, apoio e chamada que você escreve), o contrato, a marca, o logo oficial e a fidelidade dos ativos reais.${offered.some((id) => id.startsWith("composicao_") || id === "designer_programatico" || id === "producao_hibrida") ? ` A composição (layout) que você devolve é obrigatória para o compositor e serve de INTENÇÃO para o designer${offered.includes("peca_completa_ia") ? "; na peça completa ela NÃO vai ao gerador (vale a direção publicitária de full_ad)" : ""}.` : ""}`,
   ];
+}
+
+/**
+ * APROVAÇÃO EM QUATRO DIMENSÕES (09/12/2026) — separadas, cada uma com o motivo:
+ *   - técnica: Quality Gate + revisão sem defeito grave, erro objetivo nem nota técnica abaixo do padrão;
+ *   - artística: média das notas de arte ≥ mínimo (VORIX_ART_MIN, padrão 7,0 — o alvo de melhoria continua 7,5);
+ *   - criativa: conceito encenado (≥ 7) e solução visual própria (originalidade ≥ 6);
+ *   - comercial: pauta e comunicação ≥ 7, persuasão ≥ 6 e nenhum problema comercial (ativo/conceito/comunicação).
+ * Antes, terminado o orçamento de correções, a melhor versão aprovada só tecnicamente seguia para aprovação/publicação
+ * com arte insuficiente. Agora a peça que não atinge o mínimo é RETIDA: a melhor versão fica preservada e o motivo,
+ * registrado — sem aprovação automática. A régua do cliente e as referências calibram as notas na revisão (escala, não
+ * modelo). Sem notas de arte (revisão indisponível), a dimensão fica "sem medida" e não retém sozinha.
+ */
+export const ART_MINIMUM = 7.0;
+export function approvalDimensions({ gate, review, env = process.env } = {}) {
+  const artMin = Number.isFinite(Number(env.VORIX_ART_MIN)) && Number(env.VORIX_ART_MIN) > 0 ? Number(env.VORIX_ART_MIN) : ART_MINIMUM;
+  const scores = review?.scores ?? {};
+  const has = (key) => Number.isFinite(Number(scores[key]));
+  const art = review?.art;
+  const technical = { ok: Boolean(gate?.approved ?? true) && (!review || review.verdict === "approve"), why: !review ? "sem revisão por critérios" : review.verdict === "approve" ? "Gate e revisão aprovados" : `revisão ${review.verdict ?? "sem veredito"}` };
+  const artistic = !art || !Number.isFinite(art.mean) ? { ok: true, measured: false, why: "sem notas de arte (não medido)" } : { ok: art.mean >= artMin, measured: true, why: `arte ${art.mean} (mínimo ${artMin})${art.weakest?.length ? `; mais fracos: ${art.weakest.join(", ")}` : ""}` };
+  const originality = Number(art?.scores?.originalidade);
+  const creativeKnown = has("conceito") || Number.isFinite(originality);
+  const creative = !creativeKnown ? { ok: true, measured: false, why: "sem notas de conceito/originalidade (não medido)" }
+    : { ok: (!has("conceito") || scores.conceito >= 7) && (!Number.isFinite(originality) || originality >= 6), measured: true, why: `conceito ${scores.conceito ?? "?"} (mín. 7), originalidade ${Number.isFinite(originality) ? originality : "?"} (mín. 6)` };
+  const commercialIssues = commercialProblems(review);
+  const commercialKnown = has("pauta") || has("comunicacao") || has("persuasao");
+  const commercial = !commercialKnown ? { ok: commercialIssues.length === 0, measured: false, why: commercialIssues.length ? `problema comercial: ${commercialIssues[0].element}` : "sem notas comerciais (não medido)" }
+    : { ok: !commercialIssues.length && (!has("pauta") || scores.pauta >= 7) && (!has("comunicacao") || scores.comunicacao >= 7) && (!has("persuasao") || scores.persuasao >= 6), measured: true,
+      why: `pauta ${scores.pauta ?? "?"}, comunicação ${scores.comunicacao ?? "?"} (mín. 7), persuasão ${scores.persuasao ?? "?"} (mín. 6)${commercialIssues.length ? `; problema comercial: ${commercialIssues[0].element} — ${commercialIssues[0].problem}` : ""}` };
+  const failed = Object.entries({ técnica: technical, artística: artistic, criativa: creative, comercial: commercial }).filter(([, item]) => !item.ok).map(([name, item]) => `${name} (${item.why})`);
+  return { technical, artistic, creative, commercial, ok: failed.length === 0, failed, artMinimum: artMin };
 }
 
 /** Schema do Diretor com o campo `strategy` (cópia) — só quando há escolha. */

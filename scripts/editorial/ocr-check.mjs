@@ -169,6 +169,22 @@ export async function ocrLines(file, { timeout = 60000 } = {}) {
   return text.split("\n").map((line) => line.replace(/\s+/g, " ").trim()).filter((line) => line.length >= 2);
 }
 
+/**
+ * LEITURA DE TEXTO DE DISPLAY (09/12/2026, prova CMKV-030): uma leitura só (modo 3, escala original) não lia o título
+ * grande sobre a foto. Lê a UNIÃO de variantes preparadas no contêiner (ampliada em cinza, invertida e faixas/regiões —
+ * imgtool "ocrprep") nos modos 6 e 11, três por vez. Devolve o texto unido (ou undefined sem OCR). Só serve para
+ * CONFIRMAR palavras: o que não for lido fica pendente da leitura visual, nunca vira erro de grafia aqui.
+ */
+export async function ocrReadVariants(files, { psms = [11, 6], parallel = 3 } = {}) {
+  if (!(await ocrAvailable())) return undefined;
+  const jobs = files.flatMap((file) => psms.map((psm) => ({ file, psm })));
+  const out = [];
+  for (let start = 0; start < jobs.length; start += parallel) {
+    out.push(...await Promise.all(jobs.slice(start, start + parallel).map(({ file, psm }) => run(file, psm))));
+  }
+  return out.join("\n");
+}
+
 const numericLine = (line) => /\d/.test(line ?? "") && /[\p{L}$%]/u.test(line ?? "");
 // Rótulo curto sem número ("hoje · menor", "MENOR MÉDIA MAIOR"): é ele que diz O QUE o número ao lado é.
 const labelLine = (line) => typeof line === "string" && line.length <= 40 && !/\d/.test(line) && /\p{L}{3,}/u.test(line);

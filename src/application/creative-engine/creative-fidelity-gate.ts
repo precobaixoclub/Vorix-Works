@@ -36,7 +36,16 @@ export type GateCode =
   | "CAPTURE_INCOMPLETE"
   // todos
   | "TEXT_ILLEGIBLE" | "TEXT_OVERFLOW" | "TEXT_OVER_PRODUCT" | "MARGIN" | "LOGO" | "REPETITION" | "REFERENCE_MISSING" | "AI_REVIEW_REJECTED"
-  | "BRAND_PALETTE_MISMATCH" | "VISUAL_DIRECTION_MISMATCH" | "SCENE_REVIEW_INCONCLUSIVE";
+  | "BRAND_PALETTE_MISMATCH" | "VISUAL_DIRECTION_MISMATCH" | "SCENE_REVIEW_INCONCLUSIVE"
+  // texto desenhado pelo gerador (09/12/2026): o OCR não confirmou a palavra (pendente da leitura visual — NÃO é erro de
+  // grafia) × a leitura visual transcreveu outra coisa (erro real: grafia, palavra trocada, texto a mais)
+  | "TEXT_UNCONFIRMED" | "TEXT_MISMATCH";
+
+/**
+ * Pendências que a REVISÃO VISUAL resolve (09/12/2026): não reprovam antes dela — a revisão roda e o Gate dá o veredito
+ * definitivo com o resultado dela. Sem revisão (ou revisão inconclusiva), continuam reprovando.
+ */
+export const REVIEW_RESOLVABLE_CODES: readonly GateCode[] = ["SCENE_REVIEW_INCONCLUSIVE", "FIDELITY_INCONCLUSIVE", "TEXT_UNCONFIRMED"];
 
 export type GateFinding = { code: GateCode; message: string };
 
@@ -64,6 +73,13 @@ export type ProductEvidence = {
   sourceLooksLikeCapture?: boolean;
   /** Recorte usado na composição e sua qualidade (buracos, fragmentos, halo, bloco de fundo). */
   cutout?: { used: boolean; ok: boolean; reasons: string[] };
+  /**
+   * PEÇA COMPLETA (09/12/2026): o gerador recebeu as fotos oficiais como REFERÊNCIA e fotografou o produto de novo (não há
+   * região de pixels para medir). `referenceIds` = as fotos efetivamente anexadas ao pedido. Referência enviada ≠
+   * fidelidade comprovada: a fidelidade (estampa, cor, modelagem, acabamento) vem só da revisão visual contra a foto.
+   */
+  generatedFromReference?: boolean;
+  referenceIds?: string[];
 };
 
 /**
@@ -111,7 +127,13 @@ export type ScreenEvidence = {
   emptyAreaCount?: number;
 };
 
-export type TextEvidence = { contrast?: number; issues?: string[]; overflow?: boolean; marginOk?: boolean; coversProduct?: boolean };
+export type TextEvidence = {
+  contrast?: number; issues?: string[]; overflow?: boolean; marginOk?: boolean; coversProduct?: boolean;
+  /** Palavras do texto aprovado que a leitura automática não confirmou (pendente da leitura visual; não é erro). */
+  unconfirmed?: string[];
+  /** Divergências REAIS confirmadas pela leitura visual (grafia, palavra trocada, texto não aprovado). */
+  mismatch?: string[];
+};
 
 export type AiReviewEvidence = { verdict: "approve" | "reject" | "unavailable"; findings?: GateFinding[] };
 
@@ -172,10 +194,12 @@ export function evaluateFidelityGate(spec: Pick<CreativeSpec, "mode" | "subject"
 
   const required = spec.requiredReferences.map((reference) => reference.id);
   const primaryId = required[0];
-  if (primaryId && !evidence.transmittedReferenceIds.includes(primaryId) && !(evidence.product?.composited || evidence.screen?.composited)) {
+  // Referência ENVIADA (o que foi de fato anexado ao gerador ou composto) — a fidelidade é outra pergunta, abaixo.
+  const sent = new Set([...evidence.transmittedReferenceIds, ...(evidence.product?.referenceIds ?? [])]);
+  if (primaryId && !sent.has(primaryId) && !(evidence.product?.composited || evidence.screen?.composited)) {
     fail("REFERENCE_IGNORED", "A referência principal selecionada não foi enviada ao gerador nem composta na arte.");
   } else if (primaryId) {
-    passes.push("Referência principal efetivamente usada (enviada ao gerador ou composta).");
+    passes.push(evidence.product?.generatedFromReference ? "Foto oficial do produto enviada ao gerador como referência (fidelidade decidida pela revisão visual)." : "Referência principal efetivamente usada (enviada ao gerador ou composta).");
   }
 
   if (spec.mode === "physical_product") {
@@ -197,7 +221,9 @@ export function evaluateFidelityGate(spec: Pick<CreativeSpec, "mode" | "subject"
         // Produto gerado pela IA: sem a revisão visual contra a foto original, a fidelidade não está
         // comprovada — inconclusivo reprova (o caminho seguro é recompor com a foto original).
         if (!evidence.aiReview || evidence.aiReview.verdict === "unavailable") {
-          fail("FIDELITY_INCONCLUSIVE", "Produto gerado pela IA sem revisão visual contra a fotografia original — fidelidade não comprovada.");
+          fail("FIDELITY_INCONCLUSIVE", product.generatedFromReference
+            ? "Produto fotografado de novo pelo gerador a partir da foto oficial: referência enviada, fidelidade (estampa, cor, modelagem, acabamento) pendente da revisão visual."
+            : "Produto gerado pela IA sem revisão visual contra a fotografia original — fidelidade não comprovada.");
         }
         // Com revisão visual (elemento por elemento) a forma e a estampa são julgadas por ela: as distâncias
         // de pixel variam de propósito com pose, corpo e enquadramento (achado de 25/11/2026: close-up com a
@@ -205,7 +231,10 @@ export function evaluateFidelityGate(spec: Pick<CreativeSpec, "mode" | "subject"
         const reviewed = evidence.aiReview?.verdict === "approve" || evidence.aiReview?.verdict === "reject";
         const shapeOrPrint = (code: GateCode, message: string) => (reviewed ? warnings.push(`${message} (pose/enquadramento — decidido pela revisão visual)`) : fail(code, message));
         if (product.shapeDistance === undefined || product.colorDeltaE === undefined) {
-          fail("REFERENCE_IGNORED", "Sem medição de fidelidade para um produto gerado pela IA — não é possível comprovar que é o mesmo.");
+          // Peça completa: nova fotografia do produto, sem região de pixels comparável à foto de catálogo — a medição por
+          // pixels não se aplica e a revisão visual (obrigatória, acima) é a única prova aceita. Nos demais caminhos, sem
+          // medição continua reprovando.
+          if (!product.generatedFromReference) fail("REFERENCE_IGNORED", "Sem medição de fidelidade para um produto gerado pela IA — não é possível comprovar que é o mesmo.");
         } else {
           if (product.shapeDistance > FIDELITY_LIMITS.maxShapeDistance) shapeOrPrint("PRODUCT_MISMATCH", `Forma do produto diferente da foto original (distância ${product.shapeDistance}/64)`);
           if (product.colorDeltaE > FIDELITY_LIMITS.maxColorDeltaE) fail("COLOR_MISMATCH", `Cor comercial diferente da foto original (ΔE ${product.colorDeltaE.toFixed(1)}).`);
@@ -290,6 +319,8 @@ export function evaluateFidelityGate(spec: Pick<CreativeSpec, "mode" | "subject"
     if (text.coversProduct) fail("TEXT_OVER_PRODUCT", "O texto cobre o produto.");
     if (text.marginOk === false) fail("MARGIN", "Texto ou logo fora das margens seguras.");
     for (const issue of text.issues ?? []) fail("TEXT_ILLEGIBLE", issue);
+    for (const item of text.mismatch ?? []) fail("TEXT_MISMATCH", item);
+    if (text.unconfirmed?.length) fail("TEXT_UNCONFIRMED", `Texto não confirmado pela leitura automática (pendente da leitura visual, não é erro de grafia): ${text.unconfirmed.slice(0, 8).join(", ")}.`);
     if (!failures.some((item) => item.code.startsWith("TEXT") || item.code === "MARGIN")) passes.push("Texto legível, dentro das margens e fora do produto.");
   }
   if (evidence.logo) {

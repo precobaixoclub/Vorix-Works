@@ -27,3 +27,21 @@ export function redoImpediment(output) {
   if (!blocked || !request || !needs.some((item) => item?.available === false)) return undefined;
   return { blocked: blocked.slice(0, 300), request: request.replace(/\s+/g, " ").slice(0, 400), missing: needs.filter((item) => item?.available === false).map((item) => String(item.what ?? "").slice(0, 160)) };
 }
+
+/**
+ * RETOMADA COM MATERIAL (puro, testado): a refação esperava material e a Biblioteca recebeu material novo ou atualizado.
+ * A leitura recebe o pedido feito ao cliente e as imagens desses materiais (anexadas depois da arte reprovada, na ordem),
+ * para conferir se AGORA a correção pode ser feita — o nome do material não diz o que a tela passou a mostrar.
+ */
+export function materialResumeLines(material, firstImage) {
+  const fresh = Array.isArray(material?.fresh) ? material.fresh : [];
+  if (!material?.request) return [];
+  let index = firstImage;
+  const listed = fresh.map((item) => `- ${item.name}${item.image ? ` (imagem ${index++} anexada)` : " (sem imagem)"}`);
+  return [
+    ``,
+    `RETOMADA: esta refação estava parada esperando material. Pedido feito ao cliente: "${material.request}".`,
+    listed.length ? [`Materiais novos ou atualizados na Biblioteca desde o pedido:`, ...listed].join("\n") : `Nenhum material novo identificado.`,
+    `Olhe as imagens desses materiais: se uma delas atende ao pedido (ex.: a captura real agora mostra o que o cliente pediu), use-a em needs (available true, source = o nome) e não bloqueie; bloqueie de novo só se ainda faltar o essencial.`,
+  ];
+}

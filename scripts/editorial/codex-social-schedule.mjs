@@ -19,7 +19,7 @@ import { loadCalibration as loadCalibrationFrom, recordResearchAttempt, research
 import { quotaBlocked, readQuotaState, readRateLimits, recordQuotaExhausted } from "./codex-quota.mjs";
 import { knowledgeForIdea, knowledgeLines, loadBrandKnowledge } from "./brand-knowledge.mjs";
 import { loadCreativeReferences, referenceLines } from "./creative-references.mjs";
-import { feasibilityLines, redoImpediment } from "./redo-feasibility.mjs";
+import { feasibilityLines, materialResumeLines, redoImpediment } from "./redo-feasibility.mjs";
 import { CLAUDE_QUOTA_FILE, claudeLimitState, createRelay, createServerClaude, NO_PHOTO_LINE, relayModelFor, relayUsageRow } from "./ai-relay.mjs";
 import { capabilitiesForBrief, claudeFallbackEnv, describeProvider, directorSchemaFor } from "./ai-providers.mjs";
 import { saveVersion } from "./version-store.mjs";
@@ -579,13 +579,21 @@ async function rewriteForRedo(job, { inventory } = {}) {
       await writeFile(file, Buffer.from(data, "base64"), { mode: 0o644 });
       images.push(file);
     }
+    // Retomada com material: as imagens dos materiais novos vêm DEPOIS da arte reprovada (materialResumeLines numera).
+    const firstMaterialImage = images.length + 1;
+    for (const [index, item] of (job.material?.fresh ?? []).entries()) {
+      if (!item?.image) continue;
+      const file = join(dir, `material-novo-${index + 1}.jpg`);
+      await writeFile(file, Buffer.from(item.image, "base64"), { mode: 0o644 });
+      images.push(file);
+    }
     const idea = job.idea;
     const carousel = idea.format === "carousel";
     const prompt = [
       `Você ajusta uma arte de Instagram/Facebook que o responsável pela marca REPROVOU pelo WhatsApp.`,
       `Motivo desta reprovação: "${job.reason}"`,
       ...(job.reasons?.length > 1 ? [`Motivos das versões anteriores desta mesma pauta: ${job.reasons.slice(0, -1).map(item => `"${item}"`).join("; ")}`] : []),
-      images.length > 1 ? `As ${images.length} imagens anexadas são as telas da arte reprovada, na ordem (1 = capa).` : images.length ? `A imagem anexada é a arte reprovada.` : "",
+      firstMaterialImage - 1 > 1 ? `As ${firstMaterialImage - 1} primeiras imagens anexadas são as telas da arte reprovada, na ordem (1 = capa).` : firstMaterialImage - 1 ? `A ${images.length > 1 ? "primeira imagem anexada" : "imagem anexada"} é a arte reprovada.` : "",
       ...(job.verifyFeedback ? [`Uma refação anterior desta mesma reprovação NÃO resolveu o motivo. O revisor apontou: "${job.verifyFeedback}". Resolva isso desta vez.`] : []),
       ``,
       `Pauta: ${idea.title}${idea.category ? ` (${idea.category})` : ""}`,
@@ -616,6 +624,7 @@ async function rewriteForRedo(job, { inventory } = {}) {
       `- reconsiderConcept: true só se o problema for a IDEIA da imagem (metáfora difícil de entender, imagem sem relação com o texto, desenho estranho); false se for detalhe (cor, corte, texto, produto, tela repetida).`,
       `Nunca invente preço, promoção, prazo ou característica que não esteja na pauta nem nos fatos verificados da empresa (dizer com outra palavra o que a pauta diz não é inventar).`,
       ...feasibilityLines(inventory, { imageGeneration: providerCaps.imageGeneration !== false }),
+      ...materialResumeLines(job.material, firstMaterialImage),
     ].filter(line => line !== undefined).join("\n");
     // A reescrita da refação decide o que muda na arte (texto e imagem): é criação — motor de criação.
     const output = await reviewWithCodex(dir, { images, prompt, schema: redoSchema, step: "refacao", engine: CODEX_ENGINE.creative });

@@ -759,15 +759,30 @@ async function claimRedo(onlyId) {
   await db.query(`update publication_redo_requests r set status='failed', detail='Substituída pela reprovação mais recente desta ideia.', notified_at=now(), updated_at=now()
     where r.tenant_id=$1 and r.workspace_id=$2 and r.status='pending' and exists (select 1 from publication_redo_requests n
       where n.tenant_id=r.tenant_id and n.workspace_id=r.workspace_id and n.idea_id=r.idea_id and n.status='pending' and n.created_at > r.created_at)`, [tenantId, workspaceId]);
-  const { rows: [job] } = await db.query(`update publication_redo_requests set status='running', updated_at=now() where id = (
-      select id from publication_redo_requests where tenant_id=$1 and workspace_id=$2 and status='pending' and ($3::text is null or id=$3)
+  // prev_detail/prev_updated: o estado ANTES de pegar o pedido (retomada de um pedido que aguardava material).
+  const { rows: [job] } = await db.query(`update publication_redo_requests r set status='running', updated_at=now() from (
+      select id, detail as prev_detail, updated_at as prev_updated from publication_redo_requests where tenant_id=$1 and workspace_id=$2 and status='pending' and ($3::text is null or id=$3)
         and not ((coalesce(detail, '') like 'COTA_CODEX%' or coalesce(detail, '') like 'COTA_CLAUDE%' or coalesce(detail, '') like 'VALIDACAO_PENDENTE%') and updated_at > now() - interval '30 minutes')
         -- AGUARDANDO MATERIAL (07/12/2026): só volta quando a Biblioteca da marca recebe material novo depois do pedido.
         and not (coalesce(detail, '') like 'MATERIAL_PENDENTE%' and not exists (select 1 from assets a join asset_libraries l on l.id=a.library_id
           where l.workspace_id=publication_redo_requests.workspace_id and a.status='active' and greatest(a.created_at, a.updated_at) > publication_redo_requests.updated_at))
-        order by created_at limit 1 for update skip locked)
-    returning id, publication_id, idea_id, reason, attempt, slot`, [tenantId, workspaceId, typeof onlyId === "string" ? onlyId : null]);
+        order by created_at limit 1 for update skip locked) p where r.id = p.id
+    returning r.id, r.publication_id, r.idea_id, r.reason, r.attempt, r.slot, p.prev_detail, p.prev_updated`, [tenantId, workspaceId, typeof onlyId === "string" ? onlyId : null]);
   if (!job) return { job: null };
+  // RETOMADA COM MATERIAL (07/12/2026): o pedido enviado ao cliente e os materiais novos ou atualizados desde então (com a
+  // imagem — o nome não diz o que a tela passou a mostrar). A leitura confere se agora dá; nada do resto é refeito à toa.
+  let material;
+  if (String(job.prev_detail ?? "").startsWith("MATERIAL_PENDENTE")) {
+    const { rows: fresh } = await db.query(`select a.name, a.storage_ref->>'objectKey' as key from assets a join asset_libraries l on l.id=a.library_id
+      where l.workspace_id=$1 and a.status='active' and greatest(a.created_at, a.updated_at) > $2 order by greatest(a.created_at, a.updated_at) desc limit 3`, [workspaceId, job.prev_updated]);
+    const items = [];
+    for (const row of fresh) {
+      let image;
+      try { image = row.key ? (await sharp(Buffer.from(await c.objectStorage.read(row.key, { maxBytes: 25_000_000 }))).resize({ width: 720, withoutEnlargement: true }).jpeg({ quality: 80 }).toBuffer()).toString("base64") : undefined; } catch { image = undefined; }
+      items.push({ name: String(row.name ?? "").slice(0, 120), ...(image ? { image } : {}) });
+    }
+    material = { request: String(job.prev_detail).replace(/^MATERIAL_PENDENTE:\s*/, "").slice(0, 500), fresh: items };
+  }
   const idea = await c.editorialIdeaRepository.get(workspaceId, job.idea_id);
   // Reprovada com motivo = refazer a MESMA ideia (29/11: a refação desistia porque a pauta estava "aprovada"/"em
   // produção" e a ideia voltava ao Bolsão para ser feita do zero). Só não refaz ideia arquivada ou já publicada.
@@ -818,6 +833,7 @@ async function claimRedo(onlyId) {
     ...(video ? { video, brand: (await c.workspaceRepository.getById(workspaceId))?.name } : {}),
     // Reprovação de um pedido SOMENTE APROVAÇÃO: a refação volta também só para aprovação (nunca agenda nem publica).
     ...(video && plan?.payload?.approvalOnly === true ? { approvalOnly: true } : {}),
+    ...(material ? { material } : {}),
     id: job.id, reason: job.reason, attempt: job.attempt, slot: job.slot, previousImage, ...(previousImages.length > 1 ? { previousImages } : {}), memory: memoryGuidance(memory, "redo"),
     // Fonte da versão reprovada (do Diretor ou herdada): a refação mantém a tipografia escolhida.
     ...((creative.direction?.typography ?? creative.typography)?.face ? { previousTypography: creative.direction?.typography ?? creative.typography } : {}),

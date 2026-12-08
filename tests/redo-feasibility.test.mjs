@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { feasibilityLines, redoImpediment } from "../scripts/editorial/redo-feasibility.mjs";
+import { feasibilityLines, materialResumeLines, redoImpediment } from "../scripts/editorial/redo-feasibility.mjs";
 import { BLOCKED_LINE, createDesignerMonitor, designerBlocked, designerLimits, designerPrompt, designerSchema, designPackage, DESIGNER_PROFILES } from "../scripts/editorial/design-studio.mjs";
 import { claudeLimitState, createServerClaude, relayUsageRow } from "../scripts/editorial/ai-relay.mjs";
 import { claudeFallbackEnv } from "../scripts/editorial/ai-providers.mjs";
@@ -164,4 +164,19 @@ test("executor e fila: material pendente guarda o motivo, não repete o pedido e
   const captures = read("../scripts/editorial/refresh-site-captures.mjs");
   assert.match(captures, /kept: "sem mudança"/);
   assert.match(captures, /previous \? "update assets set storage_ref=\$2, updated_at=now\(\) where id=\$1" : "update assets set storage_ref=\$2 where id=\$1"/);
+});
+
+test("retomada com material: a leitura recebe o pedido feito e as IMAGENS dos materiais novos, numeradas depois da arte", () => {
+  const lines = materialResumeLines({ request: "foto de casal feliz na capa da demonstração", fresh: [{ name: "Captura real — Capa do site do casal (demonstração)", image: "AAA" }, { name: "Logo", image: undefined }] }, 2).join("\n");
+  assert.match(lines, /RETOMADA: .*Pedido feito ao cliente: "foto de casal feliz na capa da demonstração"/);
+  assert.match(lines, /- Captura real — Capa do site do casal \(demonstração\) \(imagem 2 anexada\)/);
+  assert.match(lines, /- Logo \(sem imagem\)/);
+  assert.match(lines, /bloqueie de novo só se ainda faltar o essencial/);
+  assert.deepEqual(materialResumeLines(undefined, 2), []);
+  const schedule = read("../scripts/editorial/codex-social-schedule.mjs");
+  assert.match(schedule, /\.\.\.materialResumeLines\(job\.material, firstMaterialImage\)/);
+  assert.match(schedule, /material-novo-\$\{index \+ 1\}\.jpg/);
+  const backend = read("../scripts/editorial/codex-social-backend.mjs");
+  assert.match(backend, /returning r\.id, r\.publication_id, r\.idea_id, r\.reason, r\.attempt, r\.slot, p\.prev_detail, p\.prev_updated/);
+  assert.match(backend, /material = \{ request: String\(job\.prev_detail\)/);
 });

@@ -992,11 +992,25 @@ export function declaredTexts(copy = {}) {
 }
 // A frase fala de TEXTO na imagem (o trecho entre aspas é algo a escrever, não uma cor ou um clima citado).
 const TEXT_CUE = /(?<!\p{L})(?:text\w*|t[íi]tulo|subt[íi]tulo|selo|carimbo|escri\w*|escreva|palavr\w*|frase|letreiro|lettering|letras?|tipogr\w*|legenda|chamada|r[óo]tulo|etiqueta|slogan|manchete|headline|title|label|badge|stamp|says|reads|written|wordmark|n[úu]mero|edi[çc][ãa]o|tag|caption|copy)(?!\p{L})/iu;
-/** Trechos entre aspas que NÃO são texto declarado, exigido ou menção a ativo real. Devolve [{ quote, sentence }]. */
-export function undeclaredQuotes(sentence, { declared = [], mentions = [] } = {}) {
+// TEXTO ORIGINAL DA ESTAMPA (CMKV-030b, balão 'HAY'): a frase descreve a estampa/arte do produto REPRODUZIDA da foto de
+// referência anexa ("a MESMA estampa das fotos de referência … com o balão 'HAY'") — o trecho é do produto real, não texto novo.
+const PRINT_SUBJECT = /(?<!\p{L})(?:estampa\w*|print|arte d[aoe]s? (?:camis\w*|pe[çc]a|produto)|desenho d[aoe]s? (?:camis\w*|pe[çc]a|produto|estampa)|r[óo]tulo d[aoe]s? (?:produto|embalagem)|embalagem)(?!\p{L})/iu;
+const PRINT_FROM_REFERENCE = /(?<!\p{L})(?:refer[êe]ncia\w*|fotos? oficia\w*|anex\w*|mesm[ao]s?|id[êe]ntic\w*|fi[ée]is|fiel|original|reproduz\w*|igual|iguais|same|identical|reference)(?!\p{L})/iu;
+/** A frase descreve o produto real reproduzido da referência (só vale quando há foto oficial anexa). */
+export function describesReferencePrint(sentence) {
+  const text = String(sentence ?? "");
+  return PRINT_SUBJECT.test(text) && PRINT_FROM_REFERENCE.test(text);
+}
+/**
+ * Trechos entre aspas que NÃO são texto declarado, exigido ou menção a ativo real. Com `reproduces` (há foto oficial anexa),
+ * o trecho citado ao descrever a estampa reproduzida da referência é texto ORIGINAL da estampa: fica, e vai para `print`.
+ * Devolve [{ quote, sentence }].
+ */
+export function undeclaredQuotes(sentence, { declared = [], mentions = [], reproduces = false, print = null } = {}) {
   const allowed = [...declared, ...mentions].map(plainText).filter(Boolean);
   const found = [];
   const textual = TEXT_CUE.test(String(sentence ?? ""));
+  const fromPrint = reproduces && describesReferencePrint(sentence);
   for (const match of String(sentence ?? "").matchAll(QUOTED)) {
     const quote = (match[1] ?? match[2] ?? "").trim();
     const plain = plainText(quote);
@@ -1005,6 +1019,7 @@ export function undeclaredQuotes(sentence, { declared = [], mentions = [] } = {}
     const shouted = /\p{Lu}{2}/u.test(quote) && quote === quote.toUpperCase() || /\d/.test(quote);
     if (!textual && !shouted) continue;
     if (allowed.some((item) => item === plain || item.includes(plain))) continue;
+    if (fromPrint) { print?.push({ quote, sentence: String(sentence).trim().slice(0, 300) }); continue; }
     found.push({ quote, sentence: String(sentence).trim().slice(0, 300) });
   }
   return found;
@@ -1015,10 +1030,11 @@ export function undeclaredQuotes(sentence, { declared = [], mentions = [] } = {}
  * catálogo saem (ficam registradas); hex da paleta vira o NOME da cor. Com `declared` (os textos do copy): frase que pede um
  * texto entre aspas fora do declarado também sai (`undeclared`). Determinístico, sem IA. Devolve { text, removed, undeclared }.
  */
-export function cleanImageDirection(text, { palette = [], requiredTexts = [], declared, mentions = [] } = {}) {
+export function cleanImageDirection(text, { palette = [], requiredTexts = [], declared, mentions = [], reproduces = false } = {}) {
   const names = new Map(palette.filter((color) => /^#[\da-f]{6}$/i.test(color?.hex ?? "")).map((color) => [color.hex.toLowerCase(), color.name ?? color.role ?? "cor da marca"]));
   const removed = [];
   const undeclared = [];
+  const printTexts = [];
   const kept = [];
   for (const block of String(text ?? "").split(/\n+/)) {
     const sentences = block.split(/(?<=[.!?;])\s+/).filter((item) => item.trim());
@@ -1026,7 +1042,7 @@ export function cleanImageDirection(text, { palette = [], requiredTexts = [], de
     for (const sentence of sentences) {
       if (LAYOUT_SPEC.some((pattern) => pattern.test(sentence)) || PIXEL_COPY.test(sentence) || CATALOG_COPY.some((pattern) => pattern.test(sentence)) || internalNotice(sentence, requiredTexts)) { removed.push(sentence.trim().slice(0, 300)); continue; }
       if (declared && !NEGATED.test(sentence)) {
-        const quotes = undeclaredQuotes(sentence, { declared: [...declared, ...requiredTexts], mentions });
+        const quotes = undeclaredQuotes(sentence, { declared: [...declared, ...requiredTexts], mentions, reproduces, print: printTexts });
         if (quotes.length) { removed.push(sentence.trim().slice(0, 300)); undeclared.push(...quotes); continue; }
       }
       // Hex da paleta vira o NOME da cor; hex fora da paleta sai quando já vem depois de uma palavra ("dourado #C9A227").
@@ -1038,7 +1054,7 @@ export function cleanImageDirection(text, { palette = [], requiredTexts = [], de
     }
     if (out.length) kept.push(out.join(" "));
   }
-  return { text: kept.join("\n").replace(/[ \t]{2,}/g, " ").trim(), removed, undeclared };
+  return { text: kept.join("\n").replace(/[ \t]{2,}/g, " ").trim(), removed, undeclared, printTexts };
 }
 
 const CORNER_PT = { top_left: "superior esquerdo", top_right: "superior direito", bottom_left: "inferior esquerdo", bottom_right: "inferior direito" };
@@ -1057,7 +1073,7 @@ function regionWords(box = {}) {
  */
 export function fullAdImageRequest({ direction, copy = {}, brandName, logoCorner, frameOffset, screenInsert, products = [], palette = [], canvas, requiredTexts = [], mentions = [] }) {
   const declared = declaredTexts(copy);
-  const cleaned = cleanImageDirection(direction, { palette, requiredTexts, declared: declared.map((item) => item.text), mentions: [brandName, ...products, ...mentions].filter(Boolean) });
+  const cleaned = cleanImageDirection(direction, { palette, requiredTexts, declared: declared.map((item) => item.text), mentions: [brandName, ...products, ...mentions].filter(Boolean), reproduces: products.length > 0 });
   const offset = Number.isFinite(Number(frameOffset)) ? Number(frameOffset) : 0.5;
   const kept = offset <= 0.25 ? "a parte de cima" : offset >= 0.75 ? "a parte de baixo" : "o centro";
   const texts = declared.map((item) => `${item.role} "${item.text}"`);
@@ -1076,20 +1092,20 @@ export function fullAdImageRequest({ direction, copy = {}, brandName, logoCorner
     `- LOGO: não desenhe logotipo, marca nem assinatura; deixe o canto ${CORNER_PT[logoCorner] ?? "inferior direito"} limpo e calmo (cerca de um quarto da largura) — o logo oficial é aplicado depois.`,
     screenInsert?.use ? `- TELA: ${regionWords(screenInsert.box)}, uma tela de aparelho ou janela APAGADA e lisa, sem interface desenhada — a tela real é aplicada depois.` : "- Não desenhe interface de software, site ou tela com conteúdo.",
   ]);
-  return { prompt, removed: cleaned.removed, undeclared: cleaned.undeclared, declared };
+  return { prompt, removed: cleaned.removed, undeclared: cleaned.undeclared, printTexts: cleaned.printTexts, declared };
 }
 
 /**
  * CONSISTÊNCIA ANTES DE GASTAR (11/12/2026): o pedido final ao gerador × os textos aprovados — cada texto entre aspas do
  * pedido é declarado/exigido/menção e cada texto declarado está nos requisitos. Problema = o pedido NÃO é enviado.
  */
-export function requestTextConsistency(prompt, { copy = {}, requiredTexts = [], mentions = [] } = {}) {
+export function requestTextConsistency(prompt, { copy = {}, requiredTexts = [], mentions = [], reproduces = false } = {}) {
   const declared = declaredTexts(copy);
   const problems = [];
   const [direction, requirements = ""] = String(prompt ?? "").split("REQUISITOS FIXOS DA PEÇA:");
   for (const block of direction.split(/\n+/)) for (const sentence of block.split(/(?<=[.!?;])\s+/)) {
     if (NEGATED.test(sentence)) continue;
-    for (const item of undeclaredQuotes(sentence, { declared: [...declared.map((entry) => entry.text), ...requiredTexts], mentions })) problems.push(`texto não declarado pedido ao gerador: "${item.quote}"`);
+    for (const item of undeclaredQuotes(sentence, { declared: [...declared.map((entry) => entry.text), ...requiredTexts], mentions, reproduces })) problems.push(`texto não declarado pedido ao gerador: "${item.quote}"`);
   }
   for (const item of declared) if (!requirements.includes(`"${item.text}"`)) problems.push(`texto declarado ausente dos requisitos: ${item.role} "${item.text}"`);
   return { ok: !problems.length, problems };

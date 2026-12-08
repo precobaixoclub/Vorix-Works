@@ -276,3 +276,22 @@ test("auditoria real da CMKV-030b: original conferida, Diretor e revisão gravad
   const request = fullAdImageRequest({ direction: director.full_ad.image_prompt, copy: { headline: copy.headline, support: copy.support, cta: copy.cta }, brandName: "CMKV", canvas: { exact: true } });
   assert.ok(request.undeclared.some((item) => /COLE[ÇC][ÃA]O 01/i.test(item.quote)));
 });
+
+// TEXTO ORIGINAL DA ESTAMPA (ensaio da retomada 030b): o balão 'HAY' descrito na estampa reproduzida da referência não é
+// texto novo — a frase fica no pedido (senão a fidelidade do produto perde a descrição). Sem foto anexa, continua saindo.
+test("texto original da estampa reproduzida da referência fica; texto novo disfarçado sai", () => {
+  const hay = "Uma veste a camiseta marrom e a outra a camiseta branca, as duas com a MESMA estampa das fotos de referência (a fileira de quatro pandinhas em traço preto, com o balão 'HAY'), centralizada no peito, com proporção e cor fiéis.";
+  const print = [];
+  assert.deepEqual(undeclaredQuotes(hay, { declared: ["Sua marca"], reproduces: true, print }), []);
+  assert.equal(print[0].quote, "HAY");
+  // Sem produto anexo (nada para reproduzir): o mesmo trecho é pedido de texto fora do copy.
+  assert.equal(undeclaredQuotes(hay, { declared: ["Sua marca"] })[0].quote, "HAY");
+  // Selo novo na cena (não é a estampa reproduzida) continua saindo mesmo com produto anexo.
+  const seal = "No canto, um selo carimbado escrito 'EDIÇÃO LIMITADA' em vermelho.";
+  assert.equal(undeclaredQuotes(seal, { declared: ["Sua marca"], reproduces: true })[0].quote, "EDIÇÃO LIMITADA");
+  const request = fullAdImageRequest({ direction: `${hay} ${seal}`, copy: { headline: "Sua marca", support: "Feita por você", cta: "Fale com a gente" }, brandName: "CMKV", products: ["Camiseta Pandinhas"], canvas: { exact: true } });
+  assert.ok(request.prompt.includes("balão 'HAY'"));
+  assert.ok(!request.prompt.includes("EDIÇÃO LIMITADA"));
+  assert.deepEqual(request.printTexts.map((item) => item.quote), ["HAY"]);
+  assert.equal(requestTextConsistency(request.prompt, { copy: { headline: "Sua marca", support: "Feita por você", cta: "Fale com a gente" }, mentions: ["CMKV"], reproduces: true }).ok, true);
+});

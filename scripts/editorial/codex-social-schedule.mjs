@@ -1924,8 +1924,8 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
               await audit.record(`estrategia-peca-pedido-r${round}.txt`, request.prompt);
               // TEXTO DECLARADO × PEDIDO (11/12/2026, CMKV-030b): frase que pedia texto fora do copy saiu — registrada ANTES do gasto.
               if (request.undeclared?.length) note("kept", `rodada ${round}: texto não declarado no copy retirado do pedido antes da geração: ${request.undeclared.map((item) => `"${item.quote}"`).join(", ")} — só o texto aprovado é desenhado`);
-              const consistency = requestTextConsistency(request.prompt, { copy, requiredTexts, mentions: [brand.name, ...chosen.map((item) => item.label ?? item.key), ...mentions] });
-              await audit.record(`verificacao-pedido-r${round}.json`, { declared: request.declared, undeclaredRemoved: request.undeclared ?? [], consistency });
+              const consistency = requestTextConsistency(request.prompt, { copy, requiredTexts, mentions: [brand.name, ...chosen.map((item) => item.label ?? item.key), ...mentions], reproduces: chosen.length > 0 });
+              await audit.record(`verificacao-pedido-r${round}.json`, { declared: request.declared, undeclaredRemoved: request.undeclared ?? [], printTexts: request.printTexts ?? [], consistency });
               if (!consistency.ok) throw new Error(`PREFLIGHT: pedido ao gerador inconsistente com o texto aprovado — ${consistency.problems.join("; ").slice(0, 300)} (nada foi gasto)`);
               if (request.removed.length) {
                 await audit.record(`estrategia-peca-limpeza-r${round}.json`, request.removed);

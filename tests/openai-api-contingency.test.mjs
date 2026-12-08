@@ -98,18 +98,24 @@ test("login por chave: a chave vai SÓ pelo stdin (nunca em argumento) e o erro 
   const dir = await mkdtemp(join(tmpdir(), "vorix-api-"));
   try {
     const calls = [];
+    // O Codex grava a credencial em auth.json (modo chave); a conferência lê o arquivo (o `login status` vai para o stderr).
     await provisionApiLogin({ codexHome: dir, agentArgs: ["-u", "vorix-codex", "--", "codex"], apiKey: FAKE_KEY, exec: async (program, args, stdin) => {
       calls.push({ program, args, stdin });
-      return args.includes("status") ? "Logged in using an API key - sk-proj-***" : "";
+      await writeFile(join(dir, "auth.json"), JSON.stringify({ auth_mode: "apikey", OPENAI_API_KEY: stdin.trim(), tokens: null }));
+      return "";
     } });
-    assert.equal(calls.length, 2);
+    assert.equal(calls.length, 1);
     assert.ok(calls.every((call) => !call.args.join(" ").includes(FAKE_KEY)), "chave fora dos argumentos");
     assert.equal(calls[0].stdin, `${FAKE_KEY}\n`);
     assert.deepEqual(calls[0].args.slice(-2), ["login", "--with-api-key"]);
     assert.equal(readFileSync(join(dir, "config.toml"), "utf8"), API_CONFIG_TOML);
     await assert.rejects(provisionApiLogin({ codexHome: dir, agentArgs: [], apiKey: FAKE_KEY, exec: async () => { throw new Error(`recusada ${FAKE_KEY}`); } }),
       (error) => !error.message.includes(FAKE_KEY) && /login por chave falhou/.test(error.message));
-    await assert.rejects(provisionApiLogin({ codexHome: dir, agentArgs: [], apiKey: FAKE_KEY, exec: async () => "Logged in using ChatGPT" }), /não confirmou/);
+    // Credencial de outro tipo (login do ChatGPT) ou de outra chave: recusada.
+    await writeFile(join(dir, "auth.json"), JSON.stringify({ auth_mode: "chatgpt", OPENAI_API_KEY: null, tokens: {} }));
+    await assert.rejects(provisionApiLogin({ codexHome: dir, agentArgs: [], apiKey: FAKE_KEY, exec: async () => "" }), /não confirmou o login por chave \(modo chatgpt\)/);
+    await rm(join(dir, "auth.json"));
+    await assert.rejects(provisionApiLogin({ codexHome: dir, agentArgs: [], apiKey: FAKE_KEY, exec: async () => "" }), /credencial não gravada/);
     await assert.rejects(provisionApiLogin({ codexHome: dir, agentArgs: [], apiKey: "nada", exec: async () => "" }), /formato inválido/);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });

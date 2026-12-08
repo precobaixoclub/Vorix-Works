@@ -29,9 +29,13 @@ export async function provisionApiLogin({ codexHome, agentArgs, apiKey, exec, ui
   if (Number.isInteger(uid)) await chown(join(codexHome, "config.toml"), uid, gid ?? uid).catch(() => undefined);
   try { await exec("runuser", [...agentArgs, "login", "--with-api-key"], `${apiKey}\n`); }
   catch (error) { throw new Error(`API_OPENAI: login por chave falhou — ${redactKey(error?.message ?? error).slice(0, 300)}`); }
-  let status = "";
-  try { status = await exec("runuser", [...agentArgs, "login", "status"], ""); } catch (error) { status = String(error?.message ?? ""); }
-  if (!/api key/i.test(status)) throw new Error(`API_OPENAI: o Codex não confirmou o login por chave (${redactKey(status).slice(0, 160)})`);
+  // Conferência pela credencial gravada (o `codex login status` escreve no stderr — prova de 08/12: a leitura do stdout
+  // voltava vazia): precisa ser login por CHAVE e com a MESMA chave do cofre. Nada do arquivo é registrado.
+  let auth;
+  try { auth = JSON.parse(await readFile(join(codexHome, "auth.json"), "utf8")); } catch { auth = undefined; }
+  // Independe do nome dos campos (muda entre versões do Codex): a credencial tem de conter a MESMA chave do cofre.
+  const hasKey = auth ? Object.values(auth).some((value) => value === apiKey) : false;
+  if (!hasKey || (auth?.auth_mode && !/api/i.test(String(auth.auth_mode)))) throw new Error(`API_OPENAI: o Codex não confirmou o login por chave (${auth ? `modo ${String(auth.auth_mode ?? "não informado")}` : "credencial não gravada"})`);
   return true;
 }
 

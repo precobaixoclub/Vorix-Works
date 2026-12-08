@@ -82,11 +82,17 @@ export class PostgresWhatsappApprovalRepository implements WhatsappApprovalRepos
     return rows.map((row) => ({ id: row.id, workspaceId: row.workspace_id, ...(row.detail ? { detail: row.detail } : {}), connectionId: row.connection_id, approverPhone: row.approver_phone }));
   }
 
-  async listMaterialRequestsToNotify(limit: number): Promise<Array<{ id: string; workspaceId: string; request: string; connectionId: string; approverPhone: string }>> {
+  async listMaterialRequestsToNotify(limit: number): Promise<Array<{ id: string; workspaceId: string; request: string; feedback?: string; connectionId: string; approverPhone: string }>> {
     const { rows } = await this.pool.query(`select r.id, r.workspace_id, r.detail, q.connection_id, q.approver_phone from publication_redo_requests r
       join publication_approval_requests q on q.publication_id=r.publication_id
       where r.status='pending' and r.detail like 'MATERIAL_PENDENTE:%' and r.notified_at is null order by r.updated_at limit $1`, [limit]);
-    return rows.map((row) => ({ id: row.id, workspaceId: row.workspace_id, request: String(row.detail).replace(/^MATERIAL_PENDENTE:\s*/, ""), connectionId: row.connection_id, approverPhone: row.approver_phone }));
+    // detail = "MATERIAL_PENDENTE: <pedido>[ || RETORNO[<material>]: <o que falta nele>]" (redo-feasibility.mjs, materialDetail).
+    return rows.map((row) => {
+      const text = String(row.detail).replace(/^MATERIAL_PENDENTE:\s*/, "");
+      const at = text.indexOf(" || RETORNO");
+      const feedback = at >= 0 ? text.slice(at).replace(/^ \|\| RETORNO\[[^\]]*\]:\s*/, "").trim() : "";
+      return { id: row.id, workspaceId: row.workspace_id, request: (at >= 0 ? text.slice(0, at) : text).trim(), ...(feedback ? { feedback } : {}), connectionId: row.connection_id, approverPhone: row.approver_phone };
+    });
   }
 
   async markRedoNotified(id: string): Promise<void> {

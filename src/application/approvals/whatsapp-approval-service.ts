@@ -49,7 +49,7 @@ export interface WhatsappApprovalRepositoryPort {
   listFailedRedosToNotify?(limit: number): Promise<Array<{ id: string; workspaceId: string; detail?: string; connectionId: string; approverPhone: string }>>;
   markRedoNotified?(id: string): Promise<void>;
   /** Refação parada por falta de material (detail MATERIAL_PENDENTE: <pedido>), ainda não avisada. */
-  listMaterialRequestsToNotify?(limit: number): Promise<Array<{ id: string; workspaceId: string; request: string; connectionId: string; approverPhone: string }>>;
+  listMaterialRequestsToNotify?(limit: number): Promise<Array<{ id: string; workspaceId: string; request: string; feedback?: string; connectionId: string; approverPhone: string }>>;
   listMembers(tenantId: string): Promise<ApprovalMember[]>;
   /** Publicações aguardando aprovação em marcas com a regra ligada e ainda sem pedido. */
   listPublicationsToRequest(limit: number): Promise<Array<{ tenantId: string; workspaceId: string; publicationId: string }>>;
@@ -475,7 +475,9 @@ export class WhatsappApprovalService {
     const pending = await this.deps.repository.listMaterialRequestsToNotify?.(10) ?? [];
     for (const redo of pending) {
       const brand = (await this.deps.workspaces.getById(redo.workspaceId))?.name ?? "marca";
-      await this.sendText(redo.connectionId, redo.approverPhone, approvalAckText.materialNeeded(brand, redo.request)).catch(() => undefined);
+      // Retorno sobre um material insuficiente (o motor liberou UM novo aviso para aquele material): só o que falta nele.
+      const text = redo.feedback ? approvalAckText.materialFeedback(brand, redo.feedback) : approvalAckText.materialNeeded(brand, redo.request);
+      await this.sendText(redo.connectionId, redo.approverPhone, text).catch(() => undefined);
       await this.deps.repository.markRedoNotified?.(redo.id);
     }
     return pending.length;

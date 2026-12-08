@@ -45,7 +45,7 @@ test("viabilidade: impedimento só com item exigido indisponível E pedido ao cl
 test("piloto: viabilidade na MESMA leitura da refação; impedimento para ANTES do designer com MATERIAL_PENDENTE", () => {
   const schedule = read("../scripts/editorial/codex-social-schedule.mjs");
   assert.match(schedule, /redoSchema\.required\.push\(/);
-  assert.match(schedule, /\.\.\.feasibilityLines\(inventory, \{ imageGeneration: providerCaps\.imageGeneration !== false \}\)/);
+  assert.match(schedule, /\.\.\.feasibilityLines\(inventory, \{ imageGeneration: providerCaps\.imageGeneration !== false, focus: /);
   assert.match(schedule, /action: "asset_inventory"/);
   assert.match(schedule, /throw new Error\(`MATERIAL_PENDENTE: /);
   // Designer que declara impedimento: nenhuma outra rodada automática.
@@ -178,5 +178,5 @@ test("retomada com material: a leitura recebe o pedido feito e as IMAGENS dos ma
   assert.match(schedule, /material-novo-\$\{index \+ 1\}\.jpg/);
   const backend = read("../scripts/editorial/codex-social-backend.mjs");
   assert.match(backend, /returning r\.id, r\.publication_id, r\.idea_id, r\.reason, r\.attempt, r\.slot, p\.prev_detail, p\.prev_updated/);
-  assert.match(backend, /material = \{ request: String\(job\.prev_detail\)/);
+  assert.match(backend, /material = \{ request: \(cut >= 0 \? text\.slice\(0, cut\) : text\)\.trim\(\)/);
 });

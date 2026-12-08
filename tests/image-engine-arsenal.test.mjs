@@ -457,7 +457,7 @@ test("motor do GPT por etapa: criação no modelo mais capaz (raciocínio alto),
   assert.match(src, /step = note \? "diretor-replanejamento" : "diretor", extraImages = \[\]\) => \{[\s\S]{0,400}reviewWithCodex\(jobDir, \{ images: \[\.\.\.screenImages, [^\n]*step, engine: CODEX_ENGINE\.creative/, "o Diretor Criativo (e o replanejamento) usa o motor de criação");
   assert.match(src, /reviewWithCodex\(jobDir, \{ images, prompt, schema, step: "diretor-arte", engine: CODEX_ENGINE\.creative/, "a revisão de arte enxuta também usa o motor de criação");
   assert.doesNotMatch(src, /"exec", "--model", "gpt-6\.2-sol"/, "nenhuma chamada fica sem o motor explícito");
-  assert.match(src, /usageStore\.run\(codexUsage, \(\) => runWorkspace\(workspaceId\)\)/, "consumo separado por marca");
+  assert.match(src, /usageStore\.run\(codexUsage, \(\) => runWorkspaceOrNext\(workspaceId, codexUsage, values\)\)/, "consumo separado por marca");
   assert.match(src, /\.\.\.output, codexUsage \}/, "o consumo sai na linha final de cada marca");
 });
 

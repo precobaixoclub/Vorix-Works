@@ -19,6 +19,8 @@ export function parseCodexEvents(stdout) {
       usage.inputTokens += Number(event.usage.input_tokens ?? 0);
       usage.cachedInputTokens += Number(event.usage.cached_input_tokens ?? 0);
       usage.outputTokens += Number(event.usage.output_tokens ?? 0);
+      // Raciocínio (08/12/2026): só quando o Codex informa — ausente = indisponível, nunca zero inventado.
+      if (event.usage.reasoning_output_tokens !== undefined) usage.reasoningTokens = (usage.reasoningTokens ?? 0) + Number(event.usage.reasoning_output_tokens ?? 0);
     }
   }
   return { text, usage, skillReads: [...new Set(skillReads)], ...(threadId ? { threadId } : {}) };

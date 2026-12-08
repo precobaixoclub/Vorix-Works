@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { quotaBlocked, readQuotaState } from "./codex-quota.mjs";
 import { claudeFallbackEnv } from "./ai-providers.mjs";
 import { existsSync } from "node:fs";
+import { gateRequeue, materialGate, relevanceSchema } from "./redo-feasibility.mjs";
+import { appendAuxUsage, auxUsageEntry } from "./run-ledger.mjs";
 
 /**
  * Refação depois da reprovação no WhatsApp (timer a cada 2 min, mesma trava do piloto).
@@ -50,6 +52,46 @@ function materialPending(stderr) {
   return found ? found[1].trim() : undefined;
 }
 
+/**
+ * ESPERA MANUAL (08/12/2026): refações que o responsável mandou segurar ({ "ids": ["redo-…"] } em redo-hold.json) não são
+ * pegas — nem o portão nem o piloto rodam para elas. Arquivo ausente = nenhuma.
+ */
+async function heldRedos() {
+  try { const held = JSON.parse(await readFile(join(agentHome, "redo-hold.json"), "utf8")); return Array.isArray(held?.ids) ? held.ids.map(String).slice(0, 50) : []; } catch { return []; }
+}
+
+/**
+ * RETOMADA INTELIGENTE (08/12/2026): antes de abrir o piloto para uma refação que esperava material, perfila SÓ o material
+ * novo (Haiku, modo enxuto) e confere, em texto, se ele tem a ver com o pedido feito ao cliente. Cada chamada vai para o
+ * registro de auxiliares. Falha do portão → segue como antes (a leitura da refação, que vê as imagens, decide).
+ */
+async function checkMaterial(workspaceId, job) {
+  const ledgerDir = process.env.VORIX_LEDGER_DIR || join(agentHome, "run-ledger");
+  const { profileWorkspace } = await import(new URL("asset-profiler.mjs", basedir).href);
+  const { claudeAsk } = await import(new URL("claude-ask.mjs", basedir).href);
+  return materialGate({
+    material: job.material,
+    profile: async (assetIds) => {
+      const result = await profileWorkspace({ workspaceId, assetIds, max: 3, callContainer });
+      for (const call of result.calls) await appendAuxUsage(ledgerDir, { tag: "refacao:perfil-material", workspaceId, redo: job.id, model: call.model ?? null, newInput: call.newInputTokens ?? null,
+        cacheWrite: call.cacheWriteTokens ?? null, cacheRead: call.cacheReadTokens ?? null, output: call.outputTokens ?? null, thinking: call.thinkingTokens ?? null, ms: call.ms ?? null, costUSD: call.costUSD ?? null,
+        discarded: Boolean(call.discarded), ...(call.waste ? { waste: call.waste } : {}), costNote: "custo de tabela (API), não é cobrança da assinatura" }).catch(() => undefined);
+    },
+    inventory: async () => (await callContainer({ workspaceId, action: "asset_inventory" })).assets ?? [],
+    ask: async (prompt) => {
+      const started = Date.now();
+      try {
+        const res = await claudeAsk({ prompt, schema: relevanceSchema, model: process.env.VORIX_PROFILE_MODEL || "haiku", timeout: 180000, maxTurns: 3, tag: "refacao:relevancia", lean: true });
+        await appendAuxUsage(ledgerDir, { ...auxUsageEntry({ tag: "refacao:relevancia", workspaceId, detail: res.detail, ms: Date.now() - started }), redo: job.id }).catch(() => undefined);
+        return res.output;
+      } catch (error) {
+        await appendAuxUsage(ledgerDir, { ...auxUsageEntry({ tag: "refacao:relevancia", workspaceId, ms: Date.now() - started, discarded: true, waste: String(error?.message ?? error).slice(0, 160) }), redo: job.id }).catch(() => undefined);
+        throw error;
+      }
+    },
+  });
+}
+
 const minutesUntil = (slot) => (Date.parse(`${slot}:00-03:00`) - Date.now()) / 60000;
 
 /**
@@ -81,12 +123,16 @@ try {
 for (const workspaceId of onlyWorkspace ? workspaces.filter((item) => item === onlyWorkspace) : workspaces) {
   for (let round = 0; round < 3; round += 1) {
     let job;
+    let requeued;
     try {
-      ({ job } = await callContainer({ workspaceId, action: "claim_redo" }));
+      ({ job, requeued } = await callContainer({ workspaceId, action: "claim_redo", holdIds: await heldRedos() }));
     } catch (error) {
       console.error(JSON.stringify({ workspace: workspaceId, error: `refação: ${error.message}`.slice(0, 400) }));
       break;
     }
+    // Material "novo" sem mudança real de conteúdo (ex.: captura atualizada só pelo relógio): a refação voltou a esperar
+    // no próprio backend, sem abrir o piloto — segue para a próxima refação desta marca.
+    if (!job && requeued) { console.log(JSON.stringify({ time: new Date().toISOString(), workspace: workspaceId, redo: requeued.id, retomada: "aguardar", motivo: requeued.reason, materiais: requeued.unchanged })); continue; }
     if (!job) break;
     // Cota do Codex sabidamente esgotada (estado gravado, codex-quota.mjs): a refação de imagem volta para a fila SEM abrir
     // o piloto — antes cada retomada (a cada 30 min) abria um processo só para descobrir a cota de novo. Vídeo segue.
@@ -103,6 +149,18 @@ for (const workspaceId of onlyWorkspace ? workspaces.filter((item) => item === o
       await callContainer({ workspaceId, action: "finish_redo", jobId: job.id, status: "pending", detail: quota.slice(0, 600) })
         .catch((error) => console.error(JSON.stringify({ workspace: workspaceId, redo: job.id, error: `falha ao devolver à fila: ${error.message}`.slice(0, 300) })));
       break;
+    }
+    // RETOMADA INTELIGENTE: material novo que não tem a ver com o pedido não reabre o designer; relevante mas insuficiente
+    // → UM retorno ao cliente sobre aquele material (o backend só libera o aviso para um material diferente do último).
+    if (job.material && !job.video) {
+      const gate = await checkMaterial(workspaceId, job).catch((error) => ({ action: "seguir", reason: `portão indisponível: ${String(error?.message ?? error).slice(0, 160)}` }));
+      console.log(JSON.stringify({ time: new Date().toISOString(), workspace: workspaceId, redo: job.id, retomada: gate.action, ...(gate.reason ? { motivo: gate.reason } : {}), ...(gate.by ? { material: gate.by.name } : {}), ...(gate.feedback ? { retorno: gate.feedback } : {}), ...(gate.repeated ? { repetido: true } : {}) }));
+      if (gate.action === "aguardar" || gate.action === "retorno") {
+        const requeue = gateRequeue(job.material, gate);
+        await callContainer({ workspaceId, action: "finish_redo", jobId: job.id, status: "pending", detail: requeue.detail, notifyAgain: requeue.notifyAgain })
+          .catch((error) => console.error(JSON.stringify({ workspace: workspaceId, redo: job.id, error: `falha ao devolver à espera do material: ${error.message}`.slice(0, 300) })));
+        continue;
+      }
     }
     const file = join(agentHome, "jobs", `redo-${job.id}.json`);
     const { hour, mode, slotDate } = plan(job);

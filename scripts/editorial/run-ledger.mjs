@@ -6,7 +6,7 @@
 // motivo e o estado para retomada. A retomada aponta para a execução anterior (resumeOf) e conta só o que ELA consumiu:
 // nada é somado duas vezes.
 
-import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 export const LEDGER_KEEP_DAYS = 14;
@@ -14,6 +14,8 @@ export const LEDGER_KEEP_DAYS = 14;
 /** Classe da interrupção pelo erro que parou a execução. */
 export function interruptionKind(message) {
   const text = String(message ?? "");
+  // Pauta inviável (08/12/2026): não é pausa nem falha retomável — a pauta saiu da seleção (revisão ou espera do provedor).
+  if (/^PAUTA_INVIAVEL/.test(text)) return "pauta_inviavel";
   if (/^COTA_CODEX|cota|weekly limit|usage limit/i.test(text)) return "pausa_cota";
   if (/^QUALITY_GATE/.test(text)) return "reprovacao_quality_gate";
   if (/^REFACAO_VALIDACAO_PENDENTE/.test(text)) return "validacao_pendente";
@@ -53,7 +55,45 @@ export function tokenBreakdown(usage = {}, { redo = false, interrupted = false, 
   for (const item of [total, visual, reviews, other]) if (!item.unsplitCalls) { delete item.agentTokens; delete item.unsplitCalls; }
   const discardedShare = generated > 0 ? Math.max(0, generated - used) / generated : 0;
   const wasted = { input: Math.round(visual.input * discardedShare), cache: Math.round(visual.cache * discardedShare), output: Math.round(visual.output * discardedShare) };
-  return { total, visualGeneration: visual, reviews, directorAndText: other, wastedOnDiscardedImages: wasted, ...(redo ? { redo: total } : {}), ...(interrupted ? { interrupted: total } : {}) };
+  return { total, visualGeneration: visual, reviews, directorAndText: other, wastedOnDiscardedImages: wasted, measured: measuredTotals(usage), ...(redo ? { redo: total } : {}), ...(interrupted ? { interrupted: total } : {}) };
+}
+
+/**
+ * TOTAL FINANCEIRO DA EXECUÇÃO (08/12/2026): entrada nova, cache gravado, cache lido, saída, raciocínio, tempo e custo
+ * equivalente de TABELA (API) — só o que foi medido; cada campo traz quantas etapas o mediram. O custo de tabela NÃO é a
+ * cobrança da assinatura (Claude Pro/Codex por assinatura não cobram por token); Codex não informa custo → "indisponível".
+ * Linhas `(descartada)` = sessões jogadas fora (desperdício), somadas à parte.
+ */
+export function measuredTotals(usage = {}) {
+  const out = { newInput: 0, cacheWrite: 0, cacheRead: 0, output: 0, thinking: null, ms: 0, costUSD: null, calls: 0, discarded: { calls: 0, costUSD: null, tokens: 0 }, auxiliaryCalls: 0, costNote: "custo equivalente de API (tabela), não é a cobrança da assinatura" };
+  for (const [step, row] of Object.entries(usage)) {
+    if (!row || typeof row !== "object") continue;
+    const relay = row.effort === "relay";
+    const split = row.inputTokens !== null && row.inputTokens !== undefined;
+    // Codex: inputTokens INCLUI o cache lido; relay/Claude: newInputTokens/cacheWriteTokens/cachedInputTokens separados.
+    const newInput = relay ? row.newInputTokens ?? (split ? Math.max(0, row.inputTokens - (row.cachedInputTokens ?? 0) - (row.cacheWriteTokens ?? 0)) : 0) : Math.max(0, (row.inputTokens ?? 0) - (row.cachedInputTokens ?? 0));
+    const target = / \(descartada\)$/.test(step) ? undefined : out;
+    if (!target) {
+      out.discarded.calls += row.calls ?? 0;
+      out.discarded.tokens += (row.totalTokens ?? 0) || (newInput + (row.cacheWriteTokens ?? 0) + (row.cachedInputTokens ?? 0) + (row.outputTokens ?? 0));
+      if (Number.isFinite(row.costUSD)) out.discarded.costUSD = (out.discarded.costUSD ?? 0) + row.costUSD;
+      continue;
+    }
+    out.calls += row.calls ?? 0;
+    out.newInput += newInput;
+    out.cacheWrite += row.cacheWriteTokens ?? 0;
+    out.cacheRead += row.cachedInputTokens ?? 0;
+    out.output += row.outputTokens ?? 0;
+    if (Number.isFinite(row.thinkingTokens)) out.thinking = (out.thinking ?? 0) + row.thinkingTokens;
+    out.ms += row.ms ?? 0;
+    if (Number.isFinite(row.costUSD)) out.costUSD = (out.costUSD ?? 0) + row.costUSD;
+    out.auxiliaryCalls += Object.values(row.auxiliary ?? {}).reduce((sum, item) => sum + (item?.calls ?? 0), 0);
+  }
+  if (out.costUSD !== null) out.costUSD = Math.round(out.costUSD * 10000) / 10000;
+  if (out.discarded.costUSD !== null) out.discarded.costUSD = Math.round(out.discarded.costUSD * 10000) / 10000;
+  if (out.thinking === null) out.thinking = "indisponível";
+  if (Object.values(usage).some((row) => row?.effort && row.effort !== "relay")) out.codexCost = "indisponível (o Codex não informa custo; assinatura)";
+  return out;
 }
 
 export function newRunId(workspaceId, now = new Date()) {
@@ -185,4 +225,25 @@ export async function pruneAudit(root, { now = Date.now(), keepDays = AUDIT_KEEP
     }
   } catch { /* nada a limpar */ }
   return removed;
+}
+
+/**
+ * CHAMADAS AUXILIARES FORA DE UMA EXECUÇÃO (08/12/2026): checagem de relevância da retomada, perfil visual da Biblioteca.
+ * Uma linha JSON por chamada (tag, marca, entrada nova, cache gravado/lido, saída, raciocínio, tempo, custo de TABELA,
+ * descartada e motivo). Arquivo girado em 2 MB (um anterior guardado).
+ */
+export const AUX_FILE = "auxiliares.jsonl";
+export async function appendAuxUsage(dir, entry) {
+  await mkdir(dir, { recursive: true });
+  const file = join(dir, AUX_FILE);
+  const info = await stat(file).catch(() => undefined);
+  if (info && info.size > 2 * 1024 * 1024) await rename(file, `${file}.1`).catch(() => undefined);
+  await appendFile(file, `${JSON.stringify({ at: new Date().toISOString(), ...entry })}\n`, { mode: 0o640 });
+}
+/** Linha de consumo (pura) a partir do detalhe do Claude (claudeUsageDetail). */
+export function auxUsageEntry({ tag, workspaceId, detail = {}, ms, discarded = false, waste }) {
+  const num = (value) => Number.isFinite(value) ? value : null;
+  return { tag, workspaceId, model: detail.model ?? null, newInput: num(detail.newInputTokens), cacheWrite: num(detail.cacheWriteTokens), cacheRead: num(detail.cacheReadTokens),
+    output: num(detail.outputTokens), thinking: num(detail.thinkingTokens), turns: num(detail.turns), ms: num(ms), costUSD: num(detail.costUSD), auxiliary: detail.auxiliary ?? null,
+    discarded, ...(waste ? { waste } : {}), costNote: "custo de tabela (API), não é cobrança da assinatura" };
 }

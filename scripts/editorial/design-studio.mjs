@@ -18,6 +18,7 @@ import { extname, isAbsolute, join, resolve } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { fileURLToPath } from "node:url";
 import { commercialFidelityLines } from "./creative-contract.mjs";
+import { withDesignerLean } from "./designer-lean.mjs";
 
 const here = (path) => fileURLToPath(new URL(path, import.meta.url));
 
@@ -257,7 +258,7 @@ export async function prepareDesignKit({ kit, brandName, palette = [], logos = [
     const bytes = Buffer.from(item.data, "base64");
     const file = `M${index + 1}${sniff(bytes)}`;
     await writeFile(join(kit, "public", file), bytes);
-    inventory.captures.push({ file, id: item.id, key: item.key, label: item.label, width: item.width, height: item.height, devicePixelRatio: item.devicePixelRatio ?? 1, feature: item.feature, reading: item.reading });
+    inventory.captures.push({ file, id: item.id, key: item.key, label: item.label, width: item.width, height: item.height, devicePixelRatio: item.devicePixelRatio ?? 1, feature: item.feature, reading: item.reading, ...(item.seen ? { seen: String(item.seen).slice(0, 260) } : {}) });
   }
   for (const [index, item] of products.entries()) {
     const bytes = Buffer.from(item.data, "base64");
@@ -344,7 +345,7 @@ function assetsText(inventory) {
   const logos = inventory.logos.map((item) => `${item.file} = ${item.trimmedFrom ? `${item.trimmedFrom} SEM a margem transparente (mesmo logo, recortado pelo motor — use quando precisar do tamanho visível exato)` : `logo oficial${item.backgrounds?.length ? ` para fundo ${item.backgrounds.join("/").toLowerCase()}` : ""}${item.derived ? " (versão negativa derivada do arquivo oficial)" : ""}`}`);
   return list([
     `LOGO OFICIAL: ${logos.join(" | ")}.`,
-    inventory.captures.length ? `TELAS REAIS DO PRODUTO (capturas, ambiente de demonstração): ${inventory.captures.map((item) => `${item.file} = ${item.label ?? item.key} (${item.width}×${item.height}${item.devicePixelRatio > 1 ? `, densidade ${item.devicePixelRatio}×` : ""})${item.reading?.length ? ` — leitura: ${item.reading.slice(0, 6).join(" · ")}` : ""}`).join(" | ")}. Usar tela NÃO é obrigatório.` : "",
+    inventory.captures.length ? `TELAS REAIS DO PRODUTO (capturas, ambiente de demonstração): ${inventory.captures.map((item) => `${item.file} = ${item.label ?? item.key} (${item.width}×${item.height}${item.devicePixelRatio > 1 ? `, densidade ${item.devicePixelRatio}×` : ""})${item.seen ? ` — mostra: ${item.seen}` : ""}${item.reading?.length ? ` — leitura: ${item.reading.slice(0, 6).join(" · ")}` : ""}`).join(" | ")}. Usar tela NÃO é obrigatório.` : "",
     inventory.products.length ? `FOTOS OFICIAIS DO PRODUTO: ${inventory.products.map((item) => `${item.file} = ${item.label ?? item.key} (${item.width}×${item.height})`).join(" | ")}. A peça mostrada é esta foto (sem redesenho). Close, recorte ou ampliação do produto: recorte o PRÓPRIO arquivo P… por CSS (contêiner com overflow hidden + escala/objectPosition) ou salve um recorte EXATO dele em arquivo novo (crop, sem redimensionar, recolorir, retocar nem tirar o fundo) — o motor confere pixel a pixel que o arquivo novo é recorte da foto oficial e o conta como o produto; qualquer outra transformação não conta. O Quality Gate barra produto abaixo de 12% da arte.` : "",
     inventory.generated.length ? `IMAGENS GERADAS PARA ESTA PEÇA: ${inventory.generated.map((item) => `${item.file} = ${item.label}`).join(" | ")}.` : "",
     inventory.references.length ? `REFERÊNCIAS DE EXCELÊNCIA (nível de acabamento esperado, de OUTRAS pautas — nunca molde: não repita conceito, composição, título nem estrutura): ${inventory.references.map((item) => `${item.file} = ${item.label}`).join(" | ")}.` : "",
@@ -1058,6 +1059,8 @@ export async function designerContainerSession({ agent, kit, out, prompt, deps, 
       "-e", "DISABLE_AUTOUPDATER=1", "-e", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "-e", "CLAUDE_CODE_OAUTH_TOKEN", "-e", "VORIX_READ_STATE=/tmp/vorix-leituras.json", "-e", "VORIX_KIT_DIR=/kit", "-e", "VORIX_OUT_DIR=/out", "-v", `${home}:/home/estudio:rw`, "-v", `${claude.tools}:/opt/claude-tools:ro`,
       "--entrypoint", "/opt/claude-tools/node_modules/.bin/claude", image, "-p", "--output-format", "stream-json", "--verbose", "--json-schema", JSON.stringify(designerSchema), "--permission-mode", "bypassPermissions",
       "--no-session-persistence", "--strict-mcp-config", "--settings", JSON.stringify(settings), "--max-turns", String(limits.modelCalls + 10), "--disallowedTools", DESIGNER_DISALLOWED, "--model", claude.model];
+    // PERFIL ENXUTO (08/12/2026, designer-lean.mjs): DESLIGADO por padrão; VORIX_DESIGNER_LEAN=on|completo só após A/B de qualidade.
+    args = withDesignerLean(args);
   } else {
     await copyFile(codex.auth, join(home, "auth.json"));
     await writeFile(join(studioOut, "schema.json"), JSON.stringify(designerSchema));

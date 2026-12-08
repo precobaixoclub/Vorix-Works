@@ -20,6 +20,7 @@ import { quotaBlocked, readQuotaState, readRateLimits, recordQuotaExhausted } fr
 import { knowledgeForIdea, knowledgeLines, loadBrandKnowledge } from "./brand-knowledge.mjs";
 import { loadCreativeReferences, referenceLines } from "./creative-references.mjs";
 import { feasibilityLines, materialResumeLines, redoImpediment } from "./redo-feasibility.mjs";
+import { addProviderWait, productionFeasibilityLines, productionImpediment, providerWaitIds, withFeasibility } from "./production-feasibility.mjs";
 import { CLAUDE_QUOTA_FILE, claudeLimitState, createRelay, createServerClaude, NO_PHOTO_LINE, relayModelFor, relayUsageRow } from "./ai-relay.mjs";
 import { capabilitiesForBrief, claudeFallbackEnv, describeProvider, directorSchemaFor } from "./ai-providers.mjs";
 import { saveVersion } from "./version-store.mjs";
@@ -233,14 +234,18 @@ function noteQuota(text) {
 }
 /** Consumo REAL do Codex por marca (as marcas rodam em paralelo): antes os tokens das chamadas de imagem eram descartados. */
 const usageStore = new AsyncLocalStorage();
-function recordCodexUsage(step, engine, stdout) {
+function recordCodexUsage(step, engine, stdout, ms) {
   const parsed = parseCodexEvents(stdout);
   const store = usageStore.getStore();
   if (store) {
     const row = store[step] ??= { calls: 0, model: engine.model, effort: engine.effort, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0 };
     row.calls += 1; row.inputTokens += parsed.usage.inputTokens; row.cachedInputTokens += parsed.usage.cachedInputTokens; row.outputTokens += parsed.usage.outputTokens;
+    // Raciocínio e tempo por chamada (08/12/2026, auditoria financeira): só o que foi medido; custo do Codex não é informado
+    // (assinatura) — fica sem costUSD, nunca estimado aqui.
+    if (Number.isFinite(parsed.usage.reasoningTokens)) row.thinkingTokens = (row.thinkingTokens ?? 0) + parsed.usage.reasoningTokens;
+    if (Number.isFinite(ms)) row.ms = (row.ms ?? 0) + ms;
     // Por CHAMADA (07/12/2026): a soma por etapa escondia qual chamada pesou (ex.: o Diretor com 10 miniaturas).
-    (row.perCall ??= []).length < 20 && row.perCall.push({ input: parsed.usage.inputTokens, cached: parsed.usage.cachedInputTokens, output: parsed.usage.outputTokens });
+    (row.perCall ??= []).length < 20 && row.perCall.push({ input: parsed.usage.inputTokens, cached: parsed.usage.cachedInputTokens, output: parsed.usage.outputTokens, ...(Number.isFinite(parsed.usage.reasoningTokens) ? { thinking: parsed.usage.reasoningTokens } : {}), ...(Number.isFinite(ms) ? { ms } : {}) });
     // Consumo da ÚLTIMA chamada (fora da soma por etapa): o registro de cada correção leva o seu custo.
     Object.defineProperty(store, "lastCall", { value: parsed.usage, writable: true, configurable: true, enumerable: false });
   }
@@ -261,6 +266,7 @@ function recordRelayUsage(step, meta) {
   // null = indisponível (não é zero): só soma o que foi medido.
   const add = (key) => { if (usage[key] !== null) row[key] = (row[key] ?? 0) + usage[key]; };
   row.calls += 1; for (const key of ["inputTokens", "cachedInputTokens", "outputTokens", "totalTokens", "toolUses", "newInputTokens", "cacheWriteTokens", "thinkingTokens", "turns", "costUSD"]) add(key);
+  if (Number.isFinite(meta?.durationMs)) row.ms = (row.ms ?? 0) + meta.durationMs;
   // Chamadas auxiliares do CLI (outro modelo): registradas à parte, nunca somadas ao motor.
   for (const item of usage.auxiliary ?? []) {
     const aux = ((row.auxiliary ??= {})[item.model] ??= { calls: 0, inputTokens: 0, outputTokens: 0 });
@@ -463,7 +469,7 @@ async function reviewWithCodex(jobDir, { images, prompt, schema: outputSchema, s
   const started = Date.now();
   try {
     const events = await processOutput("runuser", args, fullPrompt, 180000);
-    const parsed = recordCodexUsage(step, engine, events);
+    const parsed = recordCodexUsage(step, engine, events, Date.now() - started);
     const value = parsed.text ? JSON.parse(parsed.text) : undefined;
     if (audit && auditName) await audit.record(`${auditName}.json`, { step, model: engine.model, effort: engine.effort, lean: LEAN_JUDGE, images: images.length, promptChars: fullPrompt.length, durationMs: Date.now() - started, usage: parsed.usage, prompt: fullPrompt, response: value ?? null });
     return value;
@@ -483,7 +489,7 @@ async function generate(jobDir, schema, prompt, references, engine = CODEX_ENGIN
   const startedMs = Date.now();
   try { events = await processOutput("runuser", args, prompt, 270000); }
   catch (error) { noteQuota(error?.message); throw error; }
-  const parsed = recordCodexUsage(engine === CODEX_ENGINE.image ? "imagem-forte" : "imagem", engine, events);
+  const parsed = recordCodexUsage(engine === CODEX_ENGINE.image ? "imagem-forte" : "imagem", engine, events, Date.now() - startedMs);
   const last = parsed.text;
   let plan;
   try { plan = last ? JSON.parse(last) : undefined; } catch { plan = undefined; }
@@ -623,7 +629,7 @@ async function rewriteForRedo(job, { inventory } = {}) {
       `- criteria: de 1 a 4 critérios VERIFICÁVEIS OLHANDO a nova arte que provam que o motivo foi resolvido (ex.: "cada tela mostra uma captura diferente", "a tela 2 mostra a tela real de agendamento, não uma ilustração", "a imagem da capa mostra uma pessoa organizando o casamento, ligada ao título"). Nada de gosto ("ficar bonita").${job.reasons?.length > 1 ? " Inclua também critério para os motivos das versões anteriores que ainda se aplicam (nenhum problema já reprovado pode voltar); no máximo 6 critérios." : ""}`,
       `- reconsiderConcept: true só se o problema for a IDEIA da imagem (metáfora difícil de entender, imagem sem relação com o texto, desenho estranho); false se for detalhe (cor, corte, texto, produto, tela repetida).`,
       `Nunca invente preço, promoção, prazo ou característica que não esteja na pauta nem nos fatos verificados da empresa (dizer com outra palavra o que a pauta diz não é inventar).`,
-      ...feasibilityLines(inventory, { imageGeneration: providerCaps.imageGeneration !== false }),
+      ...feasibilityLines(inventory, { imageGeneration: providerCaps.imageGeneration !== false, focus: [job.reason, idea.title, idea.keyMessage, idea.visualDirection].filter(Boolean).join(" ") }),
       ...materialResumeLines(job.material, firstMaterialImage),
     ].filter(line => line !== undefined).join("\n");
     // A reescrita da refação decide o que muda na arte (texto e imagem): é criação — motor de criação.
@@ -652,6 +658,12 @@ const reviewFile = join(agentHome, "review-queue.json");
 async function readReviewQueue() {
   try { return JSON.parse(await readFile(reviewFile, "utf8")); } catch { return []; }
 }
+// Pautas esperando o provedor ter a capacidade (production-feasibility.mjs): fora da seleção só enquanto ele não tem.
+const providerWaitFile = join(agentHome, "provider-wait.json");
+async function readProviderWaits() {
+  try { return JSON.parse(await readFile(providerWaitFile, "utf8")); } catch { return []; }
+}
+async function writeProviderWaits(waits) { await writeFile(providerWaitFile, JSON.stringify(waits, null, 2), { mode: 0o640 }); }
 /** Encaminha a pauta para revisão manual: entra na fila uma vez e gera um único alerta por e-mail. */
 async function sendToReview(workspaceId, entry) {
   if (!submitting) return false;
@@ -840,7 +852,7 @@ async function runWorkspace(workspaceId) {
   if (redo) console.error(JSON.stringify({ workspace: workspaceId, redoPlan: { headline: redo.text.headline, body: redo.text.body, changeProduct: redo.changeProduct, imageCorrection: redo.imageCorrection, captionChanged: Boolean(redo.caption), criteria: redo.criteria, reconsiderConcept: redo.reconsiderConcept } }));
   // Refação direcionada: o backend cruza o motivo com a leitura do Codex e devolve o escopo (o que muda, o que fica).
   const redoRequest = redo ? { textOverride: redo.text, ...(redoJob.previousCopy?.headline ? { previousCopy: redoJob.previousCopy } : {}), redoReason: redoJob.reason, redoCodex: redo.codex, previousProducts: redoJob.previousProducts ?? [], previousVersionProducts: redoJob.previousVersionProducts ?? [] } : {};
-  const selection = await callContainer(backend, { ...key, action: "select", allowCreate: submitting && !onlyIdea && !onlyFormat, ...(onlyFormat ? { format: onlyFormat } : {}), ...(ownKitStrategiesOn() ? { strategyProducts: true, ownKit: true } : {}), skipIdeaIds: onlyIdea ? [] : reviewSkipIds(await readReviewQueue(), workspaceId), ...(FREE_LAYOUT ? { freeLayout: true } : {}), ...(FREE_LAYOUT_PRODUCTS ? { freeLayoutProducts: true } : {}), ...(FREE_LAYOUT_REDO && redoJob?.previousLayouts?.length ? { freeLayoutRedo: true } : {}), ...(BRIEF_LAYERS ? { briefLayers: true } : {}), ...(capabilitiesForBrief(provider) ? { capabilities: capabilitiesForBrief(provider) } : {}), ...redoRequest });
+  const selection = await callContainer(backend, { ...key, action: "select", allowCreate: submitting && !onlyIdea && !onlyFormat, ...(onlyFormat ? { format: onlyFormat } : {}), ...(ownKitStrategiesOn() ? { strategyProducts: true, ownKit: true } : {}), skipIdeaIds: onlyIdea ? [] : [...reviewSkipIds(await readReviewQueue(), workspaceId), ...providerWaitIds(await readProviderWaits(), workspaceId, providerCaps)], ...(FREE_LAYOUT ? { freeLayout: true } : {}), ...(FREE_LAYOUT_PRODUCTS ? { freeLayoutProducts: true } : {}), ...(FREE_LAYOUT_REDO && redoJob?.previousLayouts?.length ? { freeLayoutRedo: true } : {}), ...(BRIEF_LAYERS ? { briefLayers: true } : {}), ...(capabilitiesForBrief(provider) ? { capabilities: capabilitiesForBrief(provider) } : {}), ...redoRequest });
   // Pautas bloqueadas (sem material obrigatório ou referência que não carrega): revisão manual, sem gerar.
   for (const item of selection.blocked ?? []) {
     if (item.ideaId) await sendToReview(workspaceId, { ideaId: item.ideaId, idea: item.idea, reason: `${item.reason}: ${(item.guidance ?? []).join(" ")}` });
@@ -932,6 +944,10 @@ async function runWorkspace(workspaceId) {
     const verifiedFacts = [];
     let copySource = [idea.title, idea.keyMessage, ...(selection.ideaBrief?.layered ? [] : [idea.concept]), idea.commercialObjective, idea.targetAudience, idea.cta, idea.caption, ...(selection.ideaBrief?.layered ? [] : [idea.visualDirection])].filter(Boolean).join("\n");
     let directorCalls = 0;
+    // VIABILIDADE NA PRODUÇÃO INICIAL (08/12/2026): o Diretor declara, na mesma chamada, se a pauta cabe no que existe.
+    const checkFeasibility = !redoJob && !pendingRedo && !probeImage;
+    let directorFeasibility;
+    let productionInventory = [];
     // ESTRATÉGIAS DE PRODUÇÃO (07/12/2026, creative-strategies.mjs): o que esta execução oferece ao Diretor. Sem estratégia
     // nova ligada, nada muda (nem o pedido, nem o schema, nem o caminho).
     const strategyFreeLayout = FREE_LAYOUT && Boolean(selection.creativeBrief?.freeLayout);
@@ -947,7 +963,8 @@ async function runWorkspace(workspaceId) {
     const consultDirector = async (note, step = note ? "diretor-replanejamento" : "diretor", extraImages = []) => {
       directorCalls += 1;
       const extraLine = extraImages.length ? `\nIMAGENS FINAIS DESTE PEDIDO (depois das citadas acima): ${extraImages.map((item, index) => `imagem ${screenImages.length + index + 1} = ${item.label}`).join("; ")}.` : "";
-      const raw = await reviewWithCodex(jobDir, { images: [...screenImages, ...extraImages.map((item) => item.path)], prompt: note ? `${directionPrompt}\n\n${note}${extraLine}` : directionPrompt, schema: withStrategy(directorSchemaFor(selection.creativeBrief.schema, providerCaps), strategyOffer.offered), step, engine: CODEX_ENGINE.creative, audit, auditName: `${String(directorCalls).padStart(2, "0")}-${step}` });
+      const raw = await reviewWithCodex(jobDir, { images: [...screenImages, ...extraImages.map((item) => item.path)], prompt: note ? `${directionPrompt}\n\n${note}${extraLine}` : directionPrompt, schema: checkFeasibility && (step === "diretor" || step === "diretor-nova-tentativa") ? withFeasibility(withStrategy(directorSchemaFor(selection.creativeBrief.schema, providerCaps), strategyOffer.offered)) : withStrategy(directorSchemaFor(selection.creativeBrief.schema, providerCaps), strategyOffer.offered), step, engine: CODEX_ENGINE.creative, audit, auditName: `${String(directorCalls).padStart(2, "0")}-${step}` });
+      if (raw?.feasibility) { directorFeasibility ??= raw.feasibility; delete raw.feasibility; }
       const chosen = raw ? await directionFrom(raw) : undefined;
       if (chosen?.direction) lastDirectorRaw = raw;
       return chosen?.direction ? { ...chosen, ...(raw?.strategy ? { strategyChoice: raw.strategy } : {}) } : undefined;
@@ -1042,6 +1059,8 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
         const readStarted = Date.now();
         const catalog = selection.screenCatalog ?? [];
         const readOne = async (item) => {
+          // LEITURA JÁ FEITA (perfil visual, 08/12/2026): o mesmo arquivo (sha256 conferido no backend) não é relido.
+          if (Array.isArray(item.facts) && item.facts.length) return { key: item.key, status: "ok", lines: item.facts, cached: true };
           if (!assets[item.id]?.data) {
             const fetched = await callContainer(backend, { ...key, action: "capture_asset", id: item.id }).catch(() => undefined);
             if (fetched?.data) assets[item.id] = { data: fetched.data, devicePixelRatio: fetched.devicePixelRatio, ...(fetched.focus ? { focus: fetched.focus } : {}), feature: fetched.feature, form: fetched.form };
@@ -1074,7 +1093,7 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
         const lines = assetReadingLines(readings);
         if (lines.length) directionPrompt = [directionPrompt, ...lines].join(String.fromCharCode(10));
         operations.push({ step: "ativos reais", operation: "asset_reading", engine: "piloto", durationMs: Date.now() - readStarted, outcome: "ok",
-          detail: readings.map((reading) => `${reading.key}: ${reading.status === "ok" ? `${reading.lines.length} linha(s)` : reading.status}`).join(" · ").slice(0, 300) });
+          detail: readings.map((reading) => `${reading.key}: ${reading.status === "ok" ? `${reading.lines.length} linha(s)${reading.cached ? " (perfil)" : ""}` : reading.status}`).join(" · ").slice(0, 300) });
       }
       // GRADE (06/12/2026, prova 028d): as miniaturas trazem linhas a cada 10% — o trecho pedido é lido nelas, não adivinhado.
       if (screenImages.length && selection.creativeBrief.screens?.length) directionPrompt = `${directionPrompt}\nAs miniaturas das telas reais (S1, S2…) têm uma GRADE rosa a cada 10% com os valores nas bordas: leia nela o trecho (region) que você pede e confira o que fica DENTRO dele (barra escura, cabeçalho, menu cortado na borda) — o trecho entra na arte exatamente assim.`;
@@ -1108,6 +1127,14 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
       // FIDELIDADE COMERCIAL (07/12/2026): a mesma regra que o filtro do texto, o designer e a revisão aplicam (os fatos
       // já vão acima, com a origem — aqui só a regra, sem repetir a lista).
       directionPrompt = [directionPrompt, commercialFidelityLines([])[0]].join(String.fromCharCode(10));
+      // VIABILIDADE DA PAUTA: os materiais relevantes à pauta (com o que mostram, do perfil visual) e as ferramentas desta
+      // execução — o Diretor escolhe um conceito viável e só bloqueia quando nenhum conceito fiel à pauta cabe.
+      if (checkFeasibility) {
+        productionInventory = (await callContainer(backend, { workspaceId, action: "asset_inventory" }).catch(() => undefined))?.assets ?? [];
+        const lines = productionFeasibilityLines(productionInventory, { imageGeneration: providerCaps.imageGeneration, provider: provider.label,
+          focus: [idea.title, idea.keyMessage, idea.visualDirection, idea.creativePrompt].filter(Boolean).join(" ") });
+        directionPrompt = [directionPrompt, ...lines].join(String.fromCharCode(10));
+      }
       direction = await consultDirector();
       // Uma nova tentativa (resposta vazia/inválida acontece); depois, a falta do Diretor é decidida abaixo.
       if (!direction && !codexQuota) {
@@ -1122,6 +1149,24 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
         detail: (direction ? `${direction.record.name} (${direction.record.language})${direction.direction.typography ? ` · fonte ${direction.direction.typography.face}` : ""} · ${directionDecisionLabel(direction.direction.decision)}${direction.direction.warnings.length ? ` · ${direction.direction.warnings.join("; ")}` : ""}` : "sem direção: segue o plano da pauta").slice(0, 300) });
     }
     await ledger.checkpoint("diretor", { director: direction?.record ? { ...direction.record, ...(direction.direction?.mustShow?.length ? { mustShow: direction.direction.mustShow } : {}) } : null });
+    // PAUTA INVIÁVEL (08/12/2026): o Diretor provou que nenhum conceito fiel à pauta cabe no que existe — nada de designer.
+    // material/técnico → revisão manual (com o pedido de material); provedor → a pauta espera o provedor voltar (sem revisão
+    // manual). Em ambos, a rodada tenta OUTRA pauta (PAUTA_INVIAVEL, ver o laço das marcas).
+    if (checkFeasibility && directorFeasibility) {
+      const impediment = productionImpediment(directorFeasibility, { inventory: productionInventory, imageGeneration: providerCaps.imageGeneration });
+      await ledger.checkpoint("viabilidade", { feasibility: { needs: directorFeasibility.needs ?? [], blocked: directorFeasibility.blocked ?? "", blockKind: directorFeasibility.blockKind ?? "", ...(impediment ? { decision: impediment } : {}) } });
+      if (impediment?.ignored) operations.push({ step: "viabilidade da pauta", operation: "production_feasibility", engine: AI_ENGINE, outcome: "ok", detail: `bloqueio do Diretor desconsiderado — ${impediment.ignored}`.slice(0, 300) });
+      if (impediment?.kind) {
+        const label = { material: "falta material do cliente", provedor: "provedor desta execução sem a capacidade", tecnico: "impossibilidade técnica" }[impediment.kind];
+        const detail = `${label}: ${impediment.blocked}${impediment.request ? ` — material necessário: ${impediment.request}` : ""}`.slice(0, 500);
+        operations.push({ step: "viabilidade da pauta", operation: "production_feasibility", engine: AI_ENGINE, outcome: "blocked", detail });
+        await audit.record("operacoes.json", operations);
+        if (impediment.kind === "provedor") {
+          if (submitting) await writeProviderWaits(addProviderWait(await readProviderWaits(), { workspaceId, ideaId: idea.id, idea: idea.externalId, capability: "imageGeneration", reason: impediment.blocked }));
+        } else await sendToReview(workspaceId, { ideaId: idea.id, idea: idea.externalId, reason: `PAUTA_INVIAVEL (${label}): ${impediment.blocked}${impediment.request ? ` — pedir ao cliente: ${impediment.request}` : ""}` });
+        throw new Error(`PAUTA_INVIAVEL: ${detail}`);
+      }
+    }
     // Estratégia desta peça: a do Diretor (quando oferecida); sem escolha, o caminho de antes. Registrada só quando houve oferta.
     // REFAÇÃO de uma peça feita por estratégia nova (07/12/2026): volta para a MESMA estratégia, com o código guardado da
     // versão reprovada — não cai no compositor nem pede ao Diretor outra escolha.
@@ -1502,7 +1547,7 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
       const captures = [];
       for (const item of catalog.slice(0, 6)) {
         const asset = await screenAsset(item.id).catch(() => undefined);
-        if (asset?.data) captures.push({ id: item.id, key: item.key, label: item.label, data: asset.data, width: asset.width ?? item.width, height: asset.height ?? item.height, devicePixelRatio: asset.devicePixelRatio ?? item.devicePixelRatio ?? 1, feature: asset.feature, reading: assetReadings.get(item.key) });
+        if (asset?.data) captures.push({ id: item.id, key: item.key, label: item.label, data: asset.data, width: asset.width ?? item.width, height: asset.height ?? item.height, devicePixelRatio: asset.devicePixelRatio ?? item.devicePixelRatio ?? 1, feature: asset.feature, reading: assetReadings.get(item.key), ...(item.seen ? { seen: item.seen } : {}) });
       }
       const productFiles = freeProducts();
       const products = (selection.productCatalog ?? []).filter((item) => productFiles[item.id]).map((item) => ({ id: item.id, key: item.key, label: item.label, data: productFiles[item.id].data, width: item.width, height: item.height, productCode: item.productCode, variantLabel: item.variantLabel }));
@@ -1653,7 +1698,7 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
                 claude: { token: claudeAsk.CLAUDE.token, network: studio.STUDIO.network, proxy: studio.STUDIO.proxy, tools: studio.STUDIO.tools, model: process.env.VORIX_DESIGNER_CLAUDE_MODEL || "claude-opus-5-5" },
                 codex: { auth: join(agentHome, ".codex/auth.json"), network: "vorix-estudio-gpt", proxy: "http://vorix-estudio-gpt-proxy:3128", tools: new URL("tools", basedir).pathname, model: CODEX_ENGINE.creative.model, effort: "medium" } } });
               if (agentName === "gpt") {
-                recordCodexUsage("designer", { model: CODEX_ENGINE.creative.model, effort: "medium" }, session.stdout);
+                recordCodexUsage("designer", { model: CODEX_ENGINE.creative.model, effort: "medium" }, session.stdout, session.ms);
                 if (/usage limit|hit your usage/i.test(session.stdout)) noteQuota("usage limit");
                 try { answer = JSON.parse(parseCodexEvents(session.stdout).text ?? "null"); } catch { answer = undefined; }
               } else {
@@ -2619,6 +2664,28 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
   }
 }
 
+/**
+ * PAUTA INVIÁVEL (08/12/2026): a pauta já saiu da seleção (revisão manual ou espera do provedor) antes de qualquer designer —
+ * a rodada tenta UMA outra pauta da marca, em vez de deixar o horário vazio. Refação e pauta fixa: não.
+ */
+async function runWorkspaceOrNext(workspaceId, codexUsage, values) {
+  try {
+    return await runWorkspace(workspaceId);
+  } catch (first) {
+    if (!/^PAUTA_INVIAVEL:/.test(first?.message ?? "") || onlyIdea || redoJob || !submitting) throw first;
+    const state = ledgers.get(workspaceId);
+    if (state) {
+      await state.ledger.finish("interrupted", { interruption: { kind: "pauta_inviavel", message: String(first.message).slice(0, 400) }, resumeState: { stage: state.ledger.entry.stage, screensDone: 0, resumable: false },
+        ...runSnapshot({ operations: state.operations, usage: codexUsage, results: [], redo: false, interrupted: true }) }).catch(() => undefined);
+      ledgers.delete(workspaceId);
+    }
+    console.error(JSON.stringify({ time: new Date().toISOString(), ...values, inviable: String(first.message).slice(0, 400), next: "outra pauta da marca", usage: { ...codexUsage } }));
+    // O consumo da pauta inviável ficou no registro DELA (acima): a próxima pauta conta só o que ela consumir.
+    for (const step of Object.keys(codexUsage)) delete codexUsage[step];
+    return runWorkspace(workspaceId);
+  }
+}
+
 const targets = workspace ? [workspace] : workspaces;
 // Estado da cota gravado por uma execução anterior (codex-quota.mjs): ainda vale = nenhuma chamada ao Codex nesta execução.
 const QUOTA_FILE = join(agentHome, "codex-quota.json");
@@ -2648,7 +2715,7 @@ for (const pair of [targets.slice(0,2), targets.slice(2)]) {
       let output;
       const codexUsage = {};
       try {
-        output = await usageStore.run(codexUsage, () => runWorkspace(workspaceId));
+        output = await usageStore.run(codexUsage, () => runWorkspaceOrNext(workspaceId, codexUsage, values));
       } catch (error) {
         console.error(JSON.stringify({ time: new Date().toISOString(), ...values, codexUsage }));
         // Execução que parou no meio: o registro guarda o motivo, o estado para retomar e o que foi consumido.
@@ -2669,7 +2736,7 @@ for (const pair of [targets.slice(0,2), targets.slice(2)]) {
       console.error(JSON.stringify({ time: new Date().toISOString(), ...values, error: error.message.replace(/([?&]sig=)[^&\s]+/g, "$1[redacted]") }));
       process.exitCode = 1;
       // Reprovação do Quality Gate já gerou o alerta de revisão (único por pauta).
-      if (submitting && !/^(?:QUALITY_GATE|REFACAO_NAO_COMPROVADA|REFACAO_VALIDACAO_PENDENTE|MATERIAL_PENDENTE|IMPEDIMENTO):/.test(error.message)) {
+      if (submitting && !/^(?:QUALITY_GATE|REFACAO_NAO_COMPROVADA|REFACAO_VALIDACAO_PENDENTE|MATERIAL_PENDENTE|IMPEDIMENTO|PAUTA_INVIAVEL):/.test(error.message)) {
         await callContainer(backend, { workspaceId, slot, action: "report_failure", code: authError ? "codex_auth" : "preparation", ...(/^PREFLIGHT:/.test(error.message) ? { detail: error.message.replace(/^PREFLIGHT:\s*/, "") } : {}) })
           .catch(() => console.error(JSON.stringify({ ...values, error: "Falha ao registrar o alerta por e-mail" })));
       }

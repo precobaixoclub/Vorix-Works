@@ -116,6 +116,11 @@ export const approvalAckText = {
   unclear: (code: string) => `Não entendi se é para aprovar a publicação ${code}. Responda só *1* para aprovar, ou *2* e o que precisa mudar para eu refazer.`,
   redoFailed: (brand: string, detail?: string) => `⚠️ Não consegui refazer a arte de ${brand}${detail ? `: ${detail.slice(0, 220)}` : ""}. A ideia voltou ao Bolsão.`,
   materialNeeded: (brand: string, request: string) => `📎 Para refazer a arte de ${brand} do jeito que você pediu, preciso de um material: ${request.slice(0, 600)}\n\nEnvie pela Vorix, em *Marca › Materiais e referências*. Assim que o material chegar, a refação continua sozinha — o seu motivo da reprovação está guardado.`,
+  // RETORNO SOBRE O MATERIAL (08/12/2026): o material enviado tem a ver com o pedido, mas ainda não atende — UMA mensagem
+  // por material, dizendo o que falta nele (o pedido original continua valendo).
+  materialFeedback: (brand: string, feedback: string) => `📎 ${brand}: recebi o material na Vorix, obrigado! ${feedback.slice(0, 300)}
+
+Assim que chegar o material certo em *Marca › Materiais e referências*, a refação continua sozinha.`,
   declined: (brand: string, reason?: string) => `❌ Reprovado — ${brand}${reason ? ` (motivo: ${reason})` : ""}. Entendi que não é para refazer: a publicação foi cancelada e a ideia voltou ao Bolsão.`,
   redoLimit: (brand: string, reason: string | undefined, max: number) => `❌ Reprovado — ${brand}${reason ? ` (motivo: ${reason})` : ""}. Já foram ${max} ajustes nesta ideia: ela voltou ao Bolsão para revisão.`,
   expiredSkip: (brand: string, when?: string) => `⏰ Sem resposta — ${brand}: a publicação${when ? ` das ${when}` : ""} não foi feita.`,

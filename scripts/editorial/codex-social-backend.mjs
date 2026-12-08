@@ -21,7 +21,8 @@ import { catalogPhotoSignals } from "./dist/infrastructure/media/creative/catalo
 import { briefSummary, forbidsUrl, resolveIdeaBrief, stripCaptionUrls } from "./dist/domain/editorial/idea-brief.js";
 import { versionPublishBlock, humanReviewRequired } from "./dist/application/video-editing/programmatic/publication-guard.js";
 import { mergeBrandText } from "./dist/application/knowledge/brand-intelligence.js";
-import { dHash, sha256Prefix, siteCaptureScore } from "./dist/infrastructure/media/creative/image-analysis.js";
+import { dHash, dominantColors, rgbHex, sha256Prefix, siteCaptureScore, textureStats } from "./dist/infrastructure/media/creative/image-analysis.js";
+import { assessCaptureQuality } from "./dist/infrastructure/media/creative/capture-quality.js";
 
 // Loaded on stdin from the host, in the Vorix API container. The renderer has no DB access.
 const tenantId = "tenant-vorix";
@@ -382,15 +383,20 @@ export function heroColorOrder(colors, recentHeroes, seed = "") {
 /** Capturas reais do software na Biblioteca da marca. Etiquetas: feature:, form:, dpr:, focus:x,y,w,h. */
 const formOf = (row) => { const form = row.tags.find(item => item.startsWith("form:"))?.slice(5); return form === "mobile" || (!form && /\b(celular|mobile|smartphone)\b/i.test(row.name ?? "")) ? "mobile" : "desktop"; };
 async function libraryCaptures() {
-  const { rows } = await db.query(`select a.id, a.name, a.tags, a.material_type, a.ai_instructions, a.storage_ref->>'objectKey' as key
+  // Perfil visual (0216): o que a tela MOSTRA e a leitura OCR já feita (reaproveitada se o arquivo for o mesmo).
+  const { rows } = await db.query(`select a.id, a.name, a.tags, a.material_type, a.ai_instructions, a.storage_ref->>'objectKey' as key, p.summary, p.content_sha256, p.reading
+    from assets a join asset_libraries l on l.id=a.library_id left join asset_visual_profiles p on p.asset_id=a.id
+    where l.workspace_id=$1 and a.status='active' and a.material_type in ('screenshot_app','screenshot_site')`, [workspaceId]).catch(() => db.query(`select a.id, a.name, a.tags, a.material_type, a.ai_instructions, a.storage_ref->>'objectKey' as key
     from assets a join asset_libraries l on l.id=a.library_id
-    where l.workspace_id=$1 and a.status='active' and a.material_type in ('screenshot_app','screenshot_site')`, [workspaceId]);
+    where l.workspace_id=$1 and a.status='active' and a.material_type in ('screenshot_app','screenshot_site')`, [workspaceId]));
   return rows.filter(row => row.key).map(row => {
     const tag = prefix => row.tags.find(item => item.startsWith(prefix))?.slice(prefix.length);
     const focus = tag("focus:")?.split(",").map(Number);
     return {
       // Sem etiqueta form:, o nome decide ("Site PBC (celular) — …"): print de celular numa janela larga ficava ilegível (03/12/2026).
       candidate: { id: row.id, source: "brand_library", materialType: row.material_type, name: row.name, tags: row.tags, notes: row.ai_instructions ?? undefined, form: formOf(row) },
+      ...(row.summary ? { seen: String(row.summary).slice(0, 360) } : {}),
+      ...(row.content_sha256 && Array.isArray(row.reading?.facts) ? { stored: { sha256: row.content_sha256, facts: row.reading.facts.slice(0, 18) } } : {}),
       url: c.objectStorage.resolvePublicUrl(row.key),
       meta: { devicePixelRatio: Number(tag("dpr:")) || 1, ...(focus?.length === 4 && focus.every(Number.isFinite) ? { focus: { x: focus[0], y: focus[1], w: focus[2], h: focus[3] } } : {}), feature: tag("feature:"), form: formOf(row),
         // Origem da captura (url:/anchor:): permite RECAPTURAR o trecho pedido pelo Diretor com o gravador local (composição livre).
@@ -453,7 +459,8 @@ async function imageBrief(idea, planned, context, library, catalog = [], product
     lessons: planned.plan.screens[0]?.spec.learned ?? [],
     references: library.references,
     // Encenação da tela e narrativa: o Diretor vê as telas reais (miniaturas anexadas) e como as peças recentes as usaram.
-    screens: catalog.map((item) => ({ key: item.key, label: item.label, form: item.form })),
+    // Perfil visual: o Diretor lê o que cada tela MOSTRA (pessoas, fotos dentro da tela, funcionalidade), além da miniatura.
+    screens: catalog.map((item) => ({ key: item.key, label: item.seen ? `${item.label} — mostra: ${String(item.seen).slice(0, 220)}` : item.label, form: item.form })),
     screenUsage: screenUsageFrom(context.used.map((row) => row.creative)),
     ...(idea.format === "carousel" ? { slides: planned.plan.screens.map((screen) => [screen.screen.headline, screen.screen.body].filter(Boolean).join(" — ")) } : {}),
     // Tipografia do título: a fonte serifada do Perfil da Marca restringe; as fontes recentes pedem variedade.
@@ -463,7 +470,7 @@ async function imageBrief(idea, planned, context, library, catalog = [], product
   });
   return { prompt: brief.prompt, schema: brief.schema, requestedLanguages: brief.briefing.requestedLanguages, footage: false, recentConcepts: recentConceptsFrom(context.used.map((row) => row.creative)),
     allowed: planned.plan.screens.map((screen) => [screen.spec.composition.archetype, ...screen.spec.composition.alternatives]),
-    screens: catalog.map((item) => ({ key: item.key, id: item.id, width: item.width, height: item.height, devicePixelRatio: item.devicePixelRatio, form: item.form, label: item.label, ...(item.sourceUrl ? { sourceUrl: item.sourceUrl } : {}) })), slides: planned.plan.screens.length, serifOnly: identity.typography?.family === "SERIF",
+    screens: catalog.map((item) => ({ key: item.key, id: item.id, width: item.width, height: item.height, devicePixelRatio: item.devicePixelRatio, form: item.form, label: item.label, ...(item.sourceUrl ? { sourceUrl: item.sourceUrl } : {}), ...(item.seen ? { seen: item.seen } : {}) })), slides: planned.plan.screens.length, serifOnly: identity.typography?.family === "SERIF",
     ...(freeLayout ? { freeLayout: true } : {}), ...(freeLayout && layoutProducts.length ? { products: layoutProducts } : {}),
     recentFaces: context.used.map((row) => row.creative?.direction?.typography?.face).filter(Boolean).slice(0, 4) };
 }
@@ -542,7 +549,7 @@ async function screenCatalogFor(captures, planned, idea) {
   const tokens = (text) => new Set(String(text ?? "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().split(/[^a-z0-9]+/).filter((word) => word.length > 3));
   const ideaWords = tokens([idea?.title, idea?.keyMessage, idea?.category, idea?.visualDirection, idea?.concept].join(" "));
   const relevance = (item) => (planIds.has(item.candidate.id) ? 100 : 0) + (item.meta.feature && planFeatures.has(item.meta.feature) ? 10 : 0)
-    + [...tokens(`${item.candidate.name} ${(item.candidate.tags ?? []).join(" ")}`)].filter((word) => ideaWords.has(word)).length;
+    + [...tokens(`${item.candidate.name} ${(item.candidate.tags ?? []).join(" ")} ${item.seen ?? ""}`)].filter((word) => ideaWords.has(word)).length;
   const ordered = [...captures].sort((a, b) => relevance(b) - relevance(a)).slice(0, SCREEN_CATALOG_MAX);
   const out = [];
   for (const capture of ordered) {
@@ -550,7 +557,10 @@ async function screenCatalogFor(captures, planned, idea) {
       const bytes = await ownedBytes(capture.url);
       const meta = await sharp(bytes).metadata();
       const thumb = await gridThumb(bytes, capture.meta.form === "mobile" ? 320 : 640, `S${out.length + 1}`);
+      // Leitura OCR do perfil vale só para o MESMO arquivo (sha256 igual): contador/relógio que mudou é lido de novo.
+      const sameFile = capture.stored && createHash("sha256").update(bytes).digest("hex") === capture.stored.sha256;
       out.push({ key: `S${out.length + 1}`, id: capture.candidate.id, label: String(capture.candidate.name ?? "tela").slice(0, 90), form: capture.meta.form, feature: capture.meta.feature, ...(capture.meta.sourceUrl ? { sourceUrl: capture.meta.sourceUrl } : {}),
+        ...(capture.seen ? { seen: capture.seen } : {}), ...(sameFile ? { facts: capture.stored.facts } : {}),
         width: meta.width, height: meta.height, devicePixelRatio: capture.meta.devicePixelRatio, ...(capture.meta.focus ? { focus: capture.meta.focus } : {}), thumb: thumb.toString("base64") });
     } catch { /* captura indisponível: fica fora do catálogo */ }
   }
@@ -751,7 +761,7 @@ function withTextOverride(idea) {
 }
 
 /** Pega a próxima refação pendente desta marca (com o contexto que o Codex precisa para refazer). */
-async function claimRedo(onlyId) {
+async function claimRedo(onlyId, holdIds = []) {
   await db.query(`update publication_redo_requests set status='failed', detail='A refação foi interrompida.', updated_at=now()
     where workspace_id=$1 and status='running' and updated_at < now() - interval '40 minutes'`, [workspaceId]);
   // Duas reprovações seguidas da mesma ideia: vale a mais recente (o último motivo do cliente); a anterior sai sem
@@ -762,26 +772,57 @@ async function claimRedo(onlyId) {
   // prev_detail/prev_updated: o estado ANTES de pegar o pedido (retomada de um pedido que aguardava material).
   const { rows: [job] } = await db.query(`update publication_redo_requests r set status='running', updated_at=now() from (
       select id, detail as prev_detail, updated_at as prev_updated from publication_redo_requests where tenant_id=$1 and workspace_id=$2 and status='pending' and ($3::text is null or id=$3)
+        -- ESPERA MANUAL (08/12/2026): refação que o responsável mandou segurar (redo-hold.json no host) não é pega.
+        and not (id = any($4::text[]))
         and not ((coalesce(detail, '') like 'COTA_CODEX%' or coalesce(detail, '') like 'COTA_CLAUDE%' or coalesce(detail, '') like 'VALIDACAO_PENDENTE%') and updated_at > now() - interval '30 minutes')
         -- AGUARDANDO MATERIAL (07/12/2026): só volta quando a Biblioteca da marca recebe material novo depois do pedido.
         and not (coalesce(detail, '') like 'MATERIAL_PENDENTE%' and not exists (select 1 from assets a join asset_libraries l on l.id=a.library_id
           where l.workspace_id=publication_redo_requests.workspace_id and a.status='active' and greatest(a.created_at, a.updated_at) > publication_redo_requests.updated_at))
         order by created_at limit 1 for update skip locked) p where r.id = p.id
-    returning r.id, r.publication_id, r.idea_id, r.reason, r.attempt, r.slot, p.prev_detail, p.prev_updated`, [tenantId, workspaceId, typeof onlyId === "string" ? onlyId : null]);
+    returning r.id, r.publication_id, r.idea_id, r.reason, r.attempt, r.slot, p.prev_detail, p.prev_updated`, [tenantId, workspaceId, typeof onlyId === "string" ? onlyId : null, holdIds]);
   if (!job) return { job: null };
   // RETOMADA COM MATERIAL (07/12/2026): o pedido enviado ao cliente e os materiais novos ou atualizados desde então (com a
   // imagem — o nome não diz o que a tela passou a mostrar). A leitura confere se agora dá; nada do resto é refeito à toa.
   let material;
   if (String(job.prev_detail ?? "").startsWith("MATERIAL_PENDENTE")) {
-    const { rows: fresh } = await db.query(`select a.name, a.storage_ref->>'objectKey' as key from assets a join asset_libraries l on l.id=a.library_id
-      where l.workspace_id=$1 and a.status='active' and greatest(a.created_at, a.updated_at) > $2 order by greatest(a.created_at, a.updated_at) desc limit 3`, [workspaceId, job.prev_updated]);
+    // RETOMADA INTELIGENTE (08/12/2026): só conta material cujo CONTEÚDO mudou de verdade. Material já perfilado ANTES do
+    // pedido e cuja impressão visual continua igual (ex.: captura atualizada só porque o relógio/contador mudou) não
+    // reabre a refação. Sem perfil, ou perfilado depois do pedido, ou com mudança real → segue para a checagem de relevância.
+    const { rows: fresh } = await db.query(`select a.id, a.name, a.storage_ref->>'objectKey' as key, a.storage_ref->'metadata'->>'contentType' as content_type,
+        p.content_print, p.analyzed_at
+      from assets a join asset_libraries l on l.id=a.library_id left join asset_visual_profiles p on p.asset_id=a.id
+      where l.workspace_id=$1 and a.status='active' and greatest(a.created_at, a.updated_at) > $2 order by greatest(a.created_at, a.updated_at) desc limit 6`, [workspaceId, job.prev_updated])
+      .catch(() => db.query(`select a.id, a.name, a.storage_ref->>'objectKey' as key, a.storage_ref->'metadata'->>'contentType' as content_type from assets a join asset_libraries l on l.id=a.library_id
+        where l.workspace_id=$1 and a.status='active' and greatest(a.created_at, a.updated_at) > $2 order by greatest(a.created_at, a.updated_at) desc limit 6`, [workspaceId, job.prev_updated]));
     const items = [];
+    const unchanged = [];
     for (const row of fresh) {
+      let bytes;
+      try { bytes = row.key ? Buffer.from(await c.objectStorage.read(row.key, { maxBytes: 25_000_000 })) : undefined; } catch { bytes = undefined; }
+      const isImage = bytes && (!row.content_type || String(row.content_type).startsWith("image/"));
+      if (isImage && row.content_print && row.analyzed_at && new Date(row.analyzed_at) <= new Date(job.prev_updated)) {
+        try {
+          const print = Buffer.from(await sharp(bytes).resize(24, 30, { fit: "fill" }).greyscale().raw().toBuffer());
+          const stored = Buffer.from(String(row.content_print), "hex");
+          let diff = 0;
+          for (let index = 0; index < print.length; index += 1) diff += Math.abs(print[index] - (stored[index] ?? 0));
+          // Mesmo limiar do perfil (asset-profile.mjs, PROFILE_CHANGE = 6): abaixo disso não é conteúdo novo.
+          if (stored.length === print.length && diff / print.length < 6) { unchanged.push(String(row.name ?? "").slice(0, 120)); continue; }
+        } catch { /* sem impressão: conta como novo */ }
+      }
       let image;
-      try { image = row.key ? (await sharp(Buffer.from(await c.objectStorage.read(row.key, { maxBytes: 25_000_000 }))).resize({ width: 720, withoutEnlargement: true }).jpeg({ quality: 80 }).toBuffer()).toString("base64") : undefined; } catch { image = undefined; }
-      items.push({ name: String(row.name ?? "").slice(0, 120), ...(image ? { image } : {}) });
+      try { image = isImage ? (await sharp(bytes).resize({ width: 720, withoutEnlargement: true }).jpeg({ quality: 80 }).toBuffer()).toString("base64") : undefined; } catch { image = undefined; }
+      if (items.length < 3) items.push({ assetId: row.id, name: String(row.name ?? "").slice(0, 120), ...(image ? { image } : {}) });
     }
-    material = { request: String(job.prev_detail).replace(/^MATERIAL_PENDENTE:\s*/, "").slice(0, 500), fresh: items };
+    const detail = String(job.prev_detail);
+    const text = detail.replace(/^MATERIAL_PENDENTE:\s*/, "");
+    const cut = text.indexOf(" || RETORNO");
+    // Nada mudou de verdade: volta a esperar (mesmo pedido, sem aviso novo) — o piloto nem abre.
+    if (!items.length) {
+      await db.query("update publication_redo_requests set status='pending', detail=$2, updated_at=now() where id=$1 and status='running'", [job.id, detail.slice(0, 600)]);
+      return { job: null, requeued: { id: job.id, reason: "material sem mudança de conteúdo", unchanged } };
+    }
+    material = { request: (cut >= 0 ? text.slice(0, cut) : text).trim().slice(0, 500), detail: detail.slice(0, 600), fresh: items, ...(unchanged.length ? { unchanged } : {}) };
   }
   const idea = await c.editorialIdeaRepository.get(workspaceId, job.idea_id);
   // Reprovada com motivo = refazer a MESMA ideia (29/11: a refação desistia porque a pauta estava "aprovada"/"em
@@ -1513,7 +1554,7 @@ async function run() {
     await reconcile();
     return { brand: workspace.name, reconciled: true };
   }
-  if (mode === "claim_redo") return claimRedo();
+  if (mode === "claim_redo") return claimRedo(undefined, Array.isArray(request.holdIds) ? request.holdIds.map(String).slice(0, 50) : []);
   if (mode === "operator_reject") {
     // REPROVAÇÃO PELO OPERADOR (07/12/2026): o cliente avaliou a peça fora do WhatsApp ("não quero publicar uma arte cuja
     // demonstração contradiz a mensagem") depois de já ter aprovado. Mesmo efeito da reprovação com motivo no WhatsApp:
@@ -1544,10 +1585,68 @@ async function run() {
   // INVENTÁRIO DE MATERIAIS (07/12/2026, viabilidade antes da produção): o que a Biblioteca da marca tem — nome, tipo e a
   // orientação que o cliente escreveu. Só leitura; a leitura da refação confere com ele se o pedido pode ser atendido.
   if (mode === "asset_inventory") {
-    const { rows } = await db.query(`select a.name, a.kind, a.material_type, a.tags, a.ai_instructions, a.usage_rule from assets a join asset_libraries l on l.id=a.library_id
-      where l.workspace_id=$1 and a.status='active' order by a.created_at desc limit 80`, [workspaceId]);
-    return { assets: rows.map((row) => ({ name: String(row.name ?? "").slice(0, 90), kind: row.kind ?? "", type: row.material_type ?? "",
-      notes: [row.ai_instructions, row.usage_rule].filter(Boolean).join(" ").replace(/\s+/g, " ").trim().slice(0, 160) })) };
+    // Perfil visual (0216) quando existe: o que o material MOSTRA. Sem a tabela (antes da migração), segue só com o cadastro.
+    const { rows } = await db.query(`select a.id, a.name, a.kind, a.material_type, a.tags, a.ai_instructions, a.usage_rule, p.summary, p.semantic
+      from assets a join asset_libraries l on l.id=a.library_id left join asset_visual_profiles p on p.asset_id=a.id
+      where l.workspace_id=$1 and a.status='active' order by a.created_at desc limit 80`, [workspaceId]).catch(() => db.query(`select a.id, a.name, a.kind, a.material_type, a.tags, a.ai_instructions, a.usage_rule
+      from assets a join asset_libraries l on l.id=a.library_id where l.workspace_id=$1 and a.status='active' order by a.created_at desc limit 80`, [workspaceId]));
+    return { assets: rows.map((row) => ({ id: row.id, name: String(row.name ?? "").slice(0, 90), kind: row.kind ?? "", type: row.material_type ?? "", tags: (row.tags ?? []).filter((tag) => !/^(?:focus|dpr|url|anchor):/.test(tag)).slice(0, 12),
+      notes: [row.ai_instructions, row.usage_rule].filter(Boolean).join(" ").replace(/\s+/g, " ").trim().slice(0, 160),
+      ...(row.summary ? { seen: String(row.summary).slice(0, 400) } : {}), ...(row.semantic ? { semantic: row.semantic } : {}) })) };
+  }
+  // INTELIGÊNCIA VISUAL (08/12/2026): varredura determinística dos materiais de IMAGEM — impressão do conteúdo, sha256,
+  // dimensões, brilho, nitidez, cores, área vazia (capturas) — e o perfil gravado, para o host decidir o que (re)analisar.
+  if (mode === "asset_profile_scan") {
+    const only = Array.isArray(request.assetIds) ? request.assetIds.map(String) : undefined;
+    const { rows } = await db.query(`select a.id, a.name, a.kind, a.material_type, a.tags, a.ai_instructions, a.usage_rule, a.storage_ref->>'objectKey' as key,
+      a.storage_ref->'metadata'->>'contentType' as content_type, p.version, p.content_print, p.content_sha256, p.reading
+      from assets a join asset_libraries l on l.id=a.library_id left join asset_visual_profiles p on p.asset_id=a.id
+      where l.workspace_id=$1 and a.status='active' and ($2::text[] is null or a.id = any($2)) order by a.created_at`, [workspaceId, only ?? null]);
+    const out = [];
+    for (const row of rows) {
+      if (!row.key || (row.content_type && !String(row.content_type).startsWith("image/"))) continue;
+      try {
+        const bytes = Buffer.from(await c.objectStorage.read(row.key, { maxBytes: 40_000_000 }));
+        const meta = await sharp(bytes).metadata();
+        const print = Buffer.from(await sharp(bytes).resize(24, 30, { fit: "fill" }).greyscale().raw().toBuffer()).toString("hex");
+        const texture = await textureStats(bytes).catch(() => undefined);
+        const colors = (await dominantColors(bytes, { k: 4 }).catch(() => [])).map((item) => `${rgbHex(item.rgb)} ${Math.round(item.share * 100)}%`);
+        const empty = /^screenshot_/.test(row.material_type ?? "") ? await assessCaptureQuality(bytes).catch(() => undefined) : undefined;
+        out.push({ assetId: row.id, name: String(row.name ?? "").slice(0, 120), kind: row.kind, materialType: row.material_type, tags: row.tags ?? [],
+          notes: String(row.ai_instructions ?? "").slice(0, 400), rules: String(row.usage_rule ?? "").slice(0, 400),
+          sha256: createHash("sha256").update(bytes).digest("hex"), print,
+          raw: { width: meta.width, height: meta.height, format: meta.format, bytes: bytes.length, sharpness: texture?.edgeDensity, brightness: texture?.mean, colors, emptyAreaRatio: empty?.emptyAreaRatio },
+          ...(row.content_print ? { stored: { version: row.version, print: row.content_print, sha256: row.content_sha256, reading: row.reading } } : {}) });
+      } catch (error) { out.push({ assetId: row.id, name: String(row.name ?? "").slice(0, 120), error: String(error?.message ?? error).slice(0, 160) }); }
+    }
+    return { assets: out };
+  }
+  // Imagem do material para a leitura (OCR no host) e a classificação: miniatura (lado maior 1024) e, se pedido, o original.
+  if (mode === "asset_profile_image") {
+    const { rows: [row] } = await db.query(`select a.storage_ref->>'objectKey' as key from assets a join asset_libraries l on l.id=a.library_id
+      where l.workspace_id=$1 and a.id=$2 and a.status='active'`, [workspaceId, String(request.assetId ?? "")]);
+    requireCondition(Boolean(row?.key), "Material não encontrado nesta marca");
+    const bytes = Buffer.from(await c.objectStorage.read(row.key, { maxBytes: 40_000_000 }));
+    const thumb = await sharp(bytes).rotate().resize({ width: 1024, height: 1024, fit: "inside", withoutEnlargement: true }).flatten({ background: "#ffffff" }).jpeg({ quality: 82 }).toBuffer();
+    return { thumb: thumb.toString("base64"), ...(request.original === true ? { original: (await sharp(bytes).rotate().flatten({ background: "#ffffff" }).png().toBuffer()).toString("base64") } : {}) };
+  }
+  // Grava o perfil (um por material). `checkedOnly`: conteúdo conferido sem mudança relevante (só a data da conferência).
+  if (mode === "asset_profile_save") {
+    const items = Array.isArray(request.profiles) ? request.profiles.slice(0, 40) : [];
+    let saved = 0;
+    for (const item of items) {
+      const { rows: [owned] } = await db.query(`select a.id from assets a join asset_libraries l on l.id=a.library_id where l.workspace_id=$1 and a.id=$2`, [workspaceId, String(item.assetId ?? "")]);
+      if (!owned) continue;
+      if (item.checkedOnly === true) { await db.query("update asset_visual_profiles set checked_at=now(), content_sha256=coalesce($2, content_sha256) where asset_id=$1", [owned.id, item.sha256 ?? null]); saved += 1; continue; }
+      requireCondition(typeof item.print === "string" && typeof item.sha256 === "string", "Perfil sem impressão do conteúdo");
+      await db.query(`insert into asset_visual_profiles (asset_id, workspace_id, version, content_sha256, content_print, technical, reading, semantic, summary, origin, analyzer, analyzed_at, checked_at)
+        values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,now(),now())
+        on conflict (asset_id) do update set version=excluded.version, content_sha256=excluded.content_sha256, content_print=excluded.content_print, technical=excluded.technical,
+          reading=excluded.reading, semantic=excluded.semantic, summary=excluded.summary, origin=excluded.origin, analyzer=excluded.analyzer, analyzed_at=now(), checked_at=now()`,
+        [owned.id, workspaceId, Number(item.version) || 1, item.sha256, item.print, item.technical ?? {}, item.reading ?? {}, item.semantic ?? null, item.summary ? String(item.summary).slice(0, 600) : null, item.origin ? String(item.origin).slice(0, 300) : null, item.analyzer ?? {}]);
+      saved += 1;
+    }
+    return { saved };
   }
   if (mode === "metrics") {
     // Somente leitura: aprovações decididas + refações desta marca na janela pedida (padrão 30 dias, máx. 120).
@@ -1568,9 +1667,15 @@ async function run() {
     requireCondition(typeof request.jobId === "string" && (["done", "failed"].includes(request.status) || (request.status === "pending" && /^(?:COTA_CODEX|COTA_CLAUDE|VALIDACAO_PENDENTE|MATERIAL_PENDENTE)/.test(String(request.detail ?? "")))), "Conclusão de refação inválida");
     // Pedido de material: o aviso no WhatsApp sai UMA vez por refação (notified_at) — uma nova leitura que reescreve o pedido
     // com outras palavras não duplica a mensagem ao cliente.
-    await db.query(`update publication_redo_requests set status=$3, detail=$4, updated_at=now()
+    // RETORNO SOBRE O MATERIAL (08/12/2026): material relevante mas insuficiente libera UMA nova mensagem — só quando o
+    // detalhe traz o retorno de um material DIFERENTE do último retorno já avisado (o id do material vai no detalhe).
+    const detail = typeof request.detail === "string" ? redactSecrets(request.detail).slice(0, 600) : null;
+    const returnOf = (text) => String(text ?? "").match(/ \|\| RETORNO\[([^\]]+)\]/)?.[1];
+    const { rows: [current] } = await db.query("select detail from publication_redo_requests where id=$1 and workspace_id=$2", [request.jobId, workspaceId]);
+    const notifyAgain = request.notifyAgain === true && request.status === "pending" && Boolean(returnOf(detail)) && returnOf(detail) !== returnOf(current?.detail);
+    await db.query(`update publication_redo_requests set status=$3, detail=$4, updated_at=now(), notified_at=case when $5 then null else notified_at end
       where id=$1 and workspace_id=$2 and status='running'`,
-      [request.jobId, workspaceId, request.status, typeof request.detail === "string" ? redactSecrets(request.detail).slice(0, 600) : null]);
+      [request.jobId, workspaceId, request.status, detail, notifyAgain]);
     return { finished: true };
   }
   const slot = request.slot;

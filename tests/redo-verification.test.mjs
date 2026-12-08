@@ -89,7 +89,7 @@ test("piloto: revisor indisponível guarda a arte (validação pendente) e a ret
   assert.match(schedule, /const pendingRedo = redoJob && submitting \? await readPendingValidation\(redoJob\.id\) : undefined;/);
   assert.match(schedule, /const redo = pendingRedo\?\.redo \?\? \(redoJob \? await rewriteForRedo\(redoJob, \{ inventory \}\) : undefined\);/, "retomada não reescreve");
   assert.match(schedule, /if \(pendingRedo\) \{[\s\S]{0,900}await proveCorrection\([\s\S]{0,700}return await submitArt\(/, "retomada: prova e envio, sem gerar");
-  assert.match(schedule, /QUALITY_GATE\|REFACAO_NAO_COMPROVADA\|REFACAO_VALIDACAO_PENDENTE\|MATERIAL_PENDENTE\|IMPEDIMENTO\):/, "validação pendente e falta de material não disparam e-mail de falha");
+  assert.match(schedule, /QUALITY_GATE\|REFACAO_NAO_COMPROVADA\|REFACAO_VALIDACAO_PENDENTE\|MATERIAL_PENDENTE\|IMPEDIMENTO\|PAUTA_INVIAVEL\):/, "validação pendente e falta de material não disparam e-mail de falha");
   assert.match(redo, /REFACAO_VALIDACAO_PENDENTE[\s\S]{0,200}status: "pending", detail: `VALIDACAO_PENDENTE:/);
   assert.match(backend, /\^\(\?:COTA_CODEX\|COTA_CLAUDE\|VALIDACAO_PENDENTE\|MATERIAL_PENDENTE\)/, "o backend aceita devolver à fila só nesses casos (cota, validação, material)");
   assert.match(backend, /like 'VALIDACAO_PENDENTE%'\) and updated_at > now\(\) - interval '30 minutes'/, "retomada a cada 30 min, sem concorrência");

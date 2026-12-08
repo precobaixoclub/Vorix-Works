@@ -128,7 +128,7 @@ async function userIds() {
 }
 
 /** Uma chamada isolada ao Claude. Pasta própria (apagada no fim), imagens copiadas para entrada/. */
-export async function claudeAsk({ prompt, schema, images = [], timeout = 600000, maxTurns, model = process.env.VORIX_CLAUDE_MODEL || undefined, webDomains = [], research = false, tag = "video" }) {
+export async function claudeAsk({ prompt, schema, images = [], timeout = 600000, maxTurns, model = process.env.VORIX_CLAUDE_MODEL || undefined, webDomains = [], research = false, tag = "video", lean }) {
   const token = (await readFile(CLAUDE.token, "utf8").catch(() => "")).trim();
   if (!token) throw new Error(`Claude sem credencial: ${CLAUDE.token} ausente (rode /opt/vorix-claude/autenticar.sh)`);
   const [uid, gid] = await userIds();
@@ -154,7 +154,7 @@ export async function claudeAsk({ prompt, schema, images = [], timeout = 600000,
 
 SITE AO VIVO DA MARCA: você pode abrir páginas de ${webDomains.join(", ")} com a ferramenta WebFetch para ver como o site está HOJE (layout novo, produtos, preços, textos reais) e usar isso para ser fiel e surpreender. O material salvo pode estar desatualizado; o site ao vivo manda. Nunca invente o que não viu.`
       : "";
-    const stdout = await run(claudeArgs({ schema, maxTurns: (maxTurns ?? (files.length ? 8 + files.length : 6)) + (research ? 16 : webDomains.length ? 4 : 0), model, webDomains, research }), { cwd: dir, env, input: claudePrompt(prompt + web, files), timeout });
+    const stdout = await run(claudeArgs({ schema, maxTurns: (maxTurns ?? (files.length ? 8 + files.length : 6)) + (research ? 16 : webDomains.length ? 4 : 0), model, webDomains, research, ...(lean === undefined ? {} : { lean }) }), { cwd: dir, env, input: claudePrompt(prompt + web, files), timeout });
     const { res, output } = claudeOutput(stdout);
     const ms = Date.now() - started;
     outcome = "ok";

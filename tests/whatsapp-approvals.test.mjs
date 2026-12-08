@@ -359,6 +359,21 @@ test("refação sem o material necessário pede o material ao aprovador uma vez 
   assert.equal(ticked.materialRequests, 0);
 });
 
+// Retomada inteligente (08/12/2026): material relevante mas insuficiente = UMA mensagem sobre aquele material, sem repetir o pedido.
+test("material insuficiente recebe um retorno contextualizado, sem repetir o pedido inteiro", async () => {
+  const { service, repository, sent } = setup();
+  await configure(service);
+  const pending = [{ id: "redo-9", workspaceId: "ws-cmkv", request: "Envie uma foto vertical do casal.", feedback: "a foto chegou, mas está na horizontal; preciso dela na vertical.", connectionId: "conn-vorix", approverPhone: PHONE }];
+  const notified = [];
+  repository.listMaterialRequestsToNotify = async () => pending.filter((item) => !notified.includes(item.id));
+  repository.markRedoNotified = async (id) => { notified.push(id); };
+  assert.equal(await service.notifyMaterialRequests(), 1);
+  assert.match(sent.at(-1).body, /📎 CMKV Wears: recebi o material na Vorix, obrigado! a foto chegou, mas está na horizontal; preciso dela na vertical\./);
+  assert.match(sent.at(-1).body, /continua sozinha/);
+  assert.doesNotMatch(sent.at(-1).body, /Envie uma foto vertical do casal|RETORNO|MATERIAL_PENDENTE/);
+  assert.equal(await service.notifyMaterialRequests(), 0, "retorno único");
+});
+
 // Regressão (26/11/2026): "Pode refazer" depois do aviso de falha aprovou a versão refeita que tinha acabado de chegar.
 test("aprovação só com a palavra de aprovação: 'Pode refazer', 'Ok, mas…' perguntam de novo e nunca aprovam", async () => {
   assert.deepEqual(parseApprovalReply("1 obrigado"), { decision: "approve" });

@@ -35,7 +35,7 @@ import { directCanvas, directImageSize, fallbackSizeFor, directPhotoPrompt, gene
 import { boxesFromVariants, chooseLogoCorner, copyBoxes, edgeCrowding, mapToFrame, planFrame, sizeRefused } from "./framing.mjs";
 import { appendStrategyHistory, loadStrategyHistory, strategyEvidenceLines } from "./strategy-history.mjs";
 import { authorizedCaptionCleared, loadRecordedRun, parseTextAuthorization, recordedArtMatches, recordedImage, recordedProvider, withAuthorizedTexts } from "./resume-run.mjs";
-import { adoptReturn, declaredTexts, contactSheetFiles, designerBlocked, verifyDerivedProducts, copyDesignFiles, designEvidence, designerContainerSession, designerLimits, designerPreflight, designerPrompt, designerSmokeRender, designerSchema, designPackage, fullAdDirectorLines, fullAdDirectorPrompt, fullAdDirectorSchema, fullAdEvidence, fullAdImageRequest, requestTextConsistency, fullAdOps, fullAdPrompt, fullAdReferences, fullAdSchema, textVerification, transcriptionCheck, withFullAd, IMGTOOL, keepRejectedImages, keptApprovedText, loadDesignSource, missingReferences, ocrTextGaps, prepareDesignKit, referenceProblems, renderDesignKit, repairLogoReferences, restoreProtected, runCapture, sansMarginName, saveDesignSource, snapshotProtected } from "./design-studio.mjs";
+import { adoptReturn, declaredTexts, contactSheetFiles, designerBlocked, verifyDerivedProducts, copyDesignFiles, designEvidence, designerContainerSession, designerLimits, designerPreflight, designerPrompt, designerSmokeRender, designerSchema, designPackage, fullAdDirectorLines, fullAdDirectorPrompt, fullAdDirectorSchema, fullAdEvidence, fullAdImageRequest, requestTextConsistency, screenInsertCapture, screenOrientation, fullAdOps, fullAdPrompt, fullAdReferences, fullAdSchema, textVerification, transcriptionCheck, withFullAd, IMGTOOL, keepRejectedImages, keptApprovedText, loadDesignSource, missingReferences, ocrTextGaps, prepareDesignKit, referenceProblems, renderDesignKit, repairLogoReferences, restoreProtected, runCapture, sansMarginName, saveDesignSource, snapshotProtected } from "./design-studio.mjs";
 
 // RESERVA AUTOMÁTICA (07/12/2026): cota do Codex esgotada (estado gravado) → esta mesma execução roda de novo, já com o
 // Claude do servidor (claudeFallbackEnv), ANTES de qualquer trabalho; saída e código do filho passam direto (o executor de
@@ -2027,6 +2027,18 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
               const consistency = requestTextConsistency(request.prompt, { copy, requiredTexts, mentions: [brand.name, ...chosen.map((item) => item.label ?? item.key), ...mentions], reproduces: chosen.length > 0 });
               await audit.record(`verificacao-pedido-r${round}.json`, { declared: request.declared, undeclaredRemoved: request.undeclared ?? [], printTexts: request.printTexts ?? [], consistency });
               if (!consistency.ok) throw new Error(`PREFLIGHT: pedido ao gerador inconsistente com o texto aprovado — ${consistency.problems.join("; ").slice(0, 300)} (nada foi gasto)`);
+              // TELA REAL ANTES DO GASTO (09/12/2026, RA-NOVA-2026-040): a tela que o Diretor indicou precisa estar no kit e ter
+              // forma definida — senão a peça sairia com a tela vazia; para aqui, sem gerar.
+              if (directed.screen_insert?.use) {
+                const screenCapture = screenInsertCapture(directed.screen_insert, inventory.captures);
+                const screenShape = screenOrientation(directed.screen_insert.box);
+                if (!screenCapture || !screenShape) {
+                  const why = !screenCapture ? `a tela real indicada pelo Diretor ("${directed.screen_insert.material ?? ""}") não está no kit desta peça (disponíveis: ${inventory.captures.map((item) => item.key ?? item.file).join(", ") || "nenhuma"})` : "o espaço da tela real não tem largura e altura";
+                  note("blocked", `rodada ${round}: ${why} — peça parada antes da geração paga`);
+                  throw new Error(`PREFLIGHT: ${why} (nada foi gasto)`);
+                }
+                note("ok", `rodada ${round}: tela real ${screenCapture.key ?? screenCapture.file} (${screenCapture.file}) confirmada no kit · aparelho em ${screenShape.orientation} pedido ao gerador`);
+              }
               if (request.removed.length) {
                 await audit.record(`estrategia-peca-limpeza-r${round}.json`, request.removed);
                 note("kept", `rodada ${round}: ${request.removed.length} trecho(s) de diagramação removidos da direção (coordenadas, caixas, percentuais, pixels ou cópia da foto de catálogo) — a composição fica com o gerador`);
@@ -2092,6 +2104,10 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
             if (logoPick.moved) note("kept", `rodada ${round}: logo no canto ${logoPick.corner} (o ${logoPick.from} pedido cobriria o texto da peça)`);
             const { ops, capture } = fullAdOps({ raw: `rodada-${round}/bruta.png`, answer: { ...answer, logo_corner: logoPick.corner }, inventory, kitPublic: "kit/public", out: `rodada-${round}`, frame });
             const results = await imgOps(ops);
+            // Encaixe da tela real: onde o gerador desenhou a tela apagada (ou por que não foi colada — sem tela genérica).
+            const snapped = results.find((item) => item?.snap)?.snap;
+            if (snapped?.found) note("ok", `rodada ${round}: tela real ${capture?.key ?? capture?.file ?? ""} encaixada na tela ${snapped.orientation} desenhada pelo gerador (${snapped.rect.w}×${snapped.rect.h} px em ${snapped.rect.x},${snapped.rect.y})`);
+            else if (snapped) note("rejected", `rodada ${round}: tela real NÃO colada — ${snapped.reason}; nenhuma tela genérica no lugar`);
             const crowded = edgeCrowding(framedText);
             // TRANSFORMAÇÕES (evidência): tamanho pedido × devolvido, plano de enquadramento, texto localizado, canto do logo e
             // as operações com os resultados — dá para dizer se um defeito veio do gerador ou do motor.

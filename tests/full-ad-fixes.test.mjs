@@ -116,7 +116,7 @@ test("pedido final ao GPT Image: direção limpa + requisitos fixos (texto exato
   assert.doesNotMatch(prompt, /\d+%|x=|px\b|Preserve os pixels/);
   // tela real declarada: só o espaço apagado, em palavras (requisito do ativo, não layout)
   const withScreen = fullAdImageRequest({ direction: "Cena de escritório.", copy: { headline: "Agenda cheia" }, brandName: "Vorix", logoCorner: "top_left", frameOffset: 0, screenInsert: { use: true, box: { x: 0.55, y: 0.4, w: 0.4, h: 0.3 } } });
-  assert.match(withScreen.prompt, /tela de aparelho ou janela APAGADA/);
+  assert.match(withScreen.prompt, /- TELA: .*APAGADA: preta, lisa e uniforme/);
   assert.match(withScreen.prompt, /à direita/);
 });
 

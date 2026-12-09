@@ -19,6 +19,62 @@ const BASE = process.env.IMGTOOL_BASE || "/w";
 const at = (p) => `${BASE}/${safeRel(p)}`;
 const W = 1080, H = 1350;
 
+/**
+ * TELA APAGADA DESENHADA PELO GERADOR (09/12/2026, RA-NOVA-2026-040): a peça completa pede uma tela preta e lisa e cola a
+ * captura real nela — mas o gerador desenha o aparelho onde a cena pede, não no retângulo exato do Diretor. Acha a área
+ * escura contínua com forma de tela (preenchimento alto, longe da borda do quadro, tamanho comparável ao planejado e na
+ * ORIENTAÇÃO planejada) mais perto do planejado. Pura (luminância 1 canal) — testada. Sem tela compatível: found=false e o
+ * motivo (a colagem não acontece; nenhuma tela genérica entra no lugar).
+ */
+export function locateScreen(gray, width, height, { box, orientation, thresholds = [48, 72], minFill = 0.8 } = {}) {
+  const n = width * height;
+  const plan = box ? { x: box.x * width, y: box.y * height, w: box.w * width, h: box.h * height } : { x: width * 0.3, y: height * 0.3, w: width * 0.4, h: height * 0.4 };
+  const planArea = Math.max(1, plan.w * plan.h);
+  const cx = plan.x + plan.w / 2, cy = plan.y + plan.h / 2;
+  const shapeOf = (aspect) => (aspect < 0.9 ? "retrato" : aspect > 1.1 ? "paisagem" : "quadrada");
+  let best;
+  let closest;
+  for (const dark of thresholds) {
+    const label = new Uint8Array(n);
+    const stack = new Int32Array(n);
+    for (let start = 0; start < n; start += 1) {
+      if (label[start] || gray[start] > dark) continue;
+      let top = 0, area = 0, minX = width, minY = height, maxX = -1, maxY = -1;
+      stack[top++] = start; label[start] = 1;
+      while (top) {
+        const p = stack[--top];
+        area += 1;
+        const x = p % width, y = (p - x) / width;
+        if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y;
+        if (x > 0 && !label[p - 1] && gray[p - 1] <= dark) { label[p - 1] = 1; stack[top++] = p - 1; }
+        if (x < width - 1 && !label[p + 1] && gray[p + 1] <= dark) { label[p + 1] = 1; stack[top++] = p + 1; }
+        if (y > 0 && !label[p - width] && gray[p - width] <= dark) { label[p - width] = 1; stack[top++] = p - width; }
+        if (y < height - 1 && !label[p + width] && gray[p + width] <= dark) { label[p + width] = 1; stack[top++] = p + width; }
+      }
+      if (area < n * 0.004) continue;
+      const w = maxX - minX + 1, h = maxY - minY + 1, fill = area / (w * h), aspect = w / h, shape = shapeOf(aspect), size = (w * h) / planArea;
+      const problems = [];
+      if (minX === 0 || minY === 0 || maxX === width - 1 || maxY === height - 1) problems.push("encosta na borda do quadro");
+      if (fill < minFill) problems.push(`preenchimento ${fill.toFixed(2)} (forma irregular, não uma tela lisa)`);
+      if (orientation && shape !== orientation) problems.push(`orientação ${shape} (planejada ${orientation})`);
+      if (size < 0.2 || size > 4) problems.push(`tamanho ${size.toFixed(2)}× o planejado`);
+      const distance = Math.hypot(minX + w / 2 - cx, minY + h / 2 - cy);
+      const item = { rect: { x: minX, y: minY, w, h }, fill: Math.round(fill * 1000) / 1000, orientation: shape, aspect: Math.round(aspect * 1000) / 1000, dark, distance, problems, corner: Math.max(0, w * h - area) };
+      if (!problems.length) { if (!best || distance < best.distance) best = item; }
+      else if (!closest || distance < closest.distance) closest = item;
+    }
+    if (best) break;
+  }
+  if (!best) {
+    return { found: false, reason: closest ? `área escura mais próxima rejeitada: ${closest.problems.join("; ")} (${closest.rect.w}×${closest.rect.h} px em ${closest.rect.x},${closest.rect.y})` : "nenhuma área escura lisa com forma de tela na imagem gerada", ...(closest ? { nearest: { rect: closest.rect, fill: closest.fill, orientation: closest.orientation } } : {}) };
+  }
+  // 1 px a mais de cada lado cobre a borda suavizada; o raio vem dos cantos que faltam ao retângulo (canto arredondado).
+  const r = best.rect;
+  const rect = { x: Math.max(0, r.x - 1), y: Math.max(0, r.y - 1), w: Math.min(width, r.x + r.w + 1) - Math.max(0, r.x - 1), h: Math.min(height, r.y + r.h + 1) - Math.max(0, r.y - 1) };
+  const radius = Math.round(Math.min(Math.sqrt(best.corner / (4 - Math.PI)), Math.min(r.w, r.h) * 0.2));
+  return { found: true, rect, box: { x: rect.x / width, y: rect.y / height, w: rect.w / width, h: rect.h / height }, radius, fill: best.fill, orientation: best.orientation, aspect: best.aspect, dark: best.dark };
+}
+
 async function placeLogo(o) {
   const base = sharp(at(o.in));
   const logos = o.logos; // [{ file, backgrounds: ["LIGHT"|"DARK"] }]
@@ -188,7 +244,15 @@ if (isMain) try {
       continue;
     }
     // Prova comparativa (06/12/2026): ativo oficial colado EXATO num retângulo declarado pelo método (frações do quadro 4:5).
-    if (o.op === "paste") {
+    if (o.op === "paste" && o.snap) {
+      // Tela da orientação planejada localizada na imagem: cola ali; não achou = não cola (sem tela genérica no lugar).
+      const { data, info } = await sharp(at(o.in)).removeAlpha().greyscale().raw().toBuffer({ resolveWithObject: true });
+      const snap = locateScreen(data, info.width, info.height, { box: o.box, orientation: o.snap.orientation });
+      if (snap.found) { o.box = snap.box; o.radius = snap.radius; }
+      else { await sharp(at(o.in)).png().toFile(at(o.out)); extra = { snap }; }
+      o.snapResult = snap;
+    }
+    if (o.op === "paste" && (!o.snap || o.snapResult?.found)) {
       const src = await sharp(at(o.src)).metadata();
       const c = o.crop ?? { x: 0, y: 0, w: 1, h: 1 };
       const region = { left: Math.round(c.x * src.width), top: Math.round(c.y * src.height), width: Math.max(8, Math.round(c.w * src.width)), height: Math.max(8, Math.round(c.h * src.height)) };
@@ -198,7 +262,7 @@ if (isMain) try {
       const radius = Math.max(0, Math.round(o.radius ?? 0));
       if (radius) piece = await sharp(piece).composite([{ input: Buffer.from(`<svg width="${box.width}" height="${box.height}"><rect width="${box.width}" height="${box.height}" rx="${radius}" ry="${radius}"/></svg>`), blend: "dest-in" }]).png().toBuffer();
       await sharp(at(o.in)).composite([{ input: piece, left: box.left, top: box.top }]).png().toFile(at(o.out));
-      extra = { box, crop: region, upscale: Math.round(Math.max(box.width / region.width, box.height / region.height) * 100) / 100 };
+      extra = { box, crop: region, upscale: Math.round(Math.max(box.width / region.width, box.height / region.height) * 100) / 100, ...(o.snapResult ? { snap: o.snapResult } : {}) };
     }
     // Versão NEGATIVA (branca) do logo oficial, mesma forma e alfa — para fundo escuro, quando não há versão clara oficial.
     if (o.op === "negative") {

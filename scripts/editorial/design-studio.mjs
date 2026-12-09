@@ -1173,6 +1173,37 @@ export function withoutLayoutFragments(sentence) {
   return text.length >= 12 && removedParts.length ? { text, removed: removedParts } : undefined;
 }
 
+/**
+ * TELA REAL DO screen_insert (09/12/2026, RA-NOVA-2026-040): o Diretor indica o material pela CHAVE que vê no pedido
+ * (S1…S6); no kit a captura é gravada como M1.png… — a busca era só pelo arquivo, a colagem nunca acontecia e a peça saía
+ * com a tela vazia. Aceita a chave, o arquivo ou o nome sem extensão. Sem correspondência: undefined (o piloto para antes
+ * do gasto).
+ */
+export function screenInsertCapture(insert, captures = []) {
+  const material = String(insert?.material ?? "").trim();
+  if (!insert?.use || !material) return undefined;
+  const list = Array.isArray(captures) ? captures : [];
+  return list.find((item) => item?.key && String(item.key).toLowerCase() === material.toLowerCase())
+    ?? list.find((item) => item?.file && (item.file === material || material.startsWith(item.file.replace(/\.\w+$/, ""))));
+}
+
+/** Orientação da tela planejada pelo Diretor (box em frações do quadro final 1080×1350): retrato, paisagem ou quadrada. */
+export function screenOrientation(box, { width = 1080, height = 1350 } = {}) {
+  const w = Number(box?.w) * width, h = Number(box?.h) * height;
+  if (!(w > 0 && h > 0)) return undefined;
+  const aspect = w / h;
+  return { orientation: aspect < 0.9 ? "retrato" : aspect > 1.1 ? "paisagem" : "quadrada", aspect: Math.round(aspect * 1000) / 1000 };
+}
+
+const decimal = (value) => String(Math.round(value * 10) / 10).replace(".", ",");
+/** A forma da tela em palavras, para o gerador (requisito do ativo: a captura real precisa caber nela). */
+function screenShapeWords(shape) {
+  if (!shape) return "uma tela";
+  if (shape.orientation === "retrato") return `um aparelho EM PÉ (orientação retrato: a tela mais alta que larga, proporção de cerca de 1:${decimal(1 / shape.aspect)} entre largura e altura) com a tela`;
+  if (shape.orientation === "paisagem") return `um aparelho ou janela na HORIZONTAL (orientação paisagem: a tela mais larga que alta, proporção de cerca de ${decimal(shape.aspect)}:1 entre largura e altura) com a tela`;
+  return "uma tela quase quadrada";
+}
+
 const CORNER_PT = { top_left: "superior esquerdo", top_right: "superior direito", bottom_left: "inferior esquerdo", bottom_right: "inferior direito" };
 /** Região aproximada, em palavras, de um retângulo em frações (para a tela apagada — requisito do ativo, não layout). */
 function regionWords(box = {}) {
@@ -1218,7 +1249,9 @@ export function fullAdImageRequest({ direction, copy = {}, brandName, logoCorner
     colorRequirementLine(colorRoles),
     products.length ? `- PRODUTO: as imagens anexas são fotos oficiais de ${products.join("; ")}. Fotografia publicitária NOVA com ESTE produto: estampa/desenho, cores, modelagem/formato, materiais e acabamento idênticos aos da foto; cena, pose, luz e enquadramento livres. Não reproduza o fundo nem o enquadramento da foto de catálogo; não invente outra estampa, cor ou peça.` : "",
     `- LOGO: não desenhe logotipo, marca nem assinatura; deixe o canto ${CORNER_PT[logoCorner] ?? "inferior direito"} limpo e calmo (cerca de um quarto da largura) — o logo oficial é aplicado depois.`,
-    screenInsert?.use ? `- TELA: ${regionWords(screenInsert.box)}, uma tela de aparelho ou janela APAGADA e lisa, sem interface desenhada — a tela real é aplicada depois.` : "- Não desenhe interface de software, site ou tela com conteúdo.",
+    // ORIENTAÇÃO DO APARELHO (09/12/2026, RA-NOVA-2026-040): só a posição ia ao gerador — o Diretor planejou o celular em pé
+    // e o gerador o desenhou deitado; a captura real não caberia. A tela APAGADA é preta e uniforme para a colagem achá-la.
+    screenInsert?.use ? `- TELA: ${regionWords(screenInsert.box)}, ${screenShapeWords(screenOrientation(screenInsert.box))} APAGADA: preta, lisa e uniforme, vista de frente, sem reflexo, sem interface desenhada e com as bordas bem definidas — a tela real é aplicada depois exatamente sobre ela.` : "- Não desenhe interface de software, site ou tela com conteúdo.",
   ]);
   return { prompt, removed: cleaned.removed, undeclared: cleaned.undeclared, printTexts: cleaned.printTexts, normalized: cleaned.normalized, declared };
 }
@@ -1283,10 +1316,13 @@ export function fullAdOps({ raw, answer, inventory, kitPublic, out, frame }) {
     : { op: "fit45", in: raw, out: fit, ...(Number.isFinite(answer.frame_offset) ? { offset: clamp(answer.frame_offset) } : {}) }];
   let base = fit;
   const insert = answer.screen_insert?.use ? answer.screen_insert : undefined;
-  const capture = insert ? inventory.captures.find((item) => item.file === insert.material || insert.material?.startsWith(item.file.replace(/\.\w+$/, ""))) : undefined;
+  const capture = insert ? screenInsertCapture(insert, inventory.captures) : undefined;
   if (capture) {
     const box = { x: clamp(insert.box.x), y: clamp(insert.box.y), w: clamp(insert.box.w), h: clamp(insert.box.h) };
-    ops.push({ op: "paste", in: fit, out: join(out, "tela.png"), src: join(kitPublic, capture.file), crop: insert.crop, box, radius: insert.radius });
+    // ENCAIXE NA TELA DESENHADA (09/12/2026, RA-NOVA-2026-040): o gerador desenha o aparelho onde a cena pede, não no
+    // retângulo exato — a colagem localiza a tela apagada da orientação planejada e cola ali; sem ela, não cola nada.
+    const shape = screenOrientation(box);
+    ops.push({ op: "paste", in: fit, out: join(out, "tela.png"), src: join(kitPublic, capture.file), crop: insert.crop, box, radius: insert.radius, ...(shape ? { snap: { orientation: shape.orientation, required: true } } : {}) });
     base = join(out, "tela.png");
   }
   const logos = inventory.logos.map((item) => ({ file: join(kitPublic, item.file), backgrounds: item.backgrounds?.length ? item.backgrounds : ["LIGHT"] }));

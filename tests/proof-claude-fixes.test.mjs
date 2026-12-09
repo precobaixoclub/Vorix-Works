@@ -85,7 +85,7 @@ test("contrato de provedor: capacidades declaradas ANTES; sem geração de image
 });
 
 test("revisão de arte: recebe texto e tipografia atuais; montagem barrada passa pelo conserto (determinístico ou editor) uma vez", () => {
-  const schedule = read("scripts/editorial/codex-social-schedule.mjs");
+  const schedule = read("scripts/editorial/codex-social-schedule.mjs") + read("scripts/editorial/scene-review-prompt.mjs"); // prompt da revisão: scene-review-prompt.mjs
   assert.match(schedule, /TEXTO E TIPOGRAFIA ATUAIS \(ficam iguais — o motor mantém estes; devolva-os iguais em copy e typography\): \$\{artCopyLine\(\)\}/);
   assert.match(schedule, /\$\{providerCaps\.imageGeneration \? ", foto quando ela trouxer emoção/);
   assert.match(schedule, /const repairArt = async \(spec, failed, issues\) => \{\n\s+if \(artRepairs >= 1/);

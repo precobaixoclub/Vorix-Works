@@ -60,7 +60,7 @@ test("composição livre sem produto: pedido igual ao de antes (sem productPhoto
 });
 
 test("piloto: produto na composição livre só com VORIX_FREE_LAYOUT_PRODUCTS=on (desligado por padrão)", () => {
-  const schedule = read("scripts/editorial/codex-social-schedule.mjs");
+  const schedule = read("scripts/editorial/codex-social-schedule.mjs") + read("scripts/editorial/scene-review-prompt.mjs"); // prompt da revisão: scene-review-prompt.mjs
   assert.match(schedule, /const FREE_LAYOUT_PRODUCTS = FREE_LAYOUT && process\.env\.VORIX_FREE_LAYOUT_PRODUCTS === "on";/);
   // 09/12/2026: com a peça completa como estratégia exclusiva, o pedido de composição livre não sai (não há diagramação).
   assert.match(schedule, /\.\.\.\(FREE_LAYOUT_PRODUCTS && !fullAdExclusive\(process\.env, providerCaps\) \? \{ freeLayoutProducts: true \} : \{\}\)/);
@@ -84,11 +84,12 @@ test("backend: catálogo P1… só quando o piloto pede, peça única de produto
 });
 
 test("referências de arte: papéis separados — excelência só por chave, nunca na régua nem na memória", () => {
-  const schedule = read("scripts/editorial/codex-social-schedule.mjs");
+  const schedule = read("scripts/editorial/codex-social-schedule.mjs") + read("scripts/editorial/scene-review-prompt.mjs"); // prompt da revisão: scene-review-prompt.mjs
   assert.match(schedule, /const dir = process\.env\.VORIX_ART_REFERENCES;\n  if \(!dir\) return \[\];/);
   assert.match(schedule, /NÃO copie layout, tema, objeto, cores nem frase delas/);
   assert.match(schedule, /PISO: o que o cliente considera mediano.*não copie composição, cena nem tipografia dessas peças/);
   // Nada grava as referências: só leitura da pasta indicada.
-  const loader = schedule.slice(schedule.indexOf("async function loadExcellenceReferences"), schedule.indexOf("const excellenceLine"));
+  const loaderStart = schedule.indexOf("async function loadExcellenceReferences");
+  const loader = schedule.slice(loaderStart, schedule.indexOf("\n}\n", loaderStart));
   assert.doesNotMatch(loader, /calibration|saveCreativeMemory|recordDecision/);
 });

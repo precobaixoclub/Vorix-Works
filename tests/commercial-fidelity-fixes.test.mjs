@@ -104,7 +104,7 @@ test("causa de cada defeito: declarada pelo revisor ou derivada da etapa", () =>
   const r1 = review("revisao-cena-01-tela1.json");
   assert.equal(r1.verdict, "approve");
   assert.equal(r1.diagnosis[0].cause, "ativo", "'hoje já está no menor' é causa de ATIVO");
-  const schedule = source("scripts/editorial/codex-social-schedule.mjs");
+  const schedule = source("scripts/editorial/codex-social-schedule.mjs") + source("scripts/editorial/scene-review-prompt.mjs"); // prompt da revisão: scene-review-prompt.mjs
   assert.match(schedule, /required: \["element", "problem", "severity", "stage", "cause", "evidence"\]/);
   assert.match(schedule, /DEMONSTRAÇÃO COMERCIAL \(condição para aprovar\)/);
 });

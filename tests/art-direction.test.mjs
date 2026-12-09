@@ -157,7 +157,7 @@ test("revisão: arte separada da correção técnica; fotografia sem foto fica f
 });
 
 test("piloto: revisão de direção de arte (1 por peça, mantém a melhor), contestação do OCR e repetição sinalizada", () => {
-  const src = fs.readFileSync("scripts/editorial/codex-social-schedule.mjs", "utf8");
+  const src = fs.readFileSync("scripts/editorial/codex-social-schedule.mjs", "utf8") + fs.readFileSync("scripts/editorial/scene-review-prompt.mjs", "utf8"); // 09/12/2026: o prompt da revisão mora em scene-review-prompt.mjs
   assert.match(src, /art\.mean >= ART_TARGET \|\| artRevisions >= 1/);
   assert.match(src, /VORIX_ART_REVISION === "off"/);
   assert.match(src, /kept: "anterior"/);

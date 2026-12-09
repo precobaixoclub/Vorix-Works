@@ -381,6 +381,17 @@ export function palettePlanLines(plan: PalettePlan | undefined): string[] {
   ];
 }
 
+/**
+ * CONTRATO DE CORES (09/12/2026, PBC-036c): o Diretor recebia o plano inteiro (7 cores com papel), o contrato da peça só
+ * as 4 primeiras cores sem papel — e a revisão marcou o amarelo-dourado (cor de APOIO do plano) como "fora da paleta".
+ * Os papéis do plano em nomes, para o contrato, a revisão e os requisitos do gerador: a MESMA fonte do texto do Diretor.
+ */
+export function palettePlanRoles(plan: PalettePlan | undefined): { surface: PalettePlan["surface"]; dominant: string[]; primary?: string; support: string[]; accent: string[] } | undefined {
+  if (!plan) return undefined;
+  const names = (colors: readonly BrandColor[]) => colors.map((c) => c.name);
+  return { surface: plan.surface, dominant: names(plan.dominant), ...(plan.primary ? { primary: plan.primary.name } : {}), support: names(plan.support), accent: names(plan.accent) };
+}
+
 export function sceneArtDirection(spec: Pick<CreativeSpec, "brandIdentity" | "visualDirection">): string[] {
   const colors = spec.brandIdentity?.colors ?? [];
   const notes = spec.brandIdentity?.notes?.trim();

@@ -5,7 +5,7 @@
  * Metas do projeto: 90% de aprovação na primeira entrega; 85% das imagens geradas usadas na peça final.
  */
 
-type Op = { step?: string; operation?: string; outcome?: string };
+type Op = { step?: string; operation?: string; outcome?: string; detail?: string; image?: { event?: string; round?: number; kit?: number } };
 type UsageRow = { calls?: number; inputTokens?: number; cachedInputTokens?: number; outputTokens?: number };
 export type MetricsCreative = {
   trace?: { operations?: Op[] };
@@ -13,6 +13,7 @@ export type MetricsCreative = {
   codexUsage?: Record<string, UsageRow>;
   preflightAvoided?: number;
   redoVerification?: { status?: string };
+  runSummary?: { images?: { version?: number; generated?: number; used?: number } };
 } | null | undefined;
 
 export type MetricsRow = { workspaceId: string; publicationId: string; decision: string; decidedAt?: unknown; creative?: MetricsCreative };
@@ -22,13 +23,20 @@ const pct = (part: number, total: number) => (total ? Math.round((part / total) 
 
 /** Imagens geradas pela IA × usadas na arte final, a partir do rastro da peça. */
 export function imageUsage(creative: MetricsCreative): { generated: number; used: number } {
+  // CONTA ÚNICA (09/12/2026, PBC-036c): o piloto grava a conta de todas as rotas (image-accounting.mjs, versão 2).
+  const summary = creative?.runSummary?.images;
+  if (summary?.version === 2 && Number.isFinite(summary.generated) && Number.isFinite(summary.used)) return { generated: Number(summary.generated), used: Math.min(Number(summary.used), Number(summary.generated)) };
   const ops = Array.isArray(creative?.trace?.operations) ? creative.trace.operations : [];
-  const generated = ops.filter((op) => op?.step === "base visual" && op?.outcome === "ok").length;
+  const legacyGenerated = ops.filter((op) => op?.step === "base visual" && op?.outcome === "ok").length;
   const screens = Array.isArray(creative?.screens) ? creative.screens : [];
   // Tela final com base da IA (baseUrl gravado) = imagem gerada usada; reaproveitada da versão anterior não é nova.
   const reused = ops.filter((op) => op?.operation === "reuse_base" && op?.outcome === "ok").length;
-  const used = Math.max(0, screens.filter((screen) => screen?.baseUrl).length - reused);
-  return { generated, used: Math.min(used, generated) };
+  const legacyUsed = Math.min(Math.max(0, screens.filter((screen) => screen?.baseUrl).length - reused), legacyGenerated);
+  // Registro anterior à conta única: a peça por estratégia (GPT Image pela API direta) e a rodada aprovada, pelo texto.
+  const strategy = ops.filter((op) => op?.operation === "creative_strategy_production");
+  const rounds = new Set(strategy.filter((op) => op.outcome === "ok" && /GPT Image pela API direta/.test(String(op.detail ?? ""))).map((op) => Number(String(op.detail).match(/\brodada (\d+)\b/)?.[1] ?? 0)));
+  const approved = strategy.map((op) => Number(String(op.detail ?? "").match(/peça aprovada na rodada (\d+)/)?.[1] ?? 0)).filter((round) => round && rounds.has(round));
+  return { generated: legacyGenerated + rounds.size, used: legacyUsed + Math.min(1, approved.length) };
 }
 
 type Bucket = {

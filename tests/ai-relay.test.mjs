@@ -187,7 +187,7 @@ test("provedor claude: só com a chave; mesmas capacidades do relay (sem foto ge
   assert.match(schedule, /const agentName = relay\?\.server \|\| process\.env\.VORIX_DESIGNER_AGENT === "claude" \? "claude" : "gpt";\n\s+if \(relay\?\.server\) relay\.spend\(/);
   assert.match(schedule, /const renderCacheDir = relay && !relay\.server \? join\(process\.env\.VORIX_RELAY_DIR/);
   const ask = readFileSync("scripts/editorial/claude-ask.mjs", "utf8");
-  assert.match(ask, /return \{ output, ms, usage: claudeUsage\(res, ms\), detail: claudeUsageDetail\(res\) \};/);
+  assert.match(ask, /return \{ output, ms, usage: claudeUsage\(res, ms\), detail: claudeUsageDetail\(res\),/);
 });
 
 test("executor de refação: horário 12h/19h de outro dia agenda com VORIX_SLOT_DATE; cota do Codex não vale para o Claude do servidor", () => {

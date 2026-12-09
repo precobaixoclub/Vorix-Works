@@ -82,7 +82,7 @@ export function commercialFidelityLines(facts = [], { max = 12 } = {}) {
   ];
 }
 
-export function buildCreativeContract({ idea, mode, format, direction, screens = [], screensAvailable = false, palette = [], typography, degradations = [], ideaBrief }) {
+export function buildCreativeContract({ idea, mode, format, direction, screens = [], screensAvailable = false, palette = [], colorPlan, typography, degradations = [], ideaBrief }) {
   const d = direction?.direction;
   const record = direction?.record;
   return {
@@ -104,7 +104,11 @@ export function buildCreativeContract({ idea, mode, format, direction, screens =
     // Texto que a pauta exige LITERALMENTE (requisito classificado) e a chamada literal, quando houver: a revisão final confere.
     requiredTexts: [...(ideaBrief?.requiredTexts ?? []), ...(ideaBrief?.ctaLiteral ? [ideaBrief.ctaLiteral] : [])].map((text) => String(text).trim()).filter(Boolean).slice(0, 4),
     ctaDestination: ideaBrief?.ctaDestination ?? null,
-    identity: { palette: palette.slice(0, 4), typography: typography ? { face: typography.face, case: typography.case } : null },
+    // CONTRATO DE CORES (09/12/2026, PBC-036c): a paleta inteira e o MESMO plano do Diretor (papel de cada cor) + o que a
+    // pauta diz sobre cores, com a camada — antes eram as 4 primeiras cores sem papel e a revisão julgava por elas.
+    identity: { palette: [...palette], ...(colorPlan?.lines?.length ? { plan: colorPlan.lines.map(String), roles: colorPlan.roles ?? null } : {}),
+      ...(ideaBrief?.colors?.length ? { pautaColors: ideaBrief.colors.map((item) => ({ layer: item.layer, text: String(item.text) })) } : {}),
+      typography: typography ? { face: typography.face, case: typography.case } : null },
     composition: { mode, format, screenUse: d?.staging?.screenUse ?? null, screenId: d?.staging?.screenId ?? null },
     reformulations: [],
     degradations: [...degradations],
@@ -144,6 +148,38 @@ export function contractBrief(contract, { screenIndex = 0, total = 1, scene } = 
     `OBRIGATÓRIOS: ${(contract?.mandatory ?? []).map((item) => `${item.id} (${item.detail})`).join("; ") || "nenhum"}.`,
     `RESTRIÇÕES: ${(contract?.restrictions ?? []).join("; ")}.`,
     ...(contract?.requiredTexts?.length ? [`TEXTO EXIGIDO PELA PAUTA (literal): ${contract.requiredTexts.map((text) => `"${text}"`).join("; ")}.`] : []),
-    ...(contract?.identity?.palette?.length ? [`IDENTIDADE: ${contract.identity.palette.join(" ")}`] : []),
+    ...colorContractLines(contract?.identity),
   ].join("\n");
+}
+
+const COLOR_LAYER = { exigencia: "exigência da pauta", restricao: "restrição da pauta", a_classificar: "pauta, a classificar", opcional: "sugestão opcional da pauta" };
+/**
+ * CORES PARA A REVISÃO (09/12/2026, PBC-036c): o plano que o Diretor recebeu, com a hierarquia — exigência e restrição da
+ * pauta acima do plano da marca; sugestão da pauta só escolhe o papel de uma cor DO plano. Sem plano: a paleta inteira.
+ */
+export function colorContractLines(identity) {
+  const plan = Array.isArray(identity?.plan) ? identity.plan.filter((line) => !/^PLANO DE CORES/.test(line)) : [];
+  const pauta = Array.isArray(identity?.pautaColors) ? identity.pautaColors : [];
+  if (!plan.length) return identity?.palette?.length ? [`IDENTIDADE (cores da marca): ${identity.palette.join(" · ")}`] : [];
+  return [
+    "CORES — o MESMO plano que o Diretor recebeu (cor da lista no papel indicado está dentro da paleta):",
+    ...plan,
+    ...(pauta.length ? [`O que a pauta diz sobre cores (exigência e restrição da pauta valem acima do plano; sugestão opcional só escolhe o papel de uma cor do plano): ${pauta.map((item) => `[${COLOR_LAYER[item.layer] ?? item.layer}] ${item.text}`).join(" | ")}`] : []),
+  ];
+}
+
+/**
+ * Requisito de cores do pedido ao GERADOR (peça completa): os papéis do MESMO plano, pelos nomes — a direção do Diretor já
+ * nomeia as cores; aqui o gerador recebe o contrato inteiro (o que domina, o que apoia e o que é só destaque).
+ */
+export function colorRequirementLine(roles) {
+  if (!roles) return "";
+  const list = (names) => (names ?? []).filter(Boolean).join(", ");
+  const parts = [
+    list(roles.dominant) ? `fundo e superfícies dominantes em ${list(roles.dominant)}${roles.surface === "dark" ? " (fundo escuro)" : roles.surface === "light" ? " (fundo claro)" : ""}` : "",
+    roles.primary ? `${roles.primary} como cor principal da marca` : "",
+    list(roles.support) ? `apoio em ${list(roles.support)}` : "",
+    list(roles.accent) ? `${list(roles.accent)} só como destaque pontual` : "",
+  ].filter(Boolean);
+  return parts.length ? `- CORES DA MARCA (o mesmo plano da direção): ${parts.join("; ")}; nenhuma cor alheia à marca como fundo ou protagonista.` : "";
 }

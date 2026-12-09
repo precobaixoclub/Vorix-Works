@@ -23,14 +23,16 @@ export async function loadCreativeReferences(file) {
  * - `needs: ["imageGeneration"]` sai quando `imageGeneration === false` (princípio e capacidade);
  * - RODÍZIO determinístico por `seed` (id da pauta): cada pauta vê outros princípios do mesmo acervo, sem pesquisa nova.
  */
-export function referenceLines(references, { mode, maxPrinciples = 3, imageGeneration, seed = "" } = {}) {
+// `compositor: false` (09/12/2026, peça completa exclusiva): as capacidades do COMPOSITOR programático (janela, cartão,
+// aparelho em perspectiva) não valem para esse caminho — a tela real entra pelo screen_insert do full_ad, descrito à parte.
+export function referenceLines(references, { mode, maxPrinciples = 3, imageGeneration, seed = "", compositor = true } = {}) {
   const fits = (item) => item.scope === "all" || item.scope === mode || (mode === "conceptual" && item.scope === "software");
   const doable = (item) => !(imageGeneration === false && Array.isArray(item.needs) && item.needs.includes("imageGeneration"));
   const pool = references.filter((item) => item.kind === "principle" && fits(item) && doable(item));
   let offset = 0;
   for (const char of String(seed)) offset = (offset * 31 + char.charCodeAt(0)) >>> 0;
   const principles = pool.length <= maxPrinciples ? pool : Array.from({ length: maxPrinciples }, (_, index) => pool[(offset + index) % pool.length]);
-  const capabilities = references.filter((item) => item.kind === "capability" && fits(item) && doable(item));
+  const capabilities = compositor ? references.filter((item) => item.kind === "capability" && fits(item) && doable(item)) : [];
   return [
     ...(principles.length ? [`PRINCÍPIOS DE REFERÊNCIA (inspiração de agência — NÃO são modelo nem aprovação; não copie cena, texto ou layout): ${principles.map((item) => `${item.principle}${item.doNotCopy ? ` (${item.doNotCopy})` : ""}`).join(" | ")}`] : []),
     ...(capabilities.length ? [`O QUE O COMPOSITOR SABE FAZER COM O MATERIAL REAL (opções, não obrigação): ${capabilities.map((item) => item.principle).join(" | ")}`] : []),

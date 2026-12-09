@@ -360,6 +360,28 @@ const CTA_DESTINATION_LABEL: Readonly<Record<CtaDestination, string>> = {
 };
 export const ctaDestinationLabel = (destination: CtaDestination) => CTA_DESTINATION_LABEL[destination];
 
+export type ColorGuidance = { layer: "exigencia" | "restricao" | "a_classificar" | "opcional"; text: string };
+const COLOR_WORD_RE = /(?<!\p{L})(?:cor|cores|paleta|preto|preta|branco|branca|verde|amarel\w*|dourad\w*|azul|vermelh\w*|roxo|roxa|lil[áa]s|laranja|rosa|cinza|grafite|neon|bege|marrom|marinho|prata|prateado|fundo\s+(?:claro|clara|escuro|escura))(?!\p{L})|#[\da-f]{6}\b/iu;
+/**
+ * O QUE A PAUTA DIZ SOBRE CORES, com a CAMADA de cada frase (09/12/2026, PBC-036c: a direção fixa da pauta pedia
+ * "amarelo/dourado para destaque pontual"; o contrato da peça não tinha o dourado e a revisão o tratou como cor alheia).
+ * A camada decide o peso: exigência e restrição da pauta valem acima do plano de cores da marca; a classificar preserva a
+ * intenção; sugestão é opcional. No máximo 4 frases (as de camada mais forte primeiro), cada uma até 280 caracteres.
+ */
+export function colorGuidance(brief: ResolvedBrief): ColorGuidance[] {
+  const sentences = (text: string) => String(text).split(/(?<=[.!?;])\s+/).map((item) => item.trim()).filter((item) => COLOR_WORD_RE.test(item));
+  const cut = (text: string) => (text.length <= 280 ? text : `${text.slice(0, 280).replace(/\s+\S*$/, "")}…`);
+  const s = brief.suggestions;
+  const ordered: ColorGuidance[] = [
+    ...[...brief.mandatoryInfo, ...brief.requirements.map((item) => item.text)].flatMap(sentences).map((text) => ({ layer: "exigencia" as const, text })),
+    ...brief.restrictions.map((item) => item.text).flatMap(sentences).map((text) => ({ layer: "restricao" as const, text })),
+    ...brief.pending.map((item) => item.text).flatMap(sentences).map((text) => ({ layer: "a_classificar" as const, text })),
+    ...[...s.composition, ...s.approach, ...s.concept, ...s.narrative, ...s.other].flatMap(sentences).map((text) => ({ layer: "opcional" as const, text })),
+  ];
+  const seen = new Set<string>();
+  return ordered.filter((item) => (seen.has(item.text) ? false : (seen.add(item.text), true))).slice(0, 4).map((item) => ({ ...item, text: cut(item.text) }));
+}
+
 /** Resumo para auditoria/rastro (o que entrou em cada camada). */
 export function briefSummary(brief: ResolvedBrief) {
   const count = (list: readonly unknown[]) => list.length;

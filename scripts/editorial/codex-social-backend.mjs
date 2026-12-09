@@ -8,7 +8,7 @@ import { parseManualEditorialIdea } from "./dist/domain/editorial/editorial-idea
 import { hasPermission } from "./dist/domain/identity/identity.model.js";
 import { classifyObjectKeyOwner, parseOwnedObjectUrl, signForExternalPublication } from "./dist/shared/utils/object-url-signing.js";
 import { PRODUCT_THEME_DEMANDS, instructionScreens, planEditorialCreative, rankProductsForIdea, rotationOrder, screensForIdea } from "./dist/application/creative-engine/plan-editorial-creative.js";
-import { COMPOSITION_ARCHETYPES, palettePlan, palettePlanLines } from "./dist/application/creative-engine/creative-spec.js";
+import { COMPOSITION_ARCHETYPES, palettePlan, palettePlanLines, palettePlanRoles } from "./dist/application/creative-engine/creative-spec.js";
 import { redactSecrets } from "./dist/application/creative-engine/creative-trace.js";
 import { rankIdeasForSlot } from "./dist/application/creative-engine/editorial-calendar.js";
 import { matchesRejectedPiece, redoArtText, redoScopeViolations, resolveRedoScope, scopedText } from "./dist/application/creative-engine/redo-scope.js";
@@ -18,7 +18,7 @@ import { verifyApprovedArt } from "./dist/application/creative-engine/publicatio
 import { layoutSummary, sanitizeLayoutSpec, sceneInstructionLines } from "./dist/application/creative-engine/layout-spec.js";
 import { screenUsageFrom, briefFromIdea, directionImageLines, directionRecord, directionVideoLines, materialInventory, preferredArchetypes, recentConceptsFrom, selectCreativeDirection } from "./dist/application/creative-engine/creative-director.js";
 import { catalogPhotoSignals } from "./dist/infrastructure/media/creative/catalog-photo-signals.js";
-import { briefSummary, forbidsUrl, resolveIdeaBrief, stripCaptionUrls } from "./dist/domain/editorial/idea-brief.js";
+import { briefSummary, colorGuidance, forbidsUrl, resolveIdeaBrief, stripCaptionUrls } from "./dist/domain/editorial/idea-brief.js";
 import { versionPublishBlock, humanReviewRequired } from "./dist/application/video-editing/programmatic/publication-guard.js";
 import { mergeBrandText } from "./dist/application/knowledge/brand-intelligence.js";
 import { dHash, dominantColors, rgbHex, sha256Prefix, siteCaptureScore, textureStats } from "./dist/infrastructure/media/creative/image-analysis.js";
@@ -468,7 +468,11 @@ async function imageBrief(idea, planned, context, library, catalog = [], product
     // COMPOSIÇÃO LIVRE (08/12/2026): peça única de software/conceitual — o Diretor desenha a composição (layout-spec.ts).
     ...(freeLayout ? { layout: { screens: catalog.map((item) => ({ key: item.key, id: item.id, width: item.width, height: item.height, devicePixelRatio: item.devicePixelRatio, form: item.form, label: item.label })), ...(layoutProducts.length ? { products: layoutProducts } : {}), hasCta: Boolean(idea.cta) } } : {}),
   });
+  // CONTRATO DE CORES (09/12/2026, PBC-036c): o MESMO plano que o Diretor recebe (linhas e papéis) vai ao contrato da peça,
+  // à revisão e aos requisitos do gerador — antes o contrato guardava só as 4 primeiras cores, sem papel.
+  const colorPlan = palettePlan(identity);
   return { prompt: brief.prompt, schema: brief.schema, requestedLanguages: brief.briefing.requestedLanguages, footage: false, recentConcepts: recentConceptsFrom(context.used.map((row) => row.creative)),
+    ...(colorPlan ? { palette: { lines: palettePlanLines(colorPlan), roles: palettePlanRoles(colorPlan) } } : {}),
     allowed: planned.plan.screens.map((screen) => [screen.spec.composition.archetype, ...screen.spec.composition.alternatives]),
     screens: catalog.map((item) => ({ key: item.key, id: item.id, width: item.width, height: item.height, devicePixelRatio: item.devicePixelRatio, form: item.form, label: item.label, ...(item.sourceUrl ? { sourceUrl: item.sourceUrl } : {}), ...(item.seen ? { seen: item.seen } : {}) })), slides: planned.plan.screens.length, serifOnly: identity.typography?.family === "SERIF",
     ...(freeLayout ? { freeLayout: true } : {}), ...(freeLayout && layoutProducts.length ? { products: layoutProducts } : {}),
@@ -1921,7 +1925,7 @@ async function run() {
       const layers = layersOf(idea);
       // O que a pauta EXIGE e PROÍBE, para o contrato e a revisão final do piloto (sempre; não depende da chave).
       const ideaBrief = layers ? { restrictions: layers.restrictions.map((item) => item.text), requiredTexts: layers.requirements.filter((item) => item.kind === "literal_text").map((item) => item.literal ?? item.text),
-        requirements: layers.requirements.map(({ kind, text }) => ({ kind, text })), ctaLiteral: layers.ctaLiteral, ctaDestination: layers.ctaDestination, noUrl: forbidsUrl(idea), layered: briefLayers, summary: briefSummary(layers) } : undefined;
+        requirements: layers.requirements.map(({ kind, text }) => ({ kind, text })), ctaLiteral: layers.ctaLiteral, ctaDestination: layers.ctaDestination, noUrl: forbidsUrl(idea), layered: briefLayers, summary: briefSummary(layers), colors: colorGuidance(layers) } : undefined;
       return { idea, brand: await brandFor(workspace, brandConfig, context.profile), plan: planned.plan, ...(registeredFacts.length ? { registeredFacts } : {}), ...(ideaBrief ? { ideaBrief } : {}), assets: planned.assets, trace: { references: planned.traced }, productCodes: planned.productCodes, history: context.history, archetypes: ARCHETYPES, blocked,
         ...(Object.keys(productFacts).length ? { productFacts } : {}),
         ...(creativeBrief ? { creativeBrief } : {}), ...(screenCatalog.length ? { screenCatalog } : {}), ...(productCatalog.length ? { productCatalog } : {}), calendar, ...(brandConfig?.site ? { site: brandConfig.site } : {}),

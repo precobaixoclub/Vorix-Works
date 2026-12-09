@@ -125,7 +125,8 @@ export function createServerClaude({ budget = relayBudget(), ask, now = () => Da
       const started = now();
       let res;
       try {
-        res = await call({ prompt, schema, images, model, timeout: role === "creative" ? 900000 : 600000, tag: `imagem:${slug(step)}` });
+        // Imagens na própria mensagem (sem uma leitura por turno); VORIX_CLAUDE_INLINE_IMAGES=off volta à leitura por arquivo.
+        res = await call({ prompt, schema, images, model, timeout: role === "creative" ? 900000 : 600000, tag: `imagem:${slug(step)}`, inlineImages: env.VORIX_CLAUDE_INLINE_IMAGES !== "off" });
       } catch (error) {
         // Limite de uso: grava o estado (a reserva não escolhe um Claude sem cota) e a etapa falha como COTA_CLAUDE.
         const state = claudeLimitState(error?.message, now());
@@ -141,7 +142,8 @@ export function createServerClaude({ budget = relayBudget(), ask, now = () => Da
         inputTokens: usage.inputTokens ?? null, cachedInputTokens: usage.cachedInputTokens ?? null, outputTokens: usage.outputTokens ?? null,
         totalTokens: usage.inputTokens !== undefined && usage.outputTokens !== undefined ? usage.inputTokens + usage.outputTokens : null,
         toolUses: Number.isFinite(detail.turns) ? Math.max(0, detail.turns - 1) : null, newInputTokens: detail.newInputTokens ?? null, cacheWriteTokens: detail.cacheWriteTokens ?? null,
-        thinkingTokens: detail.thinkingTokens ?? null, turns: detail.turns ?? null, auxiliary: detail.auxiliary ?? null, costUSD: detail.costUSD ?? null };
+        thinkingTokens: detail.thinkingTokens ?? null, turns: detail.turns ?? null, auxiliary: detail.auxiliary ?? null, costUSD: detail.costUSD ?? null,
+        ...(res.inline ? { inlineImages: res.inline.images, fileImages: res.inline.files, ...(res.inline.fallback ? { inlineFallback: res.inline.fallback } : {}) } : {}) };
       log.push(meta);
       return { output: res.output, meta };
     },

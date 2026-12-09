@@ -17,7 +17,7 @@ import { copyFile, cp, lstat, mkdir, readFile, readdir, rm, writeFile } from "no
 import { extname, isAbsolute, join, resolve } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { fileURLToPath } from "node:url";
-import { commercialFidelityLines } from "./creative-contract.mjs";
+import { colorRequirementLine, commercialFidelityLines } from "./creative-contract.mjs";
 import { withDesignerLean } from "./designer-lean.mjs";
 import { relevantCaptureWords, captureTextBrief } from "./capture-text.mjs";
 import { describeExtras, extraEntries, extraTexts } from "./declared-texts.mjs";
@@ -942,7 +942,8 @@ export function fullAdDirectorLines({ products = [], captures = [], exclusive = 
     `PEÇA COMPLETA PELO GERADOR DE IMAGEM (peca_completa_ia)${exclusive ? " — a estratégia desta execução" : ""}: ${exclusive ? "preencha" : "se for a sua escolha, preencha"} full_ad NESTA resposta, com o conceito e o texto que você aprovou (não haverá outra chamada de direção de arte)${exclusive ? "" : "; em outra estratégia, full_ad = null"}. Campos de full_ad:`,
     ...fullAdRuleLines({ products, captures }).map((line) => `- ${line}`),
     // 09/12/2026 (PBC-036b): a direção herdava a pilha das caixas do layout (título no céu do topo, chamada no rodapé).
-    `- A composição da peça completa nasce do CONCEITO, nesta direção: onde e como o texto vive na cena é decisão da ideia (escala, relação com o assunto, luz, profundidade, superfícies da própria cena). O layout em px que você devolve depois serve só ao compositor — não o use como rascunho desta direção.`,
+    // Exclusiva (09/12/2026): não há layout na resposta — a frase sobre ele sai.
+    `- A composição da peça completa nasce do CONCEITO, nesta direção: onde e como o texto vive na cena é decisão da ideia (escala, relação com o assunto, luz, profundidade, superfícies da própria cena).${exclusive ? "" : " O layout em px que você devolve depois serve só ao compositor — não o use como rascunho desta direção."}`,
   ];
 }
 
@@ -1095,16 +1096,19 @@ export function cleanImageDirection(text, { palette = [], requiredTexts = [], de
   const printTexts = [];
   const normalized = [];
   const kept = [];
-  const allowedQuotes = [...(declared ?? []), ...requiredTexts].map(plainText).filter(Boolean);
   for (const block of String(text ?? "").split(/\n+/)) {
-    const sentences = block.split(/(?<=[.!?;])\s+/).filter((item) => item.trim());
+    // FRASES SEM PARTIR DENTRO DE ASPAS (09/12/2026, PBC-036c): `"Você escolhe aqui. Compra direto na loja.", com a palavra
+    // "direto" em verde-limão` virava duas frases — a 2ª começava na aspa de fechamento do título, o trecho `", com a palavra "`
+    // parecia texto novo e a frase saía levando o fim do título e o destaque de cor que o Diretor decidiu.
+    const sentences = splitSentences(block);
     const out = [];
     for (let sentence of sentences) {
-      // INTENÇÃO PRESERVADA (09/12/2026, PBC-036b): frase de diagramação que CARREGA um texto declarado (ex.: os rótulos das
-      // placas) perde só o fragmento de medida (percentual, pixel, coordenada) — antes a frase inteira saía e levava o texto.
+      // INTENÇÃO PRESERVADA (09/12/2026): frase com MEDIDA (percentual, pixel, coordenada, tamanho) perde só o fragmento de
+      // medida — a instrução criativa (cor, destaque, luz, relação entre texto e cena) fica. Antes só a frase que carregava um
+      // texto declarado era preservada (PBC-036b); uma decisão de cor como "verde-limão em até 10% da peça" saía inteira.
+      // Cópia da foto de catálogo e instrução interna continuam saindo inteiras (não há intenção criativa a preservar).
       if (LAYOUT_SPEC.some((pattern) => pattern.test(sentence)) && !PIXEL_COPY.test(sentence) && !CATALOG_COPY.some((pattern) => pattern.test(sentence)) && !internalNotice(sentence, requiredTexts)) {
-        const carries = [...sentence.matchAll(QUOTED)].some((match) => allowedQuotes.includes(plainText(match[1] ?? match[2] ?? "")));
-        const softened = carries ? withoutLayoutFragments(sentence) : undefined;
+        const softened = withoutLayoutFragments(sentence);
         if (softened && !LAYOUT_SPEC.some((pattern) => pattern.test(softened.text))) { normalized.push({ from: sentence.trim().slice(0, 300), to: softened.text.slice(0, 300), removed: softened.removed }); sentence = softened.text; }
       }
       if (LAYOUT_SPEC.some((pattern) => pattern.test(sentence)) || PIXEL_COPY.test(sentence) || CATALOG_COPY.some((pattern) => pattern.test(sentence)) || internalNotice(sentence, requiredTexts)) { removed.push(sentence.trim().slice(0, 300)); continue; }
@@ -1124,7 +1128,37 @@ export function cleanImageDirection(text, { palette = [], requiredTexts = [], de
   return { text: kept.join("\n").replace(/[ \t]{2,}/g, " ").trim(), removed, undeclared, printTexts, normalized };
 }
 
-// Fragmentos de MEDIDA (o que torna a frase diagramação): saem sozinhos quando a frase carrega texto declarado.
+/**
+ * Frases de um bloco de texto SEM partir dentro de aspas ("…", “…”, «…»): o ponto final dentro de um título citado não
+ * encerra a frase da direção. Aspas desbalanceadas no bloco (citação mal fechada) → separação simples, como antes (uma
+ * aspa solta não pode juntar o resto do bloco numa frase só).
+ */
+export function splitSentences(block) {
+  const text = String(block ?? "");
+  const simple = () => text.split(/(?<=[.!?;])\s+/).filter((item) => item.trim());
+  const straight = (text.match(/"/g) ?? []).length;
+  const opens = (text.match(/[“«]/g) ?? []).length, closes = (text.match(/[”»]/g) ?? []).length;
+  if (straight % 2 !== 0 || opens !== closes) return simple();
+  const out = [];
+  let start = 0;
+  let close = null;
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index];
+    if (close) { if (char === close) close = null; continue; }
+    if (char === "\"") { close = "\""; continue; }
+    if (char === "“") { close = "”"; continue; }
+    if (char === "«") { close = "»"; continue; }
+    if (/[.!?;]/.test(char) && /\s/.test(text[index + 1] ?? "")) {
+      out.push(text.slice(start, index + 1));
+      start = index + 1;
+    }
+  }
+  if (close) return simple();
+  out.push(text.slice(start));
+  return out.map((item) => item.trim()).filter(Boolean);
+}
+
+// Fragmentos de MEDIDA (o que torna a frase diagramação): saem sozinhos e a instrução criativa da frase fica.
 const LAYOUT_FRAGMENTS = [
   /\s*\(?(?:about |around |cerca de |aprox\.? )?\b\d{1,3}(?:[.,]\d+)?\s?%(?:\s+(?:of|da|do|de)\s+(?:the\s+)?(?:frame|width|height|canvas|image|quadro|largura|altura|tela|imagem)(?:\s+(?:width|height|largura|altura))?)?\)?/gi,
   /\s*\(?\b\d{2,4}\s?px\b\)?/gi, /\s*\(?\b[xywh]\s*[=:]\s*-?\d*[.,]?\d+\)?/gi, /\s*\(?\b(?:top|left|width|height)\s*[:=]\s*\d+\w*\)?/gi,
@@ -1153,7 +1187,7 @@ function regionWords(box = {}) {
  * escolha criativa — o texto exato aprovado, a área livre do logo oficial, a fidelidade do produto físico pelas
  * referências anexas, o espaço da tela real (quando declarado) e o recorte do formato. Devolve { prompt, removed }.
  */
-export function fullAdImageRequest({ direction, copy = {}, brandName, logoCorner, frameOffset, screenInsert, products = [], palette = [], canvas, requiredTexts = [], mentions = [] }) {
+export function fullAdImageRequest({ direction, copy = {}, brandName, logoCorner, frameOffset, screenInsert, products = [], palette = [], colorRoles, canvas, requiredTexts = [], mentions = [] }) {
   const declared = declaredTexts(copy);
   const cleaned = cleanImageDirection(direction, { palette, requiredTexts, declared: declared.map((item) => item.text), mentions: [brandName, ...products, ...mentions].filter(Boolean), reproduces: products.length > 0 });
   const offset = Number.isFinite(Number(frameOffset)) ? Number(frameOffset) : 0.5;
@@ -1180,6 +1214,8 @@ export function fullAdImageRequest({ direction, copy = {}, brandName, logoCorner
     format,
     texts.length ? `- TEXTO NA IMAGEM, exatamente como escrito (ortografia e acentos do português do Brasil): ${texts.join("; ")}. Nenhuma outra palavra, letra solta, número, preço, URL ou marca. Tipografia profissional, legível no celular.` : "- Sem texto na imagem.",
     texts.length ? "- O texto faz parte da criação: integrado à fotografia, à luz, à profundidade e à composição como numa campanha de agência — não uma legenda colocada sobre a área que sobrou." : "",
+    // CONTRATO DE CORES (09/12/2026): o gerador recebe os papéis do MESMO plano que o Diretor e a revisão usam.
+    colorRequirementLine(colorRoles),
     products.length ? `- PRODUTO: as imagens anexas são fotos oficiais de ${products.join("; ")}. Fotografia publicitária NOVA com ESTE produto: estampa/desenho, cores, modelagem/formato, materiais e acabamento idênticos aos da foto; cena, pose, luz e enquadramento livres. Não reproduza o fundo nem o enquadramento da foto de catálogo; não invente outra estampa, cor ou peça.` : "",
     `- LOGO: não desenhe logotipo, marca nem assinatura; deixe o canto ${CORNER_PT[logoCorner] ?? "inferior direito"} limpo e calmo (cerca de um quarto da largura) — o logo oficial é aplicado depois.`,
     screenInsert?.use ? `- TELA: ${regionWords(screenInsert.box)}, uma tela de aparelho ou janela APAGADA e lisa, sem interface desenhada — a tela real é aplicada depois.` : "- Não desenhe interface de software, site ou tela com conteúdo.",
@@ -1195,7 +1231,7 @@ export function requestTextConsistency(prompt, { copy = {}, requiredTexts = [], 
   const declared = declaredTexts(copy);
   const problems = [];
   const [direction, requirements = ""] = String(prompt ?? "").split("REQUISITOS FIXOS DA PEÇA:");
-  for (const block of direction.split(/\n+/)) for (const sentence of block.split(/(?<=[.!?;])\s+/)) {
+  for (const block of direction.split(/\n+/)) for (const sentence of splitSentences(block)) {
     if (NEGATED.test(sentence)) continue;
     for (const item of undeclaredQuotes(sentence, { declared: [...declared.map((entry) => entry.text), ...requiredTexts], mentions, reproduces })) problems.push(`texto não declarado pedido ao gerador: "${item.quote}"`);
   }

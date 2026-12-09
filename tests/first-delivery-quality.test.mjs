@@ -120,7 +120,7 @@ test("referências: sem foto gerada, princípio que depende dela não vai; rodí
   }
   assert.ok(seen.size >= 3, "pautas diferentes veem princípios diferentes");
   const schedule = readFileSync(`${root}scripts/editorial/codex-social-schedule.mjs`, "utf8");
-  assert.ok(schedule.includes("{ mode: plan.mode, imageGeneration: providerCaps.imageGeneration, seed: idea.id }"), "o piloto passa a capacidade do provedor e a pauta");
+  assert.ok(schedule.includes("{ mode: plan.mode, imageGeneration: providerCaps.imageGeneration, seed: idea.id, compositor: !fullAdExclusive(process.env, providerCaps) }"), "o piloto passa a capacidade do provedor e a pauta");
 });
 
 test("estratégia do designer e limite sem foto: repertório em código explícito, sem empurrar para demonstração", async () => {

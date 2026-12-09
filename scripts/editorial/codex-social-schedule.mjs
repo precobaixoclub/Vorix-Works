@@ -20,6 +20,7 @@ import { loadCalibration as loadCalibrationFrom, pickCalibrationAnchors, recordR
 import { quotaBlocked, readQuotaState, readRateLimits, recordQuotaExhausted } from "./codex-quota.mjs";
 import { knowledgeForIdea, knowledgeLines, loadBrandKnowledge } from "./brand-knowledge.mjs";
 import { loadCreativeReferences, referenceLines } from "./creative-references.mjs";
+import { imageAccounting } from "./image-accounting.mjs";
 import { feasibilityLines, materialResumeLines, redoImpediment } from "./redo-feasibility.mjs";
 import { addProviderWait, productionFeasibilityLines, productionImpediment, providerWaitIds, withFeasibility } from "./production-feasibility.mjs";
 import { apiMode as apiModeOf, codexHomeFor, countGeneratedImages, createSpendBook, provisionApiLogin, removeApiLogin, watchSessionCost } from "./openai-api-mode.mjs";
@@ -256,14 +257,14 @@ const ledgers = new Map();
 /** Retrato do que a execução fez até agora (ferramentas, imagens geradas × aproveitadas × descartadas, tokens). */
 function runSnapshot({ operations = [], usage = {}, results = [], redo = false, interrupted = false }) {
   const generatedOps = operations.filter((op) => op.step === "base visual" && op.outcome === "ok");
-  const used = results.filter((item) => item?.generation && !item.generation.reused).length;
+  // CONTA ÚNICA DE IMAGENS (09/12/2026, PBC-036c: "generated: 0" com 1 imagem paga): todas as rotas, ver image-accounting.mjs.
+  const images = imageAccounting(operations, { results });
   return {
     tools: [...new Set(operations.map((op) => op.operation).filter(Boolean))],
     operations: operations.length,
-    images: { generated: generatedOps.length, used, discarded: Math.max(0, generatedOps.length - used), causes: generatedOps.map((op) => op.cause ?? "não registrada"),
-      failed: operations.filter((op) => op.step === "base visual" && op.outcome === "failed").length },
+    images: { ...images, causes: generatedOps.map((op) => op.cause ?? "não registrada") },
     localFixes: operations.filter((op) => op.outcome === "local_fix").length,
-    tokens: tokenBreakdown(usage, { redo, interrupted, generated: generatedOps.length, used }),
+    tokens: tokenBreakdown(usage, { redo, interrupted, generated: images.generated, used: images.used }),
   };
 }
 /**
@@ -977,7 +978,7 @@ function recordRunSummary({ workspaceId, creative, operations, memory, results, 
   if (usage && Object.keys(usage).length) creative.codexUsage = JSON.parse(JSON.stringify(usage));
   const count = (outcome) => operations.filter((op) => op.outcome === outcome).length;
   if (count("preflight_avoided")) creative.preflightAvoided = count("preflight_avoided");
-  const generated = operations.filter((op) => op.step === "base visual");
+  const images = imageAccounting(operations, { results });
   creative.runSummary = {
     version: 1,
     // Quem respondeu às etapas de IA (o "decision" do Diretor é outra coisa: se a escolha dele foi mantida).
@@ -991,10 +992,9 @@ function recordRunSummary({ workspaceId, creative, operations, memory, results, 
       measures: operations.filter((op) => op.outcome === "preflight_pass").map((op) => String(op.detail ?? "").replace(/^[^:]+:\s*/, "").slice(0, 120)).slice(0, 6) },
     localFixes: operations.filter((op) => op.outcome === "local_fix").map((op) => `${op.step}: ${String(op.detail ?? "").slice(0, 120)}`).slice(0, 6),
     generationCauses: operations.filter((op) => op.step === "base visual" && op.outcome === "ok").map((op) => op.cause ?? "não registrada"),
-    images: { generated: generated.filter((op) => op.outcome === "ok").length, failed: generated.filter((op) => op.outcome === "failed").length,
-      used: results.filter((item) => item.generation && !item.generation.reused).length, reused: results.filter((item) => item.generation?.reused).length },
+    images,
     usage: creative.codexUsage ?? {},
-    tokens: tokenBreakdown(creative.codexUsage ?? {}, { redo: Boolean(redoJob), generated: generated.filter((op) => op.outcome === "ok").length, used: results.filter((item) => item.generation && !item.generation.reused).length }),
+    tokens: tokenBreakdown(creative.codexUsage ?? {}, { redo: Boolean(redoJob), generated: images.generated, used: images.used }),
     finalReview: creative.finalReview ? `${creative.finalReview.mode}:${creative.finalReview.verdict}` : "não executada",
     redoVerification: creative.redoVerification ? `${creative.redoVerification.status}:${creative.redoVerification.decision}` : undefined,
     fallbacks: operations.filter((op) => op.operation === "screen_rescue" || /composição controlada|resgate/.test(String(op.detail ?? ""))).map((op) => `${op.step}: ${String(op.detail ?? "").slice(0, 120)}`).slice(0, 8),
@@ -1231,7 +1231,7 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
           operations.push({ step: "inteligência da empresa", operation: "brand_knowledge", outcome: "ok", detail: `${knowledge.facts.length} fato(s) verificados e ${knowledge.restrictions.length} restrição(ões) do inventário da empresa` });
         }
         // Referências de princípio e capacidades do compositor (texto, sem imagem): inspiração, nunca molde nem aprovação.
-        const references = referenceLines(await loadCreativeReferences(new URL("creative-references/index.json", import.meta.url).pathname), { mode: plan.mode, imageGeneration: providerCaps.imageGeneration, seed: idea.id });
+        const references = referenceLines(await loadCreativeReferences(new URL("creative-references/index.json", import.meta.url).pathname), { mode: plan.mode, imageGeneration: providerCaps.imageGeneration, seed: idea.id, compositor: !fullAdExclusive(process.env, providerCaps) });
         if (references.length) directionPrompt = `${directionPrompt}\n${references.join("\n")}`;
       }
       // Telas reais da empresa como IMAGEM (S1, S2… na ordem do prompt): o Diretor enxerga a página para escolher tela e região.
@@ -1435,7 +1435,7 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
     // CONTRATO CRIATIVO: o que a peça TEM de entregar, montado uma vez e conferido em cada etapa (ver creative-contract.mjs).
     const contract = buildCreativeContract({ idea, mode: plan.mode, format: idea.format, direction, screens: plan.screens.map((item) => item.screen),
       screensAvailable: (selection.screenCatalog?.length ?? 0) > 0 || plan.screens.some((item) => item.transmitted.some((ref) => ref.role === "software_capture")),
-      palette: (plan.screens[0]?.spec?.brandIdentity?.colors ?? []).map((color) => `${color.name ?? color.role ?? ""} ${color.hex ?? ""}`.trim()), typography: brand.typography,
+      palette: (plan.screens[0]?.spec?.brandIdentity?.colors ?? []).map((color) => `${color.name ?? color.role ?? ""} ${color.hex ?? ""}`.trim()), ...(selection.creativeBrief?.palette ? { colorPlan: selection.creativeBrief.palette } : {}), typography: brand.typography,
       // Restrições, texto exigido e destino da chamada da pauta (sempre — com ou sem a pauta em camadas).
       ...(selection.ideaBrief ? { ideaBrief: selection.ideaBrief } : {}) });
     contract.degradations = degradations;
@@ -2016,7 +2016,7 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
               const canvas = directCanvas(imageRoute.model, "4:5");
               // MENÇÕES PERMITIDAS entre aspas (vêm do arquivo, não são texto publicitário): marca, produto/estampa e tela real.
               const mentions = [...inventory.products.flatMap((item) => [item.label, item.key]), ...inventory.captures.flatMap((item) => [item.label, item.key])].filter(Boolean);
-              const request = fullAdImageRequest({ direction: directed.image_prompt, copy, brandName: brand.name, logoCorner: directed.logo_corner, frameOffset: directed.frame_offset, screenInsert: directed.screen_insert, products: chosen.map((item) => item.label ?? item.key), palette, canvas, requiredTexts, mentions });
+              const request = fullAdImageRequest({ direction: directed.image_prompt, copy, brandName: brand.name, logoCorner: directed.logo_corner, frameOffset: directed.frame_offset, screenInsert: directed.screen_insert, products: chosen.map((item) => item.label ?? item.key), palette, colorRoles: contract.identity?.roles ?? undefined, canvas, requiredTexts, mentions });
               await audit.record(`estrategia-peca-pedido-r${round}.txt`, request.prompt);
               // INTEGRIDADE DO PEDIDO FINAL (antes do gasto): cada essencial está no pedido e nenhuma limpeza o levou embora.
               const intent = await guardIntent(request.prompt, `pedido ao gerador r${round}`, { removed: request.removed, undeclared: request.undeclared, normalized: request.normalized });
@@ -2034,9 +2034,9 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
               try {
                 const refFiles = [...chosen.map((item) => join(kit, "public", item.file)), ...(previousRaw ? [previousRaw] : [])].slice(0, 4);
                 const made = await generateViaApi({ dir: out, prompt: request.prompt, references: refFiles, size: canvas.size, fallbackSize: fallbackSizeFor(canvas.size), step: `imagem-api-peca-r${round}`, audit });
-                if (made.resumed) note("ok", `rodada ${round}: RETOMADA — imagem ORIGINAL gravada (${made.model}, ${made.quality}, ${made.returnedSize}, sha256 ${made.sha256.slice(0, 12)}, pedido ${made.requestId ?? "?"}) reaproveitada; nenhuma chamada ao gerador (${made.cost.basis})`, { requestId: made.requestId });
-                else note("ok", `rodada ${round}: GPT Image pela API direta (${made.model}, ${made.quality}, pedido ${made.size}${made.returnedSize && made.returnedSize !== made.size ? `, devolvido ${made.returnedSize}` : ""}, ${Math.round(made.ms / 100) / 10} s, ${Number.isFinite(made.cost?.usd) ? `US$ ${made.cost.usd.toFixed(4)}` : "custo não medido"}; referências: ${chosen.map((item) => item.key ?? item.file).join(", ") || "nenhuma"}${previousRaw ? " + versão anterior" : ""})`, { requestId: made.requestId });
-                if (made.refusedBefore) note("kept", `rodada ${round}: o provedor recusou ${made.refusedBefore.size} (nenhuma imagem, nenhum custo) — gerada em ${made.size}; enquadramento planejado pelo texto lido`);
+                if (made.resumed) note("ok", `rodada ${round}: RETOMADA — imagem ORIGINAL gravada (${made.model}, ${made.quality}, ${made.returnedSize}, sha256 ${made.sha256.slice(0, 12)}, pedido ${made.requestId ?? "?"}) reaproveitada; nenhuma chamada ao gerador (${made.cost.basis})`, { requestId: made.requestId, image: { event: "reused", round, provider: "openai_images", model: made.model, sha256: made.sha256 } });
+                else note("ok", `rodada ${round}: GPT Image pela API direta (${made.model}, ${made.quality}, pedido ${made.size}${made.returnedSize && made.returnedSize !== made.size ? `, devolvido ${made.returnedSize}` : ""}, ${Math.round(made.ms / 100) / 10} s, ${Number.isFinite(made.cost?.usd) ? `US$ ${made.cost.usd.toFixed(4)}` : "custo não medido"}; referências: ${chosen.map((item) => item.key ?? item.file).join(", ") || "nenhuma"}${previousRaw ? " + versão anterior" : ""})`, { requestId: made.requestId, image: { event: "generated", round, provider: "openai_images", model: made.model, sha256: made.sha256 } });
+                if (made.refusedBefore) note("kept", `rodada ${round}: o provedor recusou ${made.refusedBefore.size} (nenhuma imagem, nenhum custo) — gerada em ${made.size}; enquadramento planejado pelo texto lido`, { image: { event: "refused", round, provider: "openai_images" } });
                 sentProducts = chosen;
                 // REFERÊNCIAS USADAS (evidência sem duplicar arquivo: os ativos ficam na Biblioteca; aqui o id, o arquivo e o sha256).
                 await audit.record(`referencias-r${round}.json`, await Promise.all(refFiles.map(async (file) => {
@@ -2047,6 +2047,8 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
                 gen = { asset: made.asset, answer: { ...directed, image: made.asset }, api: made, canvas };
               } catch (error) {
                 // A imagem É a peça: erro definitivo = a peça para (sem outro método por trás); temporário = a próxima rodada tenta.
+                // A tentativa conta como imagem SOLICITADA e não produzida (barrada antes da chamada = sem evento).
+                if (!["permissao"].includes(error?.kind) && !/^LIMITE_IMAGENS_PAGAS|^ORCAMENTO_IA|^GERACAO_INDISPONIVEL/.test(String(error?.message ?? ""))) note("failed", `rodada ${round}: GPT Image sem imagem (${redactKey(error?.message ?? error).slice(0, 160)})`, { image: { event: "failed", round, provider: "openai_images" } });
                 if (!RETRYABLE_KINDS.includes(error?.kind)) throw new Error(`ATIVO_ESSENCIAL: a imagem da peça completa não pôde ser gerada (${redactKey(error?.message ?? error).slice(0, 200)})`);
                 throw error;
               }
@@ -2055,6 +2057,7 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
               await audit.record(`estrategia-peca-r${round}.txt`, prompt);
               gen = await generate(jobDir, schemaFile, prompt, refs, CODEX_ENGINE.image);
               sentProducts = inventory.products;
+              note("ok", `rodada ${round}: imagem da peça pela ferramenta nativa do Codex`, { image: { event: "generated", round, provider: "codex_native" } });
             }
             answer = gen.answer ?? {};
             const raw = join(out, "bruta.png");
@@ -2360,7 +2363,7 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
           && (best.gate.failures ?? []).every((item) => ["SCENE_REVIEW_INCONCLUSIVE", "FIDELITY_INCONCLUSIVE", "TEXT_UNCONFIRMED"].includes(item.code));
         return { ok: false, strategyFailed: true, attempts, localFixes: [], reason, ...(unjudged ? { budgetExhausted: true } : {}), ...(best ? { image: best.image, preview: best.preview, gate: best.gate, sceneReview: best.sceneReview } : {}) };
       }
-      note("ok", `peça aprovada na rodada ${best.round} de ${attempts.length}`);
+      note("ok", `peça aprovada na rodada ${best.round} de ${attempts.length}`, { image: { event: "used", round: best.round, ...(generated.length ? { kit: generated.length } : {}) } });
       // FONTE DO DESIGN (refação): código e imagens do designer da versão USADA, guardados fora do kit (homologação: na
       // pasta da prova). A refação desta peça volta para a mesma estratégia e parte deste código.
       let designSource;

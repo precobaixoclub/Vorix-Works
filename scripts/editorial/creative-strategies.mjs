@@ -181,6 +181,15 @@ export const fullAdExclusive = (env = process.env, capabilities = {}) => String(
  */
 export function strategyBriefLines(offered, { evidence = [] } = {}) {
   if (!offered.some((id) => NEW_STRATEGIES.includes(id))) return [];
+  // ESTRATÉGIA FIXADA (09/12/2026, PBC-036c): uma só oferecida = não há escolha — o menu, o custo comparativo e a evidência
+  // por estratégia (feitos para decidir entre caminhos) saem; ficam o que a estratégia faz bem, o risco e as regras que valem.
+  if (offered.length === 1) {
+    const id = offered[0];
+    return [
+      `ESTRATÉGIA DE PRODUÇÃO DESTA EXECUÇÃO (fixada): ${id} — ${STRATEGIES[id].label} (${STRATEGIES[id].engine}). Forte em: ${STRATEGIES[id].strengths}. Risco: ${STRATEGIES[id].risks}. Em strategy.id "${id}"; em strategy.reason por que ela serve a ESTA ideia (1 frase); strategy.discarded = [].`,
+      `Valem o conceito, o texto (título, apoio e chamada que você escreve), o contrato, a marca, o logo oficial e a fidelidade dos ativos reais.${id.startsWith("composicao_") || id === "designer_programatico" || id === "producao_hibrida" ? " A composição (layout) que você devolve é obrigatória para o compositor e serve de INTENÇÃO para o designer." : ""}`,
+    ];
+  }
   return [
     "ESTRATÉGIA DE PRODUÇÃO DA ARTE (decisão sua, sem regra fixa): escolha COMO esta peça será produzida, pela ideia, pela empresa, pelos ativos que existem e pelo que cada caminho faz bem. Em strategy.id a escolhida; em strategy.reason por que ela serve a ESTA ideia (1–2 frases); em strategy.discarded, para CADA outra estratégia oferecida, o motivo de não usá-la (1 frase).",
     // CUSTO TOTAL (08/12/2026, PBC-036: designer sem imagem paga = US$ 1,23 de equivalente; peça completa da CMKV-030b = US$ 0,62).

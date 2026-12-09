@@ -141,6 +141,72 @@ export function uiElements(rgb, width, height, { channels = 3, tolerance = 22, m
 }
 
 /**
+ * FOTOS E IMAGENS DA CAPTURA (09/12/2026, RA-040c: o trecho da tela passou pelo rosto do noivo — o recorte só protegia texto
+ * e botões). Medido nas capturas reais: contar cores não separa (a foto tem muitas células lisas — pele, desfoque — e o
+ * texto suavizado tem muitas cores). O que separa: (1) FUNDO = células lisas da cor dominante da página; (2) a foto é uma
+ * área grande quase SEM fundo dentro (o texto tem vãos de fundo entre letras e linhas); (3) a luz VARIA entre as células
+ * (card de cor lisa não é foto). Pura (RGB cru) — testada. Caixas em px da imagem.
+ */
+export function imageRegions(rgb, width, height, { channels = 3, cell = 8, minSide = 96, maxAspect = 4, minFill = 0.8, minSpread = 14 } = {}) {
+  const cols = Math.floor(width / cell), rows = Math.floor(height / cell), n = cols * rows;
+  if (!n) return [];
+  const mean = new Float32Array(n * 3), lum = new Float32Array(n), flat = new Uint8Array(n);
+  for (let cy = 0; cy < rows; cy += 1) for (let cx = 0; cx < cols; cx += 1) {
+    let r = 0, g = 0, b = 0, lo = 255, hi = 0, count = 0;
+    for (let y = cy * cell; y < (cy + 1) * cell; y += 1) for (let x = cx * cell; x < (cx + 1) * cell; x += 1) {
+      const p = (y * width + x) * channels;
+      const l = 0.2126 * rgb[p] + 0.7152 * rgb[p + 1] + 0.0722 * rgb[p + 2];
+      r += rgb[p]; g += rgb[p + 1]; b += rgb[p + 2]; count += 1;
+      if (l < lo) lo = l; if (l > hi) hi = l;
+    }
+    const i = cy * cols + cx;
+    mean[i * 3] = r / count; mean[i * 3 + 1] = g / count; mean[i * 3 + 2] = b / count;
+    lum[i] = 0.2126 * mean[i * 3] + 0.7152 * mean[i * 3 + 1] + 0.0722 * mean[i * 3 + 2];
+    flat[i] = hi - lo < 10 ? 1 : 0;
+  }
+  // Cores de fundo: as cores lisas que cobrem ≥ 8% das células (a página pode ter mais de um fundo de seção).
+  const tally = new Map();
+  for (let i = 0; i < n; i += 1) if (flat[i]) { const key = ((mean[i * 3] >> 3) << 10) | ((mean[i * 3 + 1] >> 3) << 5) | (mean[i * 3 + 2] >> 3); tally.set(key, (tally.get(key) ?? 0) + 1); }
+  const backgrounds = [...tally.entries()].filter(([, count]) => count >= n * 0.08).map(([key]) => [((key >> 10) & 31) * 8 + 4, ((key >> 5) & 31) * 8 + 4, (key & 31) * 8 + 4]);
+  const isBackground = (i) => flat[i] && backgrounds.some((c) => Math.abs(mean[i * 3] - c[0]) + Math.abs(mean[i * 3 + 1] - c[1]) + Math.abs(mean[i * 3 + 2] - c[2]) <= 18);
+  const content = new Uint8Array(n);
+  for (let i = 0; i < n; i += 1) content[i] = isBackground(i) ? 0 : 1;
+  const seen = new Uint8Array(n);
+  const found = [];
+  for (let start = 0; start < n; start += 1) {
+    if (!content[start] || seen[start]) continue;
+    const stack = [start], members = [];
+    seen[start] = 1;
+    let minX = cols, minY = rows, maxX = -1, maxY = -1;
+    while (stack.length) {
+      const p = stack.pop();
+      members.push(p);
+      const x = p % cols, y = (p - x) / cols;
+      if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y;
+      for (const q of [x > 0 ? p - 1 : -1, x < cols - 1 ? p + 1 : -1, y > 0 ? p - cols : -1, y < rows - 1 ? p + cols : -1]) if (q >= 0 && content[q] && !seen[q]) { seen[q] = 1; stack.push(q); }
+    }
+    const bw = maxX - minX + 1, bh = maxY - minY + 1;
+    // Faixa (cabeçalho, rodapé) e botão não são foto: lado mínimo e proporção de imagem.
+    if (bw * cell < minSide || bh * cell < minSide || bw / bh > maxAspect || bh / bw > maxAspect) continue;
+    // Cheia: dentro da caixa, quase nada de fundo (conta as células da caixa, não só as do componente).
+    let inside = 0;
+    for (let y = minY; y <= maxY; y += 1) for (let x = minX; x <= maxX; x += 1) if (content[y * cols + x]) inside += 1;
+    const fill = inside / (bw * bh);
+    if (fill < minFill) continue;
+    // Variação da luz no MIOLO (células com os 4 vizinhos no componente): a borda mistura fundo e conteúdo e faria um card
+    // de cor lisa parecer foto.
+    const own = new Set(members);
+    const core = members.filter((i) => { const x = i % cols; return x > 0 && x < cols - 1 && own.has(i - 1) && own.has(i + 1) && own.has(i - cols) && own.has(i + cols); });
+    const sample = core.length >= 4 ? core : members;
+    const avg = sample.reduce((sum, i) => sum + lum[i], 0) / sample.length;
+    const spread = Math.sqrt(sample.reduce((sum, i) => sum + (lum[i] - avg) ** 2, 0) / sample.length);
+    if (spread < minSpread) continue;
+    found.push({ x: minX * cell, y: minY * cell, w: bw * cell, h: bh * cell, fill: Math.round(fill * 1000) / 1000, spread: Math.round(spread) });
+  }
+  return found.sort((a, b) => b.w * b.h - a.w * a.h).slice(0, 12);
+}
+
+/**
  * LOGO NO MELHOR LUGAR DA BORDA (09/12/2026, RA-NOVA-2026-040: o logo rosa entrou sobre flores e fita porque o canto só
  * fugia do texto). Candidatos ao longo das bordas de cima e de baixo, fora do texto e da tela colada; cada um medido no
  * fundo REAL: complexidade (amplitude de luminância + detalhe) e o pior contraste da melhor versão oficial (p10 e p90).
@@ -355,7 +421,9 @@ if (isMain) try {
         await sharp(at(o.in)).extract(region).resize({ width: region.width * 3, kernel: "lanczos3" }).grayscale().normalise().png().toFile(at(file));
         b.file = file; b.scale = 3;
       }
-      results.push({ file: o.in, width: m.width, height: m.height, elements: boxes });
+      // Fotos/imagens da página (09/12/2026): o recorte da tela não as parte ao meio (ver imageRegions).
+      const images = imageRegions(data, info.width, info.height, { channels: info.channels }).map((b) => ({ x: Math.round(b.x / k), y: Math.round(b.y / k), w: Math.round(b.w / k), h: Math.round(b.h / k) }));
+      results.push({ file: o.in, width: m.width, height: m.height, elements: boxes, images });
       continue;
     }
     // Tela apagada desenhada pelo gerador, sem colar (a medida vem antes da colagem: o plano usa o tamanho real dela).

@@ -1656,7 +1656,8 @@ async function run() {
     const boxOf = (b) => (b && [b.x, b.y, b.w, b.h].every((v) => Number.isFinite(num(v))) ? { x: num(b.x), y: num(b.y), w: num(b.w), h: num(b.h) } : undefined);
     const wordsOf = (list) => (Array.isArray(list) ? list : []).slice(0, 2500).map((w) => (boxOf(w) ? { word: String(w.word ?? "").slice(0, 40), ...boxOf(w) } : undefined)).filter(Boolean);
     if (request.fit === "regions") {
-      const screens = (Array.isArray(request.screens) ? request.screens : []).slice(0, 8).map((item) => ({ key: String(item?.key ?? "").slice(0, 12), width: num(item?.width), height: num(item?.height), devicePixelRatio: num(item?.devicePixelRatio) || 1, form: item?.form === "mobile" ? "mobile" : "desktop", words: wordsOf(item?.words) }));
+      const screens = (Array.isArray(request.screens) ? request.screens : []).slice(0, 8).map((item) => ({ key: String(item?.key ?? "").slice(0, 12), width: num(item?.width), height: num(item?.height), devicePixelRatio: num(item?.devicePixelRatio) || 1, form: item?.form === "mobile" ? "mobile" : "desktop", words: wordsOf(item?.words),
+        images: (Array.isArray(item?.images) ? item.images : []).slice(0, 12).map(boxOf).filter(Boolean) }));
       return { lines: screenContentLines(screens), ...(request.feasibility === true ? { feasibility: screenFeasibilityLines(screens.map((item) => ({ key: item.key, id: item.key, width: item.width, height: item.height, devicePixelRatio: item.devicePixelRatio, form: item.form }))) } : {}) };
     }
     const capture = request.capture ?? {};
@@ -1664,7 +1665,8 @@ async function run() {
     const plan = planScreenInsert({ capture: { width: num(capture.width), height: num(capture.height), devicePixelRatio: num(capture.devicePixelRatio) || 1 }, viewport: { w: num(request.viewport?.w), h: num(request.viewport?.h) },
       ...(region && region.w > 0 && region.h > 0 ? { region } : {}),
       essential: (Array.isArray(request.essential) ? request.essential : []).slice(0, 4).map((item) => ({ text: String(item?.text ?? "").slice(0, 160), ...(boxOf(item?.box) ? { box: boxOf(item.box) } : {}) })),
-      words: wordsOf(request.words), elements: (Array.isArray(request.elements) ? request.elements : []).slice(0, 40).map(boxOf).filter(Boolean) });
+      words: wordsOf(request.words), elements: (Array.isArray(request.elements) ? request.elements : []).slice(0, 40).map(boxOf).filter(Boolean),
+      images: (Array.isArray(request.images) ? request.images : []).slice(0, 12).map(boxOf).filter(Boolean), ...(["demonstracao", "prova"].includes(request.purpose) ? { purpose: request.purpose } : {}) });
     return { plan };
   }
   if (mode === "creative_direction") {

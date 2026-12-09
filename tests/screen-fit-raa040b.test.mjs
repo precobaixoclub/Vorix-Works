@@ -140,7 +140,9 @@ test("pedido ao gerador: tamanho mínimo da tela em proporção do quadro (sem c
 
 test("Diretor: screen_insert pede as frases essenciais e explica a legibilidade pelo tamanho; schema exige essential", () => {
   const lines = fullAdDirectorLines({ captures: ["S1"], exclusive: true }).join("\n");
-  assert.match(lines, /essential \(até 3 frases da captura que PROVAM a mensagem/);
+  // 09/12/2026 (G4): o essencial depende da finalidade da tela — na prova, até 3 frases da função; na demonstração, 1 prova curta.
+  assert.match(lines, /na prova, até 3 frases da função/);
+  assert.match(lines, /mantém INTEIRAS e LEGÍVEIS/);
   assert.match(lines, /largura da tela na peça \(box\.w × 1080 px\)/);
   const schema = fullAdDirectorSchema.properties.screen_insert;
   assert.ok(schema.required.includes("essential"));

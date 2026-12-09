@@ -496,7 +496,7 @@ async function measureCaptureLayouts(items, dir) {
     const found = run.result.results[index] ?? {};
     const elements = (found.elements ?? []).map((element) => ({ ...element, ...(element.file ? { path: join(dir, element.file) } : {}) }));
     const layout = await captureLayout({ file: join(dir, item.file), elements, ocr: ocrWordBoxes });
-    out.set(item.id, { width: found.width, height: found.height, words: layout.words, elements: layout.elements });
+    out.set(item.id, { width: found.width, height: found.height, words: layout.words, elements: layout.elements, images: found.images ?? [] });
   }
   return out;
 }
@@ -1330,8 +1330,8 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
         try {
           const measured = await measureCaptureLayouts(catalog.filter((item) => assets[item.id]?.data).map((item) => ({ id: item.id, key: item.key, data: assets[item.id].data })), join(jobDir, "telas-medidas"));
           for (const [id, layout] of measured) captureLayouts.set(id, layout);
-          const fitted = await callContainer(backend, { ...key, action: "screen_fit", fit: "regions", screens: catalog.filter((item) => captureLayouts.has(item.id)).map((item) => ({ key: item.key, width: captureLayouts.get(item.id).width ?? item.width, height: captureLayouts.get(item.id).height ?? item.height, words: captureLayouts.get(item.id).words })) });
-          if (fitted?.lines?.length) directionPrompt = [directionPrompt, `CONTEÚDO DAS TELAS (blocos lidos na captura, posição em frações 0..1 da imagem anexada, corpo = altura da letra em px da captura): escolha o trecho (region/crop) pelo bloco que PROVA a mensagem, inteiro, e declare as frases dele como essenciais — trecho que parte frase, parágrafo ou botão é ajustado ou recusado pelo motor.`, ...fitted.lines].join(String.fromCharCode(10));
+          const fitted = await callContainer(backend, { ...key, action: "screen_fit", fit: "regions", screens: catalog.filter((item) => captureLayouts.has(item.id)).map((item) => ({ key: item.key, width: captureLayouts.get(item.id).width ?? item.width, height: captureLayouts.get(item.id).height ?? item.height, words: captureLayouts.get(item.id).words, images: captureLayouts.get(item.id).images ?? [] })) });
+          if (fitted?.lines?.length) directionPrompt = [directionPrompt, `CONTEÚDO DAS TELAS (blocos lidos na captura, posição em frações 0..1 da imagem anexada, corpo = altura da letra em px da captura): escolha o trecho (region/crop) pela FINALIDADE da tela — demonstração (a aparência e a experiência do produto: o trecho pode mostrar a seção com as fotos dela; o essencial é uma prova curta de relance, como o título da seção) ou prova (a função que a mensagem afirma, que precisa ser lida) — e declare como essenciais só as frases que precisam ser lidas. Trecho que parte frase, parágrafo, botão ou foto é ajustado ou recusado pelo motor.`, ...fitted.lines].join(String.fromCharCode(10));
           operations.push({ step: "ativos reais", operation: "screen_layout", engine: "piloto", durationMs: Date.now() - layoutStarted, outcome: fitted?.lines?.length ? "ok" : "kept",
             detail: [...captureLayouts.entries()].map(([id, layout]) => `${catalog.find((item) => item.id === id)?.key ?? id}: ${layout.words.length} palavra(s), ${layout.elements.length} controle(s)`).join(" · ").slice(0, 300) || "nenhuma tela medida" });
         } catch (error) {
@@ -2063,7 +2063,14 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
                 const fitted = screenPreflight.plan;
                 note("ok", `rodada ${round}: tela real ${screenCapture.key ?? screenCapture.file} (${screenCapture.file}) confirmada · aparelho em ${screenShape.orientation} · trecho ${fitted.crop.w}×${fitted.crop.h} px da captura, texto ${fitted.textPx} px${fitted.essentialTextPx ? `, essencial ${fitted.essentialTextPx} px (${fitted.essentialSource})` : ""}${fitted.fullyLegible ? "" : " (texto secundário demonstrativo)"} · tela mínima ${Math.round(screenPreflight.minShare * 100)}% da largura${screenPreflight.note ? ` — ${screenPreflight.note}` : ""}`);
               }
-              const request = fullAdImageRequest({ direction: directed.image_prompt, copy, brandName: brand.name, logoCorner: directed.logo_corner, frameOffset: directed.frame_offset, screenInsert: directed.screen_insert, screenMinShare: screenPreflight?.minShare, products: chosen.map((item) => item.label ?? item.key), palette, colorRoles: contract.identity?.roles ?? undefined, canvas, requiredTexts, mentions });
+              // D10 (preparado, desligado): o trecho planejado da tela como referência de composição do gerador.
+              let screenReference;
+              if (process.env.VORIX_SCREEN_REFERENCE === "on" && screenPreflight?.ok && screenPreflight.plan?.region) {
+                const captureFile = screenInsertCapture(directed.screen_insert, inventory.captures)?.file;
+                const made = captureFile ? await imgOps([{ op: "crop", in: `kit/public/${captureFile}`, out: `rodada-${round}/tela-referencia.png`, region: screenPreflight.plan.region }]).catch(() => undefined) : undefined;
+                if (made) { screenReference = join(root, `rodada-${round}`, "tela-referencia.png"); note("ok", `rodada ${round}: trecho planejado da tela anexado como referência de composição (VORIX_SCREEN_REFERENCE)`); }
+              }
+              const request = fullAdImageRequest({ direction: directed.image_prompt, copy, brandName: brand.name, logoCorner: directed.logo_corner, frameOffset: directed.frame_offset, screenInsert: directed.screen_insert, screenMinShare: screenPreflight?.minShare, screenReference: Boolean(screenReference), products: chosen.map((item) => item.label ?? item.key), palette, colorRoles: contract.identity?.roles ?? undefined, canvas, requiredTexts, mentions });
               await audit.record(`estrategia-peca-pedido-r${round}.txt`, request.prompt);
               // INTEGRIDADE DO PEDIDO FINAL (antes do gasto): cada essencial está no pedido e nenhuma limpeza o levou embora.
               const intent = await guardIntent(request.prompt, `pedido ao gerador r${round}`, { removed: request.removed, undeclared: request.undeclared, normalized: request.normalized });
@@ -2079,7 +2086,7 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
                 note("kept", `rodada ${round}: ${request.removed.length} trecho(s) de diagramação removidos da direção (coordenadas, caixas, percentuais, pixels ou cópia da foto de catálogo) — a composição fica com o gerador`);
               }
               try {
-                const refFiles = [...chosen.map((item) => join(kit, "public", item.file)), ...(previousRaw ? [previousRaw] : [])].slice(0, 4);
+                const refFiles = [...[...chosen.map((item) => join(kit, "public", item.file)), ...(previousRaw ? [previousRaw] : [])].slice(0, screenReference ? 3 : 4), ...(screenReference ? [screenReference] : [])];
                 const made = await generateViaApi({ dir: out, prompt: request.prompt, references: refFiles, size: canvas.size, fallbackSize: fallbackSizeFor(canvas.size), step: `imagem-api-peca-r${round}`, audit });
                 if (made.resumed) note("ok", `rodada ${round}: RETOMADA — imagem ORIGINAL gravada (${made.model}, ${made.quality}, ${made.returnedSize}, sha256 ${made.sha256.slice(0, 12)}, pedido ${made.requestId ?? "?"}) reaproveitada; nenhuma chamada ao gerador (${made.cost.basis})`, { requestId: made.requestId, image: { event: "reused", round, provider: "openai_images", model: made.model, sha256: made.sha256 } });
                 else note("ok", `rodada ${round}: GPT Image pela API direta (${made.model}, ${made.quality}, pedido ${made.size}${made.returnedSize && made.returnedSize !== made.size ? `, devolvido ${made.returnedSize}` : ""}, ${Math.round(made.ms / 100) / 10} s, ${Number.isFinite(made.cost?.usd) ? `US$ ${made.cost.usd.toFixed(4)}` : "custo não medido"}; referências: ${chosen.map((item) => item.key ?? item.file).join(", ") || "nenhuma"}${previousRaw ? " + versão anterior" : ""})`, { requestId: made.requestId, image: { event: "generated", round, provider: "openai_images", model: made.model, sha256: made.sha256 } });
@@ -2151,7 +2158,7 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
                 const layout = await screenLayoutFor(insertCapture);
                 const essential = screenPreflight?.essential ?? essentialOnCapture(answer.screen_insert.essential, layout.words);
                 plan = (await callContainer(backend, { ...key, action: "screen_fit", capture: { width: layout.width ?? insertCapture.width, height: layout.height ?? insertCapture.height, devicePixelRatio: insertCapture.devicePixelRatio ?? 1 }, viewport: { w: snap.rect.w, h: snap.rect.h },
-                  region: screenPreflight?.plan?.region ?? answer.screen_insert.crop, essential, words: layout.words, elements: layout.elements }))?.plan;
+                  region: screenPreflight?.plan?.region ?? answer.screen_insert.crop, essential, words: layout.words, elements: layout.elements, images: layout.images ?? [], ...(answer.screen_insert.purpose ? { purpose: answer.screen_insert.purpose } : {}) }))?.plan;
               }
               screenFit = { snap, plan };
               await audit.record(`tela-desenhada-r${round}.json`, { snap, plan: plan ?? null, planned: screenPreflight?.planned ?? null });

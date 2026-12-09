@@ -517,6 +517,10 @@ export type ScreenInsertPlan = {
  *  2. o maior trecho com TODO o texto legível na régua do Gate que contém o essencial;
  *  3. o maior trecho em que o ESSENCIAL (medido por OCR) fica legível — o texto secundário vira demonstração da experiência;
  *  4. nenhum: `ok=false` com a largura de tela que o essencial exigiria (o gerador e o Diretor recebem esse número).
+ * FINALIDADE (09/12/2026, RA-040c: a tela virou parede de texto e o rosto do noivo foi cortado): "prova" (a mensagem
+ * afirma uma função que só a tela prova) segue a ordem acima; "demonstracao" (a tela mostra a aparência e a experiência)
+ * troca 2 e 3 — o trecho MAIS AMPLO em que o essencial fica legível vence, e o resto demonstra. Em qualquer finalidade,
+ * foto/imagem da captura (images) não é partida pela borda do trecho, como botão; foto de fundo da página inteira não conta.
  * O essencial vem das frases declaradas pelo Diretor (localizadas na captura); sem declaração, o bloco de maior corpo
  * dentro do trecho pedido (o título daquela seção). Nada é inventado: frase declarada e não encontrada → `ok=false`.
  */
@@ -528,6 +532,10 @@ export function planScreenInsert(input: {
   words?: readonly ScreenWord[];
   /** Controles da interface (botões, selos, campos) achados pelos pixels: nunca partidos pela borda do trecho. */
   elements?: readonly Box[];
+  /** Fotos/imagens da captura (imgtool imageRegions): nunca partidas pela borda do trecho. */
+  images?: readonly Box[];
+  /** Finalidade da tela na peça (decisão do Diretor): sem ela, "prova" (o comportamento de antes). */
+  purpose?: "demonstracao" | "prova";
   minTextPx?: number;
 }): ScreenInsertPlan {
   const { width: cw, height: ch } = input.capture;
@@ -538,6 +546,9 @@ export function planScreenInsert(input: {
   const nominal = UI_TEXT_CSS_PX * dpr;
   const round1 = (value: number) => Math.round(value * 10) / 10;
   const lines = screenTextLines(input.words ?? []);
+  const demonstration = input.purpose === "demonstracao";
+  // Foto de fundo (≥ 70% da captura): todo trecho corta — não é restrição de corte.
+  const images = (input.images ?? []).filter((image) => image.w > 0 && image.h > 0 && image.w * image.h < 0.7 * cw * ch);
   const blocks = screenTextBlocks(lines).filter((block) => block.text.replace(/\s/g, "").length >= 3);
   const regionPx = input.region ? { x: input.region.x * cw, y: input.region.y * ch, w: input.region.w * cw, h: input.region.h * ch } : { x: 0, y: 0, w: cw, h: ch };
   const base = fitInterfaceRegion(input.region, input.capture, { x: 0, y: 0, w: vw, h: vh });
@@ -598,6 +609,12 @@ export function planScreenInsert(input: {
       const shared = intersectionArea(element, crop);
       if (shared > 0 && shared < area(element) * 0.999) halves.push(`controle da interface em ${Math.round(element.x)},${Math.round(element.y)}`);
     }
+    for (const image of images) {
+      const shared = intersectionArea(image, crop);
+      if (shared >= area(image) * 0.999) kept += 1;
+      // Lasca de foto na borda também parte a foto (só um resto de 0,5% — borda suavizada — conta como fora).
+      else if (shared > area(image) * 0.005) halves.push(`foto da captura em ${Math.round(image.x)},${Math.round(image.y)}`);
+    }
     return { sliced, halves, kept };
   };
   // Desempate: o trecho centrado no essencial (ou no pedido) — sem lasca de foto/painel vizinho por estar mais perto da borda.
@@ -634,7 +651,15 @@ export function planScreenInsert(input: {
   const baseHasEssential = !need || intersectionArea(need, base.crop) >= area(need) * 0.999;
   let chosen: { crop: Box; cuts: ReturnType<typeof cutsAt> } | undefined;
   let fullyLegible = true;
-  if (base.textPx >= min && baseHasEssential && !baseCuts.sliced.length && !baseCuts.halves.length) chosen = { crop: base.crop, cuts: baseCuts };
+  const baseEssentialLegible = essentialHeight !== undefined && essentialHeight * base.zoom >= min;
+  if ((base.textPx >= min || (demonstration && baseEssentialLegible)) && baseHasEssential && !baseCuts.sliced.length && !baseCuts.halves.length) { chosen = { crop: base.crop, cuts: baseCuts }; fullyLegible = base.textPx >= min; }
+  // Demonstração: primeiro o trecho mais amplo com o essencial legível (a experiência aparece; o texto secundário demonstra).
+  // O trecho do Diretor é ponto de partida, não teto: a seção inteira (foto + título) pode ser a melhor demonstração.
+  const demoLimit = essentialHeight ? Math.min(cw, ch / aspect, Math.floor((vw * essentialHeight) / min)) : 0;
+  if (!chosen && demonstration && need && demoLimit >= needW) {
+    const found = search(demoLimit, needW);
+    if (found) { chosen = found; fullyLegible = false; adjustments.push(`demonstração: trecho amplo de ${Math.round(found.crop.w)}×${Math.round(found.crop.h)} px com o essencial legível; o texto secundário fica como demonstração`); }
+  }
   // 2. Tudo legível com o essencial inteiro.
   if (!chosen && (!need || fullLimit >= needW)) {
     const found = search(need ? Math.max(fullLimit, needW) : fullLimit, need ? needW : fullLimit * 0.6);
@@ -665,12 +690,16 @@ export function planScreenInsert(input: {
  * CONTEÚDO DE CADA TELA PARA O DIRETOR: os blocos de texto mais visíveis (título, parágrafo, botão) com a posição em frações
  * — é deles que sai o trecho (crop) e o que precisa ficar inteiro (essential). Texto lido por OCR (sem acento, minúsculo).
  */
-export function screenContentLines(screens: ReadonlyArray<{ key: string; width: number; height: number; words: readonly ScreenWord[] }>): string[] {
+export function screenContentLines(screens: ReadonlyArray<{ key: string; width: number; height: number; words: readonly ScreenWord[]; images?: readonly Box[] }>): string[] {
   const pct = (value: number) => String(Math.round(value * 100) / 100).replace(".", ",");
   return screens.filter((item) => item.width && item.height && item.words?.length).map((item) => {
     const blocks = screenTextBlocks(screenTextLines(item.words)).filter((block) => block.text.replace(/\s/g, "").length >= 3);
     const top = [...blocks].sort((a, b) => b.height * Math.sqrt(b.lines.length) - a.height * Math.sqrt(a.lines.length)).slice(0, 5).sort((a, b) => a.box.y - b.box.y || a.box.x - b.box.x);
-    return `${item.key}: ${top.map((block) => `"${block.text.slice(0, 70)}${block.text.length > 70 ? "…" : ""}" (corpo ${Math.round(block.height)} px; x ${pct(block.box.x / item.width)}–${pct((block.box.x + block.box.w) / item.width)}, y ${pct(block.box.y / item.height)}–${pct((block.box.y + block.box.h) / item.height)})`).join("; ")}`;
+    // Fotos/imagens da página (09/12/2026): o Diretor vê a tela como demonstração, não só como texto.
+    const photos = (item.images ?? []).filter((box) => box.w * box.h < 0.7 * item.width * item.height).slice(0, 4);
+    const background = (item.images ?? []).some((box) => box.w * box.h >= 0.7 * item.width * item.height);
+    const visual = [...photos.map((box) => `foto x ${pct(box.x / item.width)}–${pct((box.x + box.w) / item.width)}, y ${pct(box.y / item.height)}–${pct((box.y + box.h) / item.height)}`), ...(background ? ["foto de fundo na página inteira"] : [])];
+    return `${item.key}: ${top.map((block) => `"${block.text.slice(0, 70)}${block.text.length > 70 ? "…" : ""}" (corpo ${Math.round(block.height)} px; x ${pct(block.box.x / item.width)}–${pct((block.box.x + block.box.w) / item.width)}, y ${pct(block.box.y / item.height)}–${pct((block.box.y + block.box.h) / item.height)})`).join("; ")}${visual.length ? ` · imagens: ${visual.join("; ")}` : ""}`;
   });
 }
 

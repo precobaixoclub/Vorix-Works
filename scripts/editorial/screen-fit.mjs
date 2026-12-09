@@ -59,7 +59,7 @@ export async function preflightScreen({ insert, capture, layout, fit, frame = { 
   const box = insert?.box ?? {};
   const planned = { w: Math.max(1, Number(box.w) * frame.w), h: Math.max(1, Number(box.h) * frame.h) };
   const essential = essentialOnCapture(insert?.essential, layout?.words ?? []);
-  const base = { capture: { width: capture.width, height: capture.height, devicePixelRatio: capture.devicePixelRatio ?? 1 }, region: insert?.crop, essential, words: layout?.words ?? [], elements: layout?.elements ?? [] };
+  const base = { capture: { width: capture.width, height: capture.height, devicePixelRatio: capture.devicePixelRatio ?? 1 }, region: insert?.crop, essential, words: layout?.words ?? [], elements: layout?.elements ?? [], images: layout?.images ?? [], ...(insert?.purpose ? { purpose: insert.purpose } : {}) };
   const first = (await fit({ ...base, viewport: planned }))?.plan;
   if (!first) return { ok: false, blocking: true, reason: "a conta da tela não respondeu (nada foi gasto)", essential, planned };
   if (first.ok) return { ok: true, plan: first, essential, planned, minShare: generatorMinShare(first, planned.w, frame.w) };

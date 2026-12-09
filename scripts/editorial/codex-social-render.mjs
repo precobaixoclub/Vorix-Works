@@ -1149,7 +1149,9 @@ export async function renderFinishedArt(request) {
   const gate = fidelity?.spec ? { ...evaluateFidelityGate(fidelity.spec, evidence), imageSha256: sha256Hex(jpeg) } : undefined;
   const preview = (await sharp(jpeg).resize({ width: 720 }).jpeg({ quality: 82 }).toBuffer()).toString("base64");
   // Trechos de tela real mostrados (para a revisão conferir a fidelidade no original).
-  const captures = request.captures ?? {};
+  // 09/12/2026 (RA-040c): as capturas chegam em base64 — sem converter, o sharp lia o texto como caminho de arquivo, o
+  // recorte falhava em silêncio e a revisão da arte pronta nunca recebia o trecho real da tela.
+  const captures = Object.fromEntries(Object.entries(request.captures ?? {}).map(([id, item]) => [id, { ...item, data: item?.data ? Buffer.from(item.data, "base64") : undefined }]));
   const shown = screens.filter((item) => captures[item.captureId]?.data && item.sourceRegion);
   const capturePreview = shown.length ? await cropSheet(shown.map((item) => ({ data: captures[item.captureId].data, region: item.sourceRegion, label: `tela real ${captures[item.captureId].key ?? item.captureId} — trecho ${item.sourceRegion.w}×${item.sourceRegion.h} px` }))) : undefined;
   const quality = {

@@ -930,7 +930,7 @@ function fullAdRuleLines({ products = [], captures = [] }) {
     products.length ? `references = as fotos oficiais que o gerador recebe (entre ${products.join(", ")}): só as que mostram o produto desta peça, até 3, a principal primeiro. ${PRODUCT_REFERENCE_RULE}` : `references = [] (não há foto oficial de produto).`,
     `TEXTO: tudo o que estiver escrito na imagem é o que você declarou no copy (título, apoio, chamada e os complementares em extras — selo, chamada secundária, elemento tipográfico, rótulos). Na direção, cite entre aspas só esses textos; frase que pede um texto fora do copy é retirada do pedido antes da geração (estampa do produto e tela real vêm do arquivo).`,
     `logo_corner = o canto que fica calmo para o logo oficial (aplicado depois pelo arquivo; se o texto ocupar esse canto, o motor usa outro canto livre). frame_offset = só vale se o gerador não puder entregar o formato final 4:5: a parte preferida do quadro (0 topo, 0.5 centro, 1 base) — o motor enquadra pelo texto lido, nunca cortando o essencial.`,
-    captures.length ? `screen_insert: só se a ideia mostrar a tela real — use=true com box (frações 0..1 do quadro final 4:5), material (${captures.join(", ")}), crop (frações da captura, mesma proporção do box), radius e essential (até 3 frases da captura que PROVAM a mensagem — copiadas do CONTEÚDO DAS TELAS: título da seção, frase do benefício, botão; o motor localiza cada uma na captura e as mantém INTEIRAS e LEGÍVEIS; frase que a captura não mostra para a peça antes de gastar). A largura da tela na peça (box.w × 1080 px) decide quanto da captura cabe legível (TAMANHO E LEGIBILIDADE DAS TELAS): página de computador inteira só numa tela grande; tela menor = trecho menor, centrado no essencial. A captura real é colada ali, exata (o motor ajusta o trecho ao tamanho real da tela desenhada sem cortar frase nem botão), e a direção pede só uma tela apagada/lisa nesse lugar. Sem tela: use=false (zeros, essential []).` : `screen_insert.use = false (zeros, essential []).`,
+    captures.length ? `screen_insert: só se a ideia mostrar a tela real — use=true com box (frações 0..1 do quadro final 4:5), material (${captures.join(", ")}), crop (frações da captura, mesma proporção do box), radius, purpose e essential. purpose = a FINALIDADE da tela nesta peça, pela intenção comercial (não por palavra da pauta): "demonstracao" quando a tela mostra a aparência e a experiência do produto (o público vê como fica — fotos, cards e o desenho da página fazem parte; o texto secundário pode ficar pequeno, como demonstração) ou "prova" quando a mensagem afirma uma função que só a tela comprova e que precisa ser LIDA (a mesma decisão do featureIsArgument). essential = as frases da captura que precisam ser lidas, copiadas do CONTEÚDO DAS TELAS: na demonstração, uma prova curta de relance (o título da seção ou um rótulo), nunca um parágrafo; na prova, até 3 frases da função (título, frase do benefício, botão). O motor localiza cada uma na captura e as mantém INTEIRAS e LEGÍVEIS, sem partir frase, botão nem foto; frase que a captura não mostra para a peça antes de gastar. A largura da tela na peça (box.w × 1080 px) decide quanto da captura cabe legível (TAMANHO E LEGIBILIDADE DAS TELAS): página de computador inteira só numa tela grande; tela menor = trecho menor, centrado no essencial. A captura real é colada ali, exata (o motor ajusta o trecho ao tamanho real da tela desenhada sem cortar frase nem botão), e a direção pede só uma tela apagada/lisa nesse lugar. Sem tela: use=false (zeros, purpose "demonstracao", essential []).` : `screen_insert.use = false (zeros, purpose "demonstracao", essential []).`,
     `O título da pauta ("Pauta: …") é rótulo interno de organização, e as sugestões de composição e de direção visual da pauta são opcionais: nenhum dos dois decide o conceito, a cena nem o texto da peça.`,
   ];
 }
@@ -954,7 +954,7 @@ const fullAdField = () => ({
   properties: {
     image_prompt: { type: "string" }, references: { type: "array", items: { type: "string" } },
     logo_corner: { type: "string", enum: ["top_left", "top_right", "bottom_left", "bottom_right"] }, frame_offset: { type: "number" },
-    screen_insert: { type: "object", additionalProperties: false, required: ["use", "material", "crop", "box", "radius", "essential"], properties: { use: { type: "boolean" }, material: { type: "string" }, crop: fraction, box: fraction, radius: { type: "integer" }, essential: { type: "array", items: { type: "string" } } } },
+    screen_insert: { type: "object", additionalProperties: false, required: ["use", "material", "crop", "box", "radius", "purpose", "essential"], properties: { use: { type: "boolean" }, material: { type: "string" }, crop: fraction, box: fraction, radius: { type: "integer" }, purpose: { type: "string", enum: ["demonstracao", "prova"] }, essential: { type: "array", items: { type: "string" } } } },
   },
 });
 
@@ -1287,6 +1287,14 @@ function screenSizeWords(share) {
   return ` A tela apagada precisa ser GRANDE no quadro: no mínimo cerca de ${pct}% da largura da imagem (o texto real da tela precisa ficar legível no celular) — o aparelho pode ser maior, nunca menor.`;
 }
 
+/**
+ * REFERÊNCIA DO CONTEÚDO DA TELA (D10, 09/12/2026 — PREPARADA, desligada: VORIX_SCREEN_REFERENCE=on). O gerador desenhava a
+ * tela às cegas: uma página clara e plana virava a maior mancha da peça, sem luz nem escala da cena. Com a chave, o trecho
+ * planejado da captura vai como a ÚLTIMA imagem anexada, só para a cena ao redor combinar com ele. Não provado sem geração
+ * real: o risco é o gerador desenhar o conteúdo na tela em vez de deixá-la apagada (a colagem continua sendo a captura real).
+ */
+export const SCREEN_REFERENCE_LINE = " A ÚLTIMA imagem anexada é o conteúdo real que será colado nessa tela depois: use-a só para a luz, a escala e a integração da cena ao redor (o brilho da tela, o tom, o reflexo nos objetos próximos) — NÃO desenhe esse conteúdo; a tela continua apagada.";
+
 const CORNER_PT = { top_left: "superior esquerdo", top_right: "superior direito", bottom_left: "inferior esquerdo", bottom_right: "inferior direito" };
 /** Região aproximada, em palavras, de um retângulo em frações (para a tela apagada — requisito do ativo, não layout). */
 function regionWords(box = {}) {
@@ -1301,7 +1309,7 @@ function regionWords(box = {}) {
  * escolha criativa — o texto exato aprovado, a área livre do logo oficial, a fidelidade do produto físico pelas
  * referências anexas, o espaço da tela real (quando declarado) e o recorte do formato. Devolve { prompt, removed }.
  */
-export function fullAdImageRequest({ direction, copy = {}, brandName, logoCorner, frameOffset, screenInsert, screenMinShare, products = [], palette = [], colorRoles, canvas, requiredTexts = [], mentions = [] }) {
+export function fullAdImageRequest({ direction, copy = {}, brandName, logoCorner, frameOffset, screenInsert, screenMinShare, screenReference = false, products = [], palette = [], colorRoles, canvas, requiredTexts = [], mentions = [] }) {
   const declared = declaredTexts(copy);
   const cleaned = cleanImageDirection(direction, { palette, requiredTexts, declared: declared.map((item) => item.text), mentions: [brandName, ...products, ...mentions].filter(Boolean), reproduces: products.length > 0 });
   const offset = Number.isFinite(Number(frameOffset)) ? Number(frameOffset) : 0.5;
@@ -1334,7 +1342,7 @@ export function fullAdImageRequest({ direction, copy = {}, brandName, logoCorner
     `- LOGO: não desenhe logotipo, marca nem assinatura; deixe o canto ${CORNER_PT[logoCorner] ?? "inferior direito"} limpo e calmo (cerca de um quarto da largura) — o logo oficial é aplicado depois.`,
     // ORIENTAÇÃO DO APARELHO (09/12/2026, RA-NOVA-2026-040): só a posição ia ao gerador — o Diretor planejou o celular em pé
     // e o gerador o desenhou deitado; a captura real não caberia. A tela APAGADA é preta e uniforme para a colagem achá-la.
-    screenInsert?.use ? `- TELA: ${regionWords(screenInsert.box)}, ${screenShapeWords(screenOrientation(screenInsert.box))} APAGADA: preta, lisa e uniforme, vista de frente, sem reflexo, sem interface desenhada e com as bordas bem definidas — a tela real é aplicada depois exatamente sobre ela.${screenSizeWords(screenMinShare)}` : "- Não desenhe interface de software, site ou tela com conteúdo.",
+    screenInsert?.use ? `- TELA: ${regionWords(screenInsert.box)}, ${screenShapeWords(screenOrientation(screenInsert.box))} APAGADA: preta, lisa e uniforme, vista de frente, sem reflexo, sem interface desenhada e com as bordas bem definidas — a tela real é aplicada depois exatamente sobre ela.${screenSizeWords(screenMinShare)}${screenReference ? SCREEN_REFERENCE_LINE : ""}` : "- Não desenhe interface de software, site ou tela com conteúdo.",
   ]);
   return { prompt, removed: cleaned.removed, undeclared: cleaned.undeclared, printTexts: cleaned.printTexts, normalized: cleaned.normalized, declared };
 }
@@ -1370,7 +1378,7 @@ export const fullAdSchema = {
   properties: {
     concept: conceptSchema, copy: copySchema, image: { type: "string" },
     logo_corner: { type: "string", enum: ["top_left", "top_right", "bottom_left", "bottom_right"] }, frame_offset: { type: "number" },
-    screen_insert: { type: "object", additionalProperties: false, required: ["use", "material", "crop", "box", "radius", "essential"], properties: { use: { type: "boolean" }, material: { type: "string" }, crop: fraction, box: fraction, radius: { type: "integer" }, essential: { type: "array", items: { type: "string" } } } },
+    screen_insert: { type: "object", additionalProperties: false, required: ["use", "material", "crop", "box", "radius", "purpose", "essential"], properties: { use: { type: "boolean" }, material: { type: "string" }, crop: fraction, box: fraction, radius: { type: "integer" }, purpose: { type: "string", enum: ["demonstracao", "prova"] }, essential: { type: "array", items: { type: "string" } } } },
     decisions: { type: "array", items: { type: "string" } },
   },
 };

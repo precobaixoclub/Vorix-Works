@@ -138,3 +138,85 @@ test("G3 nível de raciocínio: --effort só quando pedido e válido (padrão do
   assert.deepEqual(claudeArgs({ schema, effort: "high", model: "sonnet" }).slice(-4), ["--effort", "high", "--model", "sonnet"]);
   assert.equal(claudeArgs({ schema, effort: "turbo" }).includes("--effort"), false);
 });
+
+// ── G4 (D8/D9): a tela como demonstração; fotos da captura protegidas; revisão recebe o trecho real ─────────────────────
+const sharpLib = (await import("sharp")).default;
+const L = await import("../dist/application/creative-engine/layout-spec.js");
+const { imageRegions } = await import("../scripts/editorial/art-studio/imgtool.mjs");
+const { essentialOnCapture } = await import("../scripts/editorial/screen-fit.mjs");
+const HISTORIA = JSON.parse(readFileSync(new URL("./fixtures/screen-fit/captura-ra-historia.json", import.meta.url), "utf8"));
+// Foto da captura da história medida por imageRegions na captura real (x 0,02–0,485; y 0–0,872 da página 2560×1600).
+const PHOTO = { x: 51, y: 0, w: 1190, h: 1395 };
+const VIEWPORT_040C = { w: 886, h: 594 }; // tela planejada pelo Diretor na RA-040c (box 0,82 × 0,44 do quadro)
+const CROP_040C = { x: 0.28, y: 0.05, w: 0.7, h: 0.75 };
+const ESSENTIAL_040C = ["O acaso nos apresentou. A vida fez o resto.", "Nos conhecemos na faculdade em 2018, entre trabalhos"];
+const partsPhoto = (crop) => !(crop.x >= PHOTO.x + PHOTO.w || crop.x + crop.w <= PHOTO.x) && !(crop.x <= PHOTO.x && crop.x + crop.w >= PHOTO.x + PHOTO.w);
+const plan040c = (extra = {}, texts = ESSENTIAL_040C) => L.planScreenInsert({ capture: HISTORIA.capture, viewport: VIEWPORT_040C, region: CROP_040C, essential: essentialOnCapture(texts, HISTORIA.words), words: HISTORIA.words, elements: HISTORIA.elements, ...extra });
+
+test("G4 imageRegions: acha a foto e ignora texto, fundo liso e card de cor lisa", async () => {
+  const W = 800, H = 500;
+  const data = Buffer.alloc(W * H * 3);
+  for (let y = 0; y < H; y += 1) for (let x = 0; x < W; x += 1) {
+    const p = (y * W + x) * 3;
+    let c = [250, 245, 240];
+    if (x >= 40 && x < 340 && y >= 40 && y < 340) { const t = (x - 40) / 300, u = (y - 40) / 300; c = [Math.round(60 + 150 * t + 30 * Math.sin(y / 7)), Math.round(40 + 120 * u + 25 * Math.cos(x / 9)), Math.round(90 + 60 * Math.sin((x + y) / 13))]; }
+    else if (x >= 420 && x < 760 && y >= 60 && y < 300 && (y % 24) < 9 && (x % 11) < 7) c = [40, 40, 40];
+    else if (x >= 420 && x < 700 && y >= 360 && y < 460) c = [180, 80, 110];
+    data[p] = c[0]; data[p + 1] = c[1]; data[p + 2] = c[2];
+  }
+  const found = imageRegions(data, W, H);
+  assert.equal(found.length, 1, JSON.stringify(found));
+  assert.ok(Math.abs(found[0].x - 40) <= 8 && Math.abs(found[0].y - 40) <= 8 && Math.abs(found[0].w - 300) <= 16 && Math.abs(found[0].h - 300) <= 16, JSON.stringify(found[0]));
+});
+
+test("G4 planejador (captura real da RA-040c): sem fotos o trecho partia a foto do casal; com fotos, não parte; sem finalidade nada muda", () => {
+  const before = plan040c();
+  assert.equal(before.ok, true);
+  assert.equal(partsPhoto(before.crop), true, "o trecho de 09/12 passava pelo rosto do noivo");
+  assert.deepEqual(plan040c({ purpose: undefined, images: [] }), before, "sem fotos nem finalidade = o comportamento de antes");
+  const protectedPlan = plan040c({ images: [PHOTO] });
+  assert.equal(protectedPlan.ok, true, protectedPlan.reason);
+  assert.equal(partsPhoto(protectedPlan.crop), false, JSON.stringify(protectedPlan.crop));
+  // Foto de fundo (página inteira) não vira restrição de corte.
+  assert.deepEqual(plan040c({ images: [{ x: 0, y: 0, w: HISTORIA.capture.width, h: HISTORIA.capture.height }] }).crop, before.crop);
+});
+
+test("G4 demonstração: essencial curto de relance pede tela bem menor do gerador que a leitura do parágrafo; a régua do essencial é a mesma", () => {
+  const proof = plan040c({ images: [PHOTO] });
+  const demo = plan040c({ images: [PHOTO], purpose: "demonstracao" }, [ESSENTIAL_040C[0]]);
+  assert.equal(demo.ok, true, demo.reason);
+  assert.equal(demo.fullyLegible, false, "o texto secundário fica como demonstração");
+  assert.ok(demo.essentialTextPx >= L.MIN_INTERFACE_TEXT_PX, `essencial ${demo.essentialTextPx}`);
+  assert.ok(demo.minViewportWidth < proof.minViewportWidth * 0.6, `${demo.minViewportWidth} × ${proof.minViewportWidth}`);
+  assert.equal(partsPhoto(demo.crop), false);
+});
+
+test("G4 revisão da arte pronta recebe o trecho real da tela (as capturas chegam em base64)", async () => {
+  const { renderFinishedArt } = await import("../scripts/editorial/codex-social-render.mjs");
+  const art = (await sharpLib({ create: { width: 1080, height: 1350, channels: 3, background: "#f4efe9" } }).png().toBuffer()).toString("base64");
+  const capture = (await sharpLib({ create: { width: 800, height: 500, channels: 3, background: "#ffffff" } }).png().toBuffer()).toString("base64");
+  const result = await renderFinishedArt({ finishedArt: { image: art, operation: "ai_generation", archetype: "peca_completa_ia", screens: [{ captureId: "S1", rect: { x: 140, y: 300, w: 800, h: 500 }, scale: 1, sourceRegion: { x: 0, y: 0, w: 400, h: 250 } }], logo: { ok: true }, text: {} },
+    captures: { S1: { data: capture, key: "S1" } } });
+  assert.ok(result.capturePreview, "sem o trecho, a revisão julgava a tela sem o original");
+});
+
+test("G4 Diretor: finalidade da tela no esquema da peça completa e na instrução (intenção comercial, não palavra da pauta)", async () => {
+  const { fullAdDirectorSchema, fullAdDirectorLines } = await import("../scripts/editorial/design-studio.mjs");
+  const insert = fullAdDirectorSchema.properties.screen_insert;
+  assert.ok(insert.required.includes("purpose"));
+  assert.deepEqual(insert.properties.purpose.enum, ["demonstracao", "prova"]);
+  const lines = fullAdDirectorLines({ captures: ["S1"], products: [] }).join("\n");
+  assert.match(lines, /purpose = a FINALIDADE da tela nesta peça, pela intenção comercial/);
+  assert.match(lines, /na demonstração, uma prova curta de relance .*nunca um parágrafo/);
+});
+
+test("G4 D10 (preparado, desligado): a referência da tela só entra com a chave e mantém a tela apagada", async () => {
+  const { fullAdImageRequest, SCREEN_REFERENCE_LINE } = await import("../scripts/editorial/design-studio.mjs");
+  const base = { direction: "Mesa de café com notebook.", copy: { headline: "Título" }, brandName: "Marca", logoCorner: "bottom_right", screenInsert: { use: true, box: { x: 0.1, y: 0.3, w: 0.6, h: 0.35 } } };
+  assert.equal(fullAdImageRequest(base).prompt.includes(SCREEN_REFERENCE_LINE), false);
+  const on = fullAdImageRequest({ ...base, screenReference: true }).prompt;
+  assert.ok(on.includes(SCREEN_REFERENCE_LINE));
+  assert.match(on, /APAGADA/);
+  assert.match(SCREEN_REFERENCE_LINE, /NÃO desenhe esse conteúdo/);
+  assert.equal(readFileSync(new URL("../scripts/editorial/codex-social-schedule.mjs", import.meta.url), "utf8").includes('process.env.VORIX_SCREEN_REFERENCE === "on"'), true, "só liga por chave explícita");
+});

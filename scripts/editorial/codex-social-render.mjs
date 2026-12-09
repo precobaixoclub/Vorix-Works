@@ -1127,7 +1127,9 @@ export async function renderFinishedArt(request) {
     const measured = await measureScreen(jpeg, rect);
     // Corpo do texto da interface na arte: 13 px CSS × densidade da captura × escala (mesma conta do compositor).
     const renderedTextPx = Number.isFinite(focal.scale) ? 13 * (focal.devicePixelRatio ?? 1) * focal.scale : undefined;
-    evidence.screen = { composited: true, captureId: focal.captureId, luminanceStd: measured.luminanceStd, edgeDensity: measured.edgeDensity, legibilityScale: focal.scale, ...(renderedTextPx ? { renderedTextPx } : {}), captureFeature: focal.feature, ...(focal.sourceRegion ? { sourceRegion: focal.sourceRegion } : {}) };
+    evidence.screen = { composited: true, captureId: focal.captureId, luminanceStd: measured.luminanceStd, edgeDensity: measured.edgeDensity, legibilityScale: focal.scale, ...(renderedTextPx ? { renderedTextPx } : {}), captureFeature: focal.feature, ...(focal.sourceRegion ? { sourceRegion: focal.sourceRegion } : {}),
+      // Texto essencial medido no trecho planejado (peça completa): o Gate distingue essencial de demonstrativo.
+      ...(Number.isFinite(focal.essentialTextPx) ? { essentialTextPx: focal.essentialTextPx } : {}), ...(typeof focal.essentialComplete === "boolean" ? { essentialComplete: focal.essentialComplete, essential: (focal.essential ?? []).map(String).slice(0, 4) } : {}) };
   }
   // Peça completa (09/12/2026): produto FOTOGRAFADO DE NOVO pelo gerador a partir das fotos oficiais anexadas — não é
   // composição (não há pixels da foto), e a fidelidade é decidida pela revisão visual (fidelity.aiReview).

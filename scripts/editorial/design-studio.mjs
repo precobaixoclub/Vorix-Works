@@ -905,13 +905,15 @@ export function fullAdPrompt({ pkgText, brandName, inventory, fixes = [], previo
  * monta o pedido final (fullAdImageRequest): direção limpa de coordenadas + requisitos fixos (texto exato, área do logo,
  * fidelidade do produto, formato), sem que o raciocínio precise repeti-los.
  */
-export function fullAdDirectorPrompt({ pkgText, brandName, inventory, fixes = [], previous = false, prior }) {
+export function fullAdDirectorPrompt({ pkgText, brandName, inventory, fixes = [], previous = false, prior, screenLines = [] }) {
   const products = inventory.products.map((item) => item.key ?? item.file);
   return list([
     `Você é o DIRETOR DE ARTE de uma grande agência. Vai dirigir UM anúncio de feed COMPLETO para ${brandName}, que será GERADO por um modelo de imagem (GPT Image) a partir da DIREÇÃO PUBLICITÁRIA que você escrever.`,
     pkgText,
     prior?.image_prompt ? `DIREÇÃO DA VERSÃO ANTERIOR (base desta correção): ${String(prior.image_prompt).slice(0, 2500)}` : "",
     ...fullAdRuleLines({ products, captures: inventory.captures.map((item) => item.key ?? item.file) }),
+    // TELA REAL NA CORREÇÃO/REFAÇÃO (09/12/2026): o mesmo tamanho, legibilidade e conteúdo medidos que o Diretor recebeu.
+    ...screenLines,
     `IMAGENS ANEXAS A VOCÊ (na ordem): ${[...inventory.captures.map((item) => `${item.file} (tela real: ${item.label ?? item.key})`), ...inventory.products.map((item) => `${item.file} (foto oficial do produto)`), "logo oficial (só para conhecer a marca)", ...inventory.references.map((item) => `${item.file} (referência de excelência — nível, não modelo)`)].join(" | ")}${previous ? " | por último: a versão anterior" : ""}.`,
     fixes.length ? `CORREÇÃO DESTA RODADA (revisão da versão anterior): ${fixes.slice(0, 8).join(" | ")} — a direção corrige isso sem perder o que estava bom.` : "",
     `Não leia arquivos nem habilidades. Responda JSON: concept, copy (o texto exato), image_prompt (a direção publicitária), references, logo_corner, screen_insert, frame_offset (0..1), decisions.`,
@@ -928,7 +930,7 @@ function fullAdRuleLines({ products = [], captures = [] }) {
     products.length ? `references = as fotos oficiais que o gerador recebe (entre ${products.join(", ")}): só as que mostram o produto desta peça, até 3, a principal primeiro. ${PRODUCT_REFERENCE_RULE}` : `references = [] (não há foto oficial de produto).`,
     `TEXTO: tudo o que estiver escrito na imagem é o que você declarou no copy (título, apoio, chamada e os complementares em extras — selo, chamada secundária, elemento tipográfico, rótulos). Na direção, cite entre aspas só esses textos; frase que pede um texto fora do copy é retirada do pedido antes da geração (estampa do produto e tela real vêm do arquivo).`,
     `logo_corner = o canto que fica calmo para o logo oficial (aplicado depois pelo arquivo; se o texto ocupar esse canto, o motor usa outro canto livre). frame_offset = só vale se o gerador não puder entregar o formato final 4:5: a parte preferida do quadro (0 topo, 0.5 centro, 1 base) — o motor enquadra pelo texto lido, nunca cortando o essencial.`,
-    captures.length ? `screen_insert: só se a ideia mostrar a tela real — use=true com box (frações 0..1 do quadro final 4:5), material (${captures.join(", ")}), crop (frações da captura, mesma proporção do box) e radius; a captura real é colada ali, exata, e a direção pede só uma tela apagada/lisa nesse lugar. Sem tela: use=false (zeros).` : `screen_insert.use = false (zeros).`,
+    captures.length ? `screen_insert: só se a ideia mostrar a tela real — use=true com box (frações 0..1 do quadro final 4:5), material (${captures.join(", ")}), crop (frações da captura, mesma proporção do box), radius e essential (até 3 frases da captura que PROVAM a mensagem — copiadas do CONTEÚDO DAS TELAS: título da seção, frase do benefício, botão; o motor localiza cada uma na captura e as mantém INTEIRAS e LEGÍVEIS; frase que a captura não mostra para a peça antes de gastar). A largura da tela na peça (box.w × 1080 px) decide quanto da captura cabe legível (TAMANHO E LEGIBILIDADE DAS TELAS): página de computador inteira só numa tela grande; tela menor = trecho menor, centrado no essencial. A captura real é colada ali, exata (o motor ajusta o trecho ao tamanho real da tela desenhada sem cortar frase nem botão), e a direção pede só uma tela apagada/lisa nesse lugar. Sem tela: use=false (zeros, essential []).` : `screen_insert.use = false (zeros, essential []).`,
     `O título da pauta ("Pauta: …") é rótulo interno de organização, e as sugestões de composição e de direção visual da pauta são opcionais: nenhum dos dois decide o conceito, a cena nem o texto da peça.`,
   ];
 }
@@ -952,7 +954,7 @@ const fullAdField = () => ({
   properties: {
     image_prompt: { type: "string" }, references: { type: "array", items: { type: "string" } },
     logo_corner: { type: "string", enum: ["top_left", "top_right", "bottom_left", "bottom_right"] }, frame_offset: { type: "number" },
-    screen_insert: { type: "object", additionalProperties: false, required: ["use", "material", "crop", "box", "radius"], properties: { use: { type: "boolean" }, material: { type: "string" }, crop: fraction, box: fraction, radius: { type: "integer" } } },
+    screen_insert: { type: "object", additionalProperties: false, required: ["use", "material", "crop", "box", "radius", "essential"], properties: { use: { type: "boolean" }, material: { type: "string" }, crop: fraction, box: fraction, radius: { type: "integer" }, essential: { type: "array", items: { type: "string" } } } },
   },
 });
 
@@ -1204,6 +1206,18 @@ function screenShapeWords(shape) {
   return "uma tela quase quadrada";
 }
 
+/**
+ * TAMANHO MÍNIMO DA TELA para o gerador (09/12/2026, RA-NOVA-2026-040b: planejada com 821 px, desenhada com 633 px — o texto
+ * real caiu para 7,5 px). Não é coordenada nem caixa: a largura mínima da tela acesa, em proporção do quadro, para o
+ * trecho real planejado continuar legível (vem de planScreenInsert.minViewportWidth).
+ */
+function screenSizeWords(share) {
+  const value = Number(share);
+  if (!(value > 0)) return "";
+  const pct = Math.min(95, Math.ceil(value * 100));
+  return ` A tela apagada precisa ser GRANDE no quadro: no mínimo cerca de ${pct}% da largura da imagem (o texto real da tela precisa ficar legível no celular) — o aparelho pode ser maior, nunca menor.`;
+}
+
 const CORNER_PT = { top_left: "superior esquerdo", top_right: "superior direito", bottom_left: "inferior esquerdo", bottom_right: "inferior direito" };
 /** Região aproximada, em palavras, de um retângulo em frações (para a tela apagada — requisito do ativo, não layout). */
 function regionWords(box = {}) {
@@ -1218,7 +1232,7 @@ function regionWords(box = {}) {
  * escolha criativa — o texto exato aprovado, a área livre do logo oficial, a fidelidade do produto físico pelas
  * referências anexas, o espaço da tela real (quando declarado) e o recorte do formato. Devolve { prompt, removed }.
  */
-export function fullAdImageRequest({ direction, copy = {}, brandName, logoCorner, frameOffset, screenInsert, products = [], palette = [], colorRoles, canvas, requiredTexts = [], mentions = [] }) {
+export function fullAdImageRequest({ direction, copy = {}, brandName, logoCorner, frameOffset, screenInsert, screenMinShare, products = [], palette = [], colorRoles, canvas, requiredTexts = [], mentions = [] }) {
   const declared = declaredTexts(copy);
   const cleaned = cleanImageDirection(direction, { palette, requiredTexts, declared: declared.map((item) => item.text), mentions: [brandName, ...products, ...mentions].filter(Boolean), reproduces: products.length > 0 });
   const offset = Number.isFinite(Number(frameOffset)) ? Number(frameOffset) : 0.5;
@@ -1251,7 +1265,7 @@ export function fullAdImageRequest({ direction, copy = {}, brandName, logoCorner
     `- LOGO: não desenhe logotipo, marca nem assinatura; deixe o canto ${CORNER_PT[logoCorner] ?? "inferior direito"} limpo e calmo (cerca de um quarto da largura) — o logo oficial é aplicado depois.`,
     // ORIENTAÇÃO DO APARELHO (09/12/2026, RA-NOVA-2026-040): só a posição ia ao gerador — o Diretor planejou o celular em pé
     // e o gerador o desenhou deitado; a captura real não caberia. A tela APAGADA é preta e uniforme para a colagem achá-la.
-    screenInsert?.use ? `- TELA: ${regionWords(screenInsert.box)}, ${screenShapeWords(screenOrientation(screenInsert.box))} APAGADA: preta, lisa e uniforme, vista de frente, sem reflexo, sem interface desenhada e com as bordas bem definidas — a tela real é aplicada depois exatamente sobre ela.` : "- Não desenhe interface de software, site ou tela com conteúdo.",
+    screenInsert?.use ? `- TELA: ${regionWords(screenInsert.box)}, ${screenShapeWords(screenOrientation(screenInsert.box))} APAGADA: preta, lisa e uniforme, vista de frente, sem reflexo, sem interface desenhada e com as bordas bem definidas — a tela real é aplicada depois exatamente sobre ela.${screenSizeWords(screenMinShare)}` : "- Não desenhe interface de software, site ou tela com conteúdo.",
   ]);
   return { prompt, removed: cleaned.removed, undeclared: cleaned.undeclared, printTexts: cleaned.printTexts, normalized: cleaned.normalized, declared };
 }
@@ -1287,7 +1301,7 @@ export const fullAdSchema = {
   properties: {
     concept: conceptSchema, copy: copySchema, image: { type: "string" },
     logo_corner: { type: "string", enum: ["top_left", "top_right", "bottom_left", "bottom_right"] }, frame_offset: { type: "number" },
-    screen_insert: { type: "object", additionalProperties: false, required: ["use", "material", "crop", "box", "radius"], properties: { use: { type: "boolean" }, material: { type: "string" }, crop: fraction, box: fraction, radius: { type: "integer" } } },
+    screen_insert: { type: "object", additionalProperties: false, required: ["use", "material", "crop", "box", "radius", "essential"], properties: { use: { type: "boolean" }, material: { type: "string" }, crop: fraction, box: fraction, radius: { type: "integer" }, essential: { type: "array", items: { type: "string" } } } },
     decisions: { type: "array", items: { type: "string" } },
   },
 };
@@ -1306,7 +1320,7 @@ fullAdDirectorSchema.required = [...fullAdDirectorSchema.required, "references"]
  * logo oficial pela luminância do canto. Devolve as operações para o imgtool (caminhos relativos a `root`) e a leitura da
  * evidência a partir dos resultados.
  */
-export function fullAdOps({ raw, answer, inventory, kitPublic, out, frame }) {
+export function fullAdOps({ raw, answer, inventory, kitPublic, out, frame, screen, logo }) {
   const clamp = (value) => Math.min(1, Math.max(0, Number(value)));
   const fit = join(out, "enquadrada.png");
   // ENQUADRAMENTO PLANEJADO (10/12/2026): com o plano (framing.mjs) — redução pura quando a geração já está em 4:5, recorte
@@ -1317,7 +1331,14 @@ export function fullAdOps({ raw, answer, inventory, kitPublic, out, frame }) {
   let base = fit;
   const insert = answer.screen_insert?.use ? answer.screen_insert : undefined;
   const capture = insert ? screenInsertCapture(insert, inventory.captures) : undefined;
-  if (capture) {
+  if (capture && screen?.snap?.found && screen?.plan?.ok) {
+    // TELA PLANEJADA NA TELA REAL DESENHADA (09/12/2026, RA-NOVA-2026-040b): a tela apagada já foi localizada e medida e o
+    // trecho da captura foi escolhido para ESSE tamanho (planScreenInsert: essencial inteiro e legível, nada partido).
+    ops.push({ op: "paste", in: fit, out: join(out, "tela.png"), src: join(kitPublic, capture.file), crop: screen.plan.region, box: screen.snap.box, radius: screen.snap.radius });
+    base = join(out, "tela.png");
+  } else if (capture && screen) {
+    // Plano feito e reprovado (tela desenhada pequena demais ou essencial fora): nada é colado — sem tela ilegível.
+  } else if (capture) {
     const box = { x: clamp(insert.box.x), y: clamp(insert.box.y), w: clamp(insert.box.w), h: clamp(insert.box.h) };
     // ENCAIXE NA TELA DESENHADA (09/12/2026, RA-NOVA-2026-040): o gerador desenha o aparelho onde a cena pede, não no
     // retângulo exato — a colagem localiza a tela apagada da orientação planejada e cola ali; sem ela, não cola nada.
@@ -1325,23 +1346,36 @@ export function fullAdOps({ raw, answer, inventory, kitPublic, out, frame }) {
     ops.push({ op: "paste", in: fit, out: join(out, "tela.png"), src: join(kitPublic, capture.file), crop: insert.crop, box, radius: insert.radius, ...(shape ? { snap: { orientation: shape.orientation, required: true } } : {}) });
     base = join(out, "tela.png");
   }
+  if (logo?.auto) {
+    // LOGO NO MELHOR LUGAR MEDIDO (09/12/2026): lógica oficial do render (versão pelo contraste real, negativo/monocromático
+    // da própria logo quando preciso), num lugar da borda fora do texto e da tela, com fundo calmo. Sem placa nem caixa.
+    const official = inventory.logos.filter((item) => !item.trimmedFrom).map((item) => ({ file: join(kitPublic, item.file), variant: item.variant ?? (item.derived ? "NEGATIVE" : "PRIMARY"), backgrounds: item.backgrounds ?? [] }));
+    ops.push({ op: "logo", placement: "auto", in: base, out: join(out, "final.png"), corner: answer.logo_corner, width: 230, margin: 54, logos: official, avoid: logo.avoid ?? [], ...(logo.fixed ? { fixed: logo.fixed } : {}), logoConfig: logo.logoConfig ?? {} });
+    return { ops, capture };
+  }
   const logos = inventory.logos.map((item) => ({ file: join(kitPublic, item.file), backgrounds: item.backgrounds?.length ? item.backgrounds : ["LIGHT"] }));
   ops.push({ op: "logo", in: base, out: join(out, "final.png"), corner: answer.logo_corner, width: 230, margin: 54, logos });
   return { ops, capture };
 }
 
 /** Evidência da peça completa a partir dos resultados do imgtool (colagem medida e logo aplicado). */
-export function fullAdEvidence(results, capture, { product } = {}) {
+export function fullAdEvidence(results, capture, { product, plan } = {}) {
   const paste = capture ? results.find((item) => item.box && item.crop) : undefined;
   const logo = results.at(-1);
   // Escala da tela na arte = px da arte por px da captura (a colagem usa "cover": vale o maior fator).
+  const scale = paste ? Math.max(paste.box.width / paste.crop.width, paste.box.height / paste.crop.height) : 0;
+  // Texto ESSENCIAL medido (planScreenInsert): corpo lido por OCR na captura × escala REAL da colagem; inteiro = todo o
+  // essencial dentro do trecho e nada partido. Vai ao Gate (essencial ≥ 12 px; demonstrativo menor vira aviso).
+  const essentialHeight = plan?.essentialTextPx && plan?.zoom ? plan.essentialTextPx / plan.zoom : undefined;
+  const essential = plan && paste ? { ...(essentialHeight ? { essentialTextPx: Math.round(essentialHeight * scale * 10) / 10 } : {}), essentialComplete: plan.essential.every((item) => item.inside) && !plan.cut.length, essential: plan.essential.map((item) => item.text.slice(0, 80)) } : {};
   const screens = paste ? [{ captureId: capture.id, key: capture.key, rect: { x: paste.box.left, y: paste.box.top, w: paste.box.width, h: paste.box.height },
-    scale: Math.max(paste.box.width / paste.crop.width, paste.box.height / paste.crop.height), devicePixelRatio: capture.devicePixelRatio ?? 1, feature: capture.feature,
-    sourceRegion: { x: paste.crop.left, y: paste.crop.top, w: paste.crop.width, h: paste.crop.height } }] : [];
+    scale, devicePixelRatio: capture.devicePixelRatio ?? 1, feature: capture.feature,
+    sourceRegion: { x: paste.crop.left, y: paste.crop.top, w: paste.crop.width, h: paste.crop.height }, ...essential }] : [];
   // PRODUTO FÍSICO (09/12/2026): as fotos oficiais EFETIVAMENTE anexadas ao pedido (referência enviada). A fidelidade é
   // outra coisa — decidida pela revisão visual contra a foto (o Gate não a dá por comprovada só porque a foto foi enviada).
   const productEvidence = product?.referenceIds?.length ? { generated: true, referenceIds: product.referenceIds, ...(product.productCode ? { productCode: product.productCode } : {}), ...(product.variantLabel ? { variantLabel: product.variantLabel } : {}) } : undefined;
-  return { screens, ...(productEvidence ? { product: productEvidence } : {}), logo: { ok: Boolean(logo?.box), rect: logo?.box ? { x: logo.box.x, y: logo.box.y, w: logo.box.w, h: logo.box.h } : undefined, detail: logo?.variant ? `versão ${logo.variant.split("/").pop()} (luminância do canto ${logo.lum})` : undefined } };
+  return { screens, ...(productEvidence ? { product: productEvidence } : {}), logo: { ok: Boolean(logo?.box), rect: logo?.box ? { x: logo.box.x, y: logo.box.y, w: logo.box.w, h: logo.box.h } : undefined, detail: logo?.placement ? `versão ${String(logo.variant).split("/").pop()}${logo.treatment && logo.treatment !== "none" ? ` (${logo.treatment === "mono" ? "monocromática" : logo.treatment === "negative" ? "negativo" : logo.treatment})` : ""} em ${logo.placement.chosen} — ${logo.placement.why}; fundo ${logo.placement.complexity ?? "?"} de complexidade${logo.logoCheck?.ok === false ? `; ${(logo.warnings ?? []).join("; ")}` : ""}` : logo?.variant ? `versão ${logo.variant.split("/").pop()} (luminância do canto ${logo.lum})` : undefined,
+    ...(logo?.placement ? { placement: logo.placement.chosen, calm: logo.placement.calm === true, contrastOk: logo.logoCheck?.ok !== false } : {}) } };
 }
 
 /** Texto desenhado pelo gerador conferido por OCR: o que falta do texto aprovado (palavras ≥ 3 letras). */

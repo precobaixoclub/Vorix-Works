@@ -50,17 +50,27 @@ export async function loadRecordedRun(dir, { readFileImpl = readFile, readdirImp
  * ordem, uma vez cada. Etapa sem resposta gravada → erro "RETOMADA:" (nenhuma chamada nova; a etapa fica sem resposta).
  * `transform(step, output)`: ajuste declarado sobre a resposta (ex.: autorização de texto do cliente), registrado à parte.
  */
-export function recordedProvider(recorded, { transform } = {}) {
+export function recordedProvider(recorded, { transform, live } = {}) {
   const used = new Set();
   const log = [];
   let calls = 0;
   return {
-    server: true, resumed: true,
-    get calls() { return calls; },
-    get remaining() { return 0; },
+    server: true, resumed: true, ...(live ? { recompose: true } : {}),
+    get calls() { return calls + (live?.calls ?? 0); },
+    get remaining() { return live ? live.remaining : 0; },
     log,
-    async ask({ step }) {
+    async ask(args) {
+      const { step } = args;
       const record = recorded.responses.find((item, position) => item.step === step && !used.has(position));
+      // RECOMPOSIÇÃO (09/12/2026, RA-NOVA-2026-040b): a arte é NOVA (mesma imagem original, montagem corrigida) — a revisão
+      // gravada não vale para ela; etapa sem resposta gravada (as revisões) é feita AO VIVO pelo provedor da execução.
+      // Diretor e texto continuam os gravados; a imagem continua a original (recordedImage — o gerador nunca é chamado).
+      if (!record && live) {
+        const res = await live.ask(args);
+        const meta = { ...res.meta, live: true };
+        log.push(meta);
+        return { output: res.output, meta };
+      }
       if (!record) throw new Error(`RETOMADA: etapa "${step}" sem resposta gravada em ${recorded.runId} — nenhuma chamada de IA nova nesta retomada`);
       used.add(recorded.responses.indexOf(record));
       calls += 1;

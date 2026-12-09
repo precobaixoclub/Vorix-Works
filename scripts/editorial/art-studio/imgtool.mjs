@@ -75,7 +75,155 @@ export function locateScreen(gray, width, height, { box, orientation, thresholds
   return { found: true, rect, box: { x: rect.x / width, y: rect.y / height, w: rect.w / width, h: rect.h / height }, radius, fill: best.fill, orientation: best.orientation, aspect: best.aspect, dark: best.dark };
 }
 
+/**
+ * CONTROLES DA INTERFACE REAL (09/12/2026, RA-NOVA-2026-040): botões, selos e campos são áreas de cor sólida com texto
+ * dentro — o OCR muitas vezes não lê o texto claro sobre o botão, e o recorte da tela não pode partir um botão ao meio.
+ * Acha as áreas de cor uniforme com forma de controle (retângulo cheio, proporção de botão, com rótulo dentro, cor
+ * diferente do entorno). Pura (RGB cru) — testada. Caixas em px da captura.
+ */
+export function uiElements(rgb, width, height, { channels = 3, tolerance = 22, minW = 48, minH = 20 } = {}) {
+  const n = width * height;
+  const label = new Int32Array(n).fill(-1);
+  const stack = new Int32Array(n);
+  const found = [];
+  const color = (p) => [rgb[p * channels], rgb[p * channels + 1], rgb[p * channels + 2]];
+  const near = (p, c) => Math.abs(rgb[p * channels] - c[0]) + Math.abs(rgb[p * channels + 1] - c[1]) + Math.abs(rgb[p * channels + 2] - c[2]) <= tolerance;
+  let id = 0;
+  for (let start = 0; start < n; start += 1) {
+    if (label[start] >= 0) continue;
+    const seed = color(start);
+    let top = 0, area = 0, minX = width, minY = height, maxX = -1, maxY = -1;
+    stack[top++] = start; label[start] = id;
+    while (top) {
+      const p = stack[--top];
+      area += 1;
+      const x = p % width, y = (p - x) / width;
+      if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y;
+      if (x > 0 && label[p - 1] < 0 && near(p - 1, seed)) { label[p - 1] = id; stack[top++] = p - 1; }
+      if (x < width - 1 && label[p + 1] < 0 && near(p + 1, seed)) { label[p + 1] = id; stack[top++] = p + 1; }
+      if (y > 0 && label[p - width] < 0 && near(p - width, seed)) { label[p - width] = id; stack[top++] = p - width; }
+      if (y < height - 1 && label[p + width] < 0 && near(p + width, seed)) { label[p + width] = id; stack[top++] = p + width; }
+    }
+    const w = maxX - minX + 1, h = maxY - minY + 1;
+    const current = id;
+    id += 1;
+    if (w < minW || h < minH || h > height * 0.14 || w > width * 0.6 || w / h < 1.2 || w / h > 16) continue;
+    if (minX === 0 || minY === 0 || maxX === width - 1 || maxY === height - 1) continue;
+    const fill = area / (w * h);
+    // Rótulo dentro: pixels da caixa que não são da cor do controle (texto, ícone). Botão vazio ou mancha cheia de furos não serve.
+    const inner = 1 - fill;
+    if (fill < 0.55 || inner < 0.02 || inner > 0.45) continue;
+    // Entorno (anel de 4 px fora da caixa) de outra cor: é um controle destacado, não um pedaço do fundo.
+    let ring = 0, other = 0;
+    for (let x = Math.max(0, minX - 4); x <= Math.min(width - 1, maxX + 4); x += 2) for (const y of [Math.max(0, minY - 4), Math.min(height - 1, maxY + 4)]) { ring += 1; if (!near(y * width + x, seed)) other += 1; }
+    for (let y = Math.max(0, minY - 4); y <= Math.min(height - 1, maxY + 4); y += 2) for (const x of [Math.max(0, minX - 4), Math.min(width - 1, maxX + 4)]) { ring += 1; if (!near(y * width + x, seed)) other += 1; }
+    if (!ring || other / ring < 0.85) continue;
+    // A maior parte do miolo da caixa tem de ser desta área (não um contorno vazio em volta de outra coisa).
+    let core = 0, own = 0;
+    for (let y = minY + Math.floor(h * 0.15); y <= maxY - Math.floor(h * 0.15); y += 2) for (let x = minX + Math.floor(w * 0.05); x <= maxX - Math.floor(w * 0.05); x += 3) { core += 1; if (label[y * width + x] === current) own += 1; }
+    if (!core || own / core < 0.5) continue;
+    // O rótulo contrasta com a cor do controle (texto de verdade, não um degradê do fundo dentro da caixa).
+    const lum = (p) => 0.2126 * rgb[p * channels] + 0.7152 * rgb[p * channels + 1] + 0.0722 * rgb[p * channels + 2];
+    const seedLum = 0.2126 * seed[0] + 0.7152 * seed[1] + 0.0722 * seed[2];
+    let marks = 0, strong = 0;
+    for (let y = minY; y <= maxY; y += 1) for (let x = minX; x <= maxX; x += 1) { const p = y * width + x; if (label[p] === current) continue; marks += 1; if (Math.abs(lum(p) - seedLum) >= 70) strong += 1; }
+    if (!marks || strong / marks < 0.25) continue;
+    found.push({ x: minX, y: minY, w, h, fill: Math.round(fill * 1000) / 1000, color: `#${seed.map((v) => v.toString(16).padStart(2, "0")).join("")}` });
+  }
+  // Controle dentro de outro (rótulo colorido dentro de um card): fica o de fora.
+  return found.filter((a) => !found.some((b) => b !== a && b.x <= a.x && b.y <= a.y && b.x + b.w >= a.x + a.w && b.y + b.h >= a.y + a.h)).slice(0, 24);
+}
+
+/**
+ * LOGO NO MELHOR LUGAR DA BORDA (09/12/2026, RA-NOVA-2026-040: o logo rosa entrou sobre flores e fita porque o canto só
+ * fugia do texto). Candidatos ao longo das bordas de cima e de baixo, fora do texto e da tela colada; cada um medido no
+ * fundo REAL: complexidade (amplitude de luminância + detalhe) e o pior contraste da melhor versão oficial (p10 e p90).
+ * O canto do Diretor vale quando passa; senão o melhor lugar que passa; nenhum passa = o de melhor pontuação, com o
+ * tratamento oficial do render (negativo/monocromático) e aviso. Pura — testada.
+ */
+export const LOGO_SPOT = { maxComplexity: 0.35, minContrast: 3, detailWeight: 4 };
+export function logoSpots({ size, margin = 54, avoid = [], prefer, fixed, measure, contrastOf, width = W, height = H, pad = 16 }) {
+  // Faixas de cima e de baixo (cantos, centro e pontos intermediários) e as laterais (meia altura) — sempre junto da borda.
+  const left = margin, right = width - margin - size.w, top = margin, bottom = height - margin - size.h;
+  const along = (f, span, s) => Math.round(f * span - s / 2);
+  const places = [
+    ...[["top", top], ["bottom", bottom]].flatMap(([v, y]) => [["left", left], ...[0.3, 0.5, 0.7].map((f) => [f === 0.5 ? "center" : `x${Math.round(f * 100)}`, along(f, width, size.w)]), ["right", right]].map(([h, x]) => ({ name: `${v}_${h}`, x, y }))),
+    ...[["left", left], ["right", right]].flatMap(([h, x]) => [0.3, 0.45, 0.6, 0.75].map((f) => ({ name: `${h}_y${Math.round(f * 100)}`, x, y: along(f, height, size.h), side: true }))),
+  ];
+  const cornerName = (corner) => String(corner ?? "");
+  const overlaps = (r, a) => r.x < a.x + a.w + pad && r.x + r.w + pad > a.x && r.y < a.y + a.h + pad && r.y + r.h + pad > a.y;
+  const spots = [];
+  for (const place of places) {
+    const rect = { x: place.x, y: place.y, w: size.w, h: size.h };
+    const spot = { name: place.name, rect, side: Boolean(place.side) };
+    const blocked = avoid.find((a) => overlaps(rect, a));
+    if (blocked) { spots.push({ ...spot, ok: false, reason: `sobre ${blocked.kind ?? "área protegida"}` }); continue; }
+    const stats = measure(rect);
+    const complexity = (stats.p90 - stats.p10) + LOGO_SPOT.detailWeight * stats.detail;
+    const contrast = contrastOf(stats);
+    const ok = complexity <= LOGO_SPOT.maxComplexity && contrast >= LOGO_SPOT.minContrast;
+    spots.push({ ...spot, ok, complexity: Math.round(complexity * 1000) / 1000, contrast: Math.round(contrast * 100) / 100, mean: Math.round(stats.mean * 1000) / 1000,
+      ...(ok ? {} : { reason: [complexity > LOGO_SPOT.maxComplexity ? `fundo carregado (${complexity.toFixed(2)})` : "", contrast < LOGO_SPOT.minContrast ? `contraste ${contrast.toFixed(2)}:1` : ""].filter(Boolean).join("; ") }) });
+  }
+  // Contraste e fundo calmo decidem; canto do Diretor e cantos em geral desempatam; lateral só quando vale claramente mais.
+  const score = (s) => Math.min(s.contrast ?? 0, 7) - 8 * (s.complexity ?? 1) + (s.name === cornerName(prefer) ? 0.5 : 0) + (/^(top|bottom)_(left|right)$/.test(s.name) ? 0.3 : 0) - (s.side ? 0.6 : 0);
+  const preferred = spots.find((s) => s.name === cornerName(prefer) && s.ok);
+  const passing = spots.filter((s) => s.ok).sort((a, b) => score(b) - score(a));
+  // Fundo calmo mas de tom parecido com a logo: o lugar serve, e o contraste vem do tratamento oficial do render
+  // (negativo ou monocromático da própria logo) — a assinatura fica limpa, sem objeto atrás.
+  const calm = spots.filter((s) => s.complexity !== undefined && s.complexity <= LOGO_SPOT.maxComplexity).sort((a, b) => score(b) - score(a));
+  const measured = spots.filter((s) => s.complexity !== undefined).sort((a, b) => score(b) - score(a));
+  // Posição FIXA da marca (configuração do workspace): vale sempre que não cobre texto nem a tela — a medição vira aviso.
+  const brandFixed = fixed ? spots.find((s) => s.name === fixed && s.complexity !== undefined) : undefined;
+  if (brandFixed) return { chosen: brandFixed, spots, passed: brandFixed.ok, calm: brandFixed.complexity <= LOGO_SPOT.maxComplexity, why: `posição fixa da marca (${fixed})${brandFixed.ok ? "" : ` — ${brandFixed.reason}`}` };
+  const chosen = preferred ?? passing[0] ?? calm[0] ?? measured[0];
+  const directorReason = spots.find((s) => s.name === cornerName(prefer))?.reason ?? "fora das bordas medidas";
+  return { chosen, spots, passed: Boolean(chosen?.ok), calm: Boolean(chosen && chosen.complexity <= LOGO_SPOT.maxComplexity),
+    why: preferred ? "canto do Diretor aprovado na medição" : passing[0] ? `canto do Diretor recusado (${directorReason}); melhor lugar medido`
+      : calm[0] ? `canto do Diretor recusado (${directorReason}); fundo calmo com tom próximo da logo — contraste pelo tratamento oficial` : "nenhum lugar calmo: melhor pontuação, com tratamento oficial" };
+}
+
+/** Render (lógica oficial de logo do motor) importado dentro do contêiner: cópia em /tmp com node_modules do app. */
+async function loadRender() {
+  const src = process.env.IMGTOOL_RENDER;
+  if (!src) throw new Error("logo automático sem o módulo de render montado");
+  const { pathToFileURL } = await import("node:url");
+  const modules = process.env.IMGTOOL_NODE_MODULES;
+  if (!modules) return import(pathToFileURL(src).href);
+  const { mkdtempSync, copyFileSync, symlinkSync } = await import("node:fs");
+  const dir = mkdtempSync("/tmp/render-");
+  copyFileSync(src, `${dir}/render.mjs`);
+  symlinkSync(modules, `${dir}/node_modules`);
+  return import(pathToFileURL(`${dir}/render.mjs`).href);
+}
+
+async function placeLogoAuto(o) {
+  const R = await loadRender();
+  const { data, info } = await sharp(at(o.in)).resize(W, H, { fit: "fill" }).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  const raw = { data, info };
+  const logos = [];
+  for (const item of o.logos) logos.push(await R.prepareLogo({ data: (await sharp(at(item.file)).png().toBuffer()).toString("base64"), variant: item.variant ?? "PRIMARY", backgrounds: item.backgrounds ?? [] }));
+  const main = logos.find((logo) => logo.variant === "PRIMARY") ?? logos[0];
+  const width = o.width ?? 230, maxH = Math.round(width * 0.8);
+  const size = { w: Math.round(Math.min(width, maxH * main.aspect)), h: Math.round(Math.min(maxH, width / main.aspect)) };
+  const measure = (rect) => R.regionStats(raw.data, raw.info.channels, rect);
+  // Pior caso da melhor versão oficial sobre o fundo: o tom mais claro E o mais escuro do lugar (p10 e p90).
+  const contrastOf = (stats) => Math.max(...logos.map((logo) => Math.min(R.logoLegibility(logo, stats.p10), R.logoLegibility(logo, stats.p90))));
+  let pick = logoSpots({ size, margin: o.margin ?? 54, avoid: o.avoid ?? [], prefer: o.corner, fixed: o.fixed, measure, contrastOf });
+  // Nenhum lugar no tamanho padrão: a mesma logo oficial 20% menor (proporção intacta) cabe em vãos que a cena deixou.
+  if (!pick.passed && !o.fixed) {
+    const small = { w: Math.round(size.w * 0.8), h: Math.round(size.h * 0.8) };
+    const retry = logoSpots({ size: small, margin: o.margin ?? 54, avoid: o.avoid ?? [], prefer: o.corner, measure, contrastOf });
+    if (retry.passed || (retry.calm && !pick.calm)) pick = { ...retry, why: `${retry.why} (logo 20% menor: no tamanho padrão nenhum lugar ${pick.calm ? "passava" : "era calmo"})` };
+  }
+  const align = pick.chosen.name.endsWith("left") ? "left" : pick.chosen.name.endsWith("right") ? "right" : "center";
+  const placed = await R.placeLogo({ raw, box: pick.chosen.rect, align, logos, logoConfig: o.logoConfig ?? {}, darkest: o.darkest ?? "#111111", lightest: o.lightest ?? "#FAFAFA" });
+  await sharp(at(o.in)).composite(placed.layers).png().toFile(at(o.out));
+  return { variant: o.logos[logos.indexOf(placed.chosen.logo)]?.file ?? o.logos[0].file, box: placed.rect, placement: { chosen: pick.chosen.name, passed: pick.passed, calm: pick.calm, why: pick.why, complexity: pick.chosen.complexity, contrast: pick.chosen.contrast, spots: pick.spots.map((s) => ({ name: s.name, ok: s.ok, ...(s.complexity !== undefined ? { complexity: s.complexity, contrast: s.contrast } : {}), ...(s.reason ? { reason: s.reason } : {}) })) }, treatment: placed.treatment, logoCheck: placed.logoCheck, warnings: [...placed.legibilityWarnings, ...placed.assetWarnings], lum: Math.round((pick.chosen.mean ?? 0) * 100) / 100 };
+}
+
 async function placeLogo(o) {
+  if (o.placement === "auto") return placeLogoAuto(o);
   const base = sharp(at(o.in));
   const logos = o.logos; // [{ file, backgrounds: ["LIGHT"|"DARK"] }]
   const width = o.width ?? 220, margin = o.margin ?? 56;
@@ -186,6 +334,30 @@ if (isMain) try {
       await sharp(buf).extract({ left: Math.round((rw - W) / 2), top: Math.round(o.offset * (rh - H)), width: W, height: H }).png().toFile(at(o.out));
     }
     if (o.op === "logo") extra = await placeLogo(o);
+    // Controles da captura (botões, selos): caixas em px que o recorte da tela não pode partir. Só leitura.
+    if (o.op === "ui_elements") {
+      const m = await sharp(at(o.in)).metadata();
+      // Leitura em até 1600 px de largura (rapidez); as caixas voltam à escala da captura.
+      const k = Math.min(1, 1600 / m.width);
+      const { data, info } = await sharp(at(o.in)).resize({ width: Math.round(m.width * k) }).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+      const boxes = uiElements(data, info.width, info.height, { channels: info.channels }).map((b) => ({ x: Math.round(b.x / k), y: Math.round(b.y / k), w: Math.round(b.w / k), h: Math.round(b.h / k), color: b.color }));
+      // Rótulo do controle para o OCR do piloto (uma linha, 3× ampliado, cinza normalizado): o texto claro sobre o botão
+      // colorido não sai na leitura da página inteira.
+      if (o.crops) for (const [index, b] of boxes.entries()) {
+        const region = { left: b.x, top: b.y, width: Math.min(b.w, m.width - b.x), height: Math.min(b.h, m.height - b.y) };
+        const file = `${o.crops}-${index + 1}.png`;
+        await sharp(at(o.in)).extract(region).resize({ width: region.width * 3, kernel: "lanczos3" }).grayscale().normalise().png().toFile(at(file));
+        b.file = file; b.scale = 3;
+      }
+      results.push({ file: o.in, width: m.width, height: m.height, elements: boxes });
+      continue;
+    }
+    // Tela apagada desenhada pelo gerador, sem colar (a medida vem antes da colagem: o plano usa o tamanho real dela).
+    if (o.op === "locate_screen") {
+      const { data, info } = await sharp(at(o.in)).removeAlpha().greyscale().raw().toBuffer({ resolveWithObject: true });
+      results.push({ file: o.in, width: info.width, height: info.height, snap: locateScreen(data, info.width, info.height, { box: o.box, orientation: o.orientation }) });
+      continue;
+    }
     // LEITURA DE TEXTO GRANDE (09/12/2026, prova CMKV-030): o OCR não lia o título de display sobre a foto. Variantes para o
     // Tesseract: a arte inteira ampliada em cinza com contraste normalizado, a mesma invertida (texto claro sobre escuro) e
     // faixas horizontais sobrepostas (regiões) ampliadas, normais e invertidas. Só leitura: a arte não muda.

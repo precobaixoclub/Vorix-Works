@@ -21,7 +21,7 @@ export const PREFLIGHT_SCENE = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAKCAIAAAAGpYjXAAAA
 import { contractViolations } from "./creative-contract.mjs";
 import { MIN_INTERFACE_WORDS } from "./ocr-check.mjs";
 
-export const PREFLIGHT_CODES = new Set(["CAPTURE_NO_INTERFACE", "REPETITION", "UI_ILLEGIBLE", "FEATURE_MISMATCH", "MARGIN", "TEXT_OVERFLOW", "SCREEN_EMPTY", "UI_MISSING", "REFERENCE_MISSING", "CAPTURE_INCOMPLETE", "REQUIRED_ELEMENT_MISSING"]);
+export const PREFLIGHT_CODES = new Set(["CAPTURE_NO_INTERFACE", "REPETITION", "UI_ILLEGIBLE", "UI_ESSENTIAL_CUT", "FEATURE_MISMATCH", "MARGIN", "TEXT_OVERFLOW", "SCREEN_EMPTY", "UI_MISSING", "REFERENCE_MISSING", "CAPTURE_INCOMPLETE", "REQUIRED_ELEMENT_MISSING"]);
 
 /** Medidas da prova (06/12/2026: a prova passava calada e o registro dizia "0 conferidas"). */
 export function preflightMeasures(probe) {

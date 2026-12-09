@@ -21,7 +21,7 @@ export type GateCode =
   // sangria de foto cujo produto não se separa da modelo/cena: a revisão visual decide (06/12/2026)
   | "PRODUCT_FRAMING_UNVERIFIED"
   // software
-  | "UI_MISSING" | "SCREEN_EMPTY" | "UI_FICTIONAL" | "UI_ILLEGIBLE" | "FEATURE_MISMATCH"
+  | "UI_MISSING" | "SCREEN_EMPTY" | "UI_FICTIONAL" | "UI_ILLEGIBLE" | "UI_ESSENTIAL_CUT" | "FEATURE_MISMATCH"
   // tela real dentro de um aparelho da cena
   | "DEVICE_INTEGRATION" | "DEVICE_PERSPECTIVE" | "DEVICE_OCCLUSION"
   // revisão por critérios (agência): nota baixa em algum critério
@@ -121,6 +121,16 @@ export type ScreenEvidence = {
   legibilityScale?: number;
   /** Altura aproximada (px na arte) de uma linha de texto da interface. */
   renderedTextPx?: number;
+  /**
+   * TEXTO ESSENCIAL × DEMONSTRATIVO (09/12/2026, RA-NOVA-2026-040b): o trecho da tela que carrega a mensagem (declarado
+   * pelo Diretor e localizado na captura, ou o bloco principal do recorte) medido NA ARTE — menor corpo das linhas
+   * essenciais (altura lida no OCR × escala). Presente só quando o recorte foi planejado com o conteúdo lido.
+   */
+  essentialTextPx?: number;
+  /** Todo o texto essencial ficou dentro do recorte, sem frase, bloco ou botão partido. */
+  essentialComplete?: boolean;
+  /** O que é essencial (para o relatório). */
+  essential?: string[];
   /** Funcionalidade da captura usada vs. a do briefing. */
   captureFeature?: string;
   /** Tela real encaixada num aparelho da cena: medições do encaixe (device-screen.ts). */
@@ -279,7 +289,17 @@ export function evaluateFidelityGate(spec: Pick<CreativeSpec, "mode" | "subject"
       if (!screen.composited) fail("UI_FICTIONAL", "A tela não veio de uma captura real — interface gerada pela IA não representa o produto.");
       else passes.push("Interface composta a partir da captura real.");
       if ((screen.luminanceStd ?? 1) < FIDELITY_LIMITS.minScreenLuminanceStd && (screen.edgeDensity ?? 1) < FIDELITY_LIMITS.minScreenEdgeDensity) fail("SCREEN_EMPTY", "A tela do dispositivo está praticamente vazia.");
-      if (screen.renderedTextPx !== undefined && screen.renderedTextPx < FIDELITY_LIMITS.minRenderedTextPx) fail("UI_ILLEGIBLE", `A captura ficou pequena demais para ler (texto ≈ ${screen.renderedTextPx.toFixed(1)} px).`);
+      // LIMITE DE 12 px PRESERVADO para o que o leitor PRECISA ler: o texto essencial da tela (medido) e, sem essa medida, o
+      // corpo nominal da interface inteira. Texto só DEMONSTRATIVO (o resto da página, que compõe a cena) abaixo de 12 px
+      // não reprova quando o essencial passou — é texto incidental de imagem (WCAG 1.4.3, exceção "incidental"), como em
+      // qualquer anúncio com um aparelho na cena; fica como aviso. Essencial cortado ou ausente do recorte = reprovação.
+      const essentialMeasured = screen.essentialTextPx !== undefined;
+      const minText = FIDELITY_LIMITS.minRenderedTextPx;
+      if (essentialMeasured && screen.essentialComplete === false) fail("UI_ESSENTIAL_CUT", `O trecho essencial da tela não ficou inteiro no recorte${screen.essential?.length ? ` (${screen.essential.slice(0, 3).map((item) => `"${item}"`).join(", ")})` : ""}.`);
+      if (essentialMeasured && screen.essentialTextPx! < minText) fail("UI_ILLEGIBLE", `O texto essencial da tela ficou pequeno demais para ler (≈ ${screen.essentialTextPx!.toFixed(1)} px; mínimo ${minText}).`);
+      else if (!essentialMeasured && screen.renderedTextPx !== undefined && screen.renderedTextPx < minText) fail("UI_ILLEGIBLE", `A captura ficou pequena demais para ler (texto ≈ ${screen.renderedTextPx.toFixed(1)} px).`);
+      else if (essentialMeasured && screen.renderedTextPx !== undefined && screen.renderedTextPx < minText) warnings.push(`Texto demonstrativo da tela abaixo de ${minText} px (≈ ${screen.renderedTextPx.toFixed(1)} px); o essencial está legível (≈ ${screen.essentialTextPx!.toFixed(1)} px) e inteiro.`);
+      else if (essentialMeasured) passes.push(`Texto essencial da tela legível (≈ ${screen.essentialTextPx!.toFixed(1)} px) e inteiro no recorte.`);
       const device = screen.device;
       if (device) {
         const L = FIDELITY_LIMITS;

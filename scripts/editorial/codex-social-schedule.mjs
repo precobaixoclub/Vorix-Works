@@ -32,6 +32,7 @@ import { conceptIntegrity, integrityError, requestIntegrity, strategyIntegrity }
 import { approvalDimensions, artImprovement, assetCapacityLines, availableStrategies, fullAdExclusive, commercialProblems, kitAssetGaps, ownKitStrategiesOn, pickStrategy, STRATEGIES, strategyBriefLines, usesOwnProduction, versionChoice, withStrategy } from "./creative-strategies.mjs";
 import { applyImageRoute } from "./ai-providers.mjs";
 import { directCanvas, directImageSize, fallbackSizeFor, directPhotoPrompt, generateDirectImage, imageReserveUsd, resolveImageRoute, RETRYABLE_KINDS } from "./openai-images.mjs";
+import { captureLayout, essentialOnCapture, preflightScreen } from "./screen-fit.mjs";
 import { boxesFromVariants, chooseLogoCorner, copyBoxes, edgeCrowding, mapToFrame, planFrame, sizeRefused } from "./framing.mjs";
 import { appendStrategyHistory, loadStrategyHistory, strategyEvidenceLines } from "./strategy-history.mjs";
 import { authorizedCaptionCleared, loadRecordedRun, parseTextAuthorization, recordedArtMatches, recordedImage, recordedProvider, withAuthorizedTexts } from "./resume-run.mjs";
@@ -172,11 +173,14 @@ const engineArgs = ({ model, effort }) => ["-c", `model_reasoning_effort="${effo
 const resumeRun = process.env.VORIX_RESUME_AUDIT ? await loadRecordedRun(process.env.VORIX_RESUME_AUDIT) : undefined;
 // AUTORIZAÇÃO DE TEXTO DO CLIENTE (VORIX_TEXT_AUTHORIZATION=<arquivo>): textos complementares e legenda aprovados por ele.
 const textAuthorization = process.env.VORIX_TEXT_AUTHORIZATION ? parseTextAuthorization(await readFile(process.env.VORIX_TEXT_AUTHORIZATION, "utf8")) : undefined;
-const relay = resumeRun ? recordedProvider(resumeRun)
+// RECOMPOSIÇÃO (VORIX_RESUME_RECOMPOSE=1, 09/12/2026): a mesma imagem original montada de novo pelo motor corrigido — a arte
+// muda, então a guarda byte a byte não se aplica e as revisões (sem resposta gravada) rodam ao vivo no Claude do servidor.
+const resumeRecompose = Boolean(resumeRun) && process.env.VORIX_RESUME_RECOMPOSE === "1";
+const relay = resumeRun ? recordedProvider(resumeRun, resumeRecompose ? { live: createServerClaude({ scope: () => usageStore.getStore()?.workspaceId }) } : {})
   : process.env.VORIX_AI_PROVIDER === "relay" ? createRelay({ dir: process.env.VORIX_RELAY_DIR })
   // Orçamento de chamadas POR MARCA (cada execução de peça tem o seu): a marca vem do contexto assíncrono da execução.
   : process.env.VORIX_AI_PROVIDER === "claude" ? createServerClaude({ scope: () => usageStore.getStore()?.workspaceId }) : undefined;
-const AI_ENGINE = resumeRun ? `retomada gravada (${resumeRun.runId})` : relay?.server ? "claude (servidor)" : relay ? "claude-code (relay)" : "codex";
+const AI_ENGINE = resumeRecompose ? `recomposição de ${resumeRun.runId} (Diretor gravado; revisões ao vivo no Claude do servidor)` : resumeRun ? `retomada gravada (${resumeRun.runId})` : relay?.server ? "claude (servidor)" : relay ? "claude-code (relay)" : "codex";
 // Auditoria (06/12/2026): "codex" no contrato do Diretor quer dizer "a escolha da IA foi mantida" (× override/fallback),
 // não o provedor — no texto da operação mostra o provedor real desta execução.
 const directionDecisionLabel = (decision) => decision === "codex" ? `escolha da IA (${AI_ENGINE}) mantida` : decision === "override" ? "escolha da IA ajustada pelo motor" : decision === "fallback" ? "plano da pauta (sem escolha válida da IA)" : String(decision ?? "");
@@ -464,6 +468,36 @@ function processOutput(program, args, stdin, timeout, extra = {}) {
     });
     child.stdin.end(stdin);
   });
+}
+
+// Lógica oficial de logo do motor (codex-social-render.mjs) montada no contêiner isolado do imgtool — o logo automático da
+// peça completa usa a MESMA escolha de versão e tratamento da composição programática (nada reimplementado).
+const RENDER_FILE = new URL("codex-social-render.mjs", basedir).pathname;
+const IMGTOOL_RENDER_ENV = { IMGTOOL_RENDER: "/t/render.mjs", IMGTOOL_NODE_MODULES: "/app/node_modules" };
+
+/**
+ * LEITURA DE LAYOUT DAS TELAS REAIS (09/12/2026): controles achados pelos pixels (imgtool ui_elements, contêiner isolado)
+ * + OCR local das palavras e do rótulo de cada controle. Devolve Map(id → { width, height, words, elements }).
+ */
+async function measureCaptureLayouts(items, dir) {
+  const out = new Map();
+  if (!items.length) return out;
+  const host = await import(new URL("programmatic-video-host.mjs", basedir).href);
+  await rm(dir, { recursive: true, force: true });
+  await mkdir(dir, { recursive: true });
+  const files = items.map((item, index) => ({ ...item, file: `tela-${index + 1}.png` }));
+  for (const item of files) await writeFile(join(dir, item.file), Buffer.from(item.data, "base64"));
+  await writeFile(join(dir, "ops.json"), JSON.stringify(files.map((item, index) => ({ op: "ui_elements", in: item.file, crops: `controle-${index + 1}` }))));
+  await runCapture("chown", ["-R", "1000:1000", dir]);
+  const run = await host.isolatedRun({ name: "telas", mounts: [{ host: dir, at: "/w", rw: true }, { host: IMGTOOL, at: "/t/imgtool.mjs" }], args: ["/t/imgtool.mjs", "/w/ops.json"], memory: "2g", timeoutMs: 180_000 });
+  if (!run.result?.ok) throw new Error(`controles das telas: ${String(run.result?.error ?? run.stderr ?? "").slice(-200)}`);
+  for (const [index, item] of files.entries()) {
+    const found = run.result.results[index] ?? {};
+    const elements = (found.elements ?? []).map((element) => ({ ...element, ...(element.file ? { path: join(dir, element.file) } : {}) }));
+    const layout = await captureLayout({ file: join(dir, item.file), elements, ocr: ocrWordBoxes });
+    out.set(item.id, { width: found.width, height: found.height, words: layout.words, elements: layout.elements });
+  }
+  return out;
 }
 
 async function callContainer(code, request) {
@@ -1133,6 +1167,9 @@ async function runWorkspace(workspaceId) {
     const strategyOffer = availableStrategies({ capabilities: providerCaps, singleImage: plan.screens.length === 1 && idea.format !== "carousel", redo: Boolean(redo), redoStrategy: redoJob?.previousDesign?.strategy, freeLayout: strategyFreeLayout, quotaBlocked: Boolean(codexQuota) && imageRoute.route === "codex_native" });
     // Leitura OCR de cada tela real (S1…): vai também ao designer.
     const assetReadings = new Map();
+    // LEITURA DE LAYOUT de cada tela real (09/12/2026, RA-NOVA-2026-040b): palavras com posição + controles (botões) achados
+    // pelos pixels, por id da captura — a mesma leitura serve ao Diretor, à pré-checagem e à colagem.
+    const captureLayouts = new Map();
     // Última resposta válida do Diretor (base da revisão de arte enxuta: só o layout muda; conceito, texto e legenda ficam).
     let lastDirectorRaw;
     const directionFrom = (raw) => callContainer(backend, { ...key, action: "creative_direction", raw, footage: selection.creativeBrief.footage, recentConcepts: selection.creativeBrief.recentConcepts,
@@ -1281,6 +1318,20 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
         if (lines.length) directionPrompt = [directionPrompt, ...lines].join(String.fromCharCode(10));
         operations.push({ step: "ativos reais", operation: "asset_reading", engine: "piloto", durationMs: Date.now() - readStarted, outcome: "ok",
           detail: readings.map((reading) => `${reading.key}: ${reading.status === "ok" ? `${reading.lines.length} linha(s)${reading.cached ? " (perfil)" : ""}` : reading.status}`).join(" · ").slice(0, 300) });
+        // CONTEÚDO E LEGIBILIDADE DE CADA TELA ANTES DO DIRETOR (09/12/2026, RA-NOVA-2026-040b): os blocos de texto e os
+        // botões com a posição — o Diretor escolhe o trecho e declara o essencial sabendo o que cabe legível (o tamanho e a
+        // densidade já vão no pedido). Sem leitura: segue sem estas linhas (a pré-checagem antes do gasto ainda mede).
+        const layoutStarted = Date.now();
+        try {
+          const measured = await measureCaptureLayouts(catalog.filter((item) => assets[item.id]?.data).map((item) => ({ id: item.id, key: item.key, data: assets[item.id].data })), join(jobDir, "telas-medidas"));
+          for (const [id, layout] of measured) captureLayouts.set(id, layout);
+          const fitted = await callContainer(backend, { ...key, action: "screen_fit", fit: "regions", screens: catalog.filter((item) => captureLayouts.has(item.id)).map((item) => ({ key: item.key, width: captureLayouts.get(item.id).width ?? item.width, height: captureLayouts.get(item.id).height ?? item.height, words: captureLayouts.get(item.id).words })) });
+          if (fitted?.lines?.length) directionPrompt = [directionPrompt, `CONTEÚDO DAS TELAS (blocos lidos na captura, posição em frações 0..1 da imagem anexada, corpo = altura da letra em px da captura): escolha o trecho (region/crop) pelo bloco que PROVA a mensagem, inteiro, e declare as frases dele como essenciais — trecho que parte frase, parágrafo ou botão é ajustado ou recusado pelo motor.`, ...fitted.lines].join(String.fromCharCode(10));
+          operations.push({ step: "ativos reais", operation: "screen_layout", engine: "piloto", durationMs: Date.now() - layoutStarted, outcome: fitted?.lines?.length ? "ok" : "kept",
+            detail: [...captureLayouts.entries()].map(([id, layout]) => `${catalog.find((item) => item.id === id)?.key ?? id}: ${layout.words.length} palavra(s), ${layout.elements.length} controle(s)`).join(" · ").slice(0, 300) || "nenhuma tela medida" });
+        } catch (error) {
+          operations.push({ step: "ativos reais", operation: "screen_layout", engine: "piloto", durationMs: Date.now() - layoutStarted, outcome: "failed", detail: `leitura de layout das telas indisponível (${String(error?.message ?? error).slice(0, 200)}) — a pré-checagem antes do gasto mede de novo` });
+        }
       }
       // GRADE (06/12/2026, prova 028d): as miniaturas trazem linhas a cada 10% — o trecho pedido é lido nelas, não adivinhado.
       if (screenImages.length && selection.creativeBrief.screens?.length) directionPrompt = `${directionPrompt}\nAs miniaturas das telas reais (S1, S2…) têm uma GRADE rosa a cada 10% com os valores nas bordas: leia nela o trecho (region) que você pede e confira o que fica DENTRO dele (barra escura, cabeçalho, menu cortado na borda) — o trecho entra na arte exatamente assim.`;
@@ -1849,10 +1900,29 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
         const file = join(root, `ops-${Date.now()}.json`);
         await writeFile(file, JSON.stringify(ops));
         await own(root);
-        const run = await host.isolatedRun({ name: "img", mounts: [{ host: root, at: "/w", rw: true }, { host: IMGTOOL, at: "/t/imgtool.mjs" }], args: ["/t/imgtool.mjs", `/w/${basename(file)}`], memory: "2g", timeoutMs: 300_000 });
+        const run = await host.isolatedRun({ name: "img", mounts: [{ host: root, at: "/w", rw: true }, { host: IMGTOOL, at: "/t/imgtool.mjs" }, { host: RENDER_FILE, at: "/t/render.mjs" }], env: IMGTOOL_RENDER_ENV, args: ["/t/imgtool.mjs", `/w/${basename(file)}`], memory: "2g", timeoutMs: 300_000 });
         await rm(file, { force: true });
         if (!run.result?.ok) throw new Error(`operação de imagem: ${String(run.result?.error ?? run.stderr ?? "").slice(-300)}`);
         return run.result.results;
+      };
+      // Tamanho, legibilidade e conteúdo das telas do kit para o diretor de arte da correção/refação (mesma conta do Diretor).
+      const screenBriefLines = async () => {
+        if (!inventory.captures.length) return [];
+        try {
+          const screens = [];
+          for (const item of inventory.captures) screens.push({ key: item.key ?? item.file, width: item.width, height: item.height, devicePixelRatio: item.devicePixelRatio ?? 1, form: item.form, words: (await screenLayoutFor(item)).words });
+          const fitted = await callContainer(backend, { ...key, action: "screen_fit", fit: "regions", feasibility: true, screens });
+          return [...(fitted?.feasibility?.length ? [`TAMANHO E LEGIBILIDADE DAS TELAS (texto da interface ≥ 12,5 px na arte; tela menor = trecho menor): ${fitted.feasibility.join(" ")}`] : []), ...(fitted?.lines?.length ? ["CONTEÚDO DAS TELAS (blocos lidos, posição em frações da captura):", ...fitted.lines] : [])];
+        } catch { return []; }
+      };
+      // Leitura de layout da tela real (feita antes do Diretor; tela fora dela = lida agora, do arquivo do kit).
+      const screenLayoutFor = async (capture) => {
+        if (captureLayouts.has(capture.id)) return captureLayouts.get(capture.id);
+        const bytes = await readFile(join(kit, "public", capture.file));
+        const measured = await measureCaptureLayouts([{ id: capture.id, key: capture.key, data: bytes.toString("base64") }], join(root, "telas-medidas")).catch(() => new Map());
+        const layout = measured.get(capture.id) ?? { words: [], elements: [] };
+        captureLayouts.set(capture.id, layout);
+        return layout;
       };
       const note = (outcome, detail, extra = {}) => operations.push({ step: `tela ${i + 1}`, operation: "creative_strategy_production", engine: STRATEGIES[id].engine, outcome, durationMs: Date.now() - started, detail: String(detail).slice(0, 600), ...extra });
       const target = plan.screens[i].screen ?? {};
@@ -1982,6 +2052,8 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
             // PEÇA COMPLETA: o GPT Image desenha o anúncio inteiro; a tela real e o logo oficial entram depois, exatos.
             const schemaFile = join(root, "peca-schema.json");
             await writeFile(schemaFile, JSON.stringify(fullAdSchema), { mode: 0o644 });
+            // Pré-checagem da tela real (antes do gasto) — o plano dela segue para a tela realmente desenhada.
+            let screenPreflight;
             const refs = [...inventory.captures.map((item) => join(kit, "public", item.file)), ...inventory.products.map((item) => join(kit, "public", item.file)), ...(primaryLogo ? [join(kit, "public", primaryLogo.file)] : []), ...inventory.references.map((item) => join(kit, "public", item.file)), ...(previousRaw ? [previousRaw] : [])];
             let gen;
             if (imageRoute.route === "openai_images") {
@@ -2002,7 +2074,7 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
                 directed = { ...fromDirector, concept: direction.record ?? null, copy, decisions: [] };
                 note("ok", `rodada ${round}: direção publicitária do Diretor Criativo (mesma chamada do conceito) — chamada separada de diretor de arte eliminada`);
               } else {
-                const prompt = fullAdDirectorPrompt({ pkgText, brandName: brand.name, inventory, fixes, previous: Boolean(previousRaw), prior: lastDirected });
+                const prompt = fullAdDirectorPrompt({ pkgText, brandName: brand.name, inventory, fixes, previous: Boolean(previousRaw), prior: lastDirected, screenLines: await screenBriefLines() });
                 await audit.record(`estrategia-peca-r${round}.txt`, prompt);
                 directed = await reviewWithCodex(jobDir, { images: refs, prompt, schema: fullAdDirectorSchema, step: `diretor-arte-peca-r${round}`, engine: CODEX_ENGINE.creative, audit, auditName: `peca-diretor-arte-r${round}` });
               }
@@ -2016,17 +2088,6 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
               const canvas = directCanvas(imageRoute.model, "4:5");
               // MENÇÕES PERMITIDAS entre aspas (vêm do arquivo, não são texto publicitário): marca, produto/estampa e tela real.
               const mentions = [...inventory.products.flatMap((item) => [item.label, item.key]), ...inventory.captures.flatMap((item) => [item.label, item.key])].filter(Boolean);
-              const request = fullAdImageRequest({ direction: directed.image_prompt, copy, brandName: brand.name, logoCorner: directed.logo_corner, frameOffset: directed.frame_offset, screenInsert: directed.screen_insert, products: chosen.map((item) => item.label ?? item.key), palette, colorRoles: contract.identity?.roles ?? undefined, canvas, requiredTexts, mentions });
-              await audit.record(`estrategia-peca-pedido-r${round}.txt`, request.prompt);
-              // INTEGRIDADE DO PEDIDO FINAL (antes do gasto): cada essencial está no pedido e nenhuma limpeza o levou embora.
-              const intent = await guardIntent(request.prompt, `pedido ao gerador r${round}`, { removed: request.removed, undeclared: request.undeclared, normalized: request.normalized });
-              if (request.normalized?.length) note("kept", `rodada ${round}: ${request.normalized.length} frase(s) da direção mantida(s) sem o fragmento de medida (o texto declarado que elas levam continua no pedido)`);
-              if (intent.transformations.length) note("kept", `rodada ${round}: transformações do pedido registradas (${intent.transformations.length}) — nenhuma tirou elemento essencial`);
-              // TEXTO DECLARADO × PEDIDO (11/12/2026, CMKV-030b): frase que pedia texto fora do copy saiu — registrada ANTES do gasto.
-              if (request.undeclared?.length) note("kept", `rodada ${round}: texto não declarado no copy retirado do pedido antes da geração: ${request.undeclared.map((item) => `"${item.quote}"`).join(", ")} — só o texto aprovado é desenhado`);
-              const consistency = requestTextConsistency(request.prompt, { copy, requiredTexts, mentions: [brand.name, ...chosen.map((item) => item.label ?? item.key), ...mentions], reproduces: chosen.length > 0 });
-              await audit.record(`verificacao-pedido-r${round}.json`, { declared: request.declared, undeclaredRemoved: request.undeclared ?? [], printTexts: request.printTexts ?? [], consistency });
-              if (!consistency.ok) throw new Error(`PREFLIGHT: pedido ao gerador inconsistente com o texto aprovado — ${consistency.problems.join("; ").slice(0, 300)} (nada foi gasto)`);
               // TELA REAL ANTES DO GASTO (09/12/2026, RA-NOVA-2026-040): a tela que o Diretor indicou precisa estar no kit e ter
               // forma definida — senão a peça sairia com a tela vazia; para aqui, sem gerar.
               if (directed.screen_insert?.use) {
@@ -2037,8 +2098,31 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
                   note("blocked", `rodada ${round}: ${why} — peça parada antes da geração paga`);
                   throw new Error(`PREFLIGHT: ${why} (nada foi gasto)`);
                 }
-                note("ok", `rodada ${round}: tela real ${screenCapture.key ?? screenCapture.file} (${screenCapture.file}) confirmada no kit · aparelho em ${screenShape.orientation} pedido ao gerador`);
+                // LEGIBILIDADE ANTES DO GASTO (09/12/2026, RA-NOVA-2026-040b): o trecho pedido, o essencial declarado e o
+                // tamanho planejado da tela, medidos pela MESMA conta do Gate — inviável para aqui com o motivo; viável maior
+                // = o gerador recebe o tamanho mínimo da tela (em proporção do quadro, sem coordenada).
+                const screenLayout = await screenLayoutFor(screenCapture);
+                // Medidas do ARQUIVO lido (as palavras estão nessa escala); o cadastro só quando a leitura não trouxe.
+                screenPreflight = await preflightScreen({ insert: directed.screen_insert, capture: { ...screenCapture, width: screenLayout.width ?? screenCapture.width, height: screenLayout.height ?? screenCapture.height }, layout: screenLayout, fit: (payload) => callContainer(backend, { ...key, action: "screen_fit", ...payload }) });
+                await audit.record(`tela-planejada-r${round}.json`, { capture: screenCapture.key ?? screenCapture.file, insert: directed.screen_insert, preflight: screenPreflight });
+                if (!screenPreflight.ok) {
+                  note("blocked", `rodada ${round}: tela real ${screenCapture.key ?? screenCapture.file} inviável antes da geração — ${screenPreflight.reason}`);
+                  throw new Error(`PREFLIGHT: tela real ${screenCapture.key ?? screenCapture.file}: ${screenPreflight.reason} (nada foi gasto)`);
+                }
+                const fitted = screenPreflight.plan;
+                note("ok", `rodada ${round}: tela real ${screenCapture.key ?? screenCapture.file} (${screenCapture.file}) confirmada · aparelho em ${screenShape.orientation} · trecho ${fitted.crop.w}×${fitted.crop.h} px da captura, texto ${fitted.textPx} px${fitted.essentialTextPx ? `, essencial ${fitted.essentialTextPx} px (${fitted.essentialSource})` : ""}${fitted.fullyLegible ? "" : " (texto secundário demonstrativo)"} · tela mínima ${Math.round(screenPreflight.minShare * 100)}% da largura${screenPreflight.note ? ` — ${screenPreflight.note}` : ""}`);
               }
+              const request = fullAdImageRequest({ direction: directed.image_prompt, copy, brandName: brand.name, logoCorner: directed.logo_corner, frameOffset: directed.frame_offset, screenInsert: directed.screen_insert, screenMinShare: screenPreflight?.minShare, products: chosen.map((item) => item.label ?? item.key), palette, colorRoles: contract.identity?.roles ?? undefined, canvas, requiredTexts, mentions });
+              await audit.record(`estrategia-peca-pedido-r${round}.txt`, request.prompt);
+              // INTEGRIDADE DO PEDIDO FINAL (antes do gasto): cada essencial está no pedido e nenhuma limpeza o levou embora.
+              const intent = await guardIntent(request.prompt, `pedido ao gerador r${round}`, { removed: request.removed, undeclared: request.undeclared, normalized: request.normalized });
+              if (request.normalized?.length) note("kept", `rodada ${round}: ${request.normalized.length} frase(s) da direção mantida(s) sem o fragmento de medida (o texto declarado que elas levam continua no pedido)`);
+              if (intent.transformations.length) note("kept", `rodada ${round}: transformações do pedido registradas (${intent.transformations.length}) — nenhuma tirou elemento essencial`);
+              // TEXTO DECLARADO × PEDIDO (11/12/2026, CMKV-030b): frase que pedia texto fora do copy saiu — registrada ANTES do gasto.
+              if (request.undeclared?.length) note("kept", `rodada ${round}: texto não declarado no copy retirado do pedido antes da geração: ${request.undeclared.map((item) => `"${item.quote}"`).join(", ")} — só o texto aprovado é desenhado`);
+              const consistency = requestTextConsistency(request.prompt, { copy, requiredTexts, mentions: [brand.name, ...chosen.map((item) => item.label ?? item.key), ...mentions], reproduces: chosen.length > 0 });
+              await audit.record(`verificacao-pedido-r${round}.json`, { declared: request.declared, undeclaredRemoved: request.undeclared ?? [], printTexts: request.printTexts ?? [], consistency });
+              if (!consistency.ok) throw new Error(`PREFLIGHT: pedido ao gerador inconsistente com o texto aprovado — ${consistency.problems.join("; ").slice(0, 300)} (nada foi gasto)`);
               if (request.removed.length) {
                 await audit.record(`estrategia-peca-limpeza-r${round}.json`, request.removed);
                 note("kept", `rodada ${round}: ${request.removed.length} trecho(s) de diagramação removidos da direção (coordenadas, caixas, percentuais, pixels ou cópia da foto de catálogo) — a composição fica com o gerador`);
@@ -2101,13 +2185,39 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
             const frame = planFrame({ srcW: rawDims?.width ?? 1024, srcH: rawDims?.height ?? 1536, outW: 1080, outH: 1350, keep: located.boxes, prefer });
             const framedText = located.boxes.map((box) => mapToFrame(box, frame)).filter((box) => box.x + box.w > 0 && box.y + box.h > 0 && box.x < 1080 && box.y < 1350);
             const logoPick = chooseLogoCorner({ preferred: answer.logo_corner, avoid: framedText });
-            if (logoPick.moved) note("kept", `rodada ${round}: logo no canto ${logoPick.corner} (o ${logoPick.from} pedido cobriria o texto da peça)`);
-            const { ops, capture } = fullAdOps({ raw: `rodada-${round}/bruta.png`, answer: { ...answer, logo_corner: logoPick.corner }, inventory, kitPublic: "kit/public", out: `rodada-${round}`, frame });
+            // TELA REALMENTE DESENHADA (09/12/2026, RA-NOVA-2026-040b: planejada 821 px, desenhada 633 px): enquadra, localiza a
+            // tela apagada e MEDE — o trecho da captura é planejado de novo para o tamanho real (essencial inteiro e legível,
+            // nada partido); tela pequena demais = nada é colado (sem tela ilegível) e o motivo vai à evidência.
+            const insertCapture = answer.screen_insert?.use ? screenInsertCapture(answer.screen_insert, inventory.captures) : undefined;
+            let screenFit;
+            if (insertCapture) {
+              const framing = fullAdOps({ raw: `rodada-${round}/bruta.png`, answer, inventory, kitPublic: "kit/public", out: `rodada-${round}`, frame }).ops[0];
+              const shape = screenOrientation(answer.screen_insert.box);
+              const screenLocated = await imgOps([framing, { op: "locate_screen", in: framing.out, box: answer.screen_insert.box, ...(shape ? { orientation: shape.orientation } : {}) }]);
+              const snap = screenLocated[1]?.snap ?? { found: false, reason: "tela apagada não localizada" };
+              let plan;
+              if (snap.found) {
+                const layout = await screenLayoutFor(insertCapture);
+                const essential = screenPreflight?.essential ?? essentialOnCapture(answer.screen_insert.essential, layout.words);
+                plan = (await callContainer(backend, { ...key, action: "screen_fit", capture: { width: layout.width ?? insertCapture.width, height: layout.height ?? insertCapture.height, devicePixelRatio: insertCapture.devicePixelRatio ?? 1 }, viewport: { w: snap.rect.w, h: snap.rect.h },
+                  region: screenPreflight?.plan?.region ?? answer.screen_insert.crop, essential, words: layout.words, elements: layout.elements }))?.plan;
+              }
+              screenFit = { snap, plan };
+              await audit.record(`tela-desenhada-r${round}.json`, { snap, plan: plan ?? null, planned: screenPreflight?.planned ?? null });
+            }
+            // LOGO: lugar medido na borda (fora do texto aprovado e da tela), versão e tratamento oficiais (render).
+            const logoAvoid = [...framedText.map((box) => ({ x: box.x, y: box.y, w: box.w, h: box.h, kind: "texto" })), ...(screenFit?.snap?.found ? [{ ...screenFit.snap.rect, kind: "tela" }] : [])];
+            const brandPlacement = ["top_left", "top_center", "top_right", "bottom_left", "bottom_center", "bottom_right"].includes(brand.logoConfig?.placement) ? brand.logoConfig.placement : undefined;
+            const { ops, capture } = fullAdOps({ raw: `rodada-${round}/bruta.png`, answer: { ...answer, logo_corner: logoPick.corner }, inventory, kitPublic: "kit/public", out: `rodada-${round}`, frame, ...(screenFit ? { screen: screenFit } : {}), logo: { auto: true, avoid: logoAvoid, fixed: brandPlacement, logoConfig: brand.logoConfig ?? {} } });
             const results = await imgOps(ops);
             // Encaixe da tela real: onde o gerador desenhou a tela apagada (ou por que não foi colada — sem tela genérica).
-            const snapped = results.find((item) => item?.snap)?.snap;
-            if (snapped?.found) note("ok", `rodada ${round}: tela real ${capture?.key ?? capture?.file ?? ""} encaixada na tela ${snapped.orientation} desenhada pelo gerador (${snapped.rect.w}×${snapped.rect.h} px em ${snapped.rect.x},${snapped.rect.y})`);
+            const snapped = screenFit?.snap ?? results.find((item) => item?.snap)?.snap;
+            if (snapped?.found && screenFit?.plan?.ok) note("ok", `rodada ${round}: tela real ${capture?.key ?? capture?.file ?? ""} encaixada na tela ${snapped.orientation} desenhada pelo gerador (${snapped.rect.w}×${snapped.rect.h} px em ${snapped.rect.x},${snapped.rect.y}) · trecho ${screenFit.plan.crop.w}×${screenFit.plan.crop.h} px, texto ${screenFit.plan.textPx} px${screenFit.plan.essentialTextPx ? `, essencial ${screenFit.plan.essentialTextPx} px` : ""}${screenFit.plan.adjustments?.length ? ` (${screenFit.plan.adjustments[0]})` : ""}`);
+            else if (snapped?.found && screenFit) note("rejected", `rodada ${round}: tela real NÃO colada — a tela desenhada (${snapped.rect.w}×${snapped.rect.h} px) não comporta a captura legível: ${screenFit.plan?.reason ?? "conta da tela indisponível"}`);
+            else if (snapped?.found) note("ok", `rodada ${round}: tela real ${capture?.key ?? capture?.file ?? ""} encaixada na tela ${snapped.orientation} desenhada pelo gerador (${snapped.rect.w}×${snapped.rect.h} px em ${snapped.rect.x},${snapped.rect.y})`);
             else if (snapped) note("rejected", `rodada ${round}: tela real NÃO colada — ${snapped.reason}; nenhuma tela genérica no lugar`);
+            const placedLogo = results.at(-1);
+            if (placedLogo?.placement) note(placedLogo.placement.calm ? "ok" : "kept", `rodada ${round}: logo em ${placedLogo.placement.chosen} (${placedLogo.placement.why}; fundo ${placedLogo.placement.complexity}, tratamento ${placedLogo.treatment ?? "nenhum"})`);
             const crowded = edgeCrowding(framedText);
             // TRANSFORMAÇÕES (evidência): tamanho pedido × devolvido, plano de enquadramento, texto localizado, canto do logo e
             // as operações com os resultados — dá para dizer se um defeito veio do gerador ou do motor.
@@ -2116,13 +2226,14 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
               original: { sha256: rawSha, width: rawDims?.width ?? null, height: rawDims?.height ?? null },
               frame: { mode: frame.mode, reason: frame.reason, scale: Math.round(frame.scale * 10000) / 10000, scaled: `${frame.scaledW}x${frame.scaledH}`, left: frame.left, top: frame.top, axis: frame.axis, marginKept: frame.marginKept, lost: frame.lost, prefer: prefer ?? null, attention: attention ?? null, directorOffset: Number.isFinite(answer.frame_offset) ? answer.frame_offset : null },
               textLocated: { read: located.read, words: located.boxes.map((box) => box.word).slice(0, 40), count: located.boxes.length, crowdedEdge: crowded.map((box) => box.word) },
-              logo: { requested: answer.logo_corner ?? null, used: logoPick.corner, moved: logoPick.moved, collision: logoPick.collision },
+              logo: { requested: answer.logo_corner ?? null, used: placedLogo?.placement?.chosen ?? logoPick.corner, placement: placedLogo?.placement ?? null, treatment: placedLogo?.treatment ?? null, logoCheck: placedLogo?.logoCheck ?? null },
+              screen: screenFit ? { snap: screenFit.snap, plan: screenFit.plan ?? null } : null,
               ops, results,
             });
             // Imagem enquadrada só quando a geometria mudou (recorte) — a redução pura se reproduz pelos parâmetros acima.
             if (frame.mode !== "resize" && audit?.file) await audit.file(`peca-enquadrada-r${round}.png`, await readFile(join(out, "enquadrada.png")), { kind: "enquadrada", mode: frame.mode, sourceSha256: rawSha });
             // Produto físico: as fotos EFETIVAMENTE anexadas viram a evidência "referência enviada"; a fidelidade é da revisão.
-            evidence = fullAdEvidence(results, capture, { product: sentProducts.length ? { referenceIds: sentProducts.map((item) => item.id), productCode: sentProducts[0].productCode, variantLabel: sentProducts[0].variantLabel } : undefined });
+            evidence = fullAdEvidence(results, capture, { plan: screenFit?.plan?.ok ? screenFit.plan : undefined, product: sentProducts.length ? { referenceIds: sentProducts.map((item) => item.id), productCode: sentProducts[0].productCode, variantLabel: sentProducts[0].variantLabel } : undefined });
             image = (await readFile(join(out, "final.png"))).toString("base64");
             // TEXTO DESENHADO PELO GERADOR (09/12/2026): leitura por regiões, ampliação e contraste (variantes no contêiner)
             // — o OCR só CONFIRMA; palavra não lida fica pendente da leitura visual da revisão (não é erro de grafia).
@@ -2145,7 +2256,8 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
               evidence.problems.push(`ENQUADRAMENTO: ${frame.reason}`);
             }
             if (crowded.length) evidence.problems.push(`texto encostado na borda (sem margem de segurança): ${crowded.map((box) => box.word).slice(0, 6).join(", ")}`);
-            if (logoPick.collision.length) evidence.problems.push(`logo sem canto livre: cobre ${logoPick.collision.slice(0, 4).join(", ")}`);
+            if (placedLogo?.logoCheck && placedLogo.logoCheck.ok === false) evidence.problems.push(`logo pouco legível: ${(placedLogo.warnings ?? []).join("; ") || "contraste insuficiente"}`);
+            if (screenFit?.snap?.found && !screenFit.plan?.ok) evidence.problems.push(`TELA: a tela desenhada não comporta a captura legível — ${screenFit.plan?.reason ?? "conta indisponível"}`);
             // VERIFICAÇÕES (evidência): leitura do OCR na peça final, a conferência com o texto aprovado e os problemas abertos.
             await audit.record(`verificacao-texto-r${round}.json`, { approved: copy, ocrRead: readText ?? null, textCheck: textCheck ?? null, problems: evidence.problems, issues: evidence.text.issues });
           } else {
@@ -2295,7 +2407,10 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
         }
         let gated = await gateFor(image, evidence);
         // RETOMADA: a revisão gravada só vale para a MESMA arte — recomposição diferente (byte a byte) para tudo aqui.
-        if (resumeRun) {
+        if (resumeRun && resumeRecompose) {
+          operations.push({ step: `tela ${i + 1}`, operation: "resume_art_check", engine: "local:sha256 (sem IA)", outcome: "kept",
+            detail: `RECOMPOSIÇÃO: arte nova (sha256 ${createHash("sha256").update(Buffer.from(gated.image, "base64")).digest("hex").slice(0, 16)}) montada pelo motor a partir da imagem ORIGINAL gravada — a revisão gravada não vale; revisões ao vivo; nenhuma imagem gerada` });
+        } else if (resumeRun) {
           const same = recordedArtMatches(resumeRun, gated.image);
           operations.push({ step: `tela ${i + 1}`, operation: "resume_art_check", engine: "local:sha256 (sem IA)", outcome: same.ok ? "ok" : "rejected",
             detail: same.ok ? `arte recomposta = arte gravada ${same.recorded} (sha256 ${same.sha256.slice(0, 16)}) — a revisão gravada vale para ela` : `arte recomposta ${same.sha256.slice(0, 16)} ≠ gravadas (${same.known.join("; ")})` });

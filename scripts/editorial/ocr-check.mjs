@@ -69,9 +69,11 @@ export function coverage(read, expected) {
  * lisa — prova VWX-028: a janela da "tela real" mostrou só a parede de uma foto da loja (fidelidade 3/10) e o motor
  * regenerou a cena duas vezes, porque nada media o conteúdo do recorte.
  */
-export async function ocrWordBoxes(file) {
+export async function ocrWordBoxes(file, { psm = 11 } = {}) {
   if (!(await ocrAvailable())) return undefined;
-  const tsv = await new Promise((resolve) => execFile("tesseract", [file, "stdout", "-l", "por+eng", "--psm", "11", "tsv"], { timeout: 30000, maxBuffer: 8 * 1024 * 1024 }, (error, stdout) => resolve(error ? "" : String(stdout))));
+  // psm 7 (09/12/2026): uma linha só — o rótulo de um botão recortado e ampliado (o psm 11 da página não lê texto claro
+  // sobre o botão colorido).
+  const tsv = await new Promise((resolve) => execFile("tesseract", [file, "stdout", "-l", "por+eng", "--psm", String([7, 11].includes(psm) ? psm : 11), "tsv"], { timeout: 30000, maxBuffer: 8 * 1024 * 1024 }, (error, stdout) => resolve(error ? "" : String(stdout))));
   if (!tsv) return undefined;
   const boxes = [];
   for (const line of tsv.split("\n").slice(1)) {

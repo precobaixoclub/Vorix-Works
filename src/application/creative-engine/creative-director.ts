@@ -3,7 +3,7 @@ import { sanitizeTypography, typographyLines, typographySchema, type TypographyC
 import { DIRECTOR_MUST_SHOW, type DirectorMustShow } from "./composition-contract.js";
 import { advertisingCopySchema, advertisingCopyWithCtaSchema, copyBriefLines, sanitizeAdvertisingCopy, unsupportedClaim, type AdvertisingCopy } from "./advertising-copy.js";
 import { ctaDestinationLabel, type ResolvedBrief } from "../../domain/editorial/idea-brief.js";
-import { artDirectionLines, layoutBriefLines, layoutSignature, layoutSpecSchema, layoutSummary, sanitizeLayoutSpec, type LayoutProduct, type LayoutScreen, type SanitizeLayoutContext, type SanitizedLayout } from "./layout-spec.js";
+import { artDirectionLines, layoutBriefLines, layoutSignature, layoutSpecSchema, layoutSummary, MIN_INTERFACE_TEXT_PX, sanitizeLayoutSpec, screenFeasibilityLines, type LayoutProduct, type LayoutScreen, type SanitizeLayoutContext, type SanitizedLayout } from "./layout-spec.js";
 /**
  * DIRETOR CRIATIVO AUTÔNOMO — camada compartilhada ANTES da produção de imagem, carrossel e vídeo.
  *
@@ -222,7 +222,7 @@ export type CreativeBriefInput = {
   /** `kind` (08/12/2026): peça estática não recebe referência de vídeo (ritmo, narração, transições). */
   references?: ReadonlyArray<{ name: string; guidance?: string; kind?: "video" | "image" }>;
   /** Telas REAIS da empresa (capturas do site/sistema), anexadas como imagem nesta ordem — o Diretor escolhe qual mostrar. */
-  screens?: ReadonlyArray<{ key: string; label: string; form?: "desktop" | "mobile" }>;
+  screens?: ReadonlyArray<{ key: string; label: string; form?: "desktop" | "mobile"; width?: number; height?: number; devicePixelRatio?: number }>;
   /** Como as peças recentes mostraram a tela (diversidade: não trocar um padrão repetitivo por outro). */
   screenUsage?: { pieces: number; device: number; window: number; none: number };
   /** Carrossel: textos de cada slide, na ordem (a narrativa comercial é decisão do Diretor). */
@@ -463,6 +463,13 @@ function stagingLines(input: CreativeBriefInput): string[] {
       `ENCENAÇÃO DA TELA (em staging, decisão sua): (a) "device" — um aparelho FÍSICO na cena (phone, laptop, tablet ou monitor) com a tela REAL encaixada em perspectiva; (b) "window" — a tela real numa janela/recorte sobre a cena; (c) "none" — sem tela: vender pela situação, metáfora, emoção ou resultado. Use aparelho só quando ver o produto em uso for o argumento mais forte desta peça, nunca por hábito. Escolha o aparelho pelo contexto do público (no celular na rua, no notebook no trabalho, no monitor da loja…) e a tela que PROVA a mensagem: screenId (S1, S2…) e region = recorte da imagem anexada em frações 0..1 (x, y, w, h) mostrando o trecho que importa (w = 0 usa a página a partir do topo) — o trecho precisa conter INTERFACE legível (menus, títulos, textos, botões, cards, preços), não só uma foto que está dentro da página; o sistema mede isso e recusa recorte sem interface. Se o conceito diz que algo "aparece na tela", isso precisa estar visível na captura anexada. Tela de celular combina com phone; tela de computador com laptop, monitor ou tablet. Em framing, descreva enquadramento, ângulo, contexto e luz da cena do aparelho. A IA nunca desenha a interface: o que aparece na tela é a captura real.`,
     );
   } else lines.push(`Nenhuma tela real foi anexada para esta pauta: em staging use screenUse "none" e device "none" (não desenhe interface inventada).`);
+  // TAMANHO E LEGIBILIDADE DAS TELAS FORA DA COMPOSIÇÃO LIVRE (09/12/2026, RA-NOVA-2026-040b: a peça completa recebia só o
+  // nome da tela e o Diretor pediu 86% de uma página de computador numa tela de notebook — texto 7,5 px). A MESMA conta da
+  // composição livre (screenFeasibilityLines); na composição livre ela já vem no bloco do layout.
+  const measured = screens.filter((item) => item.width && item.height);
+  if (measured.length && !input.layout) {
+    lines.push(`TAMANHO E LEGIBILIDADE DAS TELAS (medidas reais, conta do motor — vale para qualquer encenação: aparelho, janela ou peça completa). Na arte final o texto da interface precisa de ≥ ${MIN_INTERFACE_TEXT_PX} px; quanto MENOR a tela na cena, MENOR o trecho legível — escolha o trecho (region) pelo tamanho que a tela terá: ${screenFeasibilityLines(measured.map((item) => ({ key: item.key, id: item.key, width: item.width, height: item.height, devicePixelRatio: item.devicePixelRatio, form: item.form }))).join(" ")}`);
+  }
   if (usage?.pieces) lines.push(`VARIEDADE: das últimas ${usage.pieces} peças desta marca, ${usage.device} mostraram a tela num aparelho, ${usage.window} numa janela e ${usage.none} sem tela — não troque um padrão repetitivo por outro; varie quando fizer sentido.`);
   if (input.slides?.length) {
     lines.push(`CARROSSEL — NARRATIVA COMERCIAL (em staging.slides, exatamente ${input.slides.length} itens, na ordem dos slides: ${input.slides.map((text, index) => `${index + 1}. "${text}"`).join(" | ")}). Para cada slide: role = a função dele na venda (você escolhe a estrutura que serve a ESTE conteúdo — gancho, problema, virada, prova, benefício, comparação, passo, objeção, chamada… sem fórmula fixa); scene = o que a imagem daquele slide mostra, encenando o PRÓPRIO texto, com a mesma família visual da capa (luz, paleta, acabamento) e progressão clara de um slide para o outro; e a encenação da tela daquele slide (screenUse, device, screenId, region). Não repita a mesma cena nem o mesmo recurso em slides seguidos.`);

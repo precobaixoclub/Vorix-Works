@@ -243,7 +243,7 @@ test("piloto: retomada nunca gera (antes da chave/reserva), confere a arte e a a
   const gen = src.slice(src.indexOf("async function generateViaApi("));
   assert.ok(gen.indexOf("if (resumeRun) return recordedImage(resumeRun, step, dir);") > 0);
   assert.ok(gen.indexOf("if (resumeRun) return recordedImage(resumeRun, step, dir);") < gen.indexOf("imageKey"), "a retomada sai antes da chave e da reserva");
-  assert.match(src, /const relay = resumeRun \? recordedProvider\(resumeRun\)/);
+  assert.match(src, /const relay = resumeRun \? recordedProvider\(resumeRun[,)]/);
   assert.match(src, /if \(resumeRun && !probeImage\) \{[\s\S]{0,400}route: "openai_images", resumed: true/);
   const art = src.indexOf("const same = recordedArtMatches(resumeRun, gated.image)");
   const review = src.indexOf("sceneReview = await reviewScene(", art);

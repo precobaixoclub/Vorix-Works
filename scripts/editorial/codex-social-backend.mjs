@@ -15,7 +15,7 @@ import { matchesRejectedPiece, redoArtText, redoScopeViolations, resolveRedoScop
 import { applyProductMemory, buildCreativeMemory, feedbackEventsFromRows, memoryGuidance } from "./dist/application/creative-engine/creative-memory.js";
 import { expertiseFor } from "./dist/application/creative-engine/creative-expertise.js";
 import { verifyApprovedArt } from "./dist/application/creative-engine/publication-guard.js";
-import { layoutSummary, sanitizeLayoutSpec, sceneInstructionLines } from "./dist/application/creative-engine/layout-spec.js";
+import { layoutSummary, planScreenInsert, sanitizeLayoutSpec, sceneInstructionLines, screenContentLines, screenFeasibilityLines } from "./dist/application/creative-engine/layout-spec.js";
 import { screenUsageFrom, briefFromIdea, directionImageLines, directionRecord, directionVideoLines, materialInventory, preferredArchetypes, recentConceptsFrom, selectCreativeDirection } from "./dist/application/creative-engine/creative-director.js";
 import { catalogPhotoSignals } from "./dist/infrastructure/media/creative/catalog-photo-signals.js";
 import { briefSummary, colorGuidance, forbidsUrl, resolveIdeaBrief, stripCaptionUrls } from "./dist/domain/editorial/idea-brief.js";
@@ -460,7 +460,8 @@ async function imageBrief(idea, planned, context, library, catalog = [], product
     references: library.references,
     // Encenação da tela e narrativa: o Diretor vê as telas reais (miniaturas anexadas) e como as peças recentes as usaram.
     // Perfil visual: o Diretor lê o que cada tela MOSTRA (pessoas, fotos dentro da tela, funcionalidade), além da miniatura.
-    screens: catalog.map((item) => ({ key: item.key, label: item.seen ? `${item.label} — mostra: ${String(item.seen).slice(0, 220)}` : item.label, form: item.form })),
+    // Tamanho e densidade (09/12/2026, RA-NOVA-2026-040b): a legibilidade de cada tela chega ao Diretor em qualquer estratégia.
+    screens: catalog.map((item) => ({ key: item.key, label: item.seen ? `${item.label} — mostra: ${String(item.seen).slice(0, 220)}` : item.label, form: item.form, width: item.width, height: item.height, devicePixelRatio: item.devicePixelRatio })),
     screenUsage: screenUsageFrom(context.used.map((row) => row.creative)),
     ...(idea.format === "carousel" ? { slides: planned.plan.screens.map((screen) => [screen.screen.headline, screen.screen.body].filter(Boolean).join(" — ")) } : {}),
     // Tipografia do título: a fonte serifada do Perfil da Marca restringe; as fontes recentes pedem variedade.
@@ -1644,6 +1645,24 @@ async function run() {
   const accounts = brandConfig.accounts;
   const workspace = await c.workspaceRepository.getById(workspaceId);
   requireCondition(workspace?.tenantId === tenantId && workspace.status === "active", "Workspace editorial indisponível");
+  if (mode === "screen_fit") {
+    // TELA REAL NA PEÇA (09/12/2026, RA-NOVA-2026-040b): a MESMA conta (layout-spec.ts) para o Diretor (conteúdo de cada
+    // tela), a pré-checagem antes do gasto (tela planejada) e a colagem (tela realmente desenhada). Sem IA, sem banco.
+    const num = (value) => Number(value);
+    const boxOf = (b) => (b && [b.x, b.y, b.w, b.h].every((v) => Number.isFinite(num(v))) ? { x: num(b.x), y: num(b.y), w: num(b.w), h: num(b.h) } : undefined);
+    const wordsOf = (list) => (Array.isArray(list) ? list : []).slice(0, 2500).map((w) => (boxOf(w) ? { word: String(w.word ?? "").slice(0, 40), ...boxOf(w) } : undefined)).filter(Boolean);
+    if (request.fit === "regions") {
+      const screens = (Array.isArray(request.screens) ? request.screens : []).slice(0, 8).map((item) => ({ key: String(item?.key ?? "").slice(0, 12), width: num(item?.width), height: num(item?.height), devicePixelRatio: num(item?.devicePixelRatio) || 1, form: item?.form === "mobile" ? "mobile" : "desktop", words: wordsOf(item?.words) }));
+      return { lines: screenContentLines(screens), ...(request.feasibility === true ? { feasibility: screenFeasibilityLines(screens.map((item) => ({ key: item.key, id: item.key, width: item.width, height: item.height, devicePixelRatio: item.devicePixelRatio, form: item.form }))) } : {}) };
+    }
+    const capture = request.capture ?? {};
+    const region = boxOf(request.region);
+    const plan = planScreenInsert({ capture: { width: num(capture.width), height: num(capture.height), devicePixelRatio: num(capture.devicePixelRatio) || 1 }, viewport: { w: num(request.viewport?.w), h: num(request.viewport?.h) },
+      ...(region && region.w > 0 && region.h > 0 ? { region } : {}),
+      essential: (Array.isArray(request.essential) ? request.essential : []).slice(0, 4).map((item) => ({ text: String(item?.text ?? "").slice(0, 160), ...(boxOf(item?.box) ? { box: boxOf(item.box) } : {}) })),
+      words: wordsOf(request.words), elements: (Array.isArray(request.elements) ? request.elements : []).slice(0, 40).map(boxOf).filter(Boolean) });
+    return { plan };
+  }
   if (mode === "creative_direction") {
     // Diretor Criativo: confere e escolhe entre os conceitos que o Codex concebeu (regras objetivas no dist).
     const direction = selectCreativeDirection(request.raw, { inventory: { footage: request.footage === true },

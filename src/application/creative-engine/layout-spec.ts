@@ -421,6 +421,249 @@ export function screenFeasibilityLines(screens: readonly LayoutScreen[]): string
   });
 }
 
+// ------------------------------------------------------------------------------------------------ tela real na peça
+
+/**
+ * CONTEÚDO DA CAPTURA (09/12/2026, RA-NOVA-2026-040b: a página inteira de computador foi espremida na tela do notebook —
+ * texto 7,5 px, título do site cortado à direita). As palavras lidas por OCR (px do arquivo) viram LINHAS e BLOCOS
+ * (parágrafo, título, botão): é com eles que o recorte da tela é escolhido sem cortar frase, botão ou informação essencial.
+ * Puro (as palavras vêm do OCR do piloto); vale para qualquer empresa, qualquer captura.
+ */
+export type ScreenWord = { word: string; x: number; y: number; w: number; h: number };
+export type ScreenLine = { box: Box; height: number; words: ScreenWord[] };
+export type ScreenBlock = { box: Box; height: number; lines: ScreenLine[]; text: string };
+
+const median = (values: number[]) => { const sorted = [...values].sort((a, b) => a - b); return sorted.length ? sorted[Math.floor(sorted.length / 2)]! : 0; };
+const unionBox = (boxes: readonly Box[]): Box => {
+  const x0 = Math.min(...boxes.map((b) => b.x)), y0 = Math.min(...boxes.map((b) => b.y));
+  const x1 = Math.max(...boxes.map((b) => b.x + b.w)), y1 = Math.max(...boxes.map((b) => b.y + b.h));
+  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+};
+const gapX = (a: Box, b: Box) => Math.max(0, Math.max(a.x, b.x) - Math.min(a.x + a.w, b.x + b.w));
+
+/** Linhas: palavras com o centro na mesma altura e vizinhas na horizontal (duas colunas na mesma altura = duas linhas). */
+export function screenTextLines(words: readonly ScreenWord[]): ScreenLine[] {
+  const valid = words.filter((item) => item && item.w > 0 && item.h > 0).sort((a, b) => a.x - b.x);
+  const lines: ScreenLine[] = [];
+  for (const word of valid) {
+    const cy = word.y + word.h / 2;
+    const line = lines.find((item) => {
+      const lcy = item.box.y + item.box.h / 2;
+      const ref = Math.max(item.height, word.h);
+      // Mesma linha de base: o OCR descarta palavras curtas e números ("em", "2018,"), o que abre buracos na linha —
+      // alinhadas de verdade (centro a ≤ 30% da altura) toleram um vão maior que palavras só na mesma faixa.
+      const offset = Math.abs(lcy - cy);
+      return offset <= ref * 0.5 && gapX(item.box, word) <= ref * (offset <= ref * 0.3 ? 8 : 2.5);
+    });
+    if (line) { line.words.push(word); line.box = unionBox(line.words); line.height = median(line.words.map((item) => item.h)); }
+    else lines.push({ box: { x: word.x, y: word.y, w: word.w, h: word.h }, height: word.h, words: [word] });
+  }
+  return lines.sort((a, b) => a.box.y - b.box.y || a.box.x - b.box.x);
+}
+
+/** Blocos: linhas seguidas, alinhadas e do mesmo corpo de letra (um título grande não se junta ao parágrafo abaixo dele). */
+export function screenTextBlocks(lines: readonly ScreenLine[]): ScreenBlock[] {
+  const blocks: ScreenBlock[] = [];
+  for (const line of lines) {
+    const block = blocks.find((item) => {
+      const last = item.lines[item.lines.length - 1]!;
+      // ESPAÇAMENTO DE LINHA (centro a centro) em relação à linha anterior: mesmo corpo (≥ 0,7) = parágrafo, até 2,6 alturas
+      // (o próximo parágrafo tem mais espaço e não entra); corpo diferente (0,5–0,7: título de display, em que a linha só de
+      // minúsculas mede menos que a com maiúsculas) só junta se for apertado (≤ 1,6 altura) — título e texto abaixo dele não.
+      const ratio = Math.min(line.height, last.height) / Math.max(1, line.height, last.height);
+      const pitch = (line.box.y + line.box.h / 2) - (last.box.y + last.box.h / 2);
+      const tall = Math.max(last.height, line.height);
+      // Com 2+ linhas, o próprio espaçamento do bloco é a régua (descendentes mudam a altura medida de uma linha curta).
+      const own = item.lines.length >= 2 ? median(item.lines.slice(1).map((entry, index) => (entry.box.y + entry.box.h / 2) - (item.lines[index]!.box.y + item.lines[index]!.box.h / 2))) : 0;
+      const limit = ratio >= 0.7 ? (own > 0 ? own * 1.3 : tall * 2.6) : Math.min(tall * 1.6, own > 0 ? own * 1.3 : Infinity);
+      const overlapX = Math.min(item.box.x + item.box.w, line.box.x + line.box.w) - Math.max(item.box.x, line.box.x);
+      return ratio >= 0.5 && overlapX > 0 && line.box.y >= last.box.y + last.box.h - line.height * 0.5 && pitch <= limit;
+    });
+    if (block) { block.lines.push(line); block.box = unionBox(block.lines.map((item) => item.box)); block.height = median(block.lines.map((item) => item.height)); }
+    else blocks.push({ box: { ...line.box }, height: line.height, lines: [line], text: "" });
+  }
+  for (const block of blocks) block.text = block.lines.map((line) => line.words.map((item) => item.word).join(" ")).join(" ");
+  return blocks;
+}
+
+export type ScreenInsertPlan = {
+  ok: boolean;
+  /** Motivo exato quando não dá para mostrar a tela corretamente (nada deve ser gasto/colado). */
+  reason?: string;
+  /** Trecho escolhido (px da captura) e em frações — a proporção é a da tela da peça. */
+  crop: Box;
+  region: Box;
+  zoom: number;
+  /** Texto da interface na arte pela régua do Quality Gate (UI_TEXT_CSS_PX × densidade × zoom). */
+  textPx: number;
+  /** Menor corpo MEDIDO (OCR) entre as linhas essenciais, na arte. */
+  essentialTextPx?: number;
+  essential: Array<{ text: string; box: Box; inside: boolean }>;
+  essentialSource: "diretor" | "inferido" | "nenhum";
+  /** Palavras fatiadas pela borda do trecho e blocos (frase, parágrafo, botão) que ficariam pela metade. */
+  cut: string[];
+  /** Todo o texto da interface na régua do Gate (true) ou só o essencial (false: o resto é demonstrativo). */
+  fullyLegible: boolean;
+  /** Menor largura de tela (px da arte) em que o essencial fica legível — o que o gerador precisa desenhar. */
+  minViewportWidth: number;
+  adjustments: string[];
+};
+
+/**
+ * TELA REAL NA PEÇA (planejamento, antes de qualquer gasto e de novo na tela realmente desenhada): escolhe o trecho da
+ * captura que cabe na tela da peça com o ESSENCIAL inteiro e legível, sem fatiar palavra nem deixar frase/botão pela metade.
+ * Reaproveita a régua da composição livre (fitInterfaceRegion, maxLegibleRegionWidth, MIN_INTERFACE_TEXT_PX). Ordem:
+ *  1. o trecho pedido pelo Diretor, se já é legível e não corta nada;
+ *  2. o maior trecho com TODO o texto legível na régua do Gate que contém o essencial;
+ *  3. o maior trecho em que o ESSENCIAL (medido por OCR) fica legível — o texto secundário vira demonstração da experiência;
+ *  4. nenhum: `ok=false` com a largura de tela que o essencial exigiria (o gerador e o Diretor recebem esse número).
+ * O essencial vem das frases declaradas pelo Diretor (localizadas na captura); sem declaração, o bloco de maior corpo
+ * dentro do trecho pedido (o título daquela seção). Nada é inventado: frase declarada e não encontrada → `ok=false`.
+ */
+export function planScreenInsert(input: {
+  capture: { width: number; height: number; devicePixelRatio?: number };
+  viewport: { w: number; h: number };
+  region?: Box;
+  essential?: ReadonlyArray<{ text: string; box?: Box }>;
+  words?: readonly ScreenWord[];
+  /** Controles da interface (botões, selos, campos) achados pelos pixels: nunca partidos pela borda do trecho. */
+  elements?: readonly Box[];
+  minTextPx?: number;
+}): ScreenInsertPlan {
+  const { width: cw, height: ch } = input.capture;
+  const dpr = input.capture.devicePixelRatio ?? 1;
+  const min = input.minTextPx ?? MIN_INTERFACE_TEXT_PX;
+  const vw = Math.max(1, input.viewport.w), vh = Math.max(1, input.viewport.h);
+  const aspect = vh / vw;
+  const nominal = UI_TEXT_CSS_PX * dpr;
+  const round1 = (value: number) => Math.round(value * 10) / 10;
+  const lines = screenTextLines(input.words ?? []);
+  const blocks = screenTextBlocks(lines).filter((block) => block.text.replace(/\s/g, "").length >= 3);
+  const regionPx = input.region ? { x: input.region.x * cw, y: input.region.y * ch, w: input.region.w * cw, h: input.region.h * ch } : { x: 0, y: 0, w: cw, h: ch };
+  const base = fitInterfaceRegion(input.region, input.capture, { x: 0, y: 0, w: vw, h: vh });
+  const adjustments: string[] = [];
+  const fail = (reason: string, extra: Partial<ScreenInsertPlan> = {}): ScreenInsertPlan => ({ ok: false, reason, crop: base.crop, region: fractionOf(base.crop), zoom: base.zoom, textPx: base.textPx, essential: [], essentialSource: "nenhum", cut: [], fullyLegible: false, minViewportWidth: 0, adjustments, ...extra });
+  function fractionOf(crop: Box): Box { return { x: crop.x / cw, y: crop.y / ch, w: crop.w / cw, h: crop.h / ch }; }
+
+  // ESSENCIAL: declarado (localizado na captura) ou inferido (o bloco de maior corpo dentro do trecho pedido).
+  const declared = (input.essential ?? []).filter((item) => String(item.text ?? "").trim());
+  const missing = declared.filter((item) => !item.box);
+  if (missing.length) return fail(`texto essencial que a captura não mostra: ${missing.map((item) => `"${item.text}"`).join(", ")} (nada é inventado — escolha outra captura ou outro texto)`);
+  const lineOf = (box: Box) => lines.filter((line) => intersectionArea(line.box, box) >= 0.5 * area(line.box));
+  let essential: Array<{ text: string; box: Box; height: number }> = declared.map((item) => {
+    const touched = lineOf(item.box!);
+    return { text: item.text, box: item.box!, height: touched.length ? Math.min(...touched.map((line) => line.height)) : item.box!.h };
+  });
+  let source: ScreenInsertPlan["essentialSource"] = essential.length ? "diretor" : "nenhum";
+  if (!essential.length) {
+    const inside = blocks.filter((block) => intersectionArea(block.box, regionPx) >= 0.6 * area(block.box));
+    const top = inside.sort((a, b) => b.height - a.height || a.box.y - b.box.y)[0];
+    if (top) { essential = [{ text: top.text, box: top.box, height: top.height }]; source = "inferido"; }
+  }
+  const pad = 12;
+  const need = essential.length ? unionBox(essential.map((item) => ({ x: Math.max(0, item.box.x - pad), y: Math.max(0, item.box.y - pad), w: item.box.w + 2 * pad, h: item.box.h + 2 * pad }))) : undefined;
+  const needW = need ? Math.max(need.w, need.h / aspect) : 0;
+  const essentialHeight = essential.length ? Math.min(...essential.map((item) => item.height)) : undefined;
+  const upper = Math.min(cw, ch / aspect, Math.max(base.crop.w, needW));
+  const fullLimit = Math.min(upper, maxLegibleRegionWidth(vw, dpr));
+  const essentialLimit = essentialHeight ? Math.min(upper, Math.floor((vw * essentialHeight) / min)) : 0;
+  const neededViewport = (cropW: number, height: number) => Math.ceil((cropW * min) / height);
+
+  // Corte de uma posição: palavra fatiada pela borda (pior) e bloco com parte dentro e parte fora (frase/botão pela metade).
+  const cutsAt = (crop: Box) => {
+    const sliced: string[] = [];
+    const halves: string[] = [];
+    let kept = 0;
+    for (const block of blocks) {
+      const shared = intersectionArea(block.box, crop);
+      if (shared <= 0) continue;
+      if (shared >= area(block.box) * 0.999) { kept += 1; continue; }
+      for (const line of block.lines) for (const word of line.words) {
+        const part = intersectionArea(word, crop);
+        if (part > 0 && part < area(word) * 0.98) sliced.push(word.word);
+      }
+      halves.push(block.text.slice(0, 60));
+    }
+    for (const element of input.elements ?? []) {
+      const shared = intersectionArea(element, crop);
+      if (shared > 0 && shared < area(element) * 0.999) halves.push(`controle da interface em ${Math.round(element.x)},${Math.round(element.y)}`);
+    }
+    return { sliced, halves, kept };
+  };
+  // Desempate: o trecho centrado no essencial (ou no pedido) — sem lasca de foto/painel vizinho por estar mais perto da borda.
+  const focus = need ? { x: need.x + need.w / 2, y: need.y + need.h / 2 } : { x: regionPx.x + regionPx.w / 2, y: regionPx.y + regionPx.h / 2 };
+  const place = (w: number) => {
+    const h = w * aspect;
+    const xs = need ? [Math.max(0, need.x + need.w - w), Math.min(need.x, cw - w)] : [0, cw - w];
+    const ys = need ? [Math.max(0, need.y + need.h - h), Math.min(need.y, ch - h)] : [0, ch - h];
+    if (xs[0]! > xs[1]! + 0.5 || ys[0]! > ys[1]! + 0.5) return undefined;
+    let best: { crop: Box; score: number; cuts: ReturnType<typeof cutsAt> } | undefined;
+    const steps = (lo: number, hi: number) => { const n = Math.max(1, Math.min(48, Math.ceil((hi - lo) / 6))); return Array.from({ length: n + 1 }, (_, i) => lo + ((hi - lo) * i) / n); };
+    for (const x of steps(xs[0]!, Math.max(xs[0]!, xs[1]!))) for (const y of steps(ys[0]!, Math.max(ys[0]!, ys[1]!))) {
+      const crop = { x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h) };
+      const cuts = cutsAt(crop);
+      const score = cuts.sliced.length * 100 + cuts.halves.length * 10 - cuts.kept + Math.hypot(crop.x + crop.w / 2 - focus.x, crop.y + crop.h / 2 - focus.y) / Math.max(cw, ch);
+      if (!best || score < best.score) best = { crop, score, cuts };
+    }
+    return best;
+  };
+  const search = (hi: number, lo: number) => {
+    let fallback: ReturnType<typeof place>;
+    for (let i = 0; i <= 10; i += 1) {
+      const w = hi - ((hi - lo) * i) / 10;
+      const found = place(w);
+      if (!found) continue;
+      if (!found.cuts.sliced.length && !found.cuts.halves.length) return found;
+      if (!fallback || found.score < fallback.score) fallback = found;
+    }
+    return fallback;
+  };
+
+  // 1. O trecho do Diretor já serve?
+  const baseCuts = cutsAt(base.crop);
+  const baseHasEssential = !need || intersectionArea(need, base.crop) >= area(need) * 0.999;
+  let chosen: { crop: Box; cuts: ReturnType<typeof cutsAt> } | undefined;
+  let fullyLegible = true;
+  if (base.textPx >= min && baseHasEssential && !baseCuts.sliced.length && !baseCuts.halves.length) chosen = { crop: base.crop, cuts: baseCuts };
+  // 2. Tudo legível com o essencial inteiro.
+  if (!chosen && (!need || fullLimit >= needW)) {
+    const found = search(need ? Math.max(fullLimit, needW) : fullLimit, need ? needW : fullLimit * 0.6);
+    if (found) { chosen = found; adjustments.push(`trecho ajustado para a tela ficar legível: ${Math.round(found.crop.w)}×${Math.round(found.crop.h)} px da captura (pedido ${base.crop.w}×${base.crop.h})`); }
+  }
+  // 3. Só o essencial legível (o resto demonstra a experiência).
+  if (!chosen && need && essentialLimit >= needW) {
+    const found = search(essentialLimit, needW);
+    if (found) { chosen = found; fullyLegible = false; adjustments.push(`trecho ajustado ao essencial da tela: ${Math.round(found.crop.w)}×${Math.round(found.crop.h)} px; o texto secundário fica como demonstração`); }
+  }
+  if (!chosen) {
+    const want = need && essentialHeight ? neededViewport(needW, essentialHeight) : neededViewport(base.crop.w, nominal);
+    return fail(`a tela da peça tem ${Math.round(vw)} px de largura e o essencial ${need ? `("${essential.map((item) => item.text).join(" / ").slice(0, 120)}", ${Math.round(needW)} px da captura)` : ""} só fica legível numa tela de ≥ ${want} px`, { essential: essential.map((item) => ({ text: item.text, box: item.box, inside: false })), essentialSource: source, minViewportWidth: want });
+  }
+  const crop = { x: Math.round(chosen.crop.x), y: Math.round(chosen.crop.y), w: Math.round(Math.min(chosen.crop.w, cw)), h: Math.round(Math.min(chosen.crop.h, ch)) };
+  const zoom = vw / crop.w;
+  const textPx = round1(nominal * zoom);
+  const essentialTextPx = essentialHeight ? round1(essentialHeight * zoom) : undefined;
+  fullyLegible = fullyLegible && textPx >= min;
+  const listed = essential.map((item) => ({ text: item.text, box: item.box, inside: intersectionArea(item.box, crop) >= area(item.box) * 0.999 }));
+  const cut = [...chosen.cuts.sliced.map((word) => `palavra fatiada: ${word}`), ...chosen.cuts.halves.map((text) => `bloco pela metade: ${text}`)];
+  const minViewportWidth = need ? neededViewport(needW, essentialHeight && !fullyLegible ? essentialHeight : nominal) : neededViewport(crop.w, nominal);
+  const reason = listed.some((item) => !item.inside) ? "o essencial da tela não coube inteiro no trecho" : cut.length ? `o trecho deixaria texto pela metade (${cut.slice(0, 4).join("; ")})` : !fullyLegible && !(essentialTextPx !== undefined && essentialTextPx >= min) ? `texto da tela com ${textPx} px (mínimo ${min})` : undefined;
+  return { ok: !reason, ...(reason ? { reason } : {}), crop, region: fractionOf(crop), zoom: Math.round(zoom * 1000) / 1000, textPx, ...(essentialTextPx !== undefined ? { essentialTextPx } : {}), essential: listed, essentialSource: source, cut, fullyLegible, minViewportWidth, adjustments };
+}
+
+/**
+ * CONTEÚDO DE CADA TELA PARA O DIRETOR: os blocos de texto mais visíveis (título, parágrafo, botão) com a posição em frações
+ * — é deles que sai o trecho (crop) e o que precisa ficar inteiro (essential). Texto lido por OCR (sem acento, minúsculo).
+ */
+export function screenContentLines(screens: ReadonlyArray<{ key: string; width: number; height: number; words: readonly ScreenWord[] }>): string[] {
+  const pct = (value: number) => String(Math.round(value * 100) / 100).replace(".", ",");
+  return screens.filter((item) => item.width && item.height && item.words?.length).map((item) => {
+    const blocks = screenTextBlocks(screenTextLines(item.words)).filter((block) => block.text.replace(/\s/g, "").length >= 3);
+    const top = [...blocks].sort((a, b) => b.height * Math.sqrt(b.lines.length) - a.height * Math.sqrt(a.lines.length)).slice(0, 5).sort((a, b) => a.box.y - b.box.y || a.box.x - b.box.x);
+    return `${item.key}: ${top.map((block) => `"${block.text.slice(0, 70)}${block.text.length > 70 ? "…" : ""}" (corpo ${Math.round(block.height)} px; x ${pct(block.box.x / item.width)}–${pct((block.box.x + block.box.w) / item.width)}, y ${pct(block.box.y / item.height)}–${pct((block.box.y + block.box.h) / item.height)})`).join("; ")}`;
+  });
+}
+
 /**
  * Confere e normaliza a especificação do Diretor. Ajustes mecânicos (texto para dentro da margem, logo ausente num canto
  * livre, chamada da pauta encaixada) são feitos e REGISTRADOS; o que muda a decisão criativa vira `issue` bloqueante

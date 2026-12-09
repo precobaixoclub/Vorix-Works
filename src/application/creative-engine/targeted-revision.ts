@@ -92,6 +92,9 @@ export function planRevision(input: RevisionInput): RevisionPlan {
       ? { action: "enlarge_capture", reason: `Legibilidade/hierarquia baixas na montagem — ampliando o trecho da tela real sobre a MESMA cena. ${reasons}`, estimatedCostUsd: 0 }
       : { action: "recompose_text", reason: `Legibilidade/hierarquia baixas na montagem — recompondo o texto sobre a MESMA imagem. ${reasons}`, estimatedCostUsd: 0 };
   }
+  if (has(failures, "UI_ESSENTIAL_CUT")) {
+    return { action: "enlarge_capture", reason: `Trecho essencial da tela partido no recorte — novo recorte da MESMA captura com o bloco inteiro. ${reasons}`, estimatedCostUsd: 0 };
+  }
   if (has(failures, "UI_ILLEGIBLE")) {
     return { action: "enlarge_capture", reason: `Captura pequena demais — usando enquadramento maior/recorte da funcionalidade. ${reasons}`, estimatedCostUsd: 0 };
   }

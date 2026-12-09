@@ -103,10 +103,13 @@ export function wordsInRegion(boxes, region) {
  * que cobre a frase (tolerante a uma letra trocada). undefined = a captura não mostra a frase — o Diretor pediu um texto
  * que a tela real não tem (não se inventa interface). `boxes` = ocrWordBoxes.
  */
+/** Palavra lida (a) equivale à pedida (b): igual, uma letra trocada/faltando, ou a pedida sem a última letra (plural/OCR). */
+export const sameWord = (a, b) => a === b || close(a, b) || (b.length >= 5 && a.startsWith(b.slice(0, -1)) && a.length <= b.length + 1);
+
 export function locatePhrase(boxes, phrase) {
   const wanted = normalizeWords(phrase).filter((word) => word.length >= 3);
   if (!wanted.length || !Array.isArray(boxes) || !boxes.length) return undefined;
-  const near = (a, b) => a === b || close(a, b) || (b.length >= 5 && a.startsWith(b.slice(0, -1)) && a.length <= b.length + 1);
+  const near = sameWord;
   let best;
   // A sequência pode começar por QUALQUER palavra da frase (09/12/2026, RA-NOVA-2026-040: o OCR do botão leu "Ver" com
   // confiança 50 < 55 e a frase "Ver lista de presentes" sumiu inteira, embora "lista presentes" estivesse lá). O mínimo de

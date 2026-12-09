@@ -1875,6 +1875,21 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
         captureLayouts.set(capture.id, layout);
         return layout;
       };
+      // LEITURA COMPLEMENTAR DA TELA REAL (09/12/2026, RA-NOVA-2026-043): só quando a leitura principal não confirmou um
+      // essencial (ver confirmPhrases). Variantes SÓ PARA LER (imgtool ocrprep: ampliada, normalizada, invertida e em faixas)
+      // da mesma captura do kit; as caixas voltam às coordenadas do arquivo lido. A captura colada na arte não muda.
+      let complementaryRuns = 0;
+      const complementaryWords = async (capture, layout) => {
+        complementaryRuns += 1;
+        const out = `ocr-complementar-${complementaryRuns}`;
+        const prep = (await imgOps([{ op: "ocrprep", in: `kit/public/${capture.file}`, out, bands: 4 }]))[0] ?? {};
+        const variants = prep.regions ?? [];
+        const reads = [];
+        for (let start = 0; start < variants.length; start += 3) reads.push(...await Promise.all(variants.slice(start, start + 3).map(async (variant) => ({ ...variant, boxes: await ocrWordBoxes(join(root, variant.file)).catch(() => undefined) ?? [] }))));
+        await Promise.all(variants.map((variant) => rm(join(root, variant.file), { force: true })));
+        const k = layout?.width && prep.width ? layout.width / prep.width : 1;
+        return boxesFromVariants(reads).map((item) => ({ word: item.word, x: item.x * k, y: item.y * k, w: item.w * k, h: item.h * k }));
+      };
       const note = (outcome, detail, extra = {}) => operations.push({ step: `tela ${i + 1}`, operation: "creative_strategy_production", engine: STRATEGIES[id].engine, outcome, durationMs: Date.now() - started, detail: String(detail).slice(0, 600), ...extra });
       const target = plan.screens[i].screen ?? {};
       const copy = { headline: target.headline ?? "", support: target.body ?? "", cta: target.cta ?? "", ...(target.extras?.length ? { extras: target.extras } : {}) };
@@ -2054,7 +2069,13 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
                 // = o gerador recebe o tamanho mínimo da tela (em proporção do quadro, sem coordenada).
                 const screenLayout = await screenLayoutFor(screenCapture);
                 // Medidas do ARQUIVO lido (as palavras estão nessa escala); o cadastro só quando a leitura não trouxe.
-                screenPreflight = await preflightScreen({ insert: directed.screen_insert, capture: { ...screenCapture, width: screenLayout.width ?? screenCapture.width, height: screenLayout.height ?? screenCapture.height }, layout: screenLayout, fit: (payload) => callContainer(backend, { ...key, action: "screen_fit", ...payload }) });
+                screenPreflight = await preflightScreen({ insert: directed.screen_insert, capture: { ...screenCapture, width: screenLayout.width ?? screenCapture.width, height: screenLayout.height ?? screenCapture.height }, layout: screenLayout, fit: (payload) => callContainer(backend, { ...key, action: "screen_fit", ...payload }), complement: () => complementaryWords(screenCapture, screenLayout) });
+                if (screenPreflight.complemented) {
+                  const { tried, confirmed, read, ms } = screenPreflight.complemented;
+                  note(confirmed.length ? "ok" : "rejected", `rodada ${round}: leitura complementar da tela real ${screenCapture.key ?? screenCapture.file} (${read} palavras em variantes, ${Math.round(ms / 100) / 10} s) — ${confirmed.length ? `confirmou ${confirmed.map((item) => `"${item.text}" em ${item.box.x},${item.box.y} (${item.box.w}×${item.box.h} px)`).join("; ")}` : "não confirmou"}${tried.length > confirmed.length ? `; sem confirmação: ${tried.filter((text) => !confirmed.some((item) => item.text === text)).map((text) => `"${text}"`).join(", ")}` : ""}`);
+                  // As palavras confirmadas valem para a peça inteira (a tela desenhada é replanejada com a mesma leitura).
+                  if (screenPreflight.complemented.words.length) screenLayout.words = [...(screenLayout.words ?? []), ...screenPreflight.complemented.words];
+                }
                 await audit.record(`tela-planejada-r${round}.json`, { capture: screenCapture.key ?? screenCapture.file, insert: directed.screen_insert, preflight: screenPreflight });
                 if (!screenPreflight.ok) {
                   note("blocked", `rodada ${round}: tela real ${screenCapture.key ?? screenCapture.file} inviável antes da geração — ${screenPreflight.reason}`);

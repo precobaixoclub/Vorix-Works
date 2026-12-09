@@ -524,7 +524,7 @@ export type ScreenInsertPlan = {
  * O essencial vem das frases declaradas pelo Diretor (localizadas na captura); sem declaração, o bloco de maior corpo
  * dentro do trecho pedido (o título daquela seção). Nada é inventado: frase declarada e não encontrada → `ok=false`.
  */
-export function planScreenInsert(input: {
+type ScreenInsertInput = {
   capture: { width: number; height: number; devicePixelRatio?: number };
   viewport: { w: number; h: number };
   region?: Box;
@@ -537,7 +537,44 @@ export function planScreenInsert(input: {
   /** Finalidade da tela na peça (decisão do Diretor): sem ela, "prova" (o comportamento de antes). */
   purpose?: "demonstracao" | "prova";
   minTextPx?: number;
-}): ScreenInsertPlan {
+};
+export function planScreenInsert(input: ScreenInsertInput): ScreenInsertPlan {
+  const first = screenInsertCore(input);
+  const { plan } = first;
+  if (!(plan.minViewportWidth > 0)) return plan;
+  // LARGURA MÍNIMA CONFERIDA (09/12/2026, RA-NOVA-2026-043: o mínimo informado — 439 px — reprovava na própria conta, que
+  // só passava com 450). A fórmula é o ponto de partida; o número devolvido é a menor largura em que ESTA validação passa
+  // de verdade (mesma proporção de tela, mesmos arredondamentos, mesmos cortes). Nenhuma largura resolve (o trecho legível
+  // sempre corta bloco/controle/foto) → 0, com o motivo medido na maior largura útil.
+  const vw = Math.max(1, input.viewport.w), aspect = Math.max(1, input.viewport.h) / vw;
+  const tried = new Map<number, ScreenInsertPlan>();
+  const at = (w: number) => { if (!tried.has(w)) tried.set(w, screenInsertCore({ ...input, viewport: { w, h: w * aspect } }).plan); return tried.get(w)!; };
+  const candidate = plan.minViewportWidth;
+  // Acima de `saturation` o trecho não cresce mais (limitado pela captura) — só o zoom; largura maior não muda o veredito.
+  const ceiling = Math.max(candidate, first.saturation);
+  let verified = 0;
+  if (at(candidate).ok) verified = candidate;
+  else {
+    let lo = candidate, hi = candidate, step = Math.max(1, Math.ceil(candidate * 0.01));
+    while (hi < ceiling && !at(hi).ok) { lo = hi; hi = Math.min(ceiling, hi + step); step *= 2; }
+    if (at(hi).ok) {
+      while (hi - lo > 1) { const mid = Math.floor((lo + hi) / 2); if (at(mid).ok) hi = mid; else lo = mid; }
+      verified = hi;
+    }
+  }
+  if (plan.ok) return { ...plan, minViewportWidth: verified || Math.ceil(vw) };
+  if (verified) return { ...plan, minViewportWidth: verified, reason: (plan.reason ?? "").replace(/só fica legível numa tela de ≥ \d+ px/, `só fica legível numa tela de ≥ ${verified} px`) };
+  const widest = at(ceiling);
+  return { ...plan, minViewportWidth: 0, reason: `nenhuma largura de tela (até ${ceiling} px) mostra o essencial legível sem partir bloco, controle ou foto: ${widest.reason ?? "o trecho legível não preserva o essencial"} — escolha outro trecho, outro essencial ou outra proporção de tela` };
+}
+
+function screenInsertCore(input: ScreenInsertInput): { plan: ScreenInsertPlan; saturation: number } {
+  const out = { saturation: 0 };
+  const plan = screenInsertPlan(input, out);
+  return { plan, saturation: out.saturation };
+}
+
+function screenInsertPlan(input: ScreenInsertInput, out: { saturation: number }): ScreenInsertPlan {
   const { width: cw, height: ch } = input.capture;
   const dpr = input.capture.devicePixelRatio ?? 1;
   const min = input.minTextPx ?? MIN_INTERFACE_TEXT_PX;
@@ -577,13 +614,19 @@ export function planScreenInsert(input: {
     if (top) { essential = [{ text: top.text, box: top.box, height: top.height }]; source = "inferido"; }
   }
   // Folga em volta do essencial, presa à captura (essencial colado na borda não pode pedir trecho fora do arquivo).
-  const need = essential.length ? unionBox(essential.map((item) => { const x = Math.max(0, item.box.x - pad), y = Math.max(0, item.box.y - pad); return { x, y, w: Math.min(cw, item.box.x + item.box.w + pad) - x, h: Math.min(ch, item.box.y + item.box.h + pad) - y }; })) : undefined;
+  // INTEGRIDADE DO COMPONENTE (09/12/2026, RA-NOVA-2026-043: o trecho mostrava o rótulo "Adicionar à sacola" e cortava o pé do
+  // botão): essencial que é o rótulo de um controle (botão, selo, campo) leva o controle INTEIRO para o mínimo do trecho.
+  const holder = (box: Box) => (input.elements ?? []).filter((element) => element.w > 0 && element.h > 0 && intersectionArea(element, box) >= 0.6 * area(box));
+  const padded = (box: Box) => { const x = Math.max(0, box.x - pad), y = Math.max(0, box.y - pad); return { x, y, w: Math.min(cw, box.x + box.w + pad) - x, h: Math.min(ch, box.y + box.h + pad) - y }; };
+  const need = essential.length ? unionBox(essential.flatMap((item) => [padded(item.box), ...holder(item.box).map(padded)])) : undefined;
   const needW = need ? Math.max(need.w, need.h / aspect) : 0;
   const essentialHeight = essential.length ? Math.min(...essential.map((item) => item.height)) : undefined;
   const upper = Math.min(cw, ch / aspect, Math.max(base.crop.w, needW));
   const fullLimit = Math.min(upper, maxLegibleRegionWidth(vw, dpr));
   const essentialLimit = essentialHeight ? Math.min(upper, Math.floor((vw * essentialHeight) / min)) : 0;
   const neededViewport = (cropW: number, height: number) => Math.ceil((cropW * min) / height);
+  // Largura de tela a partir da qual o trecho legível já é o maior que a captura comporta (a verificação não precisa ir além).
+  out.saturation = Math.ceil((roomW * min) / Math.max(1, Math.min(nominal, essentialHeight ?? nominal)));
   // Essencial declarado maior que o trecho possível na proporção da tela: não é questão de tamanho — nenhuma tela resolve.
   if (need && needW > roomW + 0.5) return fail(`o essencial ("${essential.map((item) => item.text).join(" / ").slice(0, 120)}") ocupa ${Math.round(need.w)}×${Math.round(need.h)} px da captura e não cabe num trecho com a proporção da tela da peça (${Math.round(vw)}×${Math.round(vh)}) dentro da captura (${cw}×${ch}) — escolha um essencial menor, outra captura ou uma tela de outra proporção`, { essential: essential.map((item) => ({ text: item.text, box: item.box, inside: false })), essentialSource: source, minViewportWidth: 0 });
 

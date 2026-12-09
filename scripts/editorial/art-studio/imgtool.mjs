@@ -113,12 +113,19 @@ export function uiElements(rgb, width, height, { channels = 3, tolerance = 22, m
     const w = maxX - minX + 1, h = maxY - minY + 1;
     const current = id;
     id += 1;
-    if (w < minW || h < minH || h > height * 0.14 || w > width * 0.6 || w / h < 1.2 || w / h > 16) continue;
+    // BOTÃO LARGO (09/12/2026, RA-NOVA-2026-043: "Adicionar à sacola" ocupa 83% da largura no celular e era descartado só
+    // pela largura — o recorte cortava o pé dele). Largura deixou de excluir sozinha: acima de 60% da tela o controle precisa
+    // da geometria e do aspecto de botão (faixa baixa, cor sólida, rótulo de UMA linha centrado e contrastado, longe das
+    // bordas) — banner, faixa de aviso com parágrafo, cabeçalho e foto continuam fora.
+    const wide = w > width * 0.6;
+    if (w < minW || h < minH || h > height * 0.14 || w / h < 1.2 || w / h > 16) continue;
+    if (wide && (w > width * 0.96 || w / h < 3)) continue;
     if (minX === 0 || minY === 0 || maxX === width - 1 || maxY === height - 1) continue;
     const fill = area / (w * h);
     // Rótulo dentro: pixels da caixa que não são da cor do controle (texto, ícone). Botão vazio ou mancha cheia de furos não serve.
     const inner = 1 - fill;
     if (fill < 0.55 || inner < 0.02 || inner > 0.45) continue;
+    if (wide && fill < 0.8) continue;
     // Entorno (anel de 4 px fora da caixa) de outra cor: é um controle destacado, não um pedaço do fundo.
     let ring = 0, other = 0;
     for (let x = Math.max(0, minX - 4); x <= Math.min(width - 1, maxX + 4); x += 2) for (const y of [Math.max(0, minY - 4), Math.min(height - 1, maxY + 4)]) { ring += 1; if (!near(y * width + x, seed)) other += 1; }
@@ -134,7 +141,27 @@ export function uiElements(rgb, width, height, { channels = 3, tolerance = 22, m
     let marks = 0, strong = 0;
     for (let y = minY; y <= maxY; y += 1) for (let x = minX; x <= maxX; x += 1) { const p = y * width + x; if (label[p] === current) continue; marks += 1; if (Math.abs(lum(p) - seedLum) >= 70) strong += 1; }
     if (!marks || strong / marks < 0.25) continue;
-    found.push({ x: minX, y: minY, w, h, fill: Math.round(fill * 1000) / 1000, color: `#${seed.map((v) => v.toString(16).padStart(2, "0")).join("")}` });
+    if (wide) {
+      // Rótulo de botão: marcas fortes no miolo (fora dos cantos arredondados) formam UMA linha, mais baixa que o botão, e
+      // ficam afastadas das duas laterais (rótulo centrado). Parágrafo em duas linhas, texto encostado na lateral = não é botão.
+      // Cantos: só a curva de um canto arredondado (raio máximo = meia altura) é ignorada em cada linha — texto encostado na
+      // lateral, nas linhas do meio, continua contando.
+      const r = h / 2;
+      const inset = (y) => { const dy = Math.min(y - minY, maxY - y); return dy >= r ? 0 : Math.ceil(r - Math.sqrt(r * r - (r - dy) ** 2)) + 1; };
+      let lx0 = Infinity, lx1 = -Infinity, runs = 0, gap = Infinity, rowsWith = 0;
+      for (let y = minY + 2; y <= maxY - 2; y += 1) {
+        let hit = false;
+        for (let x = minX + inset(y); x <= maxX - inset(y); x += 1) {
+          const p = y * width + x;
+          if (label[p] === current || Math.abs(lum(p) - seedLum) < 70) continue;
+          hit = true; if (x < lx0) lx0 = x; if (x > lx1) lx1 = x;
+        }
+        if (hit) { if (gap > 2) runs += 1; gap = 0; rowsWith += 1; } else gap += 1;
+      }
+      if (runs !== 1 || rowsWith > h * 0.75 || lx1 < lx0) continue;
+      if (lx0 - minX < w * 0.04 || maxX - lx1 < w * 0.04 || lx1 - lx0 > w * 0.85) continue;
+    }
+    found.push({ x: minX, y: minY, w, h, fill: Math.round(fill * 1000) / 1000, color: `#${seed.map((v) => v.toString(16).padStart(2, "0")).join("")}`, ...(wide ? { wide: true } : {}) });
   }
   // Controle dentro de outro (rótulo colorido dentro de um card): fica o de fora.
   return found.filter((a) => !found.some((b) => b !== a && b.x <= a.x && b.y <= a.y && b.x + b.w >= a.x + a.w && b.y + b.h >= a.y + a.h)).slice(0, 24);
@@ -171,28 +198,35 @@ export function imageRegions(rgb, width, height, { channels = 3, cell = 8, minSi
   const isBackground = (i) => flat[i] && backgrounds.some((c) => Math.abs(mean[i * 3] - c[0]) + Math.abs(mean[i * 3 + 1] - c[1]) + Math.abs(mean[i * 3 + 2] - c[2]) <= 18);
   const content = new Uint8Array(n);
   for (let i = 0; i < n; i += 1) content[i] = isBackground(i) ? 0 : 1;
-  const seen = new Uint8Array(n);
-  const found = [];
-  for (let start = 0; start < n; start += 1) {
-    if (!content[start] || seen[start]) continue;
-    const stack = [start], members = [];
-    seen[start] = 1;
-    let minX = cols, minY = rows, maxX = -1, maxY = -1;
-    while (stack.length) {
-      const p = stack.pop();
-      members.push(p);
-      const x = p % cols, y = (p - x) / cols;
-      if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y;
-      for (const q of [x > 0 ? p - 1 : -1, x < cols - 1 ? p + 1 : -1, y > 0 ? p - cols : -1, y < rows - 1 ? p + cols : -1]) if (q >= 0 && content[q] && !seen[q]) { seen[q] = 1; stack.push(q); }
+  // Componentes conexos (4-vizinhos) das células marcadas em `mask`.
+  const components = (mask) => {
+    const seen = new Uint8Array(n), out = [];
+    for (let start = 0; start < n; start += 1) {
+      if (!mask[start] || seen[start]) continue;
+      const stack = [start], members = [];
+      seen[start] = 1;
+      let minX = cols, minY = rows, maxX = -1, maxY = -1;
+      while (stack.length) {
+        const p = stack.pop();
+        members.push(p);
+        const x = p % cols, y = (p - x) / cols;
+        if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y;
+        for (const q of [x > 0 ? p - 1 : -1, x < cols - 1 ? p + 1 : -1, y > 0 ? p - cols : -1, y < rows - 1 ? p + cols : -1]) if (q >= 0 && mask[q] && !seen[q]) { seen[q] = 1; stack.push(q); }
+      }
+      out.push({ members, minX, minY, maxX, maxY });
     }
+    return out;
+  };
+  // Veredito de um componente: { photo } | { reason } (fill = células de `mask` dentro da caixa).
+  const judge = ({ members, minX, minY, maxX, maxY }, mask) => {
     const bw = maxX - minX + 1, bh = maxY - minY + 1;
     // Faixa (cabeçalho, rodapé) e botão não são foto: lado mínimo e proporção de imagem.
-    if (bw * cell < minSide || bh * cell < minSide || bw / bh > maxAspect || bh / bw > maxAspect) continue;
+    if (bw * cell < minSide || bh * cell < minSide || bw / bh > maxAspect || bh / bw > maxAspect) return { reason: "forma" };
     // Cheia: dentro da caixa, quase nada de fundo (conta as células da caixa, não só as do componente).
     let inside = 0;
-    for (let y = minY; y <= maxY; y += 1) for (let x = minX; x <= maxX; x += 1) if (content[y * cols + x]) inside += 1;
+    for (let y = minY; y <= maxY; y += 1) for (let x = minX; x <= maxX; x += 1) if (mask[y * cols + x]) inside += 1;
     const fill = inside / (bw * bh);
-    if (fill < minFill) continue;
+    if (fill < minFill) return { reason: "fill" };
     // Variação da luz no MIOLO (células com os 4 vizinhos no componente): a borda mistura fundo e conteúdo e faria um card
     // de cor lisa parecer foto.
     const own = new Set(members);
@@ -200,8 +234,25 @@ export function imageRegions(rgb, width, height, { channels = 3, cell = 8, minSi
     const sample = core.length >= 4 ? core : members;
     const avg = sample.reduce((sum, i) => sum + lum[i], 0) / sample.length;
     const spread = Math.sqrt(sample.reduce((sum, i) => sum + (lum[i] - avg) ** 2, 0) / sample.length);
-    if (spread < minSpread) continue;
-    found.push({ x: minX * cell, y: minY * cell, w: bw * cell, h: bh * cell, fill: Math.round(fill * 1000) / 1000, spread: Math.round(spread) });
+    if (spread < minSpread) return { reason: "spread" };
+    return { photo: { x: minX * cell, y: minY * cell, w: bw * cell, h: bh * cell, fill: Math.round(fill * 1000) / 1000, spread: Math.round(spread) } };
+  };
+  const found = [];
+  for (const component of components(content)) {
+    const verdict = judge(component, content);
+    if (verdict.photo) { found.push(verdict.photo); continue; }
+    // FOTO PRESA AO CONTORNO (09/12/2026, RA-NOVA-2026-043: a foto do card de presente encostava na linha fina da borda do
+    // card, que a ligava ao card inteiro — caixa grande, "vazia" por dentro — e a foto não era protegida). Só quando o
+    // componente foi recusado por estar vazio: abertura morfológica (tira linhas de 1 célula) e cada parte é julgada de novo.
+    if (verdict.reason !== "fill") continue;
+    const inComponent = new Uint8Array(n);
+    for (const i of component.members) inComponent[i] = 1;
+    const solid = (i) => { const x = i % cols; return x > 0 && x < cols - 1 && inComponent[i - 1] && inComponent[i + 1] && inComponent[i - cols] && inComponent[i + cols]; };
+    const eroded = new Uint8Array(n);
+    for (const i of component.members) if (solid(i)) eroded[i] = 1;
+    const opened = new Uint8Array(n);
+    for (const i of component.members) { const x = i % cols; if (eroded[i] || (x > 0 && eroded[i - 1]) || (x < cols - 1 && eroded[i + 1]) || eroded[i - cols] || eroded[i + cols]) opened[i] = 1; }
+    for (const part of components(opened)) { const again = judge(part, opened); if (again.photo) found.push(again.photo); }
   }
   return found.sort((a, b) => b.w * b.h - a.w * a.h).slice(0, 12);
 }
@@ -412,7 +463,7 @@ if (isMain) try {
       // Leitura em até 1600 px de largura (rapidez); as caixas voltam à escala da captura.
       const k = Math.min(1, 1600 / m.width);
       const { data, info } = await sharp(at(o.in)).resize({ width: Math.round(m.width * k) }).removeAlpha().raw().toBuffer({ resolveWithObject: true });
-      const boxes = uiElements(data, info.width, info.height, { channels: info.channels }).map((b) => ({ x: Math.round(b.x / k), y: Math.round(b.y / k), w: Math.round(b.w / k), h: Math.round(b.h / k), color: b.color }));
+      const boxes = uiElements(data, info.width, info.height, { channels: info.channels }).map((b) => ({ x: Math.round(b.x / k), y: Math.round(b.y / k), w: Math.round(b.w / k), h: Math.round(b.h / k), color: b.color, ...(b.wide ? { wide: true } : {}) }));
       // Rótulo do controle para o OCR do piloto (uma linha, 3× ampliado, cinza normalizado): o texto claro sobre o botão
       // colorido não sai na leitura da página inteira.
       if (o.crops) for (const [index, b] of boxes.entries()) {

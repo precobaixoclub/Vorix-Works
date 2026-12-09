@@ -28,7 +28,11 @@ export async function captureLayout({ file, elements = [], ocr }) {
   const words = (await ocr(file).catch(() => undefined)) ?? [];
   const reads = [];
   for (const element of elements) reads.push(element.path ? (await ocr(element.path, { psm: 7 }).catch(() => undefined)) ?? [] : []);
-  return { words: [...words, ...controlWords(elements, reads)], elements: elements.map(({ x, y, w, h }) => ({ x, y, w, h })), read: words.length > 0 };
+  // BOTÃO LARGO (09/12/2026): a forma sozinha não basta para um controle que ocupa quase a largura da tela — ele só conta
+  // (e protege o trecho) com o rótulo CONFIRMADO pelo OCR do recorte dele (≥ 1 palavra de 3+ letras). Os estreitos, como antes.
+  const labelled = (index) => (reads[index] ?? []).some((word) => /\p{L}{3,}/u.test(String(word?.word ?? "")));
+  const kept = elements.map((element, index) => ({ element, read: reads[index] })).filter(({ element }, index) => !element.wide || labelled(index));
+  return { words: [...words, ...controlWords(kept.map((item) => item.element), kept.map((item) => item.read))], elements: kept.map(({ element: { x, y, w, h } }) => ({ x, y, w, h })), read: words.length > 0 };
 }
 
 /**

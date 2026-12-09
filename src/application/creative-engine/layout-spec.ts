@@ -555,19 +555,26 @@ export function planScreenInsert(input: {
     return { text: item.text, box: item.box!, height: touched.length ? Math.min(...touched.map((line) => line.height)) : item.box!.h };
   });
   let source: ScreenInsertPlan["essentialSource"] = essential.length ? "diretor" : "nenhum";
+  const pad = 12;
+  // Maior trecho que a captura comporta na proporção da tela da peça: um essencial maior que isso não cabe em tela nenhuma.
+  const roomW = Math.min(cw, ch / aspect);
+  const spanW = (box: Box) => Math.max(box.w + 2 * pad, (box.h + 2 * pad) / aspect);
   if (!essential.length) {
-    const inside = blocks.filter((block) => intersectionArea(block.box, regionPx) >= 0.6 * area(block.box));
+    // Inferido é palpite: o bloco de maior corpo que CABE no trecho possível (um painel inteiro não vira "essencial" impossível).
+    const inside = blocks.filter((block) => intersectionArea(block.box, regionPx) >= 0.6 * area(block.box) && spanW(block.box) <= roomW + 0.5);
     const top = inside.sort((a, b) => b.height - a.height || a.box.y - b.box.y)[0];
     if (top) { essential = [{ text: top.text, box: top.box, height: top.height }]; source = "inferido"; }
   }
-  const pad = 12;
-  const need = essential.length ? unionBox(essential.map((item) => ({ x: Math.max(0, item.box.x - pad), y: Math.max(0, item.box.y - pad), w: item.box.w + 2 * pad, h: item.box.h + 2 * pad }))) : undefined;
+  // Folga em volta do essencial, presa à captura (essencial colado na borda não pode pedir trecho fora do arquivo).
+  const need = essential.length ? unionBox(essential.map((item) => { const x = Math.max(0, item.box.x - pad), y = Math.max(0, item.box.y - pad); return { x, y, w: Math.min(cw, item.box.x + item.box.w + pad) - x, h: Math.min(ch, item.box.y + item.box.h + pad) - y }; })) : undefined;
   const needW = need ? Math.max(need.w, need.h / aspect) : 0;
   const essentialHeight = essential.length ? Math.min(...essential.map((item) => item.height)) : undefined;
   const upper = Math.min(cw, ch / aspect, Math.max(base.crop.w, needW));
   const fullLimit = Math.min(upper, maxLegibleRegionWidth(vw, dpr));
   const essentialLimit = essentialHeight ? Math.min(upper, Math.floor((vw * essentialHeight) / min)) : 0;
   const neededViewport = (cropW: number, height: number) => Math.ceil((cropW * min) / height);
+  // Essencial declarado maior que o trecho possível na proporção da tela: não é questão de tamanho — nenhuma tela resolve.
+  if (need && needW > roomW + 0.5) return fail(`o essencial ("${essential.map((item) => item.text).join(" / ").slice(0, 120)}") ocupa ${Math.round(need.w)}×${Math.round(need.h)} px da captura e não cabe num trecho com a proporção da tela da peça (${Math.round(vw)}×${Math.round(vh)}) dentro da captura (${cw}×${ch}) — escolha um essencial menor, outra captura ou uma tela de outra proporção`, { essential: essential.map((item) => ({ text: item.text, box: item.box, inside: false })), essentialSource: source, minViewportWidth: 0 });
 
   // Corte de uma posição: palavra fatiada pela borda (pior) e bloco com parte dentro e parte fora (frase/botão pela metade).
   const cutsAt = (crop: Box) => {
@@ -578,11 +585,14 @@ export function planScreenInsert(input: {
       const shared = intersectionArea(block.box, crop);
       if (shared <= 0) continue;
       if (shared >= area(block.box) * 0.999) { kept += 1; continue; }
+      // A caixa do bloco inclui o vão entre linhas/colunas: só conta como cortado se alguma PALAVRA dele aparece no trecho.
+      let visible = 0;
       for (const line of block.lines) for (const word of line.words) {
         const part = intersectionArea(word, crop);
+        if (part > 0) visible += 1;
         if (part > 0 && part < area(word) * 0.98) sliced.push(word.word);
       }
-      halves.push(block.text.slice(0, 60));
+      if (visible) halves.push(block.text.slice(0, 60));
     }
     for (const element of input.elements ?? []) {
       const shared = intersectionArea(element, crop);

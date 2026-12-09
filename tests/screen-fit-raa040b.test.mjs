@@ -67,6 +67,33 @@ test("controle da interface nunca fica partido pela borda do trecho", () => {
   assert.ok(shared === 0 || shared >= element.w * element.h * 0.999, "botão inteiro ou fora");
 });
 
+test("bloco vizinho só tocado pela caixa (vão entre colunas, nenhuma palavra no trecho) não conta como cortado", () => {
+  // Bloco em L: duas palavras distantes; a caixa do bloco cobre o vão, onde fica o trecho — nada dele aparece.
+  const words = [
+    { word: "titulo", x: 100, y: 100, w: 300, h: 60 },
+    { word: "coluna", x: 100, y: 400, w: 120, h: 24 }, { word: "esquerda", x: 230, y: 400, w: 160, h: 24 },
+    { word: "rodape", x: 100, y: 440, w: 120, h: 24 }, { word: "direita", x: 1500, y: 440, w: 140, h: 24 },
+  ];
+  const lines = L.screenTextLines(words);
+  const blocks = L.screenTextBlocks(lines);
+  const plan = L.planScreenInsert({ capture: { width: 1800, height: 1000, devicePixelRatio: 1 }, viewport: { w: 900, h: 300 }, region: { x: 0, y: 0, w: 0.5, h: 0.3 }, words });
+  assert.ok(blocks.length >= 1);
+  assert.equal(plan.cut.filter((item) => /bloco pela metade/.test(item) && !/titulo/.test(item)).length, 0, plan.cut.join("; "));
+});
+
+test("essencial maior que o trecho possível na proporção da tela: motivo honesto (proporção), sem pedir tela 'maior' contraditória", () => {
+  const words = [{ word: "painel", x: 50, y: 50, w: 900, h: 700 }];
+  const declared = L.planScreenInsert({ capture: { width: 1000, height: 800, devicePixelRatio: 1 }, viewport: { w: 633, h: 370 }, essential: [{ text: "painel", box: words[0] }], words });
+  assert.equal(declared.ok, false);
+  assert.match(declared.reason, /não cabe num trecho com a proporção da tela/);
+  assert.equal(declared.minViewportWidth, 0);
+  // Inferido (palpite) não escolhe um bloco impossível: fica com o maior que cabe.
+  const small = { word: "rotulo", x: 100, y: 780, w: 200, h: 16 };
+  const inferred = L.planScreenInsert({ capture: { width: 1000, height: 800, devicePixelRatio: 1 }, viewport: { w: 633, h: 370 }, words: [words[0], small] });
+  assert.doesNotMatch(String(inferred.reason ?? ""), /só fica legível numa tela/, "o motivo não pode pedir tela menor do que a que já existe");
+  assert.notEqual(inferred.essential[0]?.text, "painel");
+});
+
 test("conteúdo de cada tela para o Diretor: blocos com corpo e posição em frações", () => {
   const lines = L.screenContentLines([{ key: "S1", width: capture.width, height: capture.height, words: fixture.words }]);
   assert.equal(lines.length, 1);

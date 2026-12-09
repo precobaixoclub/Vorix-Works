@@ -220,3 +220,24 @@ test("G4 D10 (preparado, desligado): a referência da tela só entra com a chave
   assert.match(SCREEN_REFERENCE_LINE, /NÃO desenhe esse conteúdo/);
   assert.equal(readFileSync(new URL("../scripts/editorial/codex-social-schedule.mjs", import.meta.url), "utf8").includes('process.env.VORIX_SCREEN_REFERENCE === "on"'), true, "só liga por chave explícita");
 });
+
+// ── G5 (D7): logo planejado pelo Diretor (peso e tom do fundo), comportamento comprovado sem os campos ─────────────────
+test("G5 logo: sem os campos = pedido e aplicação de antes (230 px, sem tom); com eles, peso e fundo no pedido e na aplicação", async () => {
+  const D = await import("../scripts/editorial/design-studio.mjs");
+  const base = { direction: "Cena.", copy: { headline: "T" }, brandName: "M", logoCorner: "bottom_right" };
+  const line = (extra) => D.fullAdImageRequest({ ...base, ...extra }).prompt.split("\n").find((item) => item.startsWith("- LOGO"));
+  assert.equal(line({}), "- LOGO: não desenhe logotipo, marca nem assinatura; deixe o canto inferior direito limpo e calmo (cerca de um quarto da largura) — o logo oficial é aplicado depois.");
+  assert.match(line({ logoPresence: "destaque", logoGround: "escuro" }), /fundo ESCURO e uniforme \(cerca de um terço da largura\)/);
+  assert.equal(line({ logoPresence: "padrao", logoGround: "livre" }), line({}), "padrão + livre = o pedido de antes");
+  const inventory = { logos: [{ file: "logo.png", variant: "PRIMARY", backgrounds: ["LIGHT"] }], captures: [], products: [] };
+  const ops = (answer) => D.fullAdOps({ raw: "r.png", answer: { logo_corner: "bottom_right", screen_insert: { use: false }, ...answer }, inventory, kitPublic: "kit/public", out: "o", frame: { mode: "resize" }, logo: { auto: true } }).ops.find((op) => op.op === "logo");
+  assert.equal(ops({}).width, 230);
+  assert.equal(ops({ logo_presence: "discreta" }).width, 190);
+  assert.equal(ops({ logo_presence: "destaque" }).width, 280);
+  assert.equal(ops({}).placement, "auto", "o lugar continua medido na imagem pronta");
+  for (const schema of [D.fullAdSchema, D.fullAdDirectorSchema]) {
+    assert.ok(schema.required.includes("logo_presence") && schema.required.includes("logo_ground"));
+    assert.deepEqual(schema.properties.logo_ground.enum, ["claro", "escuro", "livre"]);
+  }
+  assert.match(D.fullAdDirectorLines({}).join("\n"), /logo_presence = o peso do logo na composição/);
+});

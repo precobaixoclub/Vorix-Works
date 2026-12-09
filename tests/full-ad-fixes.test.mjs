@@ -25,7 +25,8 @@ test("direção unificada: full_ad vai no schema do Diretor (obrigatório se exc
   const schemaEx = withFullAd(withStrategy(base, exclusive.offered), exclusive.offered, { exclusive: true });
   assert.ok(schemaEx.required.includes("full_ad"));
   assert.equal(schemaEx.properties.full_ad.type, "object");
-  assert.deepEqual(schemaEx.properties.full_ad.required, ["image_prompt", "references", "logo_corner", "frame_offset", "screen_insert"]);
+  // 09/12/2026 (D7): peso do logo e tom do fundo calmo decididos pelo Diretor na mesma chamada.
+  assert.deepEqual(schemaEx.properties.full_ad.required, ["image_prompt", "references", "logo_corner", "logo_presence", "logo_ground", "frame_offset", "screen_insert"]);
   const mixed = availableStrategies({ env: ON, capabilities: caps });
   const schemaMixed = withFullAd(withStrategy(base, mixed.offered), mixed.offered);
   assert.deepEqual(schemaMixed.properties.full_ad.anyOf[1], { type: "null" });

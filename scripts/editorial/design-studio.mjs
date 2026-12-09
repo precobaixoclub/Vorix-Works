@@ -929,7 +929,7 @@ function fullAdRuleLines({ products = [], captures = [] }) {
     `image_prompt = a DIREÇÃO PUBLICITÁRIA para o gerador (português ou inglês, até ~2.500 caracteres): a ideia visual, o assunto e a ação, a cena, a atmosfera, a luz e a linguagem fotográfica, as cores pelo NOME e o clima da marca, o estilo da tipografia e o acabamento — e COMO o texto vive na imagem (a relação dele com o assunto, a luz e a profundidade da cena; o que conduz o olhar até o título e a chamada): a peça é uma criação só, não uma foto com texto posto na área vazia. É direção de agência, não diagramação: NADA de coordenadas, caixas, percentuais, pixels, grades ou posições exatas — a fotografia, a composição, o enquadramento, a tipografia e o acabamento ficam com o gerador, que trabalha melhor com intenção do que com medidas. O motor acrescenta sozinho o TEXTO EXATO aprovado, a área livre do logo, a regra de fidelidade do produto e o formato: não gaste palavras repetindo isso. Descreva a cena com a hierarquia do conceito (o assunto principal e o que o acompanha): cada objeto citado é um objeto que o gerador desenha — cite os que ajudam a entender ou a desejar, não um inventário de acessórios.`,
     products.length ? `references = as fotos oficiais que o gerador recebe (entre ${products.join(", ")}): só as que mostram o produto desta peça, até 3, a principal primeiro. ${PRODUCT_REFERENCE_RULE}` : `references = [] (não há foto oficial de produto).`,
     `TEXTO: tudo o que estiver escrito na imagem é o que você declarou no copy (título, apoio, chamada e os complementares em extras — selo, chamada secundária, elemento tipográfico, rótulos). Na direção, cite entre aspas só esses textos; frase que pede um texto fora do copy é retirada do pedido antes da geração (estampa do produto e tela real vêm do arquivo).`,
-    `logo_corner = o canto que fica calmo para o logo oficial (aplicado depois pelo arquivo; se o texto ocupar esse canto, o motor usa outro canto livre). frame_offset = só vale se o gerador não puder entregar o formato final 4:5: a parte preferida do quadro (0 topo, 0.5 centro, 1 base) — o motor enquadra pelo texto lido, nunca cortando o essencial.`,
+    `logo_corner = o canto que fica calmo para o logo oficial (aplicado depois pelo arquivo; se o texto ocupar esse canto, o motor usa outro canto livre). frame_offset = só vale se o gerador não puder entregar o formato final 4:5: a parte preferida do quadro (0 topo, 0.5 centro, 1 base) — o motor enquadra pelo texto lido, nunca cortando o essencial. logo_presence = o peso do logo na composição, pela relação com o título e o resto da peça: "discreta" (assinatura pequena), "padrao" ou "destaque" (a marca é parte forte da mensagem). logo_ground = o tom do fundo calmo que a cena deixa nesse canto para a versão oficial contrastar (principal sobre fundo claro; negativa, quando a marca tem, sobre fundo escuro): "claro", "escuro" ou "livre" (o canto natural da cena já serve). O motor mede o lugar e a versão na imagem pronta — sem placa nem caixa.`,
     captures.length ? `screen_insert: só se a ideia mostrar a tela real — use=true com box (frações 0..1 do quadro final 4:5), material (${captures.join(", ")}), crop (frações da captura, mesma proporção do box), radius, purpose e essential. purpose = a FINALIDADE da tela nesta peça, pela intenção comercial (não por palavra da pauta): "demonstracao" quando a tela mostra a aparência e a experiência do produto (o público vê como fica — fotos, cards e o desenho da página fazem parte; o texto secundário pode ficar pequeno, como demonstração) ou "prova" quando a mensagem afirma uma função que só a tela comprova e que precisa ser LIDA (a mesma decisão do featureIsArgument). essential = as frases da captura que precisam ser lidas, copiadas do CONTEÚDO DAS TELAS: na demonstração, uma prova curta de relance (o título da seção ou um rótulo), nunca um parágrafo; na prova, até 3 frases da função (título, frase do benefício, botão). O motor localiza cada uma na captura e as mantém INTEIRAS e LEGÍVEIS, sem partir frase, botão nem foto; frase que a captura não mostra para a peça antes de gastar. A largura da tela na peça (box.w × 1080 px) decide quanto da captura cabe legível (TAMANHO E LEGIBILIDADE DAS TELAS): página de computador inteira só numa tela grande; tela menor = trecho menor, centrado no essencial. A captura real é colada ali, exata (o motor ajusta o trecho ao tamanho real da tela desenhada sem cortar frase nem botão), e a direção pede só uma tela apagada/lisa nesse lugar. Sem tela: use=false (zeros, purpose "demonstracao", essential []).` : `screen_insert.use = false (zeros, purpose "demonstracao", essential []).`,
     `O título da pauta ("Pauta: …") é rótulo interno de organização, e as sugestões de composição e de direção visual da pauta são opcionais: nenhum dos dois decide o conceito, a cena nem o texto da peça.`,
   ];
@@ -950,10 +950,10 @@ export function fullAdDirectorLines({ products = [], captures = [], exclusive = 
 }
 
 const fullAdField = () => ({
-  type: "object", additionalProperties: false, required: ["image_prompt", "references", "logo_corner", "frame_offset", "screen_insert"],
+  type: "object", additionalProperties: false, required: ["image_prompt", "references", "logo_corner", "logo_presence", "logo_ground", "frame_offset", "screen_insert"],
   properties: {
     image_prompt: { type: "string" }, references: { type: "array", items: { type: "string" } },
-    logo_corner: { type: "string", enum: ["top_left", "top_right", "bottom_left", "bottom_right"] }, frame_offset: { type: "number" },
+    logo_corner: { type: "string", enum: ["top_left", "top_right", "bottom_left", "bottom_right"] }, logo_presence: { type: "string", enum: LOGO_PRESENCES }, logo_ground: { type: "string", enum: LOGO_GROUNDS }, frame_offset: { type: "number" },
     screen_insert: { type: "object", additionalProperties: false, required: ["use", "material", "crop", "box", "radius", "purpose", "essential"], properties: { use: { type: "boolean" }, material: { type: "string" }, crop: fraction, box: fraction, radius: { type: "integer" }, purpose: { type: "string", enum: ["demonstracao", "prova"] }, essential: { type: "array", items: { type: "string" } } } },
   },
 });
@@ -1295,6 +1295,19 @@ function screenSizeWords(share) {
  */
 export const SCREEN_REFERENCE_LINE = " A ÚLTIMA imagem anexada é o conteúdo real que será colado nessa tela depois: use-a só para a luz, a escala e a integração da cena ao redor (o brilho da tela, o tom, o reflexo nos objetos próximos) — NÃO desenhe esse conteúdo; a tela continua apagada.";
 
+/**
+ * LOGO PLANEJADO PELO DIRETOR (D7, 09/12/2026): antes, só o canto; o tamanho era fixo (230 px) e a cena não sabia que fundo
+ * deixar — no Rumo ao Altar o logo fino e rosé caiu sobre tecido rosado claro. Agora o Diretor decide, na mesma chamada, o
+ * PESO do logo e o TOM do fundo calmo; o motor continua medindo o lugar e escolhendo a versão oficial pela imagem pronta.
+ * Sem os campos (execuções gravadas), o comportamento comprovado: 230 px e nenhum tom pedido.
+ */
+export const LOGO_PRESENCES = ["discreta", "padrao", "destaque"];
+export const LOGO_GROUNDS = ["claro", "escuro", "livre"];
+const LOGO_WIDTH = { discreta: 190, padrao: 230, destaque: 280 };
+const LOGO_SIZE_WORDS = { discreta: "um quinto", padrao: "um quarto", destaque: "um terço" };
+const LOGO_GROUND_WORDS = { claro: ", num trecho de fundo CLARO e uniforme", escuro: ", num trecho de fundo ESCURO e uniforme" };
+export const logoWidthFor = (presence) => LOGO_WIDTH[presence] ?? 230;
+
 const CORNER_PT = { top_left: "superior esquerdo", top_right: "superior direito", bottom_left: "inferior esquerdo", bottom_right: "inferior direito" };
 /** Região aproximada, em palavras, de um retângulo em frações (para a tela apagada — requisito do ativo, não layout). */
 function regionWords(box = {}) {
@@ -1309,7 +1322,7 @@ function regionWords(box = {}) {
  * escolha criativa — o texto exato aprovado, a área livre do logo oficial, a fidelidade do produto físico pelas
  * referências anexas, o espaço da tela real (quando declarado) e o recorte do formato. Devolve { prompt, removed }.
  */
-export function fullAdImageRequest({ direction, copy = {}, brandName, logoCorner, frameOffset, screenInsert, screenMinShare, screenReference = false, products = [], palette = [], colorRoles, canvas, requiredTexts = [], mentions = [] }) {
+export function fullAdImageRequest({ direction, copy = {}, brandName, logoCorner, logoPresence, logoGround, frameOffset, screenInsert, screenMinShare, screenReference = false, products = [], palette = [], colorRoles, canvas, requiredTexts = [], mentions = [] }) {
   const declared = declaredTexts(copy);
   const cleaned = cleanImageDirection(direction, { palette, requiredTexts, declared: declared.map((item) => item.text), mentions: [brandName, ...products, ...mentions].filter(Boolean), reproduces: products.length > 0 });
   const offset = Number.isFinite(Number(frameOffset)) ? Number(frameOffset) : 0.5;
@@ -1339,7 +1352,7 @@ export function fullAdImageRequest({ direction, copy = {}, brandName, logoCorner
     // CONTRATO DE CORES (09/12/2026): o gerador recebe os papéis do MESMO plano que o Diretor e a revisão usam.
     colorRequirementLine(colorRoles),
     products.length ? `- PRODUTO: as imagens anexas são fotos oficiais de ${products.join("; ")}. Fotografia publicitária NOVA com ESTE produto: estampa/desenho, cores, modelagem/formato, materiais e acabamento idênticos aos da foto; cena, pose, luz e enquadramento livres. Não reproduza o fundo nem o enquadramento da foto de catálogo; não invente outra estampa, cor ou peça.` : "",
-    `- LOGO: não desenhe logotipo, marca nem assinatura; deixe o canto ${CORNER_PT[logoCorner] ?? "inferior direito"} limpo e calmo (cerca de um quarto da largura) — o logo oficial é aplicado depois.`,
+    `- LOGO: não desenhe logotipo, marca nem assinatura; deixe o canto ${CORNER_PT[logoCorner] ?? "inferior direito"} limpo e calmo${LOGO_GROUND_WORDS[logoGround] ?? ""} (cerca de ${LOGO_SIZE_WORDS[logoPresence] ?? "um quarto"} da largura) — o logo oficial é aplicado depois.`,
     // ORIENTAÇÃO DO APARELHO (09/12/2026, RA-NOVA-2026-040): só a posição ia ao gerador — o Diretor planejou o celular em pé
     // e o gerador o desenhou deitado; a captura real não caberia. A tela APAGADA é preta e uniforme para a colagem achá-la.
     screenInsert?.use ? `- TELA: ${regionWords(screenInsert.box)}, ${screenShapeWords(screenOrientation(screenInsert.box))} APAGADA: preta, lisa e uniforme, vista de frente, sem reflexo, sem interface desenhada e com as bordas bem definidas — a tela real é aplicada depois exatamente sobre ela.${screenSizeWords(screenMinShare)}${screenReference ? SCREEN_REFERENCE_LINE : ""}` : "- Não desenhe interface de software, site ou tela com conteúdo.",
@@ -1374,10 +1387,10 @@ export function fullAdReferences(products = [], chosen = [], requiredIds = []) {
 
 const fraction = { type: "object", additionalProperties: false, required: ["x", "y", "w", "h"], properties: { x: { type: "number" }, y: { type: "number" }, w: { type: "number" }, h: { type: "number" } } };
 export const fullAdSchema = {
-  type: "object", additionalProperties: false, required: ["concept", "copy", "image", "logo_corner", "screen_insert", "frame_offset", "decisions"],
+  type: "object", additionalProperties: false, required: ["concept", "copy", "image", "logo_corner", "logo_presence", "logo_ground", "screen_insert", "frame_offset", "decisions"],
   properties: {
     concept: conceptSchema, copy: copySchema, image: { type: "string" },
-    logo_corner: { type: "string", enum: ["top_left", "top_right", "bottom_left", "bottom_right"] }, frame_offset: { type: "number" },
+    logo_corner: { type: "string", enum: ["top_left", "top_right", "bottom_left", "bottom_right"] }, logo_presence: { type: "string", enum: LOGO_PRESENCES }, logo_ground: { type: "string", enum: LOGO_GROUNDS }, frame_offset: { type: "number" },
     screen_insert: { type: "object", additionalProperties: false, required: ["use", "material", "crop", "box", "radius", "purpose", "essential"], properties: { use: { type: "boolean" }, material: { type: "string" }, crop: fraction, box: fraction, radius: { type: "integer" }, purpose: { type: "string", enum: ["demonstracao", "prova"] }, essential: { type: "array", items: { type: "string" } } } },
     decisions: { type: "array", items: { type: "string" } },
   },
@@ -1427,7 +1440,7 @@ export function fullAdOps({ raw, answer, inventory, kitPublic, out, frame, scree
     // LOGO NO MELHOR LUGAR MEDIDO (09/12/2026): lógica oficial do render (versão pelo contraste real, negativo/monocromático
     // da própria logo quando preciso), num lugar da borda fora do texto e da tela, com fundo calmo. Sem placa nem caixa.
     const official = inventory.logos.filter((item) => !item.trimmedFrom).map((item) => ({ file: join(kitPublic, item.file), variant: item.variant ?? (item.derived ? "NEGATIVE" : "PRIMARY"), backgrounds: item.backgrounds ?? [] }));
-    ops.push({ op: "logo", placement: "auto", in: base, out: join(out, "final.png"), corner: answer.logo_corner, width: 230, margin: 54, logos: official, avoid: logo.avoid ?? [], ...(logo.fixed ? { fixed: logo.fixed } : {}), logoConfig: logo.logoConfig ?? {} });
+    ops.push({ op: "logo", placement: "auto", in: base, out: join(out, "final.png"), corner: answer.logo_corner, width: logoWidthFor(answer.logo_presence), margin: 54, logos: official, avoid: logo.avoid ?? [], ...(logo.fixed ? { fixed: logo.fixed } : {}), logoConfig: logo.logoConfig ?? {} });
     return { ops, capture };
   }
   const logos = inventory.logos.map((item) => ({ file: join(kitPublic, item.file), backgrounds: item.backgrounds?.length ? item.backgrounds : ["LIGHT"] }));

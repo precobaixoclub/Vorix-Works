@@ -37,6 +37,7 @@ import { captureLayout, essentialOnCapture, preflightScreen } from "./screen-fit
 import { boxesFromVariants, chooseLogoCorner, copyBoxes, edgeCrowding, mapToFrame, planFrame, sizeRefused } from "./framing.mjs";
 import { appendStrategyHistory, loadStrategyHistory, strategyEvidenceLines } from "./strategy-history.mjs";
 import { authorizedCaptionCleared, loadRecordedRun, parseTextAuthorization, recordedArtMatches, recordedImage, recordedProvider, withAuthorizedTexts } from "./resume-run.mjs";
+import { applyScreenReplan, screenDiagnosisLines, screenReplanPrompt, screenReplanSchema } from "./screen-replan.mjs";
 import { adoptReturn, declaredTexts, contactSheetFiles, designerBlocked, verifyDerivedProducts, copyDesignFiles, designEvidence, designerContainerSession, designerLimits, designerPreflight, designerPrompt, designerSmokeRender, designerSchema, designPackage, fullAdDirectorLines, fullAdDirectorPrompt, fullAdDirectorSchema, fullAdEvidence, fullAdImageRequest, requestTextConsistency, screenInsertCapture, screenOrientation, fullAdOps, fullAdPrompt, fullAdReferences, fullAdSchema, textVerification, transcriptionCheck, withFullAd, IMGTOOL, keepRejectedImages, keptApprovedText, loadDesignSource, missingReferences, ocrTextGaps, prepareDesignKit, referenceProblems, renderDesignKit, repairLogoReferences, restoreProtected, runCapture, sansMarginName, saveDesignSource, snapshotProtected } from "./design-studio.mjs";
 
 // RESERVA AUTOMÁTICA (07/12/2026): cota do Codex esgotada (estado gravado) → esta mesma execução roda de novo, já com o
@@ -171,17 +172,27 @@ const engineArgs = ({ model, effort }) => ["-c", `model_reasoning_effort="${effo
 // relay) e o designer roda no contêiner isolado com o agente Claude. A cota do Codex não vale para nenhum dos dois.
 // RETOMADA GRAVADA (11/12/2026, resume-run.mjs): VORIX_RESUME_AUDIT=<auditoria de uma execução> reproduz a peça sem chamada
 // nova — respostas de IA e imagem original vêm da auditoria; o determinístico (enquadramento, logo, OCR, Gate) roda de novo.
-const resumeRun = process.env.VORIX_RESUME_AUDIT ? await loadRecordedRun(process.env.VORIX_RESUME_AUDIT) : undefined;
+// RETOMADA COM GERAÇÃO (VORIX_RESUME_GENERATE=1, 09/12/2026): a execução parou ANTES do gasto (ex.: PREFLIGHT) — o plano
+// gravado do Diretor é reaproveitado (o Opus NÃO é chamado de novo; etapa "diretor*" sem gravação PARA a execução) e o resto
+// (pedido de imagem, geração paga, revisões, Gate) roda ao vivo pelo motor oficial.
+const resumeGenerate = Boolean(process.env.VORIX_RESUME_AUDIT) && process.env.VORIX_RESUME_GENERATE === "1";
+if (resumeGenerate && process.env.VORIX_RESUME_RECOMPOSE === "1") throw new Error("RETOMADA: VORIX_RESUME_GENERATE e VORIX_RESUME_RECOMPOSE não se combinam");
+// REPLANEJAMENTO DA TELA (VORIX_SCREEN_REPLAN, 09/12/2026 — autorização explícita, só na retomada com geração): "live" = UMA
+// chamada ao Diretor para replanejar só a apresentação da tela quando o pré-voo a prova inviável; "recorded" = a resposta
+// dessa chamada vem da auditoria retomada (nunca uma segunda chamada). Sem a variável: nenhum replanejamento (como antes).
+const screenReplanMode = resumeGenerate && ["live", "recorded"].includes(process.env.VORIX_SCREEN_REPLAN) ? process.env.VORIX_SCREEN_REPLAN : undefined;
+const resumeRun = process.env.VORIX_RESUME_AUDIT ? await loadRecordedRun(process.env.VORIX_RESUME_AUDIT, { requireImage: !resumeGenerate }) : undefined;
 // AUTORIZAÇÃO DE TEXTO DO CLIENTE (VORIX_TEXT_AUTHORIZATION=<arquivo>): textos complementares e legenda aprovados por ele.
 const textAuthorization = process.env.VORIX_TEXT_AUTHORIZATION ? parseTextAuthorization(await readFile(process.env.VORIX_TEXT_AUTHORIZATION, "utf8")) : undefined;
 // RECOMPOSIÇÃO (VORIX_RESUME_RECOMPOSE=1, 09/12/2026): a mesma imagem original montada de novo pelo motor corrigido — a arte
 // muda, então a guarda byte a byte não se aplica e as revisões (sem resposta gravada) rodam ao vivo no Claude do servidor.
 const resumeRecompose = Boolean(resumeRun) && process.env.VORIX_RESUME_RECOMPOSE === "1";
-const relay = resumeRun ? recordedProvider(resumeRun, resumeRecompose ? { live: createServerClaude({ scope: () => usageStore.getStore()?.workspaceId }) } : {})
+const relay = resumeRun ? recordedProvider(resumeRun, (resumeRecompose || resumeGenerate)
+    ? { live: createServerClaude({ scope: () => usageStore.getStore()?.workspaceId }), ...(resumeGenerate ? { recordedOnly: screenReplanMode === "recorded" ? /^(diretor|replanejamento-tela)/ : /^diretor/ } : {}) } : {})
   : process.env.VORIX_AI_PROVIDER === "relay" ? createRelay({ dir: process.env.VORIX_RELAY_DIR })
   // Orçamento de chamadas POR MARCA (cada execução de peça tem o seu): a marca vem do contexto assíncrono da execução.
   : process.env.VORIX_AI_PROVIDER === "claude" ? createServerClaude({ scope: () => usageStore.getStore()?.workspaceId }) : undefined;
-const AI_ENGINE = resumeRecompose ? `recomposição de ${resumeRun.runId} (Diretor gravado; revisões ao vivo no Claude do servidor)` : resumeRun ? `retomada gravada (${resumeRun.runId})` : relay?.server ? "claude (servidor)" : relay ? "claude-code (relay)" : "codex";
+const AI_ENGINE = resumeGenerate ? `retomada com geração de ${resumeRun.runId} (Diretor gravado; imagem e revisões ao vivo)` : resumeRecompose ? `recomposição de ${resumeRun.runId} (Diretor gravado; revisões ao vivo no Claude do servidor)` : resumeRun ? `retomada gravada (${resumeRun.runId})` : relay?.server ? "claude (servidor)" : relay ? "claude-code (relay)" : "codex";
 // Auditoria (06/12/2026): "codex" no contrato do Diretor quer dizer "a escolha da IA foi mantida" (× override/fallback),
 // não o provedor — no texto da operação mostra o provedor real desta execução.
 const directionDecisionLabel = (decision) => decision === "codex" ? `escolha da IA (${AI_ENGINE}) mantida` : decision === "override" ? "escolha da IA ajustada pelo motor" : decision === "fallback" ? "plano da pauta (sem escolha válida da IA)" : String(decision ?? "");
@@ -389,7 +400,8 @@ async function apiSettle(entry, { stdout, error, ms, threadId, images }) {
  */
 async function generateViaApi({ dir, prompt, references = [], size = directCanvas(imageRoute.model).size, fallbackSize, step = "imagem-api", audit }) {
   // RETOMADA: a imagem é a ORIGINAL gravada (sha256 conferido) — nenhuma chamada ao gerador, nenhuma reserva, nada pago.
-  if (resumeRun) return recordedImage(resumeRun, step, dir);
+  // RETOMADA COM GERAÇÃO: a imagem é gerada de novo (a original não existe — a execução parou antes do gasto).
+  if (resumeRun && !resumeGenerate) return recordedImage(resumeRun, step, dir);
   if (imageRoute.route !== "openai_images" || !imageKey) throw Object.assign(new Error("GERACAO_INDISPONIVEL: API direta de imagens não autorizada nesta execução"), { kind: "permissao" });
   if (imageBlocked) throw Object.assign(new Error(`GERACAO_INDISPONIVEL: ${imageBlocked}`), { kind: "permissao" });
   const book = spendBook();
@@ -1530,8 +1542,8 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
     if (resumeRun) {
       await audit.record("retomada.json", { from: resumeRun.dir, runId: resumeRun.runId, originals: [...resumeRun.originals.entries()].map(([step, item]) => ({ step, file: item.file, sha256: item.sha256, model: item.model, quality: item.quality, sizeReturned: item.sizeReturned, requestId: item.requestId })),
         compositions: resumeRun.compositions.map((item) => ({ file: item.file, sha256: item.sha256, originalGateFailures: item.failures, reviewVerdict: item.reviewVerdict })), responses: resumeRun.responses.map((item) => ({ file: item.file, step: item.step, model: item.model })) });
-      operations.push({ step: "retomada", operation: "resume_recorded_run", engine: "local (sem IA, sem geração)", outcome: "ok",
-        detail: `execução ${resumeRun.runId}: respostas gravadas ${resumeRun.responses.map((item) => item.step).join(", ")} · imagem original ${[...resumeRun.originals.values()].map((item) => `${item.file} (${item.sha256.slice(0, 12)})`).join(", ")} · veredito original: ${resumeRun.compositions.map((item) => `${item.file} ${item.failures.join(", ") || "aprovada"}`).join("; ")}`.slice(0, 600) });
+      operations.push({ step: "retomada", operation: "resume_recorded_run", engine: resumeGenerate ? "local (Diretor gravado; geração ao vivo)" : "local (sem IA, sem geração)", outcome: "ok",
+        detail: `${resumeGenerate ? "RETOMADA COM GERAÇÃO · " : ""}execução ${resumeRun.runId}: respostas gravadas ${resumeRun.responses.map((item) => item.step).join(", ")} · imagem original ${[...resumeRun.originals.values()].map((item) => `${item.file} (${item.sha256.slice(0, 12)})`).join(", ")} · veredito original: ${resumeRun.compositions.map((item) => `${item.file} ${item.failures.join(", ") || "aprovada"}`).join("; ")}`.slice(0, 600) });
     }
     // Cota acabou já na direção: nada de gerar a peça pela metade nem cair em composição sem cena (ver generateAi).
     if (codexQuota && plan.mode !== "physical_product") throw new Error(`COTA_CODEX: ${codexQuota} — peça pausada antes de gerar, para não sair pior.`);
@@ -2027,7 +2039,7 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
               if (imageBlocked) throw new Error(`ATIVO_ESSENCIAL: peça completa sem geração de imagem (${imageBlocked.slice(0, 200)})`);
               // LIMITE DE IMAGENS PAGAS (08/12/2026): sem vaga, a correção da peça completa não roda — nem o diretor de arte da
               // rodada é chamado; a melhor versão já produzida segue para a decisão (nada derrubado, nada gerado a mais).
-              if (round > 1 && !resumeRun && spendBook() && !spendBook().canGenerateImage()) {
+              if (round > 1 && (!resumeRun || resumeGenerate) && spendBook() && !spendBook().canGenerateImage()) {
                 note("kept", `rodada ${round}: não executada — limite de ${spendBook().maxImages} imagem(ns) paga(s) por execução atingido (VORIX_MAX_PAID_IMAGES); vale a melhor versão já produzida`);
                 break;
               }
@@ -2056,7 +2068,7 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
               const mentions = [...inventory.products.flatMap((item) => [item.label, item.key]), ...inventory.captures.flatMap((item) => [item.label, item.key])].filter(Boolean);
               // TELA REAL ANTES DO GASTO (09/12/2026, RA-NOVA-2026-040): a tela que o Diretor indicou precisa estar no kit e ter
               // forma definida — senão a peça sairia com a tela vazia; para aqui, sem gerar.
-              if (directed.screen_insert?.use) {
+              for (let screenAttempt = 0; directed.screen_insert?.use; screenAttempt += 1) {
                 const screenCapture = screenInsertCapture(directed.screen_insert, inventory.captures);
                 const screenShape = screenOrientation(directed.screen_insert.box);
                 if (!screenCapture || !screenShape) {
@@ -2079,10 +2091,30 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
                 await audit.record(`tela-planejada-r${round}.json`, { capture: screenCapture.key ?? screenCapture.file, insert: directed.screen_insert, preflight: screenPreflight });
                 if (!screenPreflight.ok) {
                   note("blocked", `rodada ${round}: tela real ${screenCapture.key ?? screenCapture.file} inviável antes da geração — ${screenPreflight.reason}`);
+                  // REPLANEJAMENTO ÚNICO DA TELA (autorizado: VORIX_SCREEN_REPLAN): o Diretor recebe a própria resposta, os
+                  // materiais e o diagnóstico medido e replaneja SÓ a apresentação; a nova tela passa pela MESMA conferência.
+                  if (screenAttempt === 0 && screenReplanMode && round === 1 && lastDirectorRaw) {
+                    const diagnosis = screenDiagnosisLines({ capture: { ...screenCapture, width: screenLayout.width ?? screenCapture.width, height: screenLayout.height ?? screenCapture.height }, insert: directed.screen_insert, preflight: screenPreflight, layout: screenLayout });
+                    const assets = screenImages.filter((path) => !/excelencia-/i.test(basename(path)));
+                    const replanPrompt = screenReplanPrompt({ directionPrompt, original: lastDirectorRaw, diagnosis, imagesNote: assets.length ? `IMAGENS DESTE PEDIDO: 1–${assets.length} = as mesmas telas/fotos reais citadas acima (mesma numeração, com a grade).` : "" });
+                    await audit.record(`replanejamento-tela-diagnostico-r${round}.json`, { capture: screenCapture.key ?? screenCapture.file, insert: directed.screen_insert, diagnosis, preflight: screenPreflight });
+                    const reply = await reviewWithCodex(jobDir, { images: assets, prompt: replanPrompt, schema: screenReplanSchema, step: "replanejamento-tela", engine: CODEX_ENGINE.creative, audit, auditName: "replanejamento-tela" });
+                    const applied = applyScreenReplan(directed, reply);
+                    await audit.record(`replanejamento-tela-aplicado-r${round}.json`, { reply, applied: { ok: applied.ok, refused: applied.refused ?? [], kept: applied.kept, changed: applied.changed ?? null }, before: { screen_insert: directed.screen_insert, image_prompt: directed.image_prompt } });
+                    if (!applied.ok) {
+                      note("blocked", `rodada ${round}: replanejamento da tela recusado — ${applied.refused.join("; ")}`);
+                      throw new Error(`PREFLIGHT: replanejamento da tela recusado (${applied.refused.join("; ")}) (nada foi gasto)`);
+                    }
+                    note("ok", `rodada ${round}: tela replanejada pelo Diretor (${screenReplanMode === "recorded" ? "resposta gravada" : "uma chamada"}) — ${String(reply?.answer ?? "").slice(0, 240)} · essencial: ${(applied.directed.screen_insert.essential ?? []).map((text) => `"${text}"`).join(", ") || "nenhum"} · direção da cena ${applied.changed.direction ? `ajustada só no aparelho (${Math.round(applied.kept * 100)}% mantida)` : "idêntica"}`);
+                    directed = applied.directed;
+                    lastDirected = directed;
+                    continue;
+                  }
                   throw new Error(`PREFLIGHT: tela real ${screenCapture.key ?? screenCapture.file}: ${screenPreflight.reason} (nada foi gasto)`);
                 }
                 const fitted = screenPreflight.plan;
                 note("ok", `rodada ${round}: tela real ${screenCapture.key ?? screenCapture.file} (${screenCapture.file}) confirmada · aparelho em ${screenShape.orientation} · trecho ${fitted.crop.w}×${fitted.crop.h} px da captura, texto ${fitted.textPx} px${fitted.essentialTextPx ? `, essencial ${fitted.essentialTextPx} px (${fitted.essentialSource})` : ""}${fitted.fullyLegible ? "" : " (texto secundário demonstrativo)"} · tela mínima ${Math.round(screenPreflight.minShare * 100)}% da largura${screenPreflight.note ? ` — ${screenPreflight.note}` : ""}`);
+                break;
               }
               // D10 (preparado, desligado): o trecho planejado da tela como referência de composição do gerador.
               let screenReference;
@@ -2386,7 +2418,10 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
         }
         let gated = await gateFor(image, evidence);
         // RETOMADA: a revisão gravada só vale para a MESMA arte — recomposição diferente (byte a byte) para tudo aqui.
-        if (resumeRun && resumeRecompose) {
+        if (resumeRun && resumeGenerate) {
+          operations.push({ step: `tela ${i + 1}`, operation: "resume_art_check", engine: "local:sha256 (sem IA)", outcome: "kept",
+            detail: `RETOMADA COM GERAÇÃO: arte nova (sha256 ${createHash("sha256").update(Buffer.from(gated.image, "base64")).digest("hex").slice(0, 16)}) a partir do plano gravado do Diretor — revisões ao vivo` });
+        } else if (resumeRun && resumeRecompose) {
           operations.push({ step: `tela ${i + 1}`, operation: "resume_art_check", engine: "local:sha256 (sem IA)", outcome: "kept",
             detail: `RECOMPOSIÇÃO: arte nova (sha256 ${createHash("sha256").update(Buffer.from(gated.image, "base64")).digest("hex").slice(0, 16)}) montada pelo motor a partir da imagem ORIGINAL gravada — a revisão gravada não vale; revisões ao vivo; nenhuma imagem gerada` });
         } else if (resumeRun) {
@@ -3343,7 +3378,7 @@ const QUOTA_FILE = join(agentHome, "codex-quota.json");
 const storedQuota = probeImage || API_MODE ? undefined : quotaBlocked(await readQuotaState(QUOTA_FILE));
 if (storedQuota && !relay) { codexQuota = storedQuota; console.error(JSON.stringify({ time: new Date().toISOString(), slot, quota: storedQuota })); }
 // Claude do servidor com a cota gravada ainda valendo: nenhuma chamada (pausa como cota; o executor devolve a refação à fila).
-const claudeStored = relay?.server && !relay.resumed && !probeImage ? quotaBlocked(await readQuotaState(CLAUDE_QUOTA_FILE)) : undefined;
+const claudeStored = relay?.server && (!relay.resumed || resumeGenerate) && !probeImage ? quotaBlocked(await readQuotaState(CLAUDE_QUOTA_FILE)) : undefined;
 if (claudeStored) { codexQuota = `COTA_CLAUDE: ${claudeStored}`; console.error(JSON.stringify({ time: new Date().toISOString(), slot, quota: codexQuota })); }
 // FERRAMENTAS ESSENCIAIS (07/12/2026): ferramenta do servidor ausente é falha de PREPARAÇÃO com o nome dela — antes um
 // "spawn runuser ENOENT" (PATH sem /usr/sbin) virava o e-mail "O Codex precisa ser autorizado novamente".
@@ -3379,7 +3414,7 @@ if (API_MODE && !relay && !probeImage) {
 // recebe estratégias que esta execução executa. Assinatura do Codex = nativa (como antes, sem custo por chamada). Chave da
 // OpenAI ou Claude = só a API direta, e só quando autorizada (prova/contingência desta execução ou a opção do painel,
 // DESLIGADA por padrão). A chave fica só na memória do processo; nunca é registrada.
-if (resumeRun && !probeImage) {
+if (resumeRun && !resumeGenerate && !probeImage) {
   // RETOMADA: a rota é a da imagem gravada (mesmo modelo e qualidade) — sem chave, sem política de gasto, nada pago.
   const original = [...resumeRun.originals.values()][0];
   imageRoute = { route: "openai_images", resumed: true, model: original.model, quality: original.quality, purpose: "retomada", reason: `retomada gravada: imagem original de ${resumeRun.runId} (nenhuma chamada paga)` };

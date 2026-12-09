@@ -18,10 +18,11 @@ const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
  * Lê a auditoria de uma execução: índice, imagens originais do gerador (sha256 conferido), composições e as respostas de IA
  * gravadas (arquivos JSON com `step` e `response`). `readFileImpl`/`readdirImpl`: injetáveis nos testes.
  */
-export async function loadRecordedRun(dir, { readFileImpl = readFile, readdirImpl = readdir } = {}) {
+export async function loadRecordedRun(dir, { readFileImpl = readFile, readdirImpl = readdir, requireImage = true } = {}) {
   if (!dir) throw new Error("RETOMADA: pasta da auditoria não informada");
   let index;
-  try { index = JSON.parse(await readFileImpl(join(dir, "indice.json"), "utf8")); } catch { throw new Error(`RETOMADA: auditoria sem indice.json legível (${dir})`); }
+  // RETOMADA COM GERAÇÃO (requireImage false): execução que parou antes do gerador não tem índice de imagens.
+  try { index = JSON.parse(await readFileImpl(join(dir, "indice.json"), "utf8")); } catch { if (requireImage) throw new Error(`RETOMADA: auditoria sem indice.json legível (${dir})`); index = []; }
   const originals = new Map();
   const compositions = [];
   for (const entry of Array.isArray(index) ? index : []) {
@@ -41,7 +42,8 @@ export async function loadRecordedRun(dir, { readFileImpl = readFile, readdirImp
     try { value = JSON.parse(await readFileImpl(join(dir, name), "utf8")); } catch { continue; }
     if (value && typeof value.step === "string" && value.response && typeof value.response === "object") responses.push({ file: name, step: value.step, model: value.model ?? null, response: value.response, usage: value.usage ?? null });
   }
-  if (!originals.size) throw new Error("RETOMADA: a auditoria não tem imagem original do gerador — nada a retomar sem gerar de novo");
+  if (!originals.size && requireImage) throw new Error("RETOMADA: a auditoria não tem imagem original do gerador — nada a retomar sem gerar de novo");
+  if (!requireImage && !responses.length) throw new Error(`RETOMADA: a auditoria não tem resposta de IA gravada (${dir})`);
   return { dir, runId: dir.split(/[\\/]/).filter(Boolean).at(-1), originals, compositions, responses };
 }
 
@@ -50,7 +52,7 @@ export async function loadRecordedRun(dir, { readFileImpl = readFile, readdirImp
  * ordem, uma vez cada. Etapa sem resposta gravada → erro "RETOMADA:" (nenhuma chamada nova; a etapa fica sem resposta).
  * `transform(step, output)`: ajuste declarado sobre a resposta (ex.: autorização de texto do cliente), registrado à parte.
  */
-export function recordedProvider(recorded, { transform, live } = {}) {
+export function recordedProvider(recorded, { transform, live, recordedOnly } = {}) {
   const used = new Set();
   const log = [];
   let calls = 0;
@@ -65,6 +67,9 @@ export function recordedProvider(recorded, { transform, live } = {}) {
       // RECOMPOSIÇÃO (09/12/2026, RA-NOVA-2026-040b): a arte é NOVA (mesma imagem original, montagem corrigida) — a revisão
       // gravada não vale para ela; etapa sem resposta gravada (as revisões) é feita AO VIVO pelo provedor da execução.
       // Diretor e texto continuam os gravados; a imagem continua a original (recordedImage — o gerador nunca é chamado).
+      // RETOMADA COM GERAÇÃO (09/12/2026, RA-NOVA-2026-043): etapas de recordedOnly (o Diretor) NUNCA vão ao vivo — sem
+      // resposta gravada, a etapa falha (nenhum conceito novo); as demais (revisões) seguem ao vivo.
+      if (!record && live && recordedOnly instanceof RegExp && recordedOnly.test(String(step))) throw new Error(`RETOMADA: etapa "${step}" só com a resposta gravada em ${recorded.runId} — o Diretor não é chamado de novo nesta retomada`);
       if (!record && live) {
         const res = await live.ask(args);
         const meta = { ...res.meta, live: true };

@@ -241,10 +241,11 @@ test("a legenda do cliente da CMKV-030b passa nas travas de fato/promessa (sem U
 test("piloto: retomada nunca gera (antes da chave/reserva), confere a arte e a autorização antes de produzir", async () => {
   const src = await readFile(new URL("../scripts/editorial/codex-social-schedule.mjs", import.meta.url), "utf8");
   const gen = src.slice(src.indexOf("async function generateViaApi("));
-  assert.ok(gen.indexOf("if (resumeRun) return recordedImage(resumeRun, step, dir);") > 0);
-  assert.ok(gen.indexOf("if (resumeRun) return recordedImage(resumeRun, step, dir);") < gen.indexOf("imageKey"), "a retomada sai antes da chave e da reserva");
+  const guard = "if (resumeRun && !resumeGenerate) return recordedImage(resumeRun, step, dir);";
+  assert.ok(gen.indexOf(guard) > 0);
+  assert.ok(gen.indexOf(guard) < gen.indexOf("imageKey"), "a retomada sai antes da chave e da reserva");
   assert.match(src, /const relay = resumeRun \? recordedProvider\(resumeRun[,)]/);
-  assert.match(src, /if \(resumeRun && !probeImage\) \{[\s\S]{0,400}route: "openai_images", resumed: true/);
+  assert.match(src, /if \(resumeRun && !resumeGenerate && !probeImage\) \{[\s\S]{0,400}route: "openai_images", resumed: true/);
   const art = src.indexOf("const same = recordedArtMatches(resumeRun, gated.image)");
   const review = src.indexOf("sceneReview = await reviewScene(", art);
   assert.ok(art > 0 && review > art, "a arte é conferida antes da revisão (gravada) valer");
@@ -255,6 +256,48 @@ test("piloto: retomada nunca gera (antes da chave/reserva), confere a arte e a a
   const spend = src.indexOf("await generateViaApi({ dir: out, prompt: request.prompt");
   assert.ok(check > 0 && spend > check);
   assert.match(src, /PREFLIGHT: pedido ao gerador inconsistente com o texto aprovado/);
+});
+
+test("retomada com geração: auditoria parada antes do gasto (sem índice/original) carrega só com requireImage=false", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "retomada-gera-"));
+  try {
+    await writeFile(join(dir, "01-diretor.json"), JSON.stringify({ step: "diretor", model: "claude-opus-5-5", usage: { inputTokens: 10 }, response: { copy: { headline: base.headline, caption: "" }, concepts: [] } }));
+    await writeFile(join(dir, "contrato.json"), JSON.stringify({ version: 1 }));
+    // A retomada antiga (reproduzir sem gerar) continua exigindo índice e original.
+    await assert.rejects(loadRecordedRun(dir));
+    const run = await loadRecordedRun(dir, { requireImage: false });
+    assert.equal(run.originals.size, 0);
+    assert.deepEqual(run.responses.map((item) => item.step), ["diretor"]);
+    let liveCalls = 0;
+    const live = { calls: 0, remaining: 5, async ask({ step }) { liveCalls += 1; return { output: { verdict: "approve", step }, meta: { id: "live", step, model: "claude-sonnet-5-5" } }; } };
+    const provider = recordedProvider(run, { live, recordedOnly: /^diretor/ });
+    const asked = await provider.ask({ step: "diretor" });
+    assert.equal(asked.output.copy.headline, base.headline);
+    assert.equal(asked.meta.costUSD, 0);
+    // O Diretor NUNCA vai ao vivo (nem uma 2ª vez, nem as variantes); as revisões vão.
+    await assert.rejects(provider.ask({ step: "diretor" }), /só com a resposta gravada.*o Diretor não é chamado de novo/);
+    await assert.rejects(provider.ask({ step: "diretor-replanejamento" }), /o Diretor não é chamado de novo/);
+    await assert.rejects(provider.ask({ step: "diretor-arte-peca-r1" }), /o Diretor não é chamado de novo/);
+    assert.equal(liveCalls, 0);
+    const review = await provider.ask({ step: "revisao-cena" });
+    assert.equal(review.meta.live, true);
+    assert.equal(liveCalls, 1);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+  const none = await mkdtemp(join(tmpdir(), "retomada-gera-"));
+  try { await assert.rejects(loadRecordedRun(none, { requireImage: false }), /não tem resposta de IA gravada/); } finally { await rm(none, { recursive: true, force: true }); }
+});
+
+test("piloto: retomada com geração reaproveita o Diretor gravado, gera pela rota oficial e não combina com recomposição", async () => {
+  const src = await readFile(new URL("../scripts/editorial/codex-social-schedule.mjs", import.meta.url), "utf8");
+  assert.match(src, /const resumeGenerate = Boolean\(process\.env\.VORIX_RESUME_AUDIT\) && process\.env\.VORIX_RESUME_GENERATE === "1"/);
+  assert.match(src, /VORIX_RESUME_GENERATE e VORIX_RESUME_RECOMPOSE não se combinam/);
+  assert.match(src, /loadRecordedRun\(process\.env\.VORIX_RESUME_AUDIT, \{ requireImage: !resumeGenerate \}\)/);
+  // O Diretor nunca vai ao vivo; o replanejamento da tela só ao vivo no modo "live" (gravado no modo "recorded").
+  assert.match(src, /recordedOnly: screenReplanMode === "recorded" \? \/\^\(diretor\|replanejamento-tela\)\/ : \/\^diretor\//);
+  assert.match(src, /const screenReplanMode = resumeGenerate && \["live", "recorded"\]\.includes\(process\.env\.VORIX_SCREEN_REPLAN\)/);
+  // A reserva do livro de gasto continua valendo na retomada com geração (nenhum atalho antes do gasto).
+  const gen = src.slice(src.indexOf("async function generateViaApi("));
+  assert.ok(gen.indexOf("spendBook()") > gen.indexOf("if (resumeRun && !resumeGenerate) return recordedImage"));
 });
 
 test("backend: legenda do cliente vai como ele escreveu (sem a chamada da pauta anexada)", async () => {

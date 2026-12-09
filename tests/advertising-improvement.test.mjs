@@ -46,3 +46,34 @@ test("D2: oração com texto aprovado e não declarado juntos — sai só a não
   const out = withoutUndeclaredClauses(`No topo o título "Sua marca." em branco, e um selo "NOVO" em dourado ao lado.`, [{ quote: "NOVO" }], ["Sua marca."]);
   assert.equal(out, `No topo o título "Sua marca." em branco.`);
 });
+
+test("D3 composição na escolha do conceito: só imagem (vídeo intocado), sem contagem de elementos; nota antiga igual", async () => {
+  const D = await import("../dist/application/creative-engine/creative-director.js");
+  assert.ok(!D.creativeDirectionSchema.properties.concepts.items.required.includes("composition"), "o Diretor de vídeo não muda");
+  for (const schema of [D.imageDirectionSchema, D.imageDirectionCtaSchema, D.imageLayoutDirectionSchema, D.imageLayoutDirectionCtaSchema]) {
+    assert.ok(schema.properties.concepts.items.required.includes("composition"));
+    assert.deepEqual(schema.properties.concepts.items.properties.composition, { type: "integer", minimum: 1, maximum: 5 });
+  }
+  assert.doesNotMatch(D.COMPOSITION_LINE, /no máximo \d|até \d+ (?:elementos|objetos)/, "princípio de leitura, não limite");
+  // Respostas gravadas (sem a nota): a nota do conceito não muda.
+  const old = { impact: 4, interest: 4, perceivedBenefit: 5, originality: 3, finish: 4, brandFit: 5, action: 4, feasibility: 5, clarity: 5 };
+  assert.equal(D.conceptScore(old), 4.14);
+  // Com a nota: 85% dos sete critérios + 15% da composição.
+  assert.equal(D.conceptScore({ ...old, composition: 5 }), Math.round((0.85 * 4.14 + 0.15 * 5) * 100) / 100);
+  // Piso: composição ≤ 2 descarta como a clareza.
+  const concept = (id, composition) => ({ id, name: `C${id}`, language: "fotografia editorial", idea: `ideia ${id}`, hook: "h", story: "s", reveal: "r", closing: "c", visualDevice: "v", resources: [], usesRealisticFootage: false, ...old, composition, verdict: "v" });
+  const picked = D.selectCreativeDirection({ concepts: [concept("A", 2), concept("B", 4), { ...concept("C", 4), impact: 3 }], chosen: "A", rationale: "r" }, { inventory: { footage: false } });
+  assert.equal(picked.concept.id, "B");
+  assert.equal(picked.decision, "override");
+  assert.match(picked.alternatives.find((item) => item.id === "A")?.rejected ?? "", /composição sem foco/);
+});
+
+test("D4 memória aprende com o EXCESSO (não só com a ausência); cor carregada continua sendo cor", async () => {
+  const { interpretRejection } = await import("../dist/application/creative-engine/feedback-interpretation.js");
+  assert.deepEqual(interpretRejection("a arte ficou muito poluída, nada se destaca").categories, ["excesso_visual"]);
+  const lost = interpretRejection("tem informação demais e o produto ficou perdido no meio");
+  assert.deepEqual(lost.categories, ["excesso_visual", "produto"]);
+  assert.equal(lost.changes.product, false, "produto perdido na cena = apresentação, não troca de produto");
+  assert.deepEqual(interpretRejection("as cores ficaram muito carregadas").categories, ["cores"]);
+  assert.deepEqual(interpretRejection("a imagem ficou vazia").categories, ["imagem_vazia"]);
+});

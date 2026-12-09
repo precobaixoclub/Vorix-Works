@@ -194,6 +194,8 @@ const GUIDANCE: Record<FeedbackCategory, { text: string; appliesTo: LessonTarget
   // 08/12/2026: "Toda tela precisa de uma imagem com assunto visível" era lido como "sempre mostre a tela/produto". O que o
   // cliente reprovou ("imagem vazia com um texto no canto… seja mais criativo") foi a falta de imagem com propósito.
   imagem_vazia: { text: "A peça precisa de imagem com propósito e presença, ligada à mensagem — produto, tela, cena, ilustração ou tipografia trabalhada; nunca fundo liso com texto solto no canto.", appliesTo: ["image", "video"] },
+  // 09/12/2026: o EXCESSO também ensina (antes só a ausência) — princípio de leitura, sem número de elementos nem estilo.
+  excesso_visual: { text: "Composição: um ponto focal e uma hierarquia de leitura clara; cada objeto e cada texto ajudam a entender ou a desejar. Riqueza só quando organizada — produto e benefício nunca escondidos entre acessórios.", appliesTo: ["image"] },
   tela_vazia: { text: "Nunca mostre celular, computador ou tablet com a tela vazia/apagada: ou a tela REAL da marca aparece nele, ou não há aparelho na cena.", appliesTo: ["image", "video"] },
   tela_errada: { text: "Cada slide mostra a tela/print do PRÓPRIO assunto do seu texto (presentes → lista de presentes; planos → planos), legível — nunca a mesma tela em todos.", appliesTo: ["image", "video"] },
   cores: { text: "Cores: siga a paleta da marca com contraste e intenção; nada apagado ou fora da paleta.", appliesTo: ["image", "video"] },
@@ -232,7 +234,7 @@ export type FailureKind = "execucao" | "composicao" | "comunicacao" | "conceito"
 export const FAILURE_KIND: Record<FeedbackCategory, FailureKind> = {
   qualidade_imagem: "execucao", pessoas: "execucao", logo: "execucao", tipografia: "execucao", tela_vazia: "execucao",
   audio: "execucao", voz: "execucao", trilha: "execucao", animacao: "execucao", edicao: "execucao",
-  imagem_vazia: "composicao", repeticao: "composicao", ritmo: "composicao",
+  imagem_vazia: "composicao", excesso_visual: "composicao", repeticao: "composicao", ritmo: "composicao",
   texto: "comunicacao", legenda: "comunicacao", informacao: "restricao", sem_relacao_texto: "comunicacao", tela_errada: "comunicacao",
   produto: "comunicacao", cta: "comunicacao", abertura: "comunicacao",
   conceito_confuso: "conceito", imagem: "conceito",
@@ -426,7 +428,7 @@ export function buildCreativeMemory(
     noEmptyDevices: seen("tela_vazia"),
     // 08/12/2026: "tela vazia" ensina "aparelho só com a tela real dentro" (noEmptyDevices), não "material real primeiro".
     preferRealMaterial: seen("material_real"),
-    clarityFirst: seen("conceito_confuso") || seen("sem_relacao_texto") || seen("imagem_vazia"),
+    clarityFirst: seen("conceito_confuso") || seen("sem_relacao_texto") || seen("imagem_vazia") || seen("excesso_visual"),
   };
   const archetypeBias: Record<string, number> = {};
   for (const archetype of new Set([...archetypeRejections.keys(), ...archetypeApprovals.keys()])) {

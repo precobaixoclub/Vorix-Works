@@ -380,8 +380,13 @@ export function creativeBriefLines(input: CreativeBriefInput): string[] {
     `ELEMENTOS OBRIGATÓRIOS (em mustShow): liste só o que a peça PRECISA mostrar como dado real para a ideia funcionar — "preco" (preço público do catálogo), "nome_produto" (nome do produto do catálogo), "dado_real_da_tela" (informação que só a captura real prova). O sistema desenha esses elementos com o dado do catálogo/captura e reprova a arte que não os mostrar; nunca invente preço, número ou estatística. Se o conceito não depende de nenhum, use [].`,
     `Antes de decidir, responda para você: ${QUESTIONS[input.medium].join(" ")}`,
     `Conceba 3 conceitos REALMENTE DIFERENTES entre si (linguagem, gancho e encenação distintos — não três variações do mesmo). Cada um precisa ser um candidato real à escolha — alternativa fraca, só para completar três, não ajuda a decidir. Notas inteiras de 1 a 5, com rigor (5 é excepcional e raro; notas iguais em tudo não ajudam a escolher). POTENCIAL COMERCIAL E ARTÍSTICO (decidem a escolha): impact (impacto visual — para o scroll e tem qualidade de campanha), interest (desperta curiosidade e vontade de saber mais), perceivedBenefit (o público percebe o GANHO dele — não só como a coisa funciona), originality (fora do óbvio do segmento e dos recentes), finish (potencial de acabamento: dá para executar com sofisticação de agência com as ferramentas desta execução), brandFit (tom e posicionamento), action (leva à chamada: clicar, visitar, salvar). PISO (≤ 2 descarta; acima disso não soma): feasibility (executável com o que existe acima; quando a geração de imagem está disponível, fotografia, cena, metáfora ou composição editorial geradas CONTAM como material — um conceito sem captura não é menos viável por isso; 4 já é plenamente executável) e clarity (entende-se em 1 segundo — 4 já é claro). Não favoreça o conceito mais fácil de montar nem force fotografia: vence o de maior potencial comercial e artístico entre os viáveis e claros. Em verdict, 1 frase por conceito: por que ele venceu ou por que foi descartado diante dos outros. Escolha o melhor em chosen e justifique em rationale pelo que ele faz o público sentir e querer, não só pelo que demonstra. Evite como padrão "produto centralizado + título + fundo + logo", "tela com anotação apontando o detalhe" e "abrir com logotipo"; use só quando for a melhor ideia.`,
+    // COMPOSIÇÃO (09/12/2026): critério de leitura da peça, não limite de elementos — ver imageConceptSchema.
+    ...(input.medium !== "video" ? [COMPOSITION_LINE] : []),
   ];
 }
+
+/** Critério de composição na escolha do conceito (imagem): princípio de leitura, sem quantidade fixa nem estilo. */
+export const COMPOSITION_LINE = `composition (1–5, também decide a escolha): como a peça SE LÊ no feed — um ponto focal claro, hierarquia (o que se vê primeiro e depois: assunto, título, chamada), elementos integrados entre si e com o texto, e a quantidade de informação que ESTA mensagem precisa. Não existe número certo de elementos: composição rica e organizada pode ser 5; simples e vazia, ou sem relação com o texto, pode ser 2. ≤ 2 descarta: objetos e textos disputando o olhar, informação demais para entender rápido, produto ou benefício escondido no meio de acessórios, ou cena vazia sem propósito. Cada elemento está ali porque ajuda a entender ou a desejar.`;
 
 /**
  * PAUTA EM CAMADAS para o Diretor: o que a pauta OBRIGA (objetivo, público, mensagem, informações, requisitos explícitos,
@@ -522,11 +527,22 @@ export const creativeDirectionSchema = {
   },
 } as const;
 
+/*
+ * COMPOSIÇÃO NA ESCOLHA DO CONCEITO (09/12/2026, investigação RA-NOVA-2026-040: peças com livro, celular, fita, flores e
+ * notebook disputando o olhar passavam por "claras"). Nota própria, na MESMA chamada do Diretor: ponto focal, hierarquia,
+ * integração e a quantidade de informação que a mensagem precisa — sem número máximo de elementos (rica e organizada vale
+ * 5; simples e vazia pode valer 2). Só imagem: o Diretor de vídeo continua com o schema de antes.
+ */
+const imageConceptSchema = (() => {
+  const base = creativeDirectionSchema.properties.concepts;
+  return { ...base, items: { ...base.items, required: [...base.items.required, "composition"], properties: { ...base.items.properties, composition: int15 } } };
+})();
+
 /** Imagem e carrossel: a mesma direção + o TEXTO DA PEÇA redigido pelo Diretor na mesma chamada (ver advertising-copy.ts). */
 export const imageDirectionSchema = {
   ...creativeDirectionSchema,
   required: [...creativeDirectionSchema.required, "copy"],
-  properties: { ...creativeDirectionSchema.properties, copy: advertisingCopySchema },
+  properties: { ...creativeDirectionSchema.properties, concepts: imageConceptSchema, copy: advertisingCopySchema },
 } as const;
 
 /** Pauta em camadas: o Diretor também escreve a CHAMADA (destino fixo; texto literal só se o cliente exigir). */
@@ -585,6 +601,8 @@ export type CreativeConcept = {
   clarity?: number;
   /** 08/12/2026: potencial comercial e artístico (ausentes nas respostas antigas → a nota antiga vale). */
   interest?: number; perceivedBenefit?: number; finish?: number; action?: number;
+  /** 09/12/2026 (só imagem): leitura da peça — ponto focal, hierarquia, integração e quantidade de informação. */
+  composition?: number;
   /** Por que venceu ou foi descartado (escrito pelo Diretor). */
   verdict?: string;
 };
@@ -662,9 +680,12 @@ export const COMMERCIAL_WEIGHTS = { impact: 0.2, interest: 0.12, perceivedBenefi
 const hasCommercial = (c: Partial<CreativeConcept>) => typeof c.interest === "number" && typeof c.perceivedBenefit === "number" && typeof c.finish === "number" && typeof c.action === "number";
 
 /** Nota ponderada: impacto e originalidade pesam mais; viabilidade e marca garantem que dá para fazer bem. */
-export const conceptScore = (c: Pick<CreativeConcept, "impact" | "originality" | "feasibility" | "brandFit" | "clarity"> & Partial<Pick<CreativeConcept, "interest" | "perceivedBenefit" | "finish" | "action">>) =>
+/** Peso da composição quando o Diretor a avalia (só imagem); os sete critérios comerciais mantêm a proporção entre si. */
+export const COMPOSITION_WEIGHT = 0.15;
+export const conceptScore = (c: Pick<CreativeConcept, "impact" | "originality" | "feasibility" | "brandFit" | "clarity"> & Partial<Pick<CreativeConcept, "interest" | "perceivedBenefit" | "finish" | "action" | "composition">>) =>
   hasCommercial(c)
-    ? Math.round(Object.entries(COMMERCIAL_WEIGHTS).reduce((sum, [key, weight]) => sum + weight * Number((c as Record<string, unknown>)[key]), 0) * 100) / 100
+    ? Math.round(((typeof c.composition === "number" ? 1 - COMPOSITION_WEIGHT : 1) * Object.entries(COMMERCIAL_WEIGHTS).reduce((sum, [key, weight]) => sum + weight * Number((c as Record<string, unknown>)[key]), 0)
+      + (typeof c.composition === "number" ? COMPOSITION_WEIGHT * c.composition : 0)) * 100) / 100
   // CLAREZA (05/12/2026): 58% das telas de 30 dias foram metáfora e o cliente reprovou o que "tem que se esforçar para
   // entender". Com a nota de clareza, ela pesa tanto quanto o impacto — originalidade sozinha não ganha mais a peça.
   : typeof c.clarity === "number"
@@ -693,7 +714,7 @@ export function selectCreativeDirection(raw: unknown, ctx: { inventory: Pick<Mat
     usesRealisticFootage: item.usesRealisticFootage === true,
     impact: clamp15(item.impact), originality: clamp15(item.originality), feasibility: clamp15(item.feasibility), brandFit: clamp15(item.brandFit),
     ...(item.clarity !== undefined ? { clarity: clamp15(item.clarity) } : {}),
-    ...(["interest", "perceivedBenefit", "finish", "action"] as const).reduce((acc, key) => (item[key] !== undefined ? { ...acc, [key]: clamp15(item[key]) } : acc), {} as Partial<CreativeConcept>),
+    ...(["interest", "perceivedBenefit", "finish", "action", "composition"] as const).reduce((acc, key) => (item[key] !== undefined ? { ...acc, [key]: clamp15(item[key]) } : acc), {} as Partial<CreativeConcept>),
     ...(typeof item.verdict === "string" && item.verdict.trim() ? { verdict: cut(item.verdict, 300) } : {}),
   })).filter((item) => item.name && item.idea);
   if (!concepts.length) return undefined;
@@ -707,6 +728,7 @@ export function selectCreativeDirection(raw: unknown, ctx: { inventory: Pick<Mat
     const rejected = concept.usesRealisticFootage && !ctx.inventory.footage ? "pede filmagem real que não existe"
       : concept.feasibility <= 2 ? "viabilidade baixa com os materiais disponíveis"
         : typeof concept.clarity === "number" && concept.clarity <= 2 ? "difícil de entender sem decifrar (clareza baixa)"
+        : typeof concept.composition === "number" && concept.composition <= 2 ? "composição sem foco nem hierarquia (poluída, disputando o olhar, ou vazia)"
         : recent ? `quase igual ao conceito recente "${recent.name}"`
           : requested.length && !requested.some((id) => languageOf(concept).includes(id) || concept.language.toLowerCase().includes((ADVERTISING_LANGUAGES.find((item) => item.id === id)?.label ?? id).toLowerCase().split(" ")[0]!))
             ? "não usa a linguagem pedida pelo cliente" : undefined;

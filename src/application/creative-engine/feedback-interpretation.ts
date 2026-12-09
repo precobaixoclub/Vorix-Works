@@ -26,6 +26,8 @@ export const FEEDBACK_CATEGORIES = [
   // 05/12/2026 (auditoria do histórico real): queixas que caíam em "imagem"/"texto" genéricos e ensinavam a coisa errada.
   "sem_relacao_texto",
   "conceito_confuso",
+  // 09/12/2026: o oposto de "imagem_vazia" — peça poluída, sem foco/hierarquia, produto perdido entre acessórios.
+  "excesso_visual",
   "material_real",
   "tipografia",
   "audio",
@@ -57,6 +59,7 @@ export const FEEDBACK_CATEGORY_LABELS: Readonly<Record<FeedbackCategory, string>
   informacao: "informação incorreta",
   sem_relacao_texto: "imagem sem relação com o texto",
   conceito_confuso: "imagem difícil de entender (metáfora/desenho)",
+  excesso_visual: "excesso de elementos/informação (sem foco ou hierarquia)",
   material_real: "pediu material real (telas, fotos, site)",
   tipografia: "fonte/tipografia",
   audio: "áudio (música, narração)",
@@ -70,7 +73,7 @@ export const FEEDBACK_CATEGORY_LABELS: Readonly<Record<FeedbackCategory, string>
 };
 
 /** Categorias que falam da IMAGEM (cena, composição) — as que pesam contra uma linguagem visual. */
-export const IMAGE_CATEGORIES: readonly FeedbackCategory[] = ["imagem", "imagem_vazia", "tela_vazia", "tela_errada", "cores", "pessoas", "estilo_visual", "qualidade_imagem", "repeticao", "sem_relacao_texto", "conceito_confuso", "material_real"];
+export const IMAGE_CATEGORIES: readonly FeedbackCategory[] = ["imagem", "imagem_vazia", "tela_vazia", "tela_errada", "cores", "pessoas", "estilo_visual", "qualidade_imagem", "repeticao", "sem_relacao_texto", "conceito_confuso", "excesso_visual", "material_real"];
 
 /** `audio`: música/narração — só existe no vídeo. */
 export type RejectionChanges = { text: boolean; caption: boolean; image: boolean; product: boolean; logo: boolean; audio: boolean };
@@ -128,6 +131,8 @@ const PATTERNS: Array<[FeedbackCategory, RegExp]> = [
   // "refaça utilizando na tela do computador telas reais do vorix", "poderia ter abrido o site e pegar essas informações".
   ["material_real", /\b(?:telas? reais|prints? reais|fotos? reais|imagens? reais|produtos? reais|diretamente no site|abrir o site|abrido o site|do proprio site|pegar (?:essas )?informac\w* (?:diretamente )?(?:no|do) site|telas? do (?:sistema|app|aplicativo|site))\b/],
   ["tipografia", /\b(?:fonte|fontes|tipografi\w*|letra fina|letras finas|fonte fina|letra grossa)\b/],
+  // 09/12/2026 (investigação RA-NOVA-2026-040): a memória aprendia com a AUSÊNCIA ("vazia") e não com o EXCESSO.
+  ["excesso_visual", /\b(?:poluid\w*|poluicao|muita (?:coisa|informac\w*|elementos?)|muitos (?:elementos|objetos|detalhes|itens)|(?:informac\w*|elementos|objetos|coisa|coisas) demais|excesso de \w+|sem hierarquia|sem ponto focal|nada se destaca|baguncad\w*|amontoad\w*|sobrecarregad\w*|(?:cheia|cheio) demais|entulhad\w*|perdid[oa]s? (?:no meio|entre))\b/],
   // 03/12/2026: "por que não tem algo na tela do celular?", "as demais com tela vazia".
   ["tela_vazia", /\b(?:tela (?:do (?:celular|computador|notebook|aparelho) )?(?:vazia|apagada|preta|em branco|sem conteudo)|(?:celular|aparelho|notebook|computador|monitor)\w* (?:sem conteudo|vazi\w*|apagad\w*|sem nada)|nao tem (?:algo|nada|conteudo) na tela|sem conteudo na tela|com tela vazia|telas? vazias?)\b/],
   // "os prints usados não fazem sentido com o texto": a tela escolhida não é a do assunto do slide.
@@ -163,7 +168,7 @@ const CHANGE_PRODUCT = /(?<!nao )\b(?:troqu\w*|troca|trocar|mude|mudem|mudar|sub
 // Produto CORTADO/mal enquadrado ("as camisas ficaram cortadas", "a estampa aparece pela metade", "o rótulo saiu do
 // quadro") é queixa de ENQUADRAMENTO, não da peça escolhida: a refação corrige a composição com o MESMO produto (06/12/2026,
 // prova CMKV-030). Troca pedida ou produto criticado em si ("estampa errada", "não gostei da camisa") continua trocando.
-const FRAMING_COMPLAINT = /\b(?:cortad\w*|cortou|cortaram|pela metade|fora do quadro|saindo do quadro|saiu do quadro|sangr\w*|enquadr\w*|escondid\w*|tampad\w*)\b/;
+const FRAMING_COMPLAINT = /\b(?:cortad\w*|cortou|cortaram|pela metade|fora do quadro|saindo do quadro|saiu do quadro|sangr\w*|enquadr\w*|escondid\w*|tampad\w*|perdid[oa]s? (?:no meio|entre))\b/;
 // "maior destaque para as camisetas", "o produto aparece pouco": pedido de composição, com o MESMO produto (06/12/2026).
 const PRODUCT_EMPHASIS = /\b(?:destaque|destacar|evidencia\w*|maior\w*|maiores|aparec\w* (?:mais|pouco)|mais visive\w*|pequen\w*)\b[^.;!?]{0,25}\b(?:camis\w*|peca|pecas|estampa\w*|produto\w*|roupa\w*)\b/;
 // "integração entre fotografia e texto": o texto é REFERÊNCIA da queixa de composição, não o alvo — a frase fica.

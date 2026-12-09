@@ -19,6 +19,8 @@ export function interruptionKind(message) {
   // Ativo essencial (08/12/2026): a capacidade que o conceito exige não produziu o ativo — a peça parou antes do designer.
   if (/^ATIVO_ESSENCIAL/.test(text)) return "ativo_essencial";
   if (/^COTA_CODEX|cota|weekly limit|usage limit/i.test(text)) return "pausa_cota";
+  // Orçamento de chamadas da execução esgotado (09/12/2026): limitação operacional, retomável — não é reprovação.
+  if (/^ORCAMENTO_IA/.test(text)) return "orcamento_execucao";
   if (/^QUALITY_GATE/.test(text)) return "reprovacao_quality_gate";
   if (/^REFACAO_VALIDACAO_PENDENTE/.test(text)) return "validacao_pendente";
   if (/^REFACAO_/.test(text)) return "refacao_nao_comprovada";

@@ -14,6 +14,7 @@
 // JavaScript puro (o agendador roda no host, sem dist/): genérico para qualquer marca, produto ou formato.
 
 import { MIN_INTERFACE_WORDS } from "./ocr-check.mjs";
+import { describeExtras } from "./declared-texts.mjs";
 
 /** A pauta pede tela real do produto/sistema (direção visual, conceito ou mensagem — não o texto-padrão condicional). */
 const REAL_SCREEN_RE = /\b(?:telas?|capturas?|prints?|interfaces?)\s+(?:reais?|verdadeiras?|originais?|d[oa]\s+(?:sistema|site|produto|app|aplicativo|plataforma|loja|cat[aá]logo))\b|\btela real\b/i;
@@ -92,7 +93,7 @@ export function buildCreativeContract({ idea, mode, format, direction, screens =
     message: idea?.keyMessage ?? null,
     narrative: d?.concept ? [d.concept.story, d.concept.reveal, d.concept.closing].filter(Boolean).join(" → ").slice(0, 400) : (idea?.narrativeStructure ?? null),
     concept: record ? { name: record.name, language: record.language, idea: record.idea, hook: record.hook, visualDevice: record.visualDevice, emotion: record.emotion } : null,
-    copy: screens.map((screen) => ({ headline: screen?.headline ?? null, body: screen?.body ?? null, cta: screen?.cta ?? null, ...(screen?.extras?.length ? { extras: screen.extras.map((item) => ({ text: item.text, kind: item.kind, ...(item.purpose ? { purpose: item.purpose } : {}), ...(item.source ? { source: item.source } : {}) })) } : {}), source: screen?.copySource ?? "pauta" })),
+    copy: screens.map((screen) => ({ headline: screen?.headline ?? null, body: screen?.body ?? null, cta: screen?.cta ?? null, ...(screen?.extras?.length ? { extras: screen.extras.map((item) => ({ text: item.text, kind: item.kind, ...(item.items?.length ? { items: item.items } : {}), ...(item.essential ? { essential: true } : {}), ...(item.purpose ? { purpose: item.purpose } : {}), ...(item.source ? { source: item.source } : {}) })) } : {}), source: screen?.copySource ?? "pauta" })),
     mandatory: mandatoryAssets({ idea, mode, direction: d, screensAvailable, ideaBrief }),
     restrictions: [
       "nenhum preço, número, prazo, depoimento, função ou promessa fora da pauta e dos fatos comprovados",
@@ -139,7 +140,7 @@ export function contractBrief(contract, { screenIndex = 0, total = 1, scene } = 
     `PAUTA: objetivo "${contract?.objective ?? ""}" · público "${contract?.audience ?? ""}" · mensagem a comunicar "${contract?.message ?? ""}".`,
     contract?.concept ? `CONCEITO APROVADO: "${contract.concept.name}" (${contract.concept.language}) — ${contract.concept.idea} Gancho: ${contract.concept.hook} Recurso: ${contract.concept.visualDevice}` : `Sem conceito do Diretor (refação): julgue pela pauta.`,
     ...(total > 1 ? [`Tela ${screenIndex + 1} de ${total}${scene ? ` — cena prevista: ${scene}` : ""}.`] : []),
-    `TEXTO DA ARTE: título "${copy.headline ?? ""}"${copy.body ? ` · apoio "${copy.body}"` : ""}${copy.cta ? ` · chamada "${copy.cta}"` : ""}${copy.extras?.length ? ` · complementares declarados (texto aprovado): ${copy.extras.map((item) => `${String(item.kind ?? "").replace(/_/g, " ")} "${item.text}"${item.purpose ? ` (${item.purpose})` : ""}`).join("; ")}` : ""}.`,
+    `TEXTO DA ARTE: título "${copy.headline ?? ""}"${copy.body ? ` · apoio "${copy.body}"` : ""}${copy.cta ? ` · chamada "${copy.cta}"` : ""}${copy.extras?.length ? ` · complementares declarados (texto aprovado): ${describeExtras(copy.extras, { purpose: true })}` : ""}.`,
     `OBRIGATÓRIOS: ${(contract?.mandatory ?? []).map((item) => `${item.id} (${item.detail})`).join("; ") || "nenhum"}.`,
     `RESTRIÇÕES: ${(contract?.restrictions ?? []).join("; ")}.`,
     ...(contract?.requiredTexts?.length ? [`TEXTO EXIGIDO PELA PAUTA (literal): ${contract.requiredTexts.map((text) => `"${text}"`).join("; ")}.`] : []),

@@ -154,7 +154,8 @@ test("filmagem ≠ fotografia: o campo diz que foto oficial e captura são false
   assert.match(field.description, /foto oficial do produto, captura de tela .* é false/);
   const { prompt } = briefFromIdea({ medium: "image", brand: { name: "CMKV" }, idea: { title: "Acabamento" }, instructions: [],
     inventory: materialInventory({ medium: "image", productPhotos: 3, logo: true }) });
-  assert.match(prompt, /fotografia, filmagem e vídeo são materiais diferentes/);
+  // 09/12/2026 (auditoria de contexto): na peça estática a explicação fica só na descrição do campo (acima) — sem repetir no pedido.
+  assert.doesNotMatch(prompt, /fotografia, filmagem e vídeo são materiais diferentes/);
 });
 
 test("texto para quem compra: linguagem de bastidor só quando a autenticidade é o argumento (orientação, não proibição)", () => {

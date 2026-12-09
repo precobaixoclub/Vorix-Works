@@ -279,6 +279,36 @@ const QUESTIONS: Record<CreativeMedium, string[]> = {
   ],
 };
 
+/** Corte no limite de palavra (sem cortar palavra ao meio) para o pedido; "…" marca o corte. */
+export function briefCut(text: string, max: number): string {
+  const value = String(text ?? "").replace(/\s+/g, " ").trim();
+  if (value.length <= max) return value;
+  const cut = value.slice(0, max + 1);
+  const at = cut.lastIndexOf(" ");
+  return `${(at > 0 ? cut.slice(0, at) : value.slice(0, max)).replace(/[\s,;:.—-]+$/u, "")}…`;
+}
+
+/**
+ * APRENDIZADO SEM REPETIÇÃO (09/12/2026, auditoria do pedido da PBC-036b): o mesmo relato do cliente aparecia em duas ou
+ * três lições (cada lição cita os seus) — agora cada relato entra uma vez. Peça estática: lição observada UMA vez cujo
+ * único motivo é de vídeo (narração, locução, trilha) fica fora — a regra continua valendo no vídeo. Nada mais muda.
+ */
+export function lessonsForBrief(lessons: readonly string[], medium?: string): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const lesson of lessons) {
+    if (medium !== "video" && /Observado 1 vez/i.test(lesson) && /Motivo:\s*"[^"]*\b(?:narra\w*|locu\w*|trilha|v[ií]deo)\b/i.test(lesson)) continue;
+    const marked = lesson.replace(/(;\s*)?"([^"]{30,})"/g, (whole: string, _sep: string | undefined, quote: string) => {
+      const key = quote.slice(0, 60).toLowerCase();
+      if (seen.has(key)) return "\u0000";
+      seen.add(key);
+      return whole;
+    });
+    out.push(marked.replace(/:\s*\u0000/g, ": (relatos já citados nas lições acima)").replace(/\u0000/g, ""));
+  }
+  return out;
+}
+
 /** Seção do prompt com a direção criativa (a mesma para imagem, carrossel e vídeo). */
 export function creativeBriefLines(input: CreativeBriefInput): string[] {
   const { briefing, inventory } = input;
@@ -320,11 +350,12 @@ export function creativeBriefLines(input: CreativeBriefInput): string[] {
     ...list("O QUE O MOTOR DE IMAGEM GERA:", inventory.imageEngine),
     ...list("NÃO DISPONÍVEL (troque por outra execução, nunca finja):", inventory.unavailable),
     // 07/12/2026 (CMKV-020): FOTOGRAFIA existente ≠ FILMAGEM inexistente — a foto do catálogo não torna o conceito inviável.
-    `usesRealisticFootage: fotografia, filmagem e vídeo são materiais diferentes — marque true só quando o conceito depende de FILMAGEM ou VÍDEO realista de pessoas, gestos ou processo que não está em MATERIAIS QUE JÁ EXISTEM; usar a foto oficial do produto, uma captura de tela ou outra imagem existente é false.`,
+    // 09/12/2026 (auditoria de contexto): na peça estática a descrição do campo no schema já diz isso — a linha fica no vídeo.
+    ...(input.medium === "video" ? [`usesRealisticFootage: fotografia, filmagem e vídeo são materiais diferentes — marque true só quando o conceito depende de FILMAGEM ou VÍDEO realista de pessoas, gestos ou processo que não está em MATERIAIS QUE JÁ EXISTEM; usar a foto oficial do produto, uma captura de tela ou outra imagem existente é false.`] : []),
     ...list(input.medium === "video" ? "REFERÊNCIAS DA MARCA (inspiram direção, ritmo e acabamento; não copie):" : "REFERÊNCIAS DA MARCA (inspiram direção e acabamento; não copie):",
       (input.references ?? []).filter((item) => input.medium === "video" || item.kind !== "video").map((item) => `${item.name}${item.guidance ? `: ${item.guidance}` : ""}`)),
-    ...list("CONCEITOS RECENTES DESTA MARCA (não repita nem faça quase igual):", (input.recentConcepts ?? []).map((item) => `${item.name}${item.language ? ` (${item.language})` : ""}${item.idea ? ` — ${item.idea}` : ""}`)),
-    ...list("APRENDIZADO DA MARCA (reprovações recorrentes — não repita o DEFEITO; o tipo indicado diz o que corrigir: falha de execução ou de composição se corrige na execução, sem abandonar a linguagem):", (input.lessons ?? []).filter((item) => !isPositiveLesson(item))),
+    ...list("CONCEITOS RECENTES DESTA MARCA (não repita nem faça quase igual):", (input.recentConcepts ?? []).map((item) => `${item.name}${item.language ? ` (${item.language})` : ""}${item.idea ? ` — ${briefCut(item.idea, 120)}` : ""}`)),
+    ...list("APRENDIZADO DA MARCA (reprovações recorrentes — não repita o DEFEITO; o tipo indicado diz o que corrigir: falha de execução ou de composição se corrige na execução, sem abandonar a linguagem):", lessonsForBrief((input.lessons ?? []).filter((item) => !isPositiveLesson(item)), input.medium)),
     // 08/12/2026: acerto é linguagem aprovada NAQUELE contexto — referência, nunca obrigação nem preferência universal.
     ...list("ACERTOS DESTA MARCA (aprovados pelo cliente em contextos específicos — o princípio que funcionou, nunca obrigação, preferência universal nem molde de layout):", (input.lessons ?? []).filter(isPositiveLesson)),
     `LINGUAGENS (repertório aberto — combine ou crie outra; nenhuma é obrigatória): ${ADVERTISING_LANGUAGES.map((item) => `${item.label} (${item.what})`).join("; ")}.`,
@@ -576,10 +607,25 @@ export type CreativeDirection = {
   copy?: AdvertisingCopy;
   /** Composição desenhada pelo Diretor e conferida (ver layout-spec.ts); `issues` bloqueantes voltam para ele. */
   layout?: SanitizedLayout;
+  /** Textos do conceito encurtados para caber no registro (sempre no fim de palavra) — auditoria da integridade. */
+  truncated?: Array<{ field: string; from: number; to: number }>;
 };
 
 const clamp15 = (value: unknown) => Math.max(1, Math.min(5, Math.round(Number(value) || 1)));
 const cut = (value: unknown, max: number) => String(value ?? "").trim().slice(0, max);
+/**
+ * Encurta SEM cortar palavra (09/12/2026, prova PBC-036b: o contrato registrou "campanha urbana n" e "Junto com u") e
+ * anota o corte em `log` — o texto do conceito não muda calado.
+ */
+export function cutWords(value: unknown, max: number, field: string, log?: Array<{ field: string; from: number; to: number }>): string {
+  const text = String(value ?? "").replace(/\s+/g, " ").trim();
+  if (text.length <= max) return text;
+  const head = text.slice(0, max - 1);
+  const space = head.lastIndexOf(" ");
+  const out = `${(space > max * 0.6 ? head.slice(0, space) : head).replace(/[\s,;:–—-]+$/, "")}…`;
+  log?.push({ field, from: text.length, to: out.length });
+  return out;
+}
 const words = (value: string) => new Set(value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().split(/[^a-z0-9]+/).filter((item) => item.length > 3));
 
 /** Similaridade (Jaccard) entre dois conceitos — nome, ideia e recurso visual. */
@@ -632,9 +678,10 @@ export function selectCreativeDirection(raw: unknown, ctx: { inventory: Pick<Mat
   layout?: Omit<SanitizeLayoutContext, "checkLabel"> }): CreativeDirection | undefined {
   const value = raw as Record<string, unknown> | undefined;
   const list = Array.isArray(value?.concepts) ? (value!.concepts as Array<Record<string, unknown>>) : [];
+  const truncated: NonNullable<CreativeDirection["truncated"]> = [];
   const concepts: CreativeConcept[] = list.slice(0, 3).map((item, index) => ({
-    id: cut(item.id, 1) || "ABC"[index]!, name: cut(item.name, 80), language: cut(item.language, 60), idea: cut(item.idea, 400), hook: cut(item.hook, 240), story: cut(item.story, 400),
-    reveal: cut(item.reveal, 240), closing: cut(item.closing, 240), visualDevice: cut(item.visualDevice, 240),
+    id: cut(item.id, 1) || "ABC"[index]!, name: cutWords(item.name, 80, `concept${index}.name`, truncated), language: cutWords(item.language, 120, `concept${index}.language`, truncated), idea: cutWords(item.idea, 600, `concept${index}.idea`, truncated), hook: cutWords(item.hook, 300, `concept${index}.hook`, truncated), story: cutWords(item.story, 400, `concept${index}.story`, truncated),
+    reveal: cutWords(item.reveal, 300, `concept${index}.reveal`, truncated), closing: cutWords(item.closing, 300, `concept${index}.closing`, truncated), visualDevice: cutWords(item.visualDevice, 300, `concept${index}.visualDevice`, truncated),
     resources: (Array.isArray(item.resources) ? item.resources : []).map((resource) => cut(resource, 80)).filter(Boolean).slice(0, 8),
     usesRealisticFootage: item.usesRealisticFootage === true,
     impact: clamp15(item.impact), originality: clamp15(item.originality), feasibility: clamp15(item.feasibility), brandFit: clamp15(item.brandFit),
@@ -671,8 +718,8 @@ export function selectCreativeDirection(raw: unknown, ctx: { inventory: Pick<Mat
     warnings.push(codexPick?.rejected ? `escolha do Codex (${codexPick.concept.name}) descartada: ${codexPick.rejected}` : `escolha do Codex com nota bem abaixo da melhor alternativa`);
   }
   return {
-    intent: cut(value?.intent, 300), objective: cut(value?.objective, 200), emotion: cut(value?.emotion, 80), audienceInsight: cut(value?.audienceInsight, 240),
-    concept: pick.concept, rationale: cut(value?.rationale, 500), decision, score: pick.score,
+    intent: cutWords(value?.intent, 300, "intent", truncated), objective: cutWords(value?.objective, 240, "objective", truncated), emotion: cutWords(value?.emotion, 160, "emotion", truncated), audienceInsight: cutWords(value?.audienceInsight, 300, "audienceInsight", truncated),
+    concept: pick.concept, rationale: cutWords(value?.rationale, 500, "rationale", truncated), decision, score: pick.score,
     alternatives: judged.filter((item) => item !== pick).map((item) => ({ id: item.concept.id, name: item.concept.name, language: item.concept.language, score: item.score, ...(item.rejected ? { rejected: item.rejected } : {}), ...(item.concept.verdict ? { verdict: item.concept.verdict } : {}) })),
     warnings,
     ...((() => {
@@ -689,6 +736,12 @@ export function selectCreativeDirection(raw: unknown, ctx: { inventory: Pick<Mat
       return { layout: sanitizeLayoutSpec(value.layout, { ...ctx.layout, checkLabel: (text) => unsupportedClaim(text, source) }) };
     })()),
     ...((() => { const must = Array.isArray(value?.mustShow) ? [...new Set((value.mustShow as unknown[]).map(String).filter((item): item is DirectorMustShow => (DIRECTOR_MUST_SHOW as readonly string[]).includes(item)))] : []; return must.length ? { mustShow: must } : {}; })()),
+    // Cortes só do conceito escolhido (posição na lista original) e dos campos gerais.
+    ...((() => {
+      const at = list.slice(0, 3).findIndex((item, index) => (cut(item.id, 1) || "ABC"[index]) === pick.concept.id);
+      const kept = truncated.filter((item) => !/^concept\d/.test(item.field) || item.field.startsWith(`concept${at}.`)).map((item) => ({ ...item, field: item.field.replace(/^concept\d/, "concept") }));
+      return kept.length ? { truncated: kept } : {};
+    })()),
   };
 }
 

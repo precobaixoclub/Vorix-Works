@@ -59,7 +59,7 @@ test("fonte repetida vira contexto, não troca forçada (05/12/2026): identidade
   assert.equal(sanitizeTypography({ face: "fraunces", case: "sentence" }, { serifOnly: true, recent: ["fraunces", "fraunces"] }).face, "fraunces");
   assert.ok(sanitizeTypography({ face: "space-grotesk", case: "sentence" }, { serifOnly: true }).face !== "space-grotesk");
   const lines = typographyLines({ recent: ["space-grotesk", "space-grotesk", "sora"] }).join(" ");
-  assert.match(lines, /space-grotesk apareceu na maioria.*identidade tipográfica da marca/);
+  assert.match(lines, /space-grotesk na maioria.*identidade tipográfica da marca/);
   assert.doesNotMatch(lines, /Fora desta peça/);
   assert.doesNotMatch(lines, /inovador e tecnológico/);
 });

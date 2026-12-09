@@ -27,13 +27,14 @@ import { chooseProvider, classifyOpenAiError, redactKey, stepReserve } from "./o
 import { CLAUDE_QUOTA_FILE, claudeLimitState, createRelay, createServerClaude, NO_PHOTO_LINE, relayModelFor, relayUsageRow } from "./ai-relay.mjs";
 import { capabilitiesForBrief, claudeFallbackEnv, describeProvider, directorSchemaFor } from "./ai-providers.mjs";
 import { saveVersion } from "./version-store.mjs";
+import { conceptIntegrity, integrityError, requestIntegrity, strategyIntegrity } from "./creative-integrity.mjs";
 import { approvalDimensions, artImprovement, assetCapacityLines, availableStrategies, fullAdExclusive, commercialProblems, kitAssetGaps, ownKitStrategiesOn, pickStrategy, STRATEGIES, strategyBriefLines, usesOwnProduction, versionChoice, withStrategy } from "./creative-strategies.mjs";
 import { applyImageRoute } from "./ai-providers.mjs";
 import { directCanvas, directImageSize, fallbackSizeFor, directPhotoPrompt, generateDirectImage, imageReserveUsd, resolveImageRoute, RETRYABLE_KINDS } from "./openai-images.mjs";
 import { boxesFromVariants, chooseLogoCorner, copyBoxes, edgeCrowding, mapToFrame, planFrame, sizeRefused } from "./framing.mjs";
 import { appendStrategyHistory, loadStrategyHistory, strategyEvidenceLines } from "./strategy-history.mjs";
 import { authorizedCaptionCleared, loadRecordedRun, parseTextAuthorization, recordedArtMatches, recordedImage, recordedProvider, withAuthorizedTexts } from "./resume-run.mjs";
-import { adoptReturn, contactSheetFiles, designerBlocked, verifyDerivedProducts, copyDesignFiles, designEvidence, designerContainerSession, designerLimits, designerPreflight, designerPrompt, designerSmokeRender, designerSchema, designPackage, fullAdDirectorLines, fullAdDirectorPrompt, fullAdDirectorSchema, fullAdEvidence, fullAdImageRequest, requestTextConsistency, fullAdOps, fullAdPrompt, fullAdReferences, fullAdSchema, textVerification, transcriptionCheck, withFullAd, IMGTOOL, keepRejectedImages, keptApprovedText, loadDesignSource, missingReferences, ocrTextGaps, prepareDesignKit, referenceProblems, renderDesignKit, repairLogoReferences, restoreProtected, runCapture, sansMarginName, saveDesignSource, snapshotProtected } from "./design-studio.mjs";
+import { adoptReturn, declaredTexts, contactSheetFiles, designerBlocked, verifyDerivedProducts, copyDesignFiles, designEvidence, designerContainerSession, designerLimits, designerPreflight, designerPrompt, designerSmokeRender, designerSchema, designPackage, fullAdDirectorLines, fullAdDirectorPrompt, fullAdDirectorSchema, fullAdEvidence, fullAdImageRequest, requestTextConsistency, fullAdOps, fullAdPrompt, fullAdReferences, fullAdSchema, textVerification, transcriptionCheck, withFullAd, IMGTOOL, keepRejectedImages, keptApprovedText, loadDesignSource, missingReferences, ocrTextGaps, prepareDesignKit, referenceProblems, renderDesignKit, repairLogoReferences, restoreProtected, runCapture, sansMarginName, saveDesignSource, snapshotProtected } from "./design-studio.mjs";
 
 // RESERVA AUTOMÁTICA (07/12/2026): cota do Codex esgotada (estado gravado) → esta mesma execução roda de novo, já com o
 // Claude do servidor (claudeFallbackEnv), ANTES de qualquer trabalho; saída e código do filho passam direto (o executor de
@@ -172,7 +173,8 @@ const resumeRun = process.env.VORIX_RESUME_AUDIT ? await loadRecordedRun(process
 const textAuthorization = process.env.VORIX_TEXT_AUTHORIZATION ? parseTextAuthorization(await readFile(process.env.VORIX_TEXT_AUTHORIZATION, "utf8")) : undefined;
 const relay = resumeRun ? recordedProvider(resumeRun)
   : process.env.VORIX_AI_PROVIDER === "relay" ? createRelay({ dir: process.env.VORIX_RELAY_DIR })
-  : process.env.VORIX_AI_PROVIDER === "claude" ? createServerClaude() : undefined;
+  // Orçamento de chamadas POR MARCA (cada execução de peça tem o seu): a marca vem do contexto assíncrono da execução.
+  : process.env.VORIX_AI_PROVIDER === "claude" ? createServerClaude({ scope: () => usageStore.getStore()?.workspaceId }) : undefined;
 const AI_ENGINE = resumeRun ? `retomada gravada (${resumeRun.runId})` : relay?.server ? "claude (servidor)" : relay ? "claude-code (relay)" : "codex";
 // Auditoria (06/12/2026): "codex" no contrato do Diretor quer dizer "a escolha da IA foi mantida" (× override/fallback),
 // não o provedor — no texto da operação mostra o provedor real desta execução.
@@ -1439,6 +1441,23 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
     contract.degradations = degradations;
     await ledger.checkpoint("contrato", { contract });
     await audit.record("contrato.json", contract);
+    // INTEGRIDADE DA INTENÇÃO (09/12/2026, PBC-036b — os nomes das lojas, essenciais ao conceito, sumiram antes da geração e
+    // a peça foi reprovada pela ausência deles): o que a conferência do texto, a aplicação do copy e a estratégia fizeram
+    // com a criação do Diretor. Essencial perdido = a produção para AQUI, antes do designer e de qualquer gasto pago.
+    let essentials = [];
+    if (singleImage && !redo && direction?.direction && lastDirectorRaw) {
+      const integrity = conceptIntegrity({ raw: lastDirectorRaw, direction: direction.direction, feasibility: directorFeasibility, requiredTexts, applied: plan.screens[0]?.screen ?? {}, copyApplied });
+      const compat = strategyIntegrity({ strategy: strategy.id, essentials: integrity.essentials, layoutSpec: direction.direction.layout?.spec });
+      const blocking = [...integrity.blocking, ...compat.blocking];
+      await audit.record("integridade.json", { stage: "conceito", essentials: integrity.essentials, transformations: integrity.transformations, blocking });
+      operations.push({ step: "integridade do conceito", operation: "intent_integrity", engine: "local (sem IA)", outcome: blocking.length ? "blocked" : "ok",
+        detail: `${integrity.essentials.length ? `essenciais: ${integrity.essentials.map((item) => `"${item.text}" (${item.why})`).join("; ")}` : "nenhum complementar essencial"}${integrity.transformations.length ? ` · transformações registradas: ${integrity.transformations.length}` : ""}${blocking.length ? ` · BLOQUEIO: ${blocking.map((item) => `"${item.element}" (${item.stage}: ${item.reason})`).join("; ")}` : ""}`.slice(0, 900) });
+      if (blocking.length) {
+        await ledger.checkpoint("integridade", { blocking });
+        throw new Error(integrityError(blocking));
+      }
+      essentials = integrity.essentials;
+    }
     // AUTORIZAÇÃO DO CLIENTE: o que ele aprovou, o que a conferência aceitou e (retomada) de onde veio cada coisa — com o
     // histórico da execução original (vereditos e reprovação) preservado neste registro.
     let clientCaption;
@@ -1642,7 +1661,7 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
         `DEFEITOS em elements: cada problema concreto com o ELEMENTO (o que na imagem), o problema, a severidade (grave = impede publicar; media = baixa a qualidade; leve = detalhe) e a ETAPA que corrige: texto (frase do título/apoio), tipografia (fonte, tamanho, peso), layout (posição, respiro, véu, corte), logo (aplicação da logo), ativo_real (trecho ou inserção da tela/produto real), fotografia (a imagem gerada: luz, objeto, pessoa, cenário), conceito (a ideia não funciona ou não é a aprovada). Não liste como defeito o estilo escolhido pelo conceito.`,
         `CAUSA de cada defeito (cause) — o que está errado, não quem corrige: ativo (o arquivo/trecho escolhido não prova ou contradiz a mensagem — outra tela ou outro trecho resolveria), conceito (a ideia não funciona com o que a tela real mostra), comunicacao_comercial (o texto afirma o que a peça não demonstra, ou demonstra outra coisa), composicao (escala, posição, hierarquia, respiro, recorte pequeno), acabamento (tipografia, logo, detalhes de execução). Print pequeno ou ilegível é composicao, não ativo.`,
         `DEMONSTRAÇÃO COMERCIAL (condição para aprovar): o que a tela/produto real MOSTRA tem de provar o que o texto afirma. Se os valores ou rótulos visíveis demonstram o contrário da mensagem, um caso neutro ou outra coisa (ex.: o texto fala de diferença e a tela mostra valores iguais), é defeito GRAVE (cause ativo, conceito ou comunicacao_comercial) e o veredito é reject — mesmo com a arte bonita.`,
-        `EVIDÊNCIA de cada defeito e erro (evidence): "visto_na_arte" = está na arte e está inadequado (cortado, ilegível, mal posicionado…); "ausente_comprovado" = você conferiu a arte E os trechos originais e o item não está lá; "nao_verificavel" = as imagens não permitem confirmar (resolução da prévia, trecho não anexado). Falta de evidência NÃO é defeito: item não verificável não reprova a peça — antes de marcar, confira a Imagem 2.`,
+        `EVIDÊNCIA de cada defeito e erro (evidence): "visto_na_arte" = está na arte e está inadequado (cortado, ilegível, mal posicionado…); "ausente_comprovado" = você conferiu a arte E os trechos originais e o item não está lá; "nao_verificavel" = as imagens não permitem confirmar (resolução da prévia, trecho não anexado). Falta de evidência NÃO é defeito: item não verificável não reprova a peça${capturePreview ? " — antes de marcar, confira a Imagem 2" : ""}.`,
         `ERROS OBJETIVOS em objective: informacao_falsa (número, preço, gráfico, depoimento, promessa ou função que não vem da pauta, dos FATOS VERIFICADOS nem da tela real — dizer com outra palavra o que a fonte diz não é informação falsa), obrigatorio_ausente, texto_cortado, sobreposicao_leitura (algo cobre o texto), sobreposicao_objeto (título, apoio, chamada ou logo passando por cima de pessoa, rosto, produto ou objeto importante da cena — uma cadeira, um bule — sem que isso seja um efeito intencional e bem resolvido), restricao_violada (o texto ou a imagem afirma ou mostra o que uma RESTRIÇÃO do contrato proíbe — em detail, a restrição e o trecho). Lista vazia se não houver.`,
         `NOTAS DE ARTE em art (inteiros 1–10) — régua de AGÊNCIA, independente das técnicas: uma peça pode ser 9 em correção e 6 em arte. Âncoras: 9–10 = peça de campanha premiável, ideia visual própria e memorável; 8 = anúncio de agência forte (protagonista dominante, tipografia trabalhada, tensão ou profundidade, nada sobrando); 6–7 = correta e limpa, mas previsível — estrutura de apresentação de sistema (título + imagem + rodapé empilhados), protagonista tímido, espaço sobrando sem função, pouco impacto; 4–5 = amadora; 1–3 = quebrada. Não dê 8+ sem apontar o que a torna de agência.`,
         `- direcao_arte: parece peça de agência ou slide/apresentação do produto; - originalidade: solução visual própria ou o óbvio do segmento; - impacto: para o scroll no feed; - tipografia: contraste de escala e peso, título trabalhado, hierarquia profissional; - equilibrio: equilíbrio e aproveitamento do espaço (vazio com função × sobra); - integracao: os elementos (tela/produto real, foto, formas, texto) formam uma imagem só ou estão apenas colocados lado a lado.`,
@@ -1838,6 +1857,14 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
       const note = (outcome, detail, extra = {}) => operations.push({ step: `tela ${i + 1}`, operation: "creative_strategy_production", engine: STRATEGIES[id].engine, outcome, durationMs: Date.now() - started, detail: String(detail).slice(0, 600), ...extra });
       const target = plan.screens[i].screen ?? {};
       const copy = { headline: target.headline ?? "", support: target.body ?? "", cta: target.cta ?? "", ...(target.extras?.length ? { extras: target.extras } : {}) };
+      // INTEGRIDADE: o texto aprovado desta tela ainda tem cada essencial do conceito — ANTES da foto da híbrida e do designer.
+      const guardIntent = async (prompt, stage, extra = {}) => {
+        const check = requestIntegrity({ essentials, request: { prompt, ...extra }, stage });
+        if (check.transformations.length || !check.ok) await audit.record(`integridade-${stage.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}.json`, check).catch(() => undefined);
+        if (!check.ok) { note("blocked", `integridade: ${check.blocking.map((item) => `"${item.element}" — ${item.reason}`).join("; ")}`); throw new Error(integrityError(check.blocking)); }
+        return check;
+      };
+      if (essentials.length) await guardIntent(declaredTexts(copy).map((item) => `"${item.text}"`).join(" "), "texto aprovado da tela");
       // Ativos reais: as telas oferecidas ao Diretor (capturas inteiras + leitura OCR) e as fotos oficiais do produto.
       const captures = [];
       for (const item of catalog.slice(0, 6)) {
@@ -1909,6 +1936,7 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
       }
       const pkgText = designPackage({ contractText: contractBrief(contract, { screenIndex: i, total: plan.screens.length }), concept: direction?.record, layoutIntent: id === "peca_completa_ia" ? undefined : direction?.layoutSummary, strategyReason: strategy.reason, purpose: id === "peca_completa_ia" ? "full_ad" : "designer",
         copy, identity: brand.profile?.identity ?? {}, facts: [...new Set(verifiedFacts.map(String))], memory: [...(planned.spec?.learned ?? []), ...learnedRejections].slice(0, 8), inventory, compact: Boolean(redoBrief?.localized) });
+      if (essentials.length && id !== "peca_completa_ia") await guardIntent(pkgText, "pacote do designer");
       const byId = Object.fromEntries(captures.map((item) => [item.id, { data: item.data, key: item.key }]));
       // Quality Gate da arte pronta (renderFinishedArt) — 1º sem revisão; aprovado tecnicamente, revisão por critérios e o
       // Gate de novo com ela (o hash confere: a imagem é a mesma).
@@ -1990,6 +2018,10 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
               const mentions = [...inventory.products.flatMap((item) => [item.label, item.key]), ...inventory.captures.flatMap((item) => [item.label, item.key])].filter(Boolean);
               const request = fullAdImageRequest({ direction: directed.image_prompt, copy, brandName: brand.name, logoCorner: directed.logo_corner, frameOffset: directed.frame_offset, screenInsert: directed.screen_insert, products: chosen.map((item) => item.label ?? item.key), palette, canvas, requiredTexts, mentions });
               await audit.record(`estrategia-peca-pedido-r${round}.txt`, request.prompt);
+              // INTEGRIDADE DO PEDIDO FINAL (antes do gasto): cada essencial está no pedido e nenhuma limpeza o levou embora.
+              const intent = await guardIntent(request.prompt, `pedido ao gerador r${round}`, { removed: request.removed, undeclared: request.undeclared, normalized: request.normalized });
+              if (request.normalized?.length) note("kept", `rodada ${round}: ${request.normalized.length} frase(s) da direção mantida(s) sem o fragmento de medida (o texto declarado que elas levam continua no pedido)`);
+              if (intent.transformations.length) note("kept", `rodada ${round}: transformações do pedido registradas (${intent.transformations.length}) — nenhuma tirou elemento essencial`);
               // TEXTO DECLARADO × PEDIDO (11/12/2026, CMKV-030b): frase que pedia texto fora do copy saiu — registrada ANTES do gasto.
               if (request.undeclared?.length) note("kept", `rodada ${round}: texto não declarado no copy retirado do pedido antes da geração: ${request.undeclared.map((item) => `"${item.quote}"`).join(", ")} — só o texto aprovado é desenhado`);
               const consistency = requestTextConsistency(request.prompt, { copy, requiredTexts, mentions: [brand.name, ...chosen.map((item) => item.label ?? item.key), ...mentions], reproduces: chosen.length > 0 });
@@ -2109,7 +2141,7 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
             // designer desenhou uma costura vetorial e escreveu que ela vinha "da mesma foto". Sem o ativo, nenhuma sessão.
             if (plan.mode === "physical_product" && !(inventory.products ?? []).length) throw new Error("PREFLIGHT: pauta de produto físico sem a foto oficial do produto no kit do designer — a peça não teria como mostrar o produto real (nenhuma sessão criativa)");
             const pre = await designerPreflight({ kit, out, inventory, limits,
-              provider: async () => relay ? (relay.remaining < 1 ? "orçamento de chamadas da execução esgotado" : undefined)
+              provider: async () => relay ? (relay.remaining < 2 ? `orçamento de chamadas insuficiente para designer + revisão (restam ${relay.remaining})` : undefined)
                 : process.env.VORIX_DESIGNER_AGENT === "claude" ? undefined : codexQuota || undefined,
               smoke: () => designerSmokeRender({ kit, dir: join(root, "teste-render"), cacheFile: join(agentHome, "designer-render-teste.json"),
                 render: ({ kit: testKit, out: testOut }) => renderDesignKit({ kit: testKit, out: testOut, isolatedRun: host.isolatedRun, chown: (paths) => own(...paths) }) }) });
@@ -2215,13 +2247,13 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
             // DERIVAÇÃO COMPROVADA (07/12/2026, CMKV-020): recorte EXATO da foto oficial em arquivo novo vale como o produto
             // (conferido pixel a pixel no contêiner, sem IA); o que não for recorte fiel continua imagem decorativa.
             let measured = inventory;
-            if (inventory.products?.length) {
+            if (inventory.products?.length || inventory.captures?.length) {
               const derivationStarted = Date.now();
               const derivation = await verifyDerivedProducts({ kit, inventory, locate: (requests) => imgOps(requests.map((item) => ({ op: "derivation", a: `kit/public/${item.a}`, sources: item.sources.map((file) => `kit/public/${file}`) }))) })
                 .catch((error) => ({ derived: [], unverified: [{ file: "*", reason: `conferência indisponível: ${String(error?.message ?? error).slice(0, 160)}` }] }));
-              if (derivation.derived.length) measured = { ...inventory, products: [...inventory.products, ...derivation.derived] };
+              if (derivation.derived.length) measured = { ...inventory, products: [...inventory.products, ...derivation.derived.filter((item) => item.asset !== "capture")], captures: [...inventory.captures, ...derivation.derived.filter((item) => item.asset === "capture")] };
               if (derivation.derived.length || derivation.unverified.length) operations.push({ step: `tela ${i + 1}`, operation: "asset_derivation", engine: "local:conferência pixel a pixel (sem IA)", outcome: derivation.derived.length ? "ok" : "kept", durationMs: Date.now() - derivationStarted,
-                detail: [...derivation.derived.map((item) => `${item.file} = recorte exato de ${item.derivedFrom} (${item.region.x},${item.region.y} ${item.region.w}×${item.region.h}, diferença ${item.mean}) — vale como o produto`), ...derivation.unverified.map((item) => `${item.file}: não comprovado (${item.reason})`)].join(" | ").slice(0, 600) });
+                detail: [...derivation.derived.map((item) => `${item.file} = recorte exato de ${item.derivedFrom} (${item.region.x},${item.region.y} ${item.region.w}×${item.region.h}, diferença ${item.mean}) — vale como ${item.asset === "capture" ? "a tela" : "o produto"}`), ...derivation.unverified.map((item) => `${item.file}: não comprovado (${item.reason})`)].join(" | ").slice(0, 600) });
             }
             evidence = designEvidence(render.checks, measured);
             image = (await readFile(render.file)).toString("base64");
@@ -2322,7 +2354,11 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
       if (blockedBy) return { ok: false, strategyFailed: true, attempts, localFixes: [], impediment: blockedBy, reason: `IMPEDIMENTO: ${blockedBy}` };
       if (!best?.gate?.approved) {
         const reason = best ? `${id}: melhor versão (rodada ${best.round}) reprovada — ${(best.gate?.failures ?? []).map((item) => item.code).join(", ") || "sem veredito"}` : `${id}: nenhuma versão produzida (${attempts.map((item) => item.reason).filter(Boolean).join(" | ").slice(0, 300)})`;
-        return { ok: false, strategyFailed: true, attempts, localFixes: [], reason, ...(best ? { image: best.image, preview: best.preview, gate: best.gate, sceneReview: best.sceneReview } : {}) };
+        // ORÇAMENTO ≠ REPROVAÇÃO (09/12/2026, PBC 18:15): a revisão não rodou porque o orçamento de chamadas acabou — a arte
+        // não foi julgada. Só falhas "inconclusivas" + orçamento zerado = limitação operacional (retomável), não Quality Gate.
+        const unjudged = Boolean(best) && relay && relay.remaining < 1 && (best.gate?.failures ?? []).length > 0
+          && (best.gate.failures ?? []).every((item) => ["SCENE_REVIEW_INCONCLUSIVE", "FIDELITY_INCONCLUSIVE", "TEXT_UNCONFIRMED"].includes(item.code));
+        return { ok: false, strategyFailed: true, attempts, localFixes: [], reason, ...(unjudged ? { budgetExhausted: true } : {}), ...(best ? { image: best.image, preview: best.preview, gate: best.gate, sceneReview: best.sceneReview } : {}) };
       }
       note("ok", `peça aprovada na rodada ${best.round} de ${attempts.length}`);
       // FONTE DO DESIGN (refação): código e imagens do designer da versão USADA, guardados fora do kit (homologação: na
@@ -3015,6 +3051,13 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
         }
       }
       await recordStrategyRun(result);
+      if (!result.ok && result.budgetExhausted) {
+        // Arte produzida e guardada no registro, sem julgamento: nada vai para a revisão manual como "reprovada".
+        await audit.composition({ label: `tela${i + 1}-sem-revisao-orcamento`, image: result.image, preview: result.preview, meta: { screen: i + 1, stage: "revisão não executada (orçamento)" } }).catch(() => undefined);
+        await ledger.checkpoint(`tela ${i + 1} sem revisão (orçamento)`, { contract, ...runSnapshot({ operations, usage: usageStore.getStore() ?? {}, results, redo: Boolean(redoJob) }) });
+        await audit.record("operacoes.json", operations);
+        throw new Error(`ORCAMENTO_IA: tela ${i + 1} — a revisão da arte não foi executada porque o orçamento de chamadas da execução acabou (${result.reason}); limitação operacional, não reprovação`.slice(0, 600));
+      }
       if (!result.ok) {
         const reason = `tela ${i + 1} reprovada pelo Quality Gate — ${result.reason}`.slice(0, 600);
         await ledger.checkpoint(`tela ${i + 1} reprovada`, { contract, ...runSnapshot({ operations, usage: usageStore.getStore() ?? {}, results, redo: Boolean(redoJob) }) });
@@ -3289,7 +3332,7 @@ for (const pair of [targets.slice(0,2), targets.slice(2)]) {
           const kind = interruptionKind(error?.message);
           await state.ledger.finish("interrupted", {
             interruption: { kind, message: String(error?.message ?? error).replace(/([?&]sig=)[^&\s]+/g, "$1[redacted]").slice(0, 400) },
-            resumeState: { stage: state.ledger.entry.stage, screensDone: state.results.length, resumable: kind === "pausa_cota" || kind === "interrompida_tempo" || kind === "falha" || kind === "ativo_essencial" },
+            resumeState: { stage: state.ledger.entry.stage, screensDone: state.results.length, resumable: kind === "pausa_cota" || kind === "interrompida_tempo" || kind === "falha" || kind === "ativo_essencial" || kind === "orcamento_execucao" },
             ...runSnapshot({ operations: state.operations, usage: codexUsage, results: state.results, redo: state.redo, interrupted: true }),
           });
           ledgers.delete(workspaceId);

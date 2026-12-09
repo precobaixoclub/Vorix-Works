@@ -20,6 +20,7 @@ import { fileURLToPath } from "node:url";
 import { commercialFidelityLines } from "./creative-contract.mjs";
 import { withDesignerLean } from "./designer-lean.mjs";
 import { relevantCaptureWords, captureTextBrief } from "./capture-text.mjs";
+import { describeExtras, extraEntries, extraTexts } from "./declared-texts.mjs";
 
 const here = (path) => fileURLToPath(new URL(path, import.meta.url));
 
@@ -143,19 +144,24 @@ export async function repairLogoReferences({ kit, missing, inventory, rejectedDi
  * decorativa, exatamente como antes. `locate(pedidos)` → resultados do imgtool. Devolve { derived, unverified }.
  */
 export async function verifyDerivedProducts({ kit, inventory, locate }) {
+  // TELAS TAMBÉM (09/12/2026, VWX 18:15): o designer recortou a captura obrigatória em arquivos novos (catalogo-recorte.png,
+  // lupa-*.png) e, sem produto no inventário, a conferência nem rodava — a tela real presente foi medida como ausente
+  // (UI_MISSING). Mesma conferência pixel a pixel: recorte fiel de uma captura vale como ela (mesma tela, mesma chave).
   const products = inventory?.products ?? [];
-  if (!products.length) return { derived: [], unverified: [] };
+  const captures = inventory?.captures ?? [];
+  const sourcesOf = [...products.map((item) => ({ item, asset: "product" })), ...captures.map((item) => ({ item, asset: "capture" }))];
+  if (!sourcesOf.length) return { derived: [], unverified: [] };
   const own = new Set([...(inventory.logos ?? []), ...(inventory.captures ?? []), ...products, ...(inventory.references ?? []), ...(inventory.generated ?? [])].map((item) => item.file));
   const used = [...new Set((await staticReferences(kit)).map((item) => item.name))]
     .filter((name) => !own.has(name) && SAFE_NAME.test(name) && /\.(png|jpe?g|webp)$/i.test(name) && existsSync(join(kit, "public", name)));
   if (!used.length) return { derived: [], unverified: [] };
-  const results = await locate(used.map((name) => ({ a: name, sources: products.map((item) => item.file) })));
+  const results = await locate(used.map((name) => ({ a: name, sources: sourcesOf.map((entry) => entry.item.file) })));
   const derived = [], unverified = [];
   for (const [index, name] of used.entries()) {
     const result = results?.[index];
     const from = result?.match?.source ? String(result.match.source).split("/").pop() : undefined;
-    const product = from && products.find((item) => item.file === from);
-    if (product && result.match.region) derived.push({ ...product, file: name, derivedFrom: product.file, region: result.match.region, mean: result.match.mean });
+    const source = from && sourcesOf.find((entry) => entry.item.file === from);
+    if (source && result.match.region) derived.push({ ...source.item, asset: source.asset, file: name, derivedFrom: source.item.file, region: result.match.region, mean: result.match.mean });
     else unverified.push({ file: name, reason: result?.reason ?? "sem resultado da conferência" });
   }
   return { derived, unverified };
@@ -324,6 +330,9 @@ export function compositionIntent(summary) {
 /** Pacote comum (texto) de uma peça: contrato, intenção do Diretor, marca, fatos, memória, ativos e referências. */
 export function designPackage({ contractText, concept, layoutIntent, strategyReason, copy, identity = {}, facts = [], restrictions = [], memory = [], inventory, compact = false, purpose = "designer" }) {
   const colors = (identity.colors ?? []).filter((color) => color?.hex).map((color) => `${color.name ?? color.role ?? "cor"} ${color.hex}${color.role ? ` (${color.role})` : ""}`);
+  // TELA EXIGIDA PELO CONTRATO (09/12/2026, VWX 18:15: o pacote dizia "usar tela NÃO é obrigatório" enquanto o contrato
+  // listava tela_real em OBRIGATÓRIOS — a arte saiu sem a captura reconhecida e o Quality Gate reprovou por UI_MISSING).
+  const screenRequired = screenRequiredBy(contractText);
   // PACOTE DA REFAÇÃO LOCALIZADA (07/12/2026, rastro da RAA-049: 14,3 mil caracteres com o texto aprovado em 3 lugares, a
   // identidade em 2 e memória de "variedade: mude o enquadramento" contradizendo "mude só o que o cliente criticou"). A arte
   // já existe no código: vai só o que a correção usa — obrigatórios e restrições do contrato, texto aprovado, cores, ativos
@@ -332,9 +341,9 @@ export function designPackage({ contractText, concept, layoutIntent, strategyRea
     const contractLines = String(contractText ?? "").split("\n").filter((line) => /^(OBRIGATÓRIOS|RESTRIÇÕES):/.test(line));
     return list([
       ...contractLines,
-      copy ? `TEXTO APROVADO (use EXATAMENTE estas palavras): título "${copy.headline}"${copy.support ? `; apoio "${copy.support}"` : ""}${copy.cta ? `; chamada "${copy.cta}"` : ""}${copy.extras?.length ? `; complementares declarados (opcionais, exatamente assim): ${copy.extras.map((item) => `${String(item.kind ?? "").replace(/_/g, " ")} "${item.text}"`).join("; ")}` : ""}. Nenhuma outra frase de venda.` : "",
+      copy ? `TEXTO APROVADO (use EXATAMENTE estas palavras): título "${copy.headline}"${copy.support ? `; apoio "${copy.support}"` : ""}${copy.cta ? `; chamada "${copy.cta}"` : ""}${copy.extras?.length ? `; complementares declarados (exatamente assim): ${describeExtras(copy.extras)}` : ""}. Nenhuma outra frase de venda.` : "",
       `CORES DA MARCA: ${colors.join(", ") || "do Perfil da Marca"}.`,
-      inventory ? assetsText(inventory) : "",
+      inventory ? assetsText(inventory, { screenRequired }) : "",
       `REGRAS DE CONTEÚDO: português do Brasil; sem URL, endereço ou QR code; nada de função, número, preço, depoimento, prazo ou resultado fora da pauta e dos fatos verificados; tela real é sempre a captura (pode recortar, ampliar com nitidez, emoldurar, pôr em perspectiva) — nunca interface inventada ou redesenhada; logo oficial nunca redesenhado, distorcido ou recolorido (fora a versão negativa fornecida).`,
     ]);
   }
@@ -343,32 +352,41 @@ export function designPackage({ contractText, concept, layoutIntent, strategyRea
     concept?.name || concept?.idea ? `CONCEITO APROVADO PELO DIRETOR CRIATIVO: "${concept.name ?? ""}" — ${concept.idea ?? ""}${concept.hook ? ` Gancho: ${concept.hook}.` : ""}` : "",
     layoutIntent ? `INTENÇÃO DO DIRETOR (hierarquia e peso de cada elemento — ele planejou sem ver a arte; posição, escala exata, recorte, ritmo e grid são decisão SUA, olhando o render): ${compositionIntent(layoutIntent)}` : "",
     strategyReason ? `POR QUE ESTA ESTRATÉGIA: ${strategyReason}` : "",
-    copy ? `TEXTO APROVADO (já conferido contra os fatos; use EXATAMENTE estas palavras — pode quebrar linhas, mudar a caixa e destacar palavras): título "${copy.headline}"${copy.support ? `; apoio "${copy.support}"` : ""}${copy.cta ? `; chamada "${copy.cta}"` : ""}${copy.extras?.length ? `; complementares declarados (opcionais, exatamente assim): ${copy.extras.map((item) => `${String(item.kind ?? "").replace(/_/g, " ")} "${item.text}"`).join("; ")}` : ""}. Nenhuma outra frase de venda. Eles NÃO precisam virar blocos separados empilhados (título, apoio, chamada, logo): título e apoio podem formar um bloco tipográfico só, a chamada pode ser selo, pílula ou assinatura junto ao logo, um texto pode entrar na cena — desde que cada palavra apareça legível.` : "",
+    copy ? `TEXTO APROVADO (já conferido contra os fatos; use EXATAMENTE estas palavras — pode quebrar linhas, mudar a caixa e destacar palavras): título "${copy.headline}"${copy.support ? `; apoio "${copy.support}"` : ""}${copy.cta ? `; chamada "${copy.cta}"` : ""}${copy.extras?.length ? `; complementares declarados (exatamente assim): ${describeExtras(copy.extras)}` : ""}. Nenhuma outra frase de venda. Eles NÃO precisam virar blocos separados empilhados (título, apoio, chamada, logo): título e apoio podem formar um bloco tipográfico só, a chamada pode ser selo, pílula ou assinatura junto ao logo, um texto pode entrar na cena — desde que cada palavra apareça legível.` : "",
     // Mesma regra de fidelidade comercial da direção, do texto, da legenda e da revisão (creative-contract.mjs).
     ...commercialFidelityLines(facts, { max: 14 }),
     restrictions.length ? `RESTRIÇÕES (valem sempre): ${restrictions.slice(0, 10).join(" | ")}` : "",
     `IDENTIDADE: cores ${colors.join(", ") || "do Perfil da Marca"}${identity.typography ? `; tipografia da marca ${JSON.stringify(identity.typography)}` : ""}${identity.toneOfVoice ? `; tom ${identity.toneOfVoice}` : ""}${identity.preferredPatterns?.length ? `; preferir ${identity.preferredPatterns.join(", ")}` : ""}${identity.forbiddenPatterns?.length ? `; evitar ${identity.forbiddenPatterns.join(", ")}` : ""}.`,
     identity.notes ? `DIRETRIZES DA MARCA: ${String(identity.notes).replace(/\s+/g, " ").slice(0, 1200)}` : "",
     memory.length ? `MEMÓRIA CRIATIVA DESTA MARCA (o que o cliente já aprovou ou reprovou — repetir uma reprovação é defeito):\n${memory.slice(0, 8).map((line) => `- ${String(line).slice(0, 240)}`).join("\n")}` : "",
-    inventory ? assetsText(inventory, { purpose }) : "",
+    inventory ? assetsText(inventory, { purpose, screenRequired }) : "",
     `REGRAS DE CONTEÚDO: português do Brasil; sem URL, endereço ou QR code; nada de função, número, preço, depoimento, prazo ou resultado fora da pauta e dos fatos verificados; tela real é sempre a captura (pode recortar, ampliar com nitidez, emoldurar, pôr em perspectiva) — nunca interface inventada ou redesenhada; logo oficial nunca redesenhado, distorcido ou recolorido (fora a versão negativa fornecida).`,
   ]);
 }
 
-function assetsText(inventory, { purpose = "designer" } = {}) {
+/** O contrato exige a tela real? (linha OBRIGATÓRIOS com tela_real / captura real) */
+export function screenRequiredBy(contractText) {
+  return /^OBRIGATÓRIOS:.*\b(?:tela_real|real_capture|dado_real_da_tela)\b/m.test(String(contractText ?? ""));
+}
+
+const SCREEN_USE = (required) => required
+  ? "A TELA REAL É OBRIGATÓRIA NESTA PEÇA (contrato): ela precisa aparecer com interface legível. Pode usar o arquivo inteiro ou recortar/ampliar um trecho num arquivo novo (o recorte é conferido pixel a pixel contra a captura e vale como ela; sem redesenho, retoque ou ampliação além do limite)."
+  : "Usar tela NÃO é obrigatório.";
+
+function assetsText(inventory, { purpose = "designer", screenRequired = false } = {}) {
   // PEÇA COMPLETA (09/12/2026): as fotos oficiais são REFERÊNCIA para uma fotografia nova (o gerador não cola pixels) —
   // a instrução de recorte por CSS do designer levava o diretor de arte a pedir "preserve os pixels de P1" (prova CMKV-030).
   if (purpose === "full_ad") {
     return list([
       `LOGO OFICIAL: aplicado depois pelo arquivo (${inventory.logos.filter((item) => !item.derived).map((item) => item.file).join(", ") || "logo da marca"}) — nunca desenhado pelo gerador.`,
-      inventory.captures.length ? `TELAS REAIS DO PRODUTO (capturas): ${inventory.captures.map((item) => `${item.file} = ${item.label ?? item.key}${item.seen ? ` — mostra: ${item.seen}` : ""}`).join(" | ")}. Entram só coladas pelo arquivo num espaço declarado (screen_insert); usar tela NÃO é obrigatório.` : "",
+      inventory.captures.length ? `TELAS REAIS DO PRODUTO (capturas): ${inventory.captures.map((item) => `${item.file} = ${item.label ?? item.key}${item.seen ? ` — mostra: ${item.seen}` : ""}`).join(" | ")}. Entram só coladas pelo arquivo num espaço declarado (screen_insert); ${screenRequired ? "a tela real é OBRIGATÓRIA nesta peça (contrato)." : "usar tela NÃO é obrigatório."}` : "",
       inventory.products.length ? `FOTOS OFICIAIS DO PRODUTO: ${inventory.products.map((item) => `${item.file} = ${item.label ?? item.key}`).join(" | ")}. ${PRODUCT_REFERENCE_RULE}` : "",
     ]);
   }
   const logos = inventory.logos.map((item) => `${item.file} = ${item.trimmedFrom ? `${item.trimmedFrom} SEM a margem transparente (mesmo logo, recortado pelo motor — use quando precisar do tamanho visível exato)` : `logo oficial${item.backgrounds?.length ? ` para fundo ${item.backgrounds.join("/").toLowerCase()}` : ""}${item.derived ? " (versão negativa derivada do arquivo oficial)" : ""}`}`);
   return list([
     `LOGO OFICIAL: ${logos.join(" | ")}.`,
-    inventory.captures.length ? `TELAS REAIS DO PRODUTO (capturas, ambiente de demonstração): ${inventory.captures.map((item) => `${item.file} = ${item.label ?? item.key} (${item.width}×${item.height}${item.devicePixelRatio > 1 ? `, densidade ${item.devicePixelRatio}×` : ""})${item.seen ? ` — mostra: ${item.seen}` : ""}${item.reading?.length ? ` — leitura: ${item.reading.slice(0, 6).join(" · ")}` : ""}`).join(" | ")}. Usar tela NÃO é obrigatório.` : "",
+    inventory.captures.length ? `TELAS REAIS DO PRODUTO (capturas, ambiente de demonstração): ${inventory.captures.map((item) => `${item.file} = ${item.label ?? item.key} (${item.width}×${item.height}${item.devicePixelRatio > 1 ? `, densidade ${item.devicePixelRatio}×` : ""})${item.seen ? ` — mostra: ${item.seen}` : ""}${item.reading?.length ? ` — leitura: ${item.reading.slice(0, 6).join(" · ")}` : ""}`).join(" | ")}. ${SCREEN_USE(screenRequired)}` : "",
     inventory.products.length ? `FOTOS OFICIAIS DO PRODUTO: ${inventory.products.map((item) => `${item.file} = ${item.label ?? item.key} (${item.width}×${item.height})`).join(" | ")}. A peça mostrada é esta foto (sem redesenho). Close, recorte ou ampliação do produto: recorte o PRÓPRIO arquivo P… por CSS (contêiner com overflow hidden + escala/objectPosition) ou salve um recorte EXATO dele em arquivo novo (crop, sem redimensionar, recolorir, retocar nem tirar o fundo) — o motor confere pixel a pixel que o arquivo novo é recorte da foto oficial e o conta como o produto; qualquer outra transformação não conta. O Quality Gate barra produto abaixo de 12% da arte.` : "",
     inventory.generated.length ? `IMAGENS GERADAS PARA ESTA PEÇA: ${inventory.generated.map((item) => `${item.file} = ${item.label}`).join(" | ")}.` : "",
     inventory.references.length ? `REFERÊNCIAS DE EXCELÊNCIA (nível de acabamento esperado, de OUTRAS pautas — nunca molde: não repita conceito, composição, título nem estrutura): ${inventory.references.map((item) => `${item.file} = ${item.label}`).join(" | ")}.` : "",
@@ -908,7 +926,7 @@ function fullAdRuleLines({ products = [], captures = [] }) {
   return [
     `image_prompt = a DIREÇÃO PUBLICITÁRIA para o gerador (português ou inglês, até ~2.500 caracteres): a ideia visual, o assunto e a ação, a cena, a atmosfera, a luz e a linguagem fotográfica, as cores pelo NOME e o clima da marca, o estilo da tipografia e o acabamento — e COMO o texto vive na imagem (a relação dele com o assunto, a luz e a profundidade da cena; o que conduz o olhar até o título e a chamada): a peça é uma criação só, não uma foto com texto posto na área vazia. É direção de agência, não diagramação: NADA de coordenadas, caixas, percentuais, pixels, grades ou posições exatas — a fotografia, a composição, o enquadramento, a tipografia e o acabamento ficam com o gerador, que trabalha melhor com intenção do que com medidas. O motor acrescenta sozinho o TEXTO EXATO aprovado, a área livre do logo, a regra de fidelidade do produto e o formato: não gaste palavras repetindo isso.`,
     products.length ? `references = as fotos oficiais que o gerador recebe (entre ${products.join(", ")}): só as que mostram o produto desta peça, até 3, a principal primeiro. ${PRODUCT_REFERENCE_RULE}` : `references = [] (não há foto oficial de produto).`,
-    `TEXTO: tudo o que estiver escrito na imagem é o que você declarou no copy (título, apoio, chamada e os complementares em extras — selo, chamada secundária, elemento tipográfico). Na direção, cite entre aspas só esses textos; frase que pede um texto fora do copy é retirada do pedido antes da geração (estampa do produto e tela real vêm do arquivo).`,
+    `TEXTO: tudo o que estiver escrito na imagem é o que você declarou no copy (título, apoio, chamada e os complementares em extras — selo, chamada secundária, elemento tipográfico, rótulos). Na direção, cite entre aspas só esses textos; frase que pede um texto fora do copy é retirada do pedido antes da geração (estampa do produto e tela real vêm do arquivo).`,
     `logo_corner = o canto que fica calmo para o logo oficial (aplicado depois pelo arquivo; se o texto ocupar esse canto, o motor usa outro canto livre). frame_offset = só vale se o gerador não puder entregar o formato final 4:5: a parte preferida do quadro (0 topo, 0.5 centro, 1 base) — o motor enquadra pelo texto lido, nunca cortando o essencial.`,
     captures.length ? `screen_insert: só se a ideia mostrar a tela real — use=true com box (frações 0..1 do quadro final 4:5), material (${captures.join(", ")}), crop (frações da captura, mesma proporção do box) e radius; a captura real é colada ali, exata, e a direção pede só uma tela apagada/lisa nesse lugar. Sem tela: use=false (zeros).` : `screen_insert.use = false (zeros).`,
     `O título da pauta ("Pauta: …") é rótulo interno de organização, e as sugestões de composição e de direção visual da pauta são opcionais: nenhum dos dois decide o conceito, a cena nem o texto da peça.`,
@@ -923,6 +941,8 @@ export function fullAdDirectorLines({ products = [], captures = [], exclusive = 
   return [
     `PEÇA COMPLETA PELO GERADOR DE IMAGEM (peca_completa_ia)${exclusive ? " — a estratégia desta execução" : ""}: ${exclusive ? "preencha" : "se for a sua escolha, preencha"} full_ad NESTA resposta, com o conceito e o texto que você aprovou (não haverá outra chamada de direção de arte)${exclusive ? "" : "; em outra estratégia, full_ad = null"}. Campos de full_ad:`,
     ...fullAdRuleLines({ products, captures }).map((line) => `- ${line}`),
+    // 09/12/2026 (PBC-036b): a direção herdava a pilha das caixas do layout (título no céu do topo, chamada no rodapé).
+    `- A composição da peça completa nasce do CONCEITO, nesta direção: onde e como o texto vive na cena é decisão da ideia (escala, relação com o assunto, luz, profundidade, superfícies da própria cena). O layout em px que você devolve depois serve só ao compositor — não o use como rascunho desta direção.`,
   ];
 }
 
@@ -936,11 +956,29 @@ const fullAdField = () => ({
 });
 
 /** Schema do Diretor com `full_ad` (cópia) quando a peça completa é oferecida; obrigatório quando exclusiva, senão anulável. */
+/**
+ * ORDEM DA DECISÃO (09/12/2026, PBC-036b): o Diretor escrevia o layout em px (caixas do compositor, título no alto, chamada
+ * no rodapé) ANTES de escolher a estratégia e de escrever a direção da peça completa — e a direção ao gerador herdava a
+ * pilha ("the upper area is calm dark sky where the headline lives"). A resposta é gerada na ordem do schema: estratégia e
+ * full_ad vêm logo depois do texto, antes do layout. Só a ordem muda (mesmos campos, mesmas regras).
+ */
+export function decisionFirst(properties) {
+  if (!properties?.layout || (!properties.strategy && !properties.full_ad)) return properties;
+  const out = {};
+  for (const [key, value] of Object.entries(properties)) {
+    if (key === "strategy" || key === "full_ad") continue;
+    if (key === "layout") { if (properties.strategy) out.strategy = properties.strategy; if (properties.full_ad) out.full_ad = properties.full_ad; }
+    out[key] = value;
+  }
+  return out;
+}
+
 export function withFullAd(schema, offered = [], { exclusive = false } = {}) {
   if (!schema || !offered.includes("peca_completa_ia")) return schema;
   const copy = structuredClone(schema);
   copy.properties = { ...(copy.properties ?? {}), full_ad: exclusive ? fullAdField() : { anyOf: [fullAdField(), { type: "null" }] } };
   copy.required = [...new Set([...(copy.required ?? []), "full_ad"])];
+  copy.properties = decisionFirst(copy.properties);
   return copy;
 }
 
@@ -1002,12 +1040,12 @@ const QUOTED = /["“”«»]([^"“”«»\n]{1,120})["“”«»]|(?<!\p{L})['
 const NEGATED = /(?<!\p{L})(?:n[ãa]o|nunca|sem|nenhum\w*|evite|jamais|proib\w*|never|without|avoid|don'?t|do not)(?!\p{L})/iu;
 /** Os textos visíveis declarados pelo copy, com o papel de cada um (título, apoio, chamada, complementares). */
 export function declaredTexts(copy = {}) {
-  const roles = { selo_editorial: "selo editorial", chamada_secundaria: "chamada secundária", tipografico: "elemento tipográfico", informacao_comercial: "informação comercial" };
   return [
     ...(copy.headline ? [{ role: "título", text: copy.headline }] : []),
     ...(copy.support ? [{ role: "apoio", text: copy.support }] : []),
     ...(copy.cta ? [{ role: "chamada", text: copy.cta }] : []),
-    ...(Array.isArray(copy.extras) ? copy.extras : []).filter((item) => String(item?.text ?? "").trim()).map((item) => ({ role: roles[item.kind] ?? "texto complementar", text: String(item.text).trim(), extra: true })),
+    // Lista de rótulos (PBC-036b): cada rótulo é um texto declarado por si — vai ao pedido e é conferido um a um.
+    ...extraEntries(copy.extras).map((item) => ({ role: item.role, text: item.text, extra: true, ...(item.essential ? { essential: true } : {}) })),
   ];
 }
 // A frase fala de TEXTO na imagem (o trecho entre aspas é algo a escrever, não uma cor ou um clima citado).
@@ -1055,11 +1093,20 @@ export function cleanImageDirection(text, { palette = [], requiredTexts = [], de
   const removed = [];
   const undeclared = [];
   const printTexts = [];
+  const normalized = [];
   const kept = [];
+  const allowedQuotes = [...(declared ?? []), ...requiredTexts].map(plainText).filter(Boolean);
   for (const block of String(text ?? "").split(/\n+/)) {
     const sentences = block.split(/(?<=[.!?;])\s+/).filter((item) => item.trim());
     const out = [];
-    for (const sentence of sentences) {
+    for (let sentence of sentences) {
+      // INTENÇÃO PRESERVADA (09/12/2026, PBC-036b): frase de diagramação que CARREGA um texto declarado (ex.: os rótulos das
+      // placas) perde só o fragmento de medida (percentual, pixel, coordenada) — antes a frase inteira saía e levava o texto.
+      if (LAYOUT_SPEC.some((pattern) => pattern.test(sentence)) && !PIXEL_COPY.test(sentence) && !CATALOG_COPY.some((pattern) => pattern.test(sentence)) && !internalNotice(sentence, requiredTexts)) {
+        const carries = [...sentence.matchAll(QUOTED)].some((match) => allowedQuotes.includes(plainText(match[1] ?? match[2] ?? "")));
+        const softened = carries ? withoutLayoutFragments(sentence) : undefined;
+        if (softened && !LAYOUT_SPEC.some((pattern) => pattern.test(softened.text))) { normalized.push({ from: sentence.trim().slice(0, 300), to: softened.text.slice(0, 300), removed: softened.removed }); sentence = softened.text; }
+      }
       if (LAYOUT_SPEC.some((pattern) => pattern.test(sentence)) || PIXEL_COPY.test(sentence) || CATALOG_COPY.some((pattern) => pattern.test(sentence)) || internalNotice(sentence, requiredTexts)) { removed.push(sentence.trim().slice(0, 300)); continue; }
       if (declared && !NEGATED.test(sentence)) {
         const quotes = undeclaredQuotes(sentence, { declared: [...declared, ...requiredTexts], mentions, reproduces, print: printTexts });
@@ -1074,7 +1121,22 @@ export function cleanImageDirection(text, { palette = [], requiredTexts = [], de
     }
     if (out.length) kept.push(out.join(" "));
   }
-  return { text: kept.join("\n").replace(/[ \t]{2,}/g, " ").trim(), removed, undeclared, printTexts };
+  return { text: kept.join("\n").replace(/[ \t]{2,}/g, " ").trim(), removed, undeclared, printTexts, normalized };
+}
+
+// Fragmentos de MEDIDA (o que torna a frase diagramação): saem sozinhos quando a frase carrega texto declarado.
+const LAYOUT_FRAGMENTS = [
+  /\s*\(?(?:about |around |cerca de |aprox\.? )?\b\d{1,3}(?:[.,]\d+)?\s?%(?:\s+(?:of|da|do|de)\s+(?:the\s+)?(?:frame|width|height|canvas|image|quadro|largura|altura|tela|imagem)(?:\s+(?:width|height|largura|altura))?)?\)?/gi,
+  /\s*\(?\b\d{2,4}\s?px\b\)?/gi, /\s*\(?\b[xywh]\s*[=:]\s*-?\d*[.,]?\d+\)?/gi, /\s*\(?\b(?:top|left|width|height)\s*[:=]\s*\d+\w*\)?/gi,
+  /\s*\(?\b\d{3,4}\s?[×x]\s?\d{3,4}\b\)?/g, /\s*\b(?:frame_offset|logo_corner|screen_insert)\b[^,.;]*/gi,
+];
+/** A frase sem os fragmentos de medida: { text, removed }; undefined quando não havia medida ou não sobra frase. */
+export function withoutLayoutFragments(sentence) {
+  let text = String(sentence ?? "");
+  const removedParts = [];
+  for (const pattern of LAYOUT_FRAGMENTS) text = text.replace(pattern, (match) => { removedParts.push(match.trim()); return ""; });
+  text = text.replace(/\(\s*\)/g, "").replace(/\s+([,.;:!?])/g, "$1").replace(/,\s*,/g, ",").replace(/\s{2,}/g, " ").trim();
+  return text.length >= 12 && removedParts.length ? { text, removed: removedParts } : undefined;
 }
 
 const CORNER_PT = { top_left: "superior esquerdo", top_right: "superior direito", bottom_left: "inferior esquerdo", bottom_right: "inferior direito" };
@@ -1096,7 +1158,17 @@ export function fullAdImageRequest({ direction, copy = {}, brandName, logoCorner
   const cleaned = cleanImageDirection(direction, { palette, requiredTexts, declared: declared.map((item) => item.text), mentions: [brandName, ...products, ...mentions].filter(Boolean), reproduces: products.length > 0 });
   const offset = Number.isFinite(Number(frameOffset)) ? Number(frameOffset) : 0.5;
   const kept = offset <= 0.25 ? "a parte de cima" : offset >= 0.75 ? "a parte de baixo" : "o centro";
-  const texts = declared.map((item) => `${item.role} "${item.text}"`);
+  // Lista de rótulos: um item só no pedido ("rótulos, um em cada elemento da cena: "A", "B"…"), cada rótulo entre aspas.
+  const texts = [];
+  const groups = new Map(extraEntries(copy.extras).filter((item) => item.group).map((item) => [item.text, item.group]));
+  const done = new Set();
+  for (const item of declared) {
+    const group = item.extra ? groups.get(item.text) : undefined;
+    if (!group) { texts.push(`${item.role} "${item.text}"`); continue; }
+    if (done.has(group)) continue;
+    done.add(group);
+    texts.push(`rótulos, um em cada elemento indicado na direção: ${declared.filter((entry) => groups.get(entry.text) === group).map((entry) => `"${entry.text}"`).join(", ")}`);
+  }
   // FORMATO (10/12/2026): gerada no formato final (canvas exato) = a imagem É a peça, nada é cortado; senão, a faixa 4:5.
   const format = canvas?.exact
     ? `- Anúncio de feed para ${brandName}, no formato final 4:5 (retrato): a imagem gerada é a peça inteira — nada é cortado depois. Texto, produto e rostos com margem de segurança das bordas.`
@@ -1112,7 +1184,7 @@ export function fullAdImageRequest({ direction, copy = {}, brandName, logoCorner
     `- LOGO: não desenhe logotipo, marca nem assinatura; deixe o canto ${CORNER_PT[logoCorner] ?? "inferior direito"} limpo e calmo (cerca de um quarto da largura) — o logo oficial é aplicado depois.`,
     screenInsert?.use ? `- TELA: ${regionWords(screenInsert.box)}, uma tela de aparelho ou janela APAGADA e lisa, sem interface desenhada — a tela real é aplicada depois.` : "- Não desenhe interface de software, site ou tela com conteúdo.",
   ]);
-  return { prompt, removed: cleaned.removed, undeclared: cleaned.undeclared, printTexts: cleaned.printTexts, declared };
+  return { prompt, removed: cleaned.removed, undeclared: cleaned.undeclared, printTexts: cleaned.printTexts, normalized: cleaned.normalized, declared };
 }
 
 /**
@@ -1245,6 +1317,11 @@ export function textVerification(approved, readText) {
     if (missing.length) unconfirmed.push({ field, words: [...new Set(missing)] });
     else confirmed.push(field);
   }
+  // Complementares essenciais ao conceito (rótulos): o OCR que lê todas as palavras de um deles o confirma ("extra:<texto>").
+  for (const item of extraEntries(approved?.extras).filter((entry) => entry.essential)) {
+    const words = plainWords(item.text).filter((word) => word.length >= 3);
+    if (words.length && words.every((word) => read.has(word) || (word.length >= 6 && readList.some((seen) => editDistance(seen, word, 1) <= 1)))) confirmed.push(`extra:${item.text}`);
+  }
   return { confirmed, unconfirmed };
 }
 
@@ -1258,7 +1335,8 @@ export function transcriptionCheck(approved, reading, { ocrConfirmed = [] } = {}
   if (!reading || typeof reading !== "object") return { mismatch: [], confirmed: [], unavailable: true };
   // TEXTOS COMPLEMENTARES DECLARADOS (11/12/2026): o selo/chamada secundária aprovados saem de "other" (são texto aprovado);
   // o que sobra continua sendo texto não aprovado. Declarado e não desenhado não é defeito (o complementar é opcional).
-  const extras = (Array.isArray(approved?.extras) ? approved.extras : []).map((item) => String(item?.text ?? "").trim()).filter(Boolean);
+  const extras = extraTexts(approved?.extras);
+  const essentials = extraEntries(approved?.extras).filter((item) => item.essential).map((item) => item.text);
   const labels = { headline: "título", support: "apoio", cta: "chamada" };
   const mismatch = [], confirmed = [];
   for (const field of ["headline", "support", "cta"]) {
@@ -1280,6 +1358,9 @@ export function transcriptionCheck(approved, reading, { ocrConfirmed = [] } = {}
   const other = String(reading.other ?? "").trim();
   if (other && rest.trim().split(" ").some((word) => word.length >= 2)) mismatch.push(`texto não aprovado desenhado na arte: "${(extrasRead.length ? rest.trim() : other).slice(0, 160)}"`);
   if (extrasRead.length) confirmed.push(...extrasRead.map((text) => `complementar "${text}"`));
+  // ESSENCIAL AO CONCEITO (PBC-036b): o complementar de que o conceito depende não é opcional — ausente é defeito do texto.
+  const absent = essentials.filter((text) => !extrasRead.includes(text) && !ocrConfirmed.includes(`extra:${text}`));
+  if (absent.length) mismatch.push(`texto essencial ao conceito ausente na arte: ${absent.map((text) => `"${text}"`).join(", ")}`);
   return { mismatch, confirmed };
 }
 

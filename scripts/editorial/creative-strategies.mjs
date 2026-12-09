@@ -231,6 +231,11 @@ export function withStrategy(schema, offered) {
   copy.properties = { ...(copy.properties ?? {}), strategy: { type: "object", additionalProperties: false, required: ["id", "reason", "discarded"], properties: { id: { type: "string", enum: offered }, reason: { type: "string" },
     discarded: { type: "array", maxItems: 6, items: { type: "object", additionalProperties: false, required: ["id", "reason"], properties: { id: { type: "string", enum: offered }, reason: { type: "string" } } } } } } };
   copy.required = [...new Set([...(copy.required ?? []), "strategy"])];
+  // 09/12/2026: a estratégia é decidida ANTES do layout em px (a resposta segue a ordem do schema) — ver decisionFirst.
+  if (copy.properties.layout) {
+    const { strategy, ...rest } = copy.properties;
+    copy.properties = Object.fromEntries(Object.entries(rest).flatMap(([key, value]) => key === "layout" ? [["strategy", strategy], [key, value]] : [[key, value]]));
+  }
   return copy;
 }
 

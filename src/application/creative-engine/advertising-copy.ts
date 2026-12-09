@@ -25,21 +25,78 @@ export type AdvertisingCopy = {
    * VISÍVEL além de título, apoio e chamada é declarado aqui, com o tipo e a função, e passa pelas mesmas travas.
    */
   extras?: DeclaredExtra[];
-  /** Campos descartados e por quê (auditoria). */
-  rejected: Array<{ field: "headline" | "support" | "caption" | "cta" | "extra"; reason: string }>;
+  /** Campos descartados e por quê (auditoria), com a CLASSE do descarte (ver RejectionClass) e o texto original. */
+  rejected: CopyRejection[];
   /** Trechos de instrução INTERNA tirados de um campo que continuou (auditoria). */
   internalRemoved?: Array<{ field: "headline" | "support" | "caption" | "cta" | "extra"; text: string }>;
+  /** Normalizações de ESTRUTURA feitas sem mudar a intenção (ex.: lista escrita num texto só → rótulos). */
+  normalized?: Array<{ field: "extra"; from: string; to: string[]; reason: string }>;
 };
+
+/**
+ * PRESERVAÇÃO DA INTENÇÃO (09/12/2026, prova PBC-036b): o Diretor declarou "Mercado Livre · Shopee · KaBuM! · AliExpress" —
+ * os nomes das placas, essenciais ao conceito — num texto só; o limite de 40 caracteres de um complementar descartou a
+ * lista inteira, a conferência do pedido tirou os nomes e a revisão reprovou a peça pela ausência deles. Agora cada
+ * descarte diz a sua CLASSE, para o motor distinguir o que é proibido do que só veio num formato incompatível:
+ * - comercial_invalida: URL proibida, ranking, promessa fora do sentido da fonte, instrução interna, orientação de produção;
+ * - nao_comprovada: número, preço, prazo ou nome que não está na pauta nem nos fatos;
+ * - formato: restrição técnica (tamanho, quantidade, tipo) — o motor tenta normalizar antes de descartar.
+ * Se o texto descartado era ESSENCIAL ao conceito, a produção não continua (creative-integrity.mjs no piloto).
+ */
+export type RejectionClass = "comercial_invalida" | "nao_comprovada" | "formato";
+export type CopyRejection = { field: "headline" | "support" | "caption" | "cta" | "extra"; reason: string; class?: RejectionClass; text?: string; essential?: boolean };
 
 /**
  * Tipos de texto complementar que o Diretor pode criar. Ficam FORA desta lista (não são texto publicitário do Diretor): o
  * texto da estampa/rótulo do próprio produto e o da tela real (vêm do arquivo), a instrução interna (nunca aparece) e o
- * aviso exigido literalmente pela pauta (texto obrigatório, conferido à parte).
+ * aviso exigido literalmente pela pauta (texto obrigatório, conferido à parte). `rotulos` = LISTA de rótulos curtos
+ * (empresas, categorias, produtos, serviços, etapas) — cada rótulo é conferido sozinho, com as mesmas travas e com
+ * respaldo obrigatório na pauta/fatos (a lista não é atalho para nome, número ou promessa novos).
  */
-export const EXTRA_KINDS = ["selo_editorial", "chamada_secundaria", "tipografico", "informacao_comercial"] as const;
+export const EXTRA_KINDS = ["selo_editorial", "chamada_secundaria", "tipografico", "informacao_comercial", "rotulos"] as const;
 export type ExtraKind = typeof EXTRA_KINDS[number];
-export type DeclaredExtra = { text: string; kind: ExtraKind; purpose?: string; source?: "diretor" | "cliente" };
+export type DeclaredExtra = { text: string; kind: ExtraKind; purpose?: string; source?: "diretor" | "cliente"; items?: string[]; essential?: boolean };
 export const MAX_EXTRAS = 3;
+/** Limites de um texto complementar (cada rótulo de uma lista também). */
+export const EXTRA_MAX_CHARS = 40;
+export const EXTRA_MAX_WORDS = 6;
+/** Lista de rótulos: até 8 rótulos e 200 caracteres somados (cabe numa peça de feed). */
+export const LIST_MAX_ITEMS = 8;
+export const LIST_MAX_CHARS = 200;
+/** Separadores de lista: "·", "•", "|", ";", " / " e vírgula (com "e"/"ou" no último). */
+const LIST_SPLIT = /\s*[·•|;]\s*|\s+\/\s+|,\s+/;
+const LAST_JOIN = /\s+(?:e|ou|and|or|&)\s+/i;
+
+/** Rótulos de uma lista escrita como texto ("A · B · C", "A, B e C"); [] quando não é lista. */
+export function splitLabelList(text: string): string[] {
+  const parts = String(text ?? "").split(LIST_SPLIT).map((item) => item.trim()).filter(Boolean);
+  if (parts.length < 2) return [];
+  // "A, B e C": o último pedaço com conjunção vira dois rótulos (só quando já é lista por vírgula/separador).
+  const last = parts[parts.length - 1]!;
+  const joined = last.split(LAST_JOIN).map((item) => item.trim()).filter(Boolean);
+  return joined.length === 2 ? [...parts.slice(0, -1), ...joined] : parts;
+}
+
+/**
+ * RESPALDO DE UM RÓTULO (lista): toda palavra de conteúdo (4+ letras) precisa ter na fonte (pauta + fatos) uma palavra
+ * com o mesmo começo (5 letras — "Pesquise" ↔ "pesquisa", "Shopee" ↔ "Shopee"). Nome de empresa, produto ou categoria
+ * que a fonte não cita não entra por lista. Devolve a palavra sem respaldo, ou undefined.
+ */
+export function ungroundedLabelWord(label: string, source: string): string | undefined {
+  const stem = (word: string) => word.slice(0, 5);
+  const vocabulary = new Set(norm(source).split(/[^a-z0-9]+/).filter((word) => word.length >= 3).map(stem));
+  for (const word of norm(label).split(/[^a-z0-9]+/).filter((item) => item.length >= 4 && !/^\d+$/.test(item))) {
+    if (!vocabulary.has(stem(word))) return word;
+  }
+  return undefined;
+}
+
+/** Classe de um motivo de descarte (para textos antigos sem classe). */
+export function rejectionClassOf(reason: string): RejectionClass {
+  if (/longo demais|além do limite|tipo não declarado|rótulos? (?:demais|vazio)|lista (?:longa|com)/i.test(reason)) return "formato";
+  if (/não está na pauta nem nos fatos|sem respaldo/i.test(reason) && !/promessa/i.test(reason)) return "nao_comprovada";
+  return "comercial_invalida";
+}
 
 /**
  * MARCADOR EDITORIAL (selo/tipografia): "Coleção 01", "Drop 02", "Vol. 3", "Edição 1" — número de EDIÇÃO como recurso de
@@ -92,10 +149,10 @@ export function stripInternalNotices(text: string, requiredTexts: readonly strin
   return { text: cleaned.charAt(0).toUpperCase() + cleaned.slice(1), removed };
 }
 
-/** Textos complementares visíveis (lista vazia quando a peça não tem). */
+/** Textos complementares visíveis (lista vazia quando a peça não tem). `essential` = o conceito depende deste texto. */
 export const declaredExtrasSchema = {
   type: "array", maxItems: MAX_EXTRAS,
-  items: { type: "object", additionalProperties: false, required: ["text", "kind", "purpose"], properties: { text: { type: "string" }, kind: { type: "string", enum: [...EXTRA_KINDS] }, purpose: { type: "string" } } },
+  items: { type: "object", additionalProperties: false, required: ["text", "kind", "purpose", "essential"], properties: { text: { type: "string" }, kind: { type: "string", enum: [...EXTRA_KINDS] }, purpose: { type: "string" }, essential: { type: "boolean" } } },
 } as const;
 
 export const advertisingCopySchema = {
@@ -130,7 +187,7 @@ export function copyBriefLines(input: { slides: number; keyMessage?: string; cap
     // INFORMAÇÃO INTERNA × TEXTO AO CONSUMIDOR (10/12/2026, CMKV-030: "Edição de demonstração" virou o apoio da peça).
     `SEPARE O QUE É DO MOTOR DO QUE É DO CONSUMIDOR: (1) instrução interna (funcionamento do motor e da organização: demonstração, dados fictícios, material de referência, amostra autorizada, uso interno, rótulos da pauta) orienta você e NUNCA vira texto da peça; (2) aviso obrigatório ao consumidor (simulação, imagem ilustrativa, condição comercial, prazo, regra exigida pela pauta) — quando a peça precisa dele para não enganar, ele aparece, claro e adequado, sem esconder nem dramatizar; (3) restrição comercial (o que não prometer, o que evitar) orienta o texto e não aparece; (4) argumento de venda — o que o público ganha — é a matéria do título, do apoio e da chamada.`,
     // TEXTOS COMPLEMENTARES (11/12/2026, CMKV-030b): autonomia para selo, chamada secundária e tipografia — DECLARADOS.
-    ...(single ? [`extras = os textos publicitários VISÍVEIS além de título, apoio e chamada que a sua criação usa (selo editorial, chamada secundária, elemento tipográfico, informação comercial) — liberdade criativa total, com uma regra: TUDO o que estiver escrito na peça está no copy. Cada um com o texto exato (curto, até 6 palavras), kind e purpose (a função dele na peça); [] quando não houver; até ${MAX_EXTRAS}. Texto que não estiver declarado não é desenhado (a direção da imagem não pode pedir palavra fora do copy). Número só como marcador de edição do conceito ("Coleção 01", "Drop 02") — nunca ranking, quantidade, preço, percentual ou prazo; informacao_comercial (preço, condição, prazo) só exatamente como está na pauta ou nos fatos comprovados. Não entram aqui o texto da estampa/rótulo do próprio produto e o da tela real (vêm do arquivo) nem instrução interna.`] : []),
+    ...(single ? [`extras = os textos publicitários VISÍVEIS além de título, apoio e chamada que a sua criação usa (selo editorial, chamada secundária, elemento tipográfico, informação comercial, rótulos) — liberdade criativa total, com uma regra: TUDO o que estiver escrito na peça está no copy. Cada um com o texto exato (até ${EXTRA_MAX_WORDS} palavras / ${EXTRA_MAX_CHARS} caracteres), kind, purpose (a função dele na peça) e essential (true quando o conceito depende dele); [] quando não houver; até ${MAX_EXTRAS}. kind "rotulos" = uma LISTA de rótulos curtos (empresas, categorias, produtos, serviços, etapas) separados por " · ", até ${LIST_MAX_ITEMS}, cada um no limite acima e citado na pauta ou nos fatos. Texto que não estiver declarado não é desenhado. Número só como marcador de edição do conceito ("Coleção 01", "Drop 02") — nunca ranking, quantidade, preço, percentual ou prazo; informacao_comercial (preço, condição, prazo) só exatamente como está na pauta ou nos fatos comprovados. Não entram aqui o texto da estampa/rótulo do próprio produto e o da tela real (vêm do arquivo) nem instrução interna.`] : []),
     // LEGENDA ORIGINAL (07/12/2026): o Diretor era instruído a refinar a legenda sem nunca vê-la.
     ...(input.caption?.trim() ? [`LEGENDA ORIGINAL DA PAUTA (base para o refinamento): "${input.caption.trim().slice(0, 1200)}"`] : []),
     `caption = a legenda da pauta refinada para publicidade, SÓ se houver ganho real (mesmo conteúdo e intenção, mesma chamada; "" para manter a original). Nunca acrescente URL/endereço se a legenda original não tem, nem benefício, função, número, preço, prazo ou promessa que não estejam na pauta ou nos fatos comprovados. rationale = por que esse texto vende para este público.`,
@@ -272,22 +329,24 @@ export function sanitizeAdvertisingCopy(raw: unknown, ctx: { source: string; ori
   if (!value || typeof value !== "object") return undefined;
   const rejected: AdvertisingCopy["rejected"] = [];
   const internalRemoved: NonNullable<AdvertisingCopy["internalRemoved"]> = [];
+  const normalized: NonNullable<AdvertisingCopy["normalized"]> = [];
   const clean = (input: unknown, max: number) => String(input ?? "").replace(/\s+/g, " ").trim().slice(0, max);
   const allowUrl = ctx.allowUrl ?? URL_RE.test(ctx.originalCaption ?? "");
   const check = (field: "headline" | "support" | "caption" | "cta", input: string, limit: number) => {
     if (!input) return undefined;
+    const reject = (reason: string, cls: RejectionClass) => { rejected.push({ field, reason, class: cls, text: input.slice(0, 300) }); return undefined; };
     // Instrução interna sai ANTES das outras travas: trecho separável sai e o resto segue; o campo inteiro = descartado.
     const stripped = stripInternalNotices(input, ctx.requiredTexts ?? []);
     if (stripped.removed.length) {
-      if (!stripped.text) { rejected.push({ field, reason: `instrução interna do motor, não texto para o consumidor ("${stripped.removed.join(" · ").slice(0, 80)}")` }); return undefined; }
+      if (!stripped.text) return reject(`instrução interna do motor, não texto para o consumidor ("${stripped.removed.join(" · ").slice(0, 80)}")`, "comercial_invalida");
       internalRemoved.push(...stripped.removed.map((text) => ({ field, text })));
     }
     const text = stripped.text;
-    if (text.length > limit) { rejected.push({ field, reason: `longo demais (${text.length} > ${limit} caracteres)` }); return undefined; }
-    if (!allowUrl && URL_RE.test(text)) { rejected.push({ field, reason: "contém URL/endereço, proibido pela regra da marca" }); return undefined; }
+    if (text.length > limit) return reject(`longo demais (${text.length} > ${limit} caracteres)`, "formato");
+    if (!allowUrl && URL_RE.test(text)) return reject("contém URL/endereço, proibido pela regra da marca", "comercial_invalida");
     const claim = unsupported(text, ctx.source);
-    if (claim) { rejected.push({ field, reason: claim }); return undefined; }
-    if (field !== "caption" && producerInstruction(text)) { rejected.push({ field, reason: "é orientação de produção, não texto para o público" }); return undefined; }
+    if (claim) return reject(claim, rejectionClassOf(claim));
+    if (field !== "caption" && producerInstruction(text)) return reject("é orientação de produção, não texto para o público", "comercial_invalida");
     return text;
   };
   const single = (ctx.slides ?? 1) <= 1;
@@ -298,8 +357,15 @@ export function sanitizeAdvertisingCopy(raw: unknown, ctx: { source: string; ori
   const cta = single && typeof value.cta === "string" ? check("cta", clean(value.cta, 200), 60) : undefined;
   const captionText = clean(value.caption, 2600);
   const caption = captionText && norm(captionText) !== norm(ctx.originalCaption ?? "") ? check("caption", captionText, 2200) : undefined;
-  const extras = single && headline ? sanitizeExtras(value.extras, { ...ctx, allowUrl, taken: [headline, support, cta].filter((item): item is string => Boolean(item)) }, rejected, internalRemoved) : [];
-  return { ...(headline ? { headline } : {}), ...(support ? { support } : {}), ...(cta ? { cta } : {}), ...(caption ? { caption } : {}), ...(clean(value.rationale, 300) ? { rationale: clean(value.rationale, 300) } : {}), ...(extras.length ? { extras } : {}), rejected, ...(internalRemoved.length ? { internalRemoved } : {}) };
+  const extras = single && headline ? sanitizeExtras(value.extras, { ...ctx, allowUrl, taken: [headline, support, cta].filter((item): item is string => Boolean(item)) }, rejected, internalRemoved, normalized) : [];
+  // Sem título aprovado, os complementares não são conferidos — e não somem calados: cada um fica registrado.
+  if (single && !headline && Array.isArray(value.extras)) {
+    for (const item of value.extras as Array<Record<string, unknown>>) {
+      const text = String(item?.text ?? "").replace(/\s+/g, " ").trim();
+      if (text) rejected.push({ field: "extra", reason: `"${text.slice(0, 60)}": o título do Diretor foi descartado — vale o texto da pauta, sem este complementar`, class: "formato", text, ...(item?.essential === true ? { essential: true } : {}) });
+    }
+  }
+  return { ...(headline ? { headline } : {}), ...(support ? { support } : {}), ...(cta ? { cta } : {}), ...(caption ? { caption } : {}), ...(clean(value.rationale, 300) ? { rationale: clean(value.rationale, 300) } : {}), ...(extras.length ? { extras } : {}), rejected, ...(internalRemoved.length ? { internalRemoved } : {}), ...(normalized.length ? { normalized } : {}) };
 }
 
 /**
@@ -309,38 +375,72 @@ export function sanitizeAdvertisingCopy(raw: unknown, ctx: { source: string; ori
  * conceito ("Coleção 01") não é afirmação comercial — ranking nunca é. Informação comercial não tem exceção nenhuma.
  */
 export function sanitizeExtras(raw: unknown, ctx: { source: string; allowUrl?: boolean; requiredTexts?: readonly string[]; taken?: readonly string[] },
-  rejected: AdvertisingCopy["rejected"] = [], internalRemoved: NonNullable<AdvertisingCopy["internalRemoved"]> = []): DeclaredExtra[] {
+  rejected: AdvertisingCopy["rejected"] = [], internalRemoved: NonNullable<AdvertisingCopy["internalRemoved"]> = [], normalized: NonNullable<AdvertisingCopy["normalized"]> = []): DeclaredExtra[] {
   const list = Array.isArray(raw) ? raw : [];
   const out: DeclaredExtra[] = [];
   const seen = new Set((ctx.taken ?? []).map((item) => norm(item).replace(/[^a-z0-9]+/g, " ").trim()));
+  const tooLong = (text: string) => text.length > EXTRA_MAX_CHARS || text.split(" ").length > EXTRA_MAX_WORDS;
   for (const item of list) {
     const value = item as Record<string, unknown> | undefined;
     const text = String(value?.text ?? "").replace(/\s+/g, " ").trim();
     if (!text) continue;
-    const kind = (EXTRA_KINDS as readonly string[]).includes(String(value?.kind)) ? String(value?.kind) as ExtraKind : undefined;
+    let kind = (EXTRA_KINDS as readonly string[]).includes(String(value?.kind)) ? String(value?.kind) as ExtraKind : undefined;
     const purpose = String(value?.purpose ?? "").replace(/\s+/g, " ").trim().slice(0, 160);
     const source = value?.source === "cliente" ? "cliente" as const : "diretor" as const;
-    const reject = (reason: string) => { rejected.push({ field: "extra", reason: `"${text.slice(0, 60)}": ${reason}` }); };
-    if (out.length >= MAX_EXTRAS) { reject(`além do limite de ${MAX_EXTRAS} textos complementares`); continue; }
-    if (!kind) { reject("tipo não declarado (selo_editorial, chamada_secundaria, tipografico ou informacao_comercial)"); continue; }
+    const essential = value?.essential === true;
+    const reject = (reason: string, cls: RejectionClass) => { rejected.push({ field: "extra", reason: `"${text.slice(0, 60)}": ${reason}`, class: cls, text, ...(essential ? { essential } : {}) }); };
+    if (out.length >= MAX_EXTRAS) { reject(`além do limite de ${MAX_EXTRAS} textos complementares`, "formato"); continue; }
+    if (!kind) { reject(`tipo não declarado (${EXTRA_KINDS.join(", ")})`, "formato"); continue; }
     const stripped = stripInternalNotices(text, ctx.requiredTexts ?? []);
     if (stripped.removed.length) {
-      if (!stripped.text) { reject("instrução interna do motor, não texto para o consumidor"); continue; }
+      if (!stripped.text) { reject("instrução interna do motor, não texto para o consumidor", "comercial_invalida"); continue; }
       internalRemoved.push(...stripped.removed.map((part) => ({ field: "extra" as const, text: part })));
     }
     const kept = stripped.text;
-    if (kept.length > 40 || kept.split(" ").length > 6) { reject("longo demais para texto complementar (até 6 palavras / 40 caracteres)"); continue; }
-    if (!ctx.allowUrl && URL_RE.test(kept)) { reject("contém URL/endereço, proibido pela regra da marca"); continue; }
-    const plain = norm(kept);
-    if (RANKING_RE.test(plain)) { reject("ranking/superlativo sem comprovação"); continue; }
-    const editorial = kind === "selo_editorial" || kind === "tipografico";
-    const claim = unsupported(editorial ? plain.replace(EDITION_MARKER_RE, " ") : kept, ctx.source);
-    if (claim) { reject(claim); continue; }
-    if (producerInstruction(kept)) { reject("é orientação de produção, não texto para o público"); continue; }
-    const key = plain.replace(/[^a-z0-9]+/g, " ").trim();
+    // NORMALIZAÇÃO DE ESTRUTURA (sem mudar a intenção): uma lista escrita como texto único, longa demais para um
+    // complementar, vira lista de rótulos — cada rótulo é conferido sozinho, nos mesmos limites e travas.
+    let items = kind === "rotulos" ? splitLabelList(kept) : [];
+    if (kind === "rotulos" && !items.length) items = [kept];
+    if (kind !== "rotulos" && tooLong(kept)) {
+      const split = splitLabelList(kept);
+      if (split.length >= 2 && split.every((part) => !tooLong(part))) {
+        normalized.push({ field: "extra", from: kept, to: split, reason: `lista escrita como texto único (${kept.length} caracteres) — separada em ${split.length} rótulos, mesma intenção` });
+        kind = "rotulos";
+        items = split;
+      }
+    }
+    const problemOf = (part: string, list: boolean): [string, RejectionClass] | undefined => {
+      if (tooLong(part)) return [list ? `rótulo "${part.slice(0, 40)}" longo demais (até ${EXTRA_MAX_WORDS} palavras / ${EXTRA_MAX_CHARS} caracteres)` : `longo demais para texto complementar (até ${EXTRA_MAX_WORDS} palavras / ${EXTRA_MAX_CHARS} caracteres)`, "formato"];
+      if (!ctx.allowUrl && URL_RE.test(part)) return ["contém URL/endereço, proibido pela regra da marca", "comercial_invalida"];
+      const plain = norm(part);
+      if (RANKING_RE.test(plain)) return ["ranking/superlativo sem comprovação", "comercial_invalida"];
+      const editorial = kind === "selo_editorial" || kind === "tipografico";
+      const claim = unsupported(editorial ? plain.replace(EDITION_MARKER_RE, " ") : part, ctx.source);
+      if (claim) return [list ? `rótulo "${part.slice(0, 40)}": ${claim}` : claim, rejectionClassOf(claim)];
+      if (producerInstruction(part)) return ["é orientação de produção, não texto para o público", "comercial_invalida"];
+      // Lista não é atalho para nome novo: cada rótulo tem respaldo na pauta ou nos fatos.
+      const loose = list ? ungroundedLabelWord(part, ctx.source) : undefined;
+      if (loose) return [`rótulo "${part.slice(0, 40)}" sem respaldo na pauta nem nos fatos ("${loose}")`, "nao_comprovada"];
+      return undefined;
+    };
+    if (kind === "rotulos") {
+      // A lista vale inteira ou não vale: tirar um rótulo mudaria o sentido (3 de 4 lojas) — o motivo fica registrado.
+      if (items.length > LIST_MAX_ITEMS) { reject(`lista com ${items.length} rótulos (até ${LIST_MAX_ITEMS})`, "formato"); continue; }
+      if (items.join("").length > LIST_MAX_CHARS) { reject(`lista longa demais (${items.join("").length} > ${LIST_MAX_CHARS} caracteres somados)`, "formato"); continue; }
+      const problem = items.map((part) => problemOf(part, true)).find(Boolean);
+      if (problem) { reject(problem[0], problem[1]); continue; }
+      const key = items.map((part) => norm(part).replace(/[^a-z0-9]+/g, " ").trim()).join(" | ");
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ text: items.join(" · "), kind, items, ...(purpose ? { purpose } : {}), source, ...(essential ? { essential } : {}) });
+      continue;
+    }
+    const problem = problemOf(kept, false);
+    if (problem) { reject(problem[0], problem[1]); continue; }
+    const key = norm(kept).replace(/[^a-z0-9]+/g, " ").trim();
     if (seen.has(key)) continue;
     seen.add(key);
-    out.push({ text: kept, kind, ...(purpose ? { purpose } : {}), source });
+    out.push({ text: kept, kind, ...(purpose ? { purpose } : {}), source, ...(essential ? { essential } : {}) });
   }
   return out;
 }

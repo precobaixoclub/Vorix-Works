@@ -94,18 +94,26 @@ export function claudeLimitState(message, now = Date.now()) {
   return { blockedUntil: new Date(until).toISOString(), message: "Cota da assinatura do Claude do servidor esgotada", source: "claude-cli", recordedAt: new Date(now).toISOString() };
 }
 
-export function createServerClaude({ budget = relayBudget(), ask, now = () => Date.now(), env = process.env, recordQuota } = {}) {
-  let calls = 0;
+/**
+ * ORÇAMENTO POR EXECUÇÃO DE PEÇA (09/12/2026, rodada das 18:15 de 08/12): o piloto produz as 4 marcas no MESMO processo
+ * (2 pares em paralelo) e o contador era um só — a CMKV encontrou o orçamento gasto pelas outras marcas (Diretor feito,
+ * designer barrado) e a PBC ficou sem a chamada da revisão. O limite continua o mesmo POR EXECUÇÃO (VORIX_AI_MAX_CALLS);
+ * `scope()` diz de qual execução é a chamada (a marca do contexto assíncrono). Sem escopo: um contador só, como antes.
+ */
+export function createServerClaude({ budget = relayBudget(), ask, now = () => Date.now(), env = process.env, recordQuota, scope = () => undefined } = {}) {
+  const counters = new Map();
+  const used = () => counters.get(scope() ?? "") ?? 0;
   const log = [];
   const charge = (step) => {
+    const calls = used();
     if (calls >= budget.maxCalls) throw new Error(`ORCAMENTO_IA: limite de ${budget.maxCalls} chamadas da execução atingido — etapa "${step}" não executada`);
-    calls += 1;
-    return `${String(calls).padStart(2, "0")}-${slug(step)}`;
+    counters.set(scope() ?? "", calls + 1);
+    return `${String(calls + 1).padStart(2, "0")}-${slug(step)}`;
   };
   return {
     server: true,
-    get calls() { return calls; },
-    get remaining() { return Math.max(0, budget.maxCalls - calls); },
+    get calls() { return used(); },
+    get remaining() { return Math.max(0, budget.maxCalls - used()); },
     log,
     /** Sessão do designer no contêiner: conta no mesmo orçamento (a chamada em si é do designerContainerSession). */
     spend(step) { return charge(step); },

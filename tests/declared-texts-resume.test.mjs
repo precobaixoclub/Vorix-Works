@@ -27,9 +27,9 @@ test("o copy do Diretor declara os complementares (schema estrito, tipos fechado
   for (const schema of [advertisingCopySchema, advertisingCopyWithCtaSchema]) {
     assert.ok(schema.required.includes("extras"));
     assert.deepEqual(schema.properties.extras.items.properties.kind.enum, [...EXTRA_KINDS]);
-    assert.deepEqual(schema.properties.extras.items.required, ["text", "kind", "purpose"]);
+    assert.deepEqual(schema.properties.extras.items.required, ["text", "kind", "purpose", "essential"]);
   }
-  assert.deepEqual([...EXTRA_KINDS], ["selo_editorial", "chamada_secundaria", "tipografico", "informacao_comercial"]);
+  assert.deepEqual([...EXTRA_KINDS], ["selo_editorial", "chamada_secundaria", "tipografico", "informacao_comercial", "rotulos"]);
 });
 
 test("a instrução ao Diretor dá autonomia (selo, chamada secundária, tipografia) e exige declarar todo texto visível", () => {
@@ -158,8 +158,8 @@ test("o enquadramento protege também as palavras dos complementares", () => {
 
 test("o revisor lê os complementares no contrato; o designer os recebe como opcionais", () => {
   const contract = buildCreativeContract({ idea: { title: "t", keyMessage: "m" }, mode: "physical_product", format: "single_image", screens: [{ headline: "Sua marca", body: "apoio", cta: "chamada", extras: [{ text: "COLEÇÃO 01", kind: "selo_editorial", purpose: "edição", source: "cliente" }], copySource: "diretor" }] });
-  assert.match(contractBrief(contract), /complementares declarados \(texto aprovado\): selo editorial "COLEÇÃO 01" \(edição\)/);
-  assert.match(designPackage({ contractText: "x", copy: { headline: "A", extras: [{ text: "Drop 02", kind: "tipografico" }] }, compact: true }), /complementares declarados \(opcionais, exatamente assim\): tipografico "Drop 02"/);
+  assert.match(contractBrief(contract), /complementares declarados \(texto aprovado\): selo editorial \[opcional\] \(edição\) "COLEÇÃO 01"/);
+  assert.match(designPackage({ contractText: "x", copy: { headline: "A", extras: [{ text: "Drop 02", kind: "tipografico" }] }, compact: true }), /complementares declarados \(exatamente assim\): elemento tipográfico \[opcional\] "Drop 02"/);
 });
 
 // ------------------------------------------------------------------ retomada gravada

@@ -59,6 +59,17 @@ test("essencial declarado que a captura não mostra: recusa (nada é inventado);
   assert.equal(found[1].box, undefined);
 });
 
+test("rótulo do botão com a 1ª palavra perdida pelo OCR (leitura REAL: \"Ver\" confiança 50, \"de\" curta) ainda é localizado; 1 palavra de 3 não basta", () => {
+  // tesseract psm 7 no recorte 3× do botão da S1 (servidor, 09/12): Ver(50) lista(96) de(97) presentes(83) → sobram 2 palavras.
+  const element = { x: 1450, y: 1029, w: 424, h: 86, scale: 3 };
+  const words = [...fixture.words, ...controlWords([element], [[{ word: "lista", x: 260, y: 90, w: 120, h: 60 }, { word: "presentes", x: 470, y: 90, w: 280, h: 60 }]])];
+  const found = essentialOnCapture(["Ver lista de presentes"], words);
+  assert.ok(found[0].box, "lista + presentes = 2 de 3 palavras em ordem");
+  assert.ok(found[0].box.x >= 1450 && found[0].box.y >= 1029);
+  const one = essentialOnCapture(["Ver lista de presentes"], [...fixture.words, ...controlWords([element], [[{ word: "presentes", x: 470, y: 90, w: 280, h: 60 }]])]);
+  assert.equal(one[0].box, undefined, "1 palavra de 3 não prova a frase");
+});
+
 test("controle da interface nunca fica partido pela borda do trecho", () => {
   const element = fixture.elements[0];
   const plan = L.planScreenInsert({ capture, viewport: { w: 700, h: 420 }, region: { x: element.x / capture.width - 0.05, y: (element.y + element.h / 2) / capture.height - 0.3, w: 0.45, h: 0.3 }, words: fixture.words, elements: fixture.elements });

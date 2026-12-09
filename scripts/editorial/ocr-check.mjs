@@ -108,12 +108,16 @@ export function locatePhrase(boxes, phrase) {
   if (!wanted.length || !Array.isArray(boxes) || !boxes.length) return undefined;
   const near = (a, b) => a === b || close(a, b) || (b.length >= 5 && a.startsWith(b.slice(0, -1)) && a.length <= b.length + 1);
   let best;
+  // A sequência pode começar por QUALQUER palavra da frase (09/12/2026, RA-NOVA-2026-040: o OCR do botão leu "Ver" com
+  // confiança 50 < 55 e a frase "Ver lista de presentes" sumiu inteira, embora "lista presentes" estivesse lá). O mínimo de
+  // 60% das palavras, em ordem e na mesma linha, continua valendo.
   for (const [index, first] of boxes.entries()) {
-    if (!near(first.word, wanted[0])) continue;
+    const start = wanted.findIndex((word) => near(first.word, word));
+    if (start < 0 || start > wanted.length - Math.ceil(wanted.length * 0.6)) continue;
     let box = { x: first.x, y: first.y, w: first.w, h: first.h };
     let hits = 1;
     let cursor = index;
-    for (const word of wanted.slice(1)) {
+    for (const word of wanted.slice(start + 1)) {
       const nextIndex = boxes.findIndex((candidate, at) => at > cursor && at <= cursor + 3 && near(candidate.word, word) && Math.abs(candidate.y + candidate.h / 2 - (box.y + box.h / 2)) < Math.max(box.h, candidate.h) * 2.2);
       if (nextIndex < 0) continue;
       const next = boxes[nextIndex];

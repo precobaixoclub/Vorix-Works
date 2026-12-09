@@ -543,10 +543,14 @@ function registeredFactsFrom(identity) {
     ...list(identity.businessDescription).map((fact) => ({ fact, field: "o que a empresa faz" })),
     ...list(identity.productsOrServices).map((fact) => ({ fact, field: "produto/serviço" })),
     ...list(identity.differentiators).map((fact) => ({ fact, field: "diferencial" })),
+    // PERFIL COMERCIAL (09/12/2026, RA-NOVA-2026-040): o posicionamento cadastrado pela empresa ("…com destaque para a
+    // criação gratuita do site…") chegava ao Diretor mas não à conferência do texto. Entra por frase (o corte de 300
+    // caracteres perdia o fim do parágrafo), como o resto do cadastro: o que a própria empresa afirma sobre a oferta.
+    ...list(String(identity.positioning ?? "").split(/(?<=[.!?])\s+/)).map((fact) => ({ fact, field: "posicionamento" })),
   ];
   const seen = new Set();
   return facts.filter((item) => { const key = item.fact.toLowerCase(); if (seen.has(key)) return false; seen.add(key); return true; })
-    .map((item) => ({ fact: item.fact.slice(0, 300), source: "cadastro da empresa (Perfil da Marca)", field: item.field })).slice(0, 16);
+    .map((item) => ({ fact: item.fact.slice(0, 300), source: "cadastro da empresa (Perfil da Marca)", field: item.field })).slice(0, 20);
 }
 async function screenCatalogFor(captures, planned, idea) {
   const planIds = new Set(planned.plan.screens.flatMap((screen) => screen.transmitted.map((ref) => ref.id)));

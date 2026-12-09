@@ -1116,7 +1116,18 @@ export function cleanImageDirection(text, { palette = [], requiredTexts = [], de
       if (LAYOUT_SPEC.some((pattern) => pattern.test(sentence)) || PIXEL_COPY.test(sentence) || CATALOG_COPY.some((pattern) => pattern.test(sentence)) || internalNotice(sentence, requiredTexts)) { removed.push(sentence.trim().slice(0, 300)); continue; }
       if (declared && !NEGATED.test(sentence)) {
         const quotes = undeclaredQuotes(sentence, { declared: [...declared, ...requiredTexts], mentions, reproduces, print: printTexts });
-        if (quotes.length) { removed.push(sentence.trim().slice(0, 300)); undeclared.push(...quotes); continue; }
+        if (quotes.length) {
+          undeclared.push(...quotes);
+          // LIMPEZA CIRÚRGICA (09/12/2026, RA-NOVA-2026-040c): a frase que pede um texto não declarado E um texto aprovado
+          // (`a linha "<apoio descartado>" e, em seguida, a chamada "<CTA aprovado>" em rótulo rosewood…`) perdia junto o
+          // estilo e a relação da chamada aprovada. Agora sai só o trecho do texto não declarado (e a tipografia dele); o
+          // resto da frase fica. Frase que só pede texto não declarado continua saindo inteira.
+          const trimmed = withoutUndeclaredClauses(sentence, quotes, [...declared, ...requiredTexts, ...mentions]);
+          removed.push(sentence.trim().slice(0, 300));
+          if (!trimmed) continue;
+          normalized.push({ from: sentence.trim().slice(0, 300), to: trimmed.slice(0, 300), removed: quotes.map((item) => item.quote) });
+          sentence = trimmed;
+        }
       }
       // Hex da paleta vira o NOME da cor; hex fora da paleta sai quando já vem depois de uma palavra ("dourado #C9A227").
       out.push(sentence.replace(/(\p{L})?(\s*)\(?#([\da-f]{6})\)?/giu, (match, letter, space, hex) => {
@@ -1128,6 +1139,64 @@ export function cleanImageDirection(text, { palette = [], requiredTexts = [], de
     if (out.length) kept.push(out.join(" "));
   }
   return { text: kept.join("\n").replace(/[ \t]{2,}/g, " ").trim(), removed, undeclared, printTexts, normalized };
+}
+
+/**
+ * Trechos de uma frase SEM o texto não declarado: a frase é partida nos separadores de oração fora das aspas (vírgula,
+ * ponto e vírgula, dois-pontos, travessão); sai o trecho com a citação não declarada e, antes dele, a descrição tipográfica
+ * sem citação que só a ele se aplicava ("em letra serifada pequena"). Só vale quando sobra um texto APROVADO na frase —
+ * senão undefined (a frase inteira era sobre o texto retirado). Determinístico.
+ */
+export function withoutUndeclaredClauses(sentence, quotes = [], allowedTexts = []) {
+  const text = String(sentence ?? "");
+  const allowed = allowedTexts.map(plainText).filter(Boolean);
+  const bad = new Set(quotes.map((item) => plainText(item.quote)));
+  const quoted = (part) => [...part.matchAll(QUOTED)].map((match) => plainText(match[1] ?? match[2] ?? "")).filter(Boolean);
+  const keepsApproved = (part) => quoted(part).some((item) => !bad.has(item) && allowed.some((entry) => entry === item || entry.includes(item)));
+  const hasBad = (part) => quoted(part).some((item) => bad.has(item));
+  if (!keepsApproved(text)) return undefined;
+  const closer = { "\"": "\"", "“": "”", "«": "»" };
+  // Percorre fora das aspas: `cut(index)` decide onde partir.
+  const walk = (value, cut) => {
+    const pieces = [];
+    let start = 0, close = null;
+    for (let index = 0; index < value.length; index += 1) {
+      const char = value[index];
+      if (close) {
+        if (char !== close && !(close === "”" && char === "\"")) continue;
+        close = null;
+        const after = cut(value, index, true);
+        if (after) { pieces.push({ body: value.slice(start, index + 1), sep: after }); index += after.length; start = index + 1; }
+        continue;
+      }
+      if (closer[char]) { close = closer[char]; continue; }
+      const sep = cut(value, index, false);
+      if (sep) { pieces.push({ body: value.slice(start, index), sep }); index += sep.length - 1; start = index + 1; }
+    }
+    pieces.push({ body: value.slice(start), sep: "" });
+    return pieces;
+  };
+  // SUB-FRASES: a citação que termina em pontuação final seguida de maiúscula fecha uma sub-frase (`…: "Montem… publicar."
+  // Near the phone, …: "Casal fictício…"`). Sub-frase só com o texto retirado sai inteira (era toda sobre ele).
+  const subs = walk(text, (value, index, closing) => (closing && /[.!?]/.test(value[index - 1] ?? "") ? (/^\s+(?=\p{Lu})/u.exec(value.slice(index + 1))?.[0] ?? "") : ""));
+  const trimSub = (sub) => {
+    if (!hasBad(sub)) return sub;
+    if (!keepsApproved(sub)) return "";
+    // ORAÇÕES dentro da sub-frase: sai a que tem o texto retirado e, antes dela, a tipografia sem citação que era dele.
+    const parts = walk(sub, (value, index, closing) => (closing ? "" : /^(?:\s+e,\s+|,\s+e\s+|[,;:]\s+|\s+[—–]\s+)/.exec(value.slice(index))?.[0] ?? ""));
+    const drop = parts.map((part) => hasBad(part.body));
+    for (let index = 0; index < parts.length; index += 1) {
+      if (!drop[index]) continue;
+      for (let back = index - 1; back >= 0 && !drop[back] && !quoted(parts[back].body).length && TEXT_CUE.test(parts[back].body); back -= 1) drop[back] = true;
+    }
+    const kept = parts.filter((_, index) => !drop[index]);
+    return kept.map((part, index) => part.body + (index < kept.length - 1 ? part.sep : "")).join("")
+      .replace(/^\s*(?:e\s+|,\s*)?(?:em seguida|depois|logo abaixo|then|and)\s*,\s*/i, "").replace(/\s*,\s*$/, "").trim();
+  };
+  let out = subs.map((sub) => trimSub(sub.body)).filter(Boolean).join(" ").replace(/\s{2,}/g, " ").trim();
+  if (!keepsApproved(out) || hasBad(out) || out.length < 12) return undefined;
+  if (!/[.!?]["”»]?$/.test(out)) out = `${out}.`;
+  return out.charAt(0).toUpperCase() + out.slice(1);
 }
 
 /**

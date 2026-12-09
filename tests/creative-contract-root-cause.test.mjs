@@ -98,6 +98,32 @@ test("fidelidade comercial com ESCOPO: a família não basta — objeto, o que �
   assert.match(claim("Entrega garantida", "A estampa DTF tem garantia de 6 meses."), /outro objeto/);
 });
 
+test("equivalência na FONTE (RA-NOVA-2026-040/040c): 'monta antes de pagar' afirma a gratuidade do que vem antes — e só dele", async () => {
+  const { unsupportedClaim: claim, supportedPromiseFamilies } = await import("../dist/application/creative-engine/advertising-copy.js");
+  // Fato verificado REAL do inventário do Rumo ao Altar (origem site_publico), como chegou à fonte da conferência.
+  const fact = "O casal monta o site inteiro antes de pagar e só paga quando decide publicar.";
+  assert.deepEqual(supportedPromiseFamilies(fact), ["gratuidade"]);
+  // Os três textos reais descartados por engano (040, 040c e a tentativa bloqueada) passam a valer.
+  assert.equal(claim("Montem o site grátis e só paguem quando decidirem publicar.", fact), undefined);
+  assert.equal(claim("Monte o site de graça e só pague quando decidir publicar.", fact), undefined);
+  assert.equal(claim("História, fotos e o grande dia num só endereço. Crie grátis e só pague ao publicar.", `${fact}\nCriação gratuita do site.`), undefined);
+  // O benefício como o usuário o descreve — pelo fato verificado OU pelo posicionamento cadastrado (perfil comercial).
+  const benefit = "Criação gratuita do site, com pagamento somente quando o casal decidir ativar e publicar.";
+  assert.equal(claim(benefit, fact), undefined);
+  assert.equal(claim(benefit, "Valorizamos a transparência, com destaque para a criação gratuita do site e o recebimento de presentes via Pix sem comissão da plataforma."), undefined);
+  // O que a fonte diz ser pago continua barrado como gratuito; alcance maior também.
+  assert.match(claim("Publique grátis", fact), /a fonte diz ser pago/);
+  assert.match(claim("Monte e publique o site grátis", fact), /a fonte diz ser pago/);
+  assert.ok(claim("Tudo grátis para sempre", fact));
+  // Outro objeto não é liberado pela equivalência ("monta o site" ≠ "presentes").
+  assert.match(claim("Lista de presentes grátis", fact), /outro objeto/);
+  // Equivalência só vale na FONTE: o texto não ganha gratuidade escrevendo "antes de pagar" sem fonte.
+  assert.deepEqual(supportedPromiseFamilies("Pauta sem preço."), []);
+  assert.match(claim("Monte o site grátis", "Pauta sem preço."), /gratuidade/);
+  // Números/preços continuam conferidos à parte.
+  assert.match(claim("Monte o site grátis e publique por R$ 49", fact), /r\$ 49/i);
+});
+
 test("contrato: tela real obrigatória vem da pauta (frase afirmativa), do mustShow ou da encenação — nunca da frase condicional", () => {
   const fromPauta = mandatoryAssets({ idea: ideaSoftware, mode: "software", direction: { staging: { screenUse: "none" } }, screensAvailable: true });
   const screen = fromPauta.find((item) => item.kind === "real_capture");

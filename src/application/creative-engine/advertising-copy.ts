@@ -205,8 +205,17 @@ const NUMBER_RE = /(?:r\$\s?)?\d+(?:[.,]\d+)*\s?(?:%|x\b|vezes\b|dias?\b|horas?\
  * mesmo sentido; ela pode aparecer quando a fonte (pauta + fatos verificados) afirma QUALQUER forma da mesma família.
  * Continua proibido o que a fonte não diz (nenhuma família nova é liberada por equivalência).
  */
-const PROMISE_FAMILIES: Array<{ name: string; re: RegExp }> = [
-  { name: "gratuidade", re: /\b(gratis|gratuit\w*|sem custo\w*|custo zero|de graca|sem pagar nada|nao paga(?:m)? nada)\b/g },
+/*
+ * EQUIVALÊNCIA NA FONTE (09/12/2026, RA-NOVA-2026-040/040c): o inventário verificado dizia "O casal monta o site inteiro
+ * antes de pagar e só paga quando decide publicar" e o texto "Montem o site grátis e só paguem quando decidirem publicar"
+ * era descartado como "gratuidade fora da pauta". Fazer algo ANTES DE PAGAR é fazê-lo sem custo: na FONTE, "antes de
+ * pagar/do pagamento" afirma a gratuidade do que vem antes (o objeto continua conferido). Só a fonte ganha a equivalência —
+ * o texto continua conferido pelas mesmas palavras, e o que a fonte diz ser pago ("só paga quando decide publicar") segue
+ * barrado como gratuito.
+ */
+const PROMISE_FAMILIES: Array<{ name: string; re: RegExp; sourceRe?: RegExp }> = [
+  { name: "gratuidade", re: /\b(gratis|gratuit\w*|sem custo\w*|custo zero|de graca|sem pagar nada|nao paga(?:m)? nada)\b/g,
+    sourceRe: /\b(gratis|gratuit\w*|sem custo\w*|custo zero|de graca|sem pagar nada|nao paga(?:m)? nada|antes de pagar|antes do pagamento)\b/g },
   { name: "garantia", re: /\b(garantid\w*|garante\w*|garantia\w*)\b/g },
   { name: "totalidade", re: /\b100\s?%/g },
   { name: "liderança", re: /\b(o melhor do (?:brasil|mercado)|lider\w* de mercado|numero 1 do (?:brasil|mercado))\b/g },
@@ -219,7 +228,7 @@ export const unsupportedClaim = (text: string, source: string): string | undefin
 /** Famílias de promessa que a FONTE afirma (pauta + fatos verificados): o que o texto pode dizer com qualquer palavra da família. */
 export function supportedPromiseFamilies(source: string): string[] {
   const src = norm(source);
-  return PROMISE_FAMILIES.filter((family) => (src.match(family.re) ?? []).length > 0).map((family) => family.name);
+  return PROMISE_FAMILIES.filter((family) => (src.match(family.sourceRe ?? family.re) ?? []).length > 0).map((family) => family.name);
 }
 
 /*
@@ -278,10 +287,10 @@ function paidKeys(source: string): Set<string> {
 }
 
 /** Promessa do texto sem respaldo NO MESMO SENTIDO, CONDIÇÃO E ALCANCE da fonte — motivo, ou undefined. */
-export function promiseScopeProblem(text: string, source: string, family: { name: string; re: RegExp }): string | undefined {
+export function promiseScopeProblem(text: string, source: string, family: { name: string; re: RegExp; sourceRe?: RegExp }): string | undefined {
   const inText = occurrences(text, family.re, 5);
   if (!inText.length) return undefined;
-  const inSource = occurrences(source, family.re, 6);
+  const inSource = occurrences(source, family.sourceRe ?? family.re, 6);
   if (!inSource.length) return `promessa (${family.name}) não está na pauta nem nos fatos verificados`;
   const paid = paidKeys(source);
   for (const claim of inText) {

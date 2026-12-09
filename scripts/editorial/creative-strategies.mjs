@@ -212,6 +212,17 @@ export function strategyBriefLines(offered, { evidence = [] } = {}) {
  * modelo). Sem notas de arte (revisão indisponível), a dimensão fica "sem medida" e não retém sozinha.
  */
 export const ART_MINIMUM = 7.0;
+/**
+ * CONSUMIDOR (09/12/2026): as âncoras do prompt definem ≤ 4 = "compromete" e 5–6 = "funciona, mas fraca". Retém só o que
+ * COMPROMETE: um item que decide a comunicação (entendimento, benefício, foco, produto) ≤ 4, ou a média abaixo de
+ * "funciona" (< 5). Um item médio isolado não retém (não é veto). Sem notas do consumidor, "sem medida".
+ * Reavaliação das peças gravadas (Sonnet, sem imagem nova): CMKV-030b e PBC-036c (aprovadas pelo cliente) tiraram 6,8–7,3
+ * e o RA-040c (5,0 do cliente) 6,8–7,0 — a média não separa a boa da mediana, e um mínimo de 6,5 cairia no ruído das
+ * aprovadas. Por isso o mínimo segue a âncora, não um número ajustado às peças.
+ */
+export const CONSUMER_MINIMUM = 5;
+export const CONSUMER_CRITICAL = ["entendimento", "beneficio", "foco", "produto"];
+export const CONSUMER_COMPROMISES = 4;
 export function approvalDimensions({ gate, review, env = process.env } = {}) {
   const artMin = Number.isFinite(Number(env.VORIX_ART_MIN)) && Number(env.VORIX_ART_MIN) > 0 ? Number(env.VORIX_ART_MIN) : ART_MINIMUM;
   const scores = review?.scores ?? {};
@@ -228,8 +239,13 @@ export function approvalDimensions({ gate, review, env = process.env } = {}) {
   const commercial = !commercialKnown ? { ok: commercialIssues.length === 0, measured: false, why: commercialIssues.length ? `problema comercial: ${commercialIssues[0].element}` : "sem notas comerciais (não medido)" }
     : { ok: !commercialIssues.length && (!has("pauta") || scores.pauta >= 7) && (!has("comunicacao") || scores.comunicacao >= 7) && (!has("persuasao") || scores.persuasao >= 6), measured: true,
       why: `pauta ${scores.pauta ?? "?"}, comunicação ${scores.comunicacao ?? "?"} (mín. 7), persuasão ${scores.persuasao ?? "?"} (mín. 6)${commercialIssues.length ? `; problema comercial: ${commercialIssues[0].element} — ${commercialIssues[0].problem}` : ""}` };
-  const failed = Object.entries({ técnica: technical, artística: artistic, criativa: creative, comercial: commercial }).filter(([, item]) => !item.ok).map(([name, item]) => `${name} (${item.why})`);
-  return { technical, artistic, creative, commercial, ok: failed.length === 0, failed, artMinimum: artMin };
+  const seen = review?.consumer;
+  const compromised = CONSUMER_CRITICAL.filter((key) => Number.isFinite(Number(seen?.scores?.[key])) && Number(seen.scores[key]) <= CONSUMER_COMPROMISES);
+  const consumer = !seen || !Number.isFinite(seen.mean) ? { ok: true, measured: false, why: "sem notas do consumidor (não medido)" }
+    : { ok: seen.mean >= CONSUMER_MINIMUM && !compromised.length, measured: true,
+      why: `consumidor ${seen.mean} (mínimo ${CONSUMER_MINIMUM})${compromised.length ? `; compromete: ${compromised.map((key) => `${key} ${seen.scores[key]}`).join(", ")}` : ""}${seen.weakest?.length ? `; mais fracos: ${seen.weakest.join(", ")}` : ""}` };
+  const failed = Object.entries({ técnica: technical, artística: artistic, criativa: creative, comercial: commercial, consumidor: consumer }).filter(([, item]) => !item.ok).map(([name, item]) => `${name} (${item.why})`);
+  return { technical, artistic, creative, commercial, consumer, ok: failed.length === 0, failed, artMinimum: artMin };
 }
 
 /** Schema do Diretor com o campo `strategy` (cópia) — só quando há escolha. */

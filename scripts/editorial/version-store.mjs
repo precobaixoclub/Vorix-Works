@@ -38,6 +38,7 @@ function reviewSummary(review) {
   if (!review) return null;
   const diagnosis = (review.diagnosis ?? []).slice(0, 12).map((item) => ({ element: String(item?.element ?? "").slice(0, 120), problem: String(item?.problem ?? "").slice(0, 300), severity: item?.severity, cause: item?.cause }));
   return { verdict: review.verdict, mean: review.mean ?? null, scores: review.scores ?? {}, art: review.art ? { mean: review.art.mean ?? null, scores: review.art.scores ?? {} } : null,
+    ...(review.consumer ? { consumer: { mean: review.consumer.mean ?? null, scores: review.consumer.scores ?? {} } } : {}),
     diagnosis, objective: (review.objective ?? []).length };
 }
 

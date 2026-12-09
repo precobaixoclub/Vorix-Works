@@ -609,6 +609,25 @@ export const ART_CRITERIA = {
   direcao_arte: "direção de arte (peça de agência × apresentação de sistema)", originalidade: "originalidade da solução visual", impacto: "impacto no feed (para o scroll)",
   tipografia: "tipografia profissional e hierarquia", equilibrio: "equilíbrio e aproveitamento do espaço", integracao: "integração entre os elementos (real, gerado, gráfico)",
 };
+/**
+ * PERSPECTIVA DO CONSUMIDOR (09/12/2026, investigação RAA): a revisão julgava a peça contra o contrato — execução fiel de um
+ * conceito fraco tirava nota alta (RA-040c: técnica 7,8 × cliente 5,0). Agora a mesma chamada dá notas como quem rola o
+ * feed, separadas das técnicas e das de arte. Não decidem o verdict da revisão; são conferidas em approvalDimensions.
+ */
+export const CONSUMER_CRITERIA = {
+  entendimento: "entendimento rápido", beneficio: "benefício claro", foco: "ponto focal", equilibrio: "equilíbrio", produto: "produto bem apresentado",
+  informacao: "quantidade de informação", marca: "marca integrada", interesse: "interesse", acabamento: "acabamento profissional",
+};
+/** Notas do consumidor (média, as mais baixas e a frase do revisor). */
+export function consumerScores(review) {
+  const scores = review?.consumer && typeof review.consumer === "object" ? review.consumer : undefined;
+  if (!scores) return undefined;
+  const values = Object.keys(CONSUMER_CRITERIA).map((key) => ({ key, label: CONSUMER_CRITERIA[key], value: Number(scores[key]) })).filter((item) => Number.isFinite(item.value));
+  if (!values.length) return undefined;
+  const mean = Math.round((values.reduce((sum, item) => sum + item.value, 0) / values.length) * 10) / 10;
+  const weakest = [...values].sort((a, b) => a.value - b.value).slice(0, 2).map((item) => `${item.label} (${item.value}/10)`);
+  return { scores: Object.fromEntries(values.map((item) => [item.key, item.value])), mean, weakest, critique: String(review.consumerCritique ?? "").slice(0, 400) };
+}
 /** Nota de arte abaixo deste alvo pede uma revisão de direção de arte (quando há orçamento). */
 export const ART_TARGET = 7.5;
 
@@ -685,14 +704,15 @@ export function sceneReviewV2(review, { skip = [], missingPhoto } = {}) {
   const invented = objective.filter((item) => item.code === "informacao_falsa");
   const summary = String(review.summary ?? "").slice(0, 300);
   const art = artScores(review);
+  const consumer = consumerScores(review);
   // Reprovação SÓ pelo que não pôde ser verificado (sem grave, sem erro objetivo, sem nota abaixo do padrão comprovados):
   // vale a régua escrita do próprio revisor ("reject se houver defeito grave, erro objetivo ou nota técnica abaixo de 6").
   const onlyUnverified = review.verdict === "reject" && unverified.length > 0 && !weak.length && !graves.length && !invented.length;
-  if ((review.verdict === "approve" || onlyUnverified) && !weak.length && !graves.length && !invented.length) return { verdict: "approve", scores, diagnosis, objective, summary, mean: Math.round(mean * 10) / 10, ...(art ? { art } : {}), ...(skip.length ? { skipped: skip } : {}), ...(unverified.length ? { unverified } : {}), ...(onlyUnverified ? { approvedDespiteUnverified: true } : {}) };
+  if ((review.verdict === "approve" || onlyUnverified) && !weak.length && !graves.length && !invented.length) return { verdict: "approve", scores, diagnosis, objective, summary, mean: Math.round(mean * 10) / 10, ...(art ? { art } : {}), ...(consumer ? { consumer } : {}), ...(skip.length ? { skipped: skip } : {}), ...(unverified.length ? { unverified } : {}), ...(onlyUnverified ? { approvedDespiteUnverified: true } : {}) };
   const localOnly = diagnosis.length && diagnosis.every((item) => ["ativo_real", "layout", "tipografia", "logo"].includes(item.stage));
   const message = `${weak.length ? `Abaixo do padrão em: ${weak.map((item) => `${item.label} (${item.value}/10)`).join(", ")}. ` : ""}${diagnosis.filter((item) => item.severity !== "leve").map((item) => `[${item.stage}] ${item.element}: ${item.problem}`).join(" | ")}${summary ? ` — ${summary}` : ""}`.slice(0, 600);
   return {
-    verdict: "reject", scores, diagnosis, objective, summary, mean: Math.round(mean * 10) / 10, ...(art ? { art } : {}), ...(unverified.length ? { unverified } : {}),
+    verdict: "reject", scores, diagnosis, objective, summary, mean: Math.round(mean * 10) / 10, ...(art ? { art } : {}), ...(consumer ? { consumer } : {}), ...(unverified.length ? { unverified } : {}),
     findings: invented.length
       ? [{ code: "INVENTED_DATA", message: `A cena desenhou dado que parece verificado e não vem da pauta/captura: ${invented.map((item) => item.detail).join(" ")}` }]
       : [{ code: localOnly ? "COMPOSITION_SCORE_LOW" : "QUALITY_SCORE_LOW", message: message || "Reprovada na revisão por critérios." }],

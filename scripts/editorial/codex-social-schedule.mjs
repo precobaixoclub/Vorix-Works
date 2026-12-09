@@ -12,7 +12,7 @@ import { codexLoginFailure, essentialToolProblems } from "./essential-tools.mjs"
 import { ocrTextBoxes, relevantCaptureWords } from "./capture-text.mjs";
 import { assetReadingLines, factLines, locatePhrase, ocrCheck, ocrLines, ocrReadVariants, ocrWordBoxes, pricesIn, wordsInRegion } from "./ocr-check.mjs";
 import { createAudit, createLedger, findInterrupted, interruptionKind, pruneAudit, pruneLedger, tokenBreakdown } from "./run-ledger.mjs";
-import { addToReviewQueue, aiReviewFromVerdict, applyLayoutPatch, ART_CRITERIA, changedParts, explainIssues, outcomeText, repeatedFailure, strategyOutcome, ART_TARGET, betterVersion, compareVersions, deterministicLayoutFix, layoutFingerprint, logoAdjustment, produceFreeScreen, produceScreen, productReviewPrompt, causeOf, REVIEW_CAUSES, REVIEW_CRITERIA, REVIEW_EVIDENCE, REVIEW_STAGES, reviewSkipIds, sceneReviewFromVerdict, screenApprovals, strategyKey, versionOf } from "./creative-pipeline.mjs";
+import { addToReviewQueue, aiReviewFromVerdict, applyLayoutPatch, ART_CRITERIA, CONSUMER_CRITERIA, changedParts, explainIssues, outcomeText, repeatedFailure, strategyOutcome, ART_TARGET, betterVersion, compareVersions, deterministicLayoutFix, layoutFingerprint, logoAdjustment, produceFreeScreen, produceScreen, productReviewPrompt, causeOf, REVIEW_CAUSES, REVIEW_CRITERIA, REVIEW_EVIDENCE, REVIEW_STAGES, reviewSkipIds, sceneReviewFromVerdict, screenApprovals, strategyKey, versionOf } from "./creative-pipeline.mjs";
 import { buildCreativeContract, commercialFidelityLines, contractBrief, requiresRealScreen } from "./creative-contract.mjs";
 import { excellenceLine, sceneReviewPrompt } from "./scene-review-prompt.mjs";
 import { imageLeanArgs, leanArgs } from "./codex-lean.mjs";
@@ -595,6 +595,10 @@ sceneReviewSchemaV2.required.push("captionChoice", "captionReason");
 sceneReviewSchemaV2.properties.art = { type: "object", additionalProperties: false, required: Object.keys(ART_CRITERIA), properties: Object.fromEntries(Object.keys(ART_CRITERIA).map((key) => [key, SCORE])) };
 sceneReviewSchemaV2.properties.artCritique = { type: "string" };
 sceneReviewSchemaV2.required.push("art", "artCritique");
+// Perspectiva do CONSUMIDOR (09/12/2026) — notas separadas das técnicas e das de arte (ver creative-pipeline.mjs#CONSUMER_CRITERIA).
+sceneReviewSchemaV2.properties.consumer = { type: "object", additionalProperties: false, required: Object.keys(CONSUMER_CRITERIA), properties: Object.fromEntries(Object.keys(CONSUMER_CRITERIA).map((key) => [key, SCORE])) };
+sceneReviewSchemaV2.properties.consumerCritique = { type: "string" };
+sceneReviewSchemaV2.required.push("consumer", "consumerCritique");
 /**
  * Peça SEM foto gerada (06/12/2026, prova 028d): "fotografia" saía da média mas continuava pedida — o revisor dava nota
  * à captura de tela como se fosse foto. Agora o critério nem é pedido quando não se aplica.
@@ -1687,8 +1691,8 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
       if (proposedCaption && rawReview?.captionChoice) review.caption = { choice: rawReview.captionChoice === "proposta" ? "proposta" : "original", reason: String(rawReview.captionReason ?? "").slice(0, 300) };
       operations.push({ step: "revisão visual da cena", operation: "ai_review", engine: AI_ENGINE, model: providerLabel(SCENE_REVIEW_ENGINE), inputs: capturePreview ? ["prévia da arte", "trecho real da tela"] : ["prévia da arte"], durationMs: Date.now() - started,
         outcome: review.verdict === "approve" ? "ok" : review.verdict === "reject" ? "rejected" : "failed",
-        detail: `${review.mean !== undefined ? `média ${review.mean}` : ""}${review.art ? ` · arte ${review.art.mean}` : ""}${review.diagnosis?.length ? ` · ${review.diagnosis.filter((item) => item.severity !== "leve").map((item) => `[${item.stage}] ${item.element}: ${item.problem}`).join(" | ")}` : ""}${review.summary ? ` · ${review.summary}` : ""}`.slice(0, 600),
-        ...(review.diagnosis?.length ? { diagnosis: review.diagnosis } : {}), ...(review.scores ? { criteria: review.scores } : {}), ...(review.art ? { art: review.art } : {}) });
+        detail: `${review.mean !== undefined ? `média ${review.mean}` : ""}${review.art ? ` · arte ${review.art.mean}` : ""}${review.consumer ? ` · consumidor ${review.consumer.mean}` : ""}${review.diagnosis?.length ? ` · ${review.diagnosis.filter((item) => item.severity !== "leve").map((item) => `[${item.stage}] ${item.element}: ${item.problem}`).join(" | ")}` : ""}${review.summary ? ` · ${review.summary}` : ""}`.slice(0, 600),
+        ...(review.diagnosis?.length ? { diagnosis: review.diagnosis } : {}), ...(review.scores ? { criteria: review.scores } : {}), ...(review.art ? { art: review.art } : {}), ...(review.consumer ? { consumer: review.consumer } : {}) });
       return review;
     };
     const final = [];
@@ -3125,7 +3129,7 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
         const review = result.sceneReview ?? result.generation?.sceneReview;
         const dims = review ? approvalDimensions({ gate: result.gate, review }) : undefined;
         if (dims) operations.push({ step: `tela ${i + 1}`, operation: "quality_dimensions", engine: "piloto (sem IA)", outcome: dims.ok ? "ok" : "rejected",
-          detail: `técnica: ${dims.technical.ok ? "ok" : "não"} (${dims.technical.why}) · artística: ${dims.artistic.ok ? "ok" : "não"} (${dims.artistic.why}) · criativa: ${dims.creative.ok ? "ok" : "não"} (${dims.creative.why}) · comercial: ${dims.commercial.ok ? "ok" : "não"} (${dims.commercial.why})`.slice(0, 600) });
+          detail: `técnica: ${dims.technical.ok ? "ok" : "não"} (${dims.technical.why}) · artística: ${dims.artistic.ok ? "ok" : "não"} (${dims.artistic.why}) · criativa: ${dims.creative.ok ? "ok" : "não"} (${dims.creative.why}) · comercial: ${dims.commercial.ok ? "ok" : "não"} (${dims.commercial.why}) · consumidor: ${dims.consumer.ok ? "ok" : "não"} (${dims.consumer.why})`.slice(0, 700) });
         if (dims && !dims.ok) {
           await audit.composition({ label: `tela${i + 1}-melhor-versao-retida`, image: result.image, preview: result.preview, meta: { screen: i + 1, stage: "retida por qualidade mínima", failures: dims.failed } }).catch(() => undefined);
           result = { ...result, ok: false, reason: `QUALIDADE_MINIMA: ${dims.failed.join("; ")} — melhor versão preservada no registro da execução, sem aprovação automática` };

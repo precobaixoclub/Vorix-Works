@@ -77,3 +77,64 @@ test("D4 memória aprende com o EXCESSO (não só com a ausência); cor carregad
   assert.deepEqual(interpretRejection("as cores ficaram muito carregadas").categories, ["cores"]);
   assert.deepEqual(interpretRejection("a imagem ficou vazia").categories, ["imagem_vazia"]);
 });
+
+// ── G3 (D5/D6): revisão com duas perspectivas ───────────────────────────────────────────────────────────────────────────
+const reviewPrompt = await import("../scripts/editorial/scene-review-prompt.mjs");
+const { consumerScores, sceneReviewV2, CONSUMER_CRITERIA } = await import("../scripts/editorial/creative-pipeline.mjs");
+const { approvalDimensions, CONSUMER_MINIMUM } = await import("../scripts/editorial/creative-strategies.mjs");
+const { claudeArgs } = await import("../scripts/editorial/claude-ask.mjs");
+const REVIEWS = JSON.parse(readFileSync(new URL("./fixtures/melhoria-publicitaria/revisoes-reavaliacao-g3.json", import.meta.url), "utf8"));
+const promptInput = { contract: { objective: "vender", concept: { title: "Ideia" }, copy: { headline: "Título" } }, fullAd: { text: true }, captionLines: ["captionChoice: \"original\"."] };
+
+test("G3 prompt: as duas perspectivas, a pergunta do consumidor e o verdict entram uma vez; o texto antigo sai", () => {
+  const text = reviewPrompt.sceneReviewPrompt(promptInput);
+  for (const piece of [reviewPrompt.REVIEW_OPENING, reviewPrompt.REVIEW_CONSUMER, reviewPrompt.REVIEW_VERDICT, reviewPrompt.REVIEW_SEVERITY]) assert.equal(text.split(piece).length, 2);
+  for (const change of reviewPrompt.REVIEW_PROMPT_CHANGES.filter((item) => item.from)) assert.equal(text.includes(change.from), false);
+  for (const key of Object.keys(CONSUMER_CRITERIA)) assert.match(reviewPrompt.REVIEW_CONSUMER, new RegExp(`- ${key}:`));
+  assert.doesNotMatch(reviewPrompt.REVIEW_CONSUMER, /\b(máximo|no máximo|até \d)/i, "sem contagem arbitrária");
+});
+
+test("G3 prompt gravado → novo: desfazer as mudanças e reaplicar devolve exatamente o prompt novo; trecho ausente falha", () => {
+  const current = reviewPrompt.sceneReviewPrompt(promptInput);
+  let old = current;
+  for (const change of [...reviewPrompt.REVIEW_PROMPT_CHANGES].reverse()) old = change.from ? old.replace(change.to, () => change.from) : old.replace(`\n${change.insert}`, "");
+  assert.notEqual(old, current);
+  assert.equal(reviewPrompt.upgradeRecordedReviewPrompt(old), current);
+  assert.throws(() => reviewPrompt.upgradeRecordedReviewPrompt("prompt qualquer"), /não encontrado/);
+});
+
+test("G3 notas do consumidor (respostas reais da reavaliação): saem separadas da técnica e da arte, sem mudar o verdict", () => {
+  const raw = REVIEWS["pbc036c-novo-padrao-1"];
+  const consumer = consumerScores(raw);
+  assert.equal(consumer.mean, 6.9);
+  assert.deepEqual(Object.keys(consumer.scores), Object.keys(CONSUMER_CRITERIA));
+  const review = sceneReviewV2(raw);
+  assert.equal(review.verdict, "approve");
+  assert.equal(review.consumer.mean, 6.9);
+  assert.equal(review.mean, sceneReviewV2({ ...raw, consumer: undefined }).mean, "a média técnica não muda");
+  assert.equal(consumerScores({ criteria: {} }), undefined);
+});
+
+test("G3 dimensão do consumidor: CMKV/PBC aprovadas seguem; RA-040 (produto 2, entendimento 4) é retido; item médio isolado não veta", () => {
+  const dims = (raw) => approvalDimensions({ gate: { approved: true }, review: sceneReviewV2(raw), env: {} });
+  for (const key of ["cmkv030b-novo-padrao-3", "cmkv030b-novo-padrao-4", "pbc036c-novo-padrao-1", "pbc036c-novo-padrao-2"]) {
+    const result = dims(REVIEWS[key]);
+    assert.equal(result.consumer.ok, true, key);
+    assert.equal(result.consumer.measured, true);
+  }
+  const ra040 = approvalDimensions({ gate: { approved: true }, review: { verdict: "approve", consumer: consumerScores(REVIEWS["raa040-novo-padrao"]) }, env: {} });
+  assert.equal(ra040.consumer.ok, false);
+  assert.match(ra040.consumer.why, /compromete: entendimento 4, beneficio 4, produto 2/);
+  const one = { ...REVIEWS["pbc036c-novo-padrao-1"].consumer, equilibrio: 3 };
+  assert.equal(approvalDimensions({ review: { verdict: "approve", consumer: consumerScores({ consumer: one }) }, env: {} }).consumer.ok, true, "item que não decide a comunicação não veta");
+  const weak = Object.fromEntries(Object.keys(CONSUMER_CRITERIA).map((key) => [key, 5]));
+  assert.equal(approvalDimensions({ review: { verdict: "approve", consumer: consumerScores({ consumer: { ...weak, interesse: 4, acabamento: 4 } }) }, env: {} }).consumer.ok, false, `média < ${CONSUMER_MINIMUM}`);
+  assert.equal(approvalDimensions({ review: { verdict: "approve" }, env: {} }).consumer.measured, false);
+});
+
+test("G3 nível de raciocínio: --effort só quando pedido e válido (padrão do CLI inalterado)", () => {
+  const schema = { type: "object" };
+  assert.equal(claudeArgs({ schema }).includes("--effort"), false);
+  assert.deepEqual(claudeArgs({ schema, effort: "high", model: "sonnet" }).slice(-4), ["--effort", "high", "--model", "sonnet"]);
+  assert.equal(claudeArgs({ schema, effort: "turbo" }).includes("--effort"), false);
+});

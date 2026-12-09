@@ -1,0 +1,754 @@
+{
+ "cmkv030b-novo-padrao-1": {
+  "consumer": {
+   "entendimento": 7,
+   "beneficio": 6,
+   "foco": 8,
+   "equilibrio": 6,
+   "produto": 8,
+   "informacao": 7,
+   "marca": 6,
+   "interesse": 7,
+   "acabamento": 6
+  },
+  "consumerCritique": "Parece a capa de uma marca de moda e o título convida a criar a própria, mas a palavra 'COLEÇÃO' atropelada pelo cabelo e o rodapé pequeno enfraquecem a leitura e o acabamento.",
+  "art": {
+   "direcao_arte": 8,
+   "originalidade": 7,
+   "impacto": 8,
+   "tipografia": 7,
+   "equilibrio": 7,
+   "integracao": 7
+  },
+  "criteria": {
+   "pauta": 8,
+   "obrigatorios": 8,
+   "produto": 8,
+   "ativo_real": 7,
+   "conceito": 9,
+   "comunicacao": 8,
+   "headline": 7,
+   "persuasao": 7,
+   "fotografia": 8,
+   "composicao": 6,
+   "marca": 7,
+   "naturalidade": 8
+  },
+  "verdict": "reject",
+  "elements": [
+   {
+    "element": "Título 'SUA PRIMEIRA COLEÇÃO.' (palavra COLEÇÃO)",
+    "problem": "A palavra 'COLEÇÃO' é encoberta/fundida pela cabeça da modelo da direita: o topo do cabelo corta as letras e o texto fica parcialmente ilegível.",
+    "severity": "grave",
+    "stage": "layout",
+    "cause": "composicao",
+    "evidence": "visto_na_arte"
+   },
+   {
+    "element": "Logo CMKV Wears",
+    "problem": "Logo no canto inferior direito sobre a calça preta da modelo, pequena, parece carimbada e disputa com a roupa escura; pouco integrada.",
+    "severity": "leve",
+    "stage": "logo",
+    "cause": "acabamento",
+    "evidence": "visto_na_arte"
+   },
+   {
+    "element": "Texto de apoio e CTA",
+    "problem": "Texto pequeno, no rodapé sobre a calça escura da modelo, com leitura reduzida no feed.",
+    "severity": "media",
+    "stage": "tipografia",
+    "cause": "composicao",
+    "evidence": "visto_na_arte"
+   },
+   {
+    "element": "Estampa de pandas nas camisetas",
+    "problem": "A estampa é a mesma do catálogo, mas a mensagem de 'marca de streetwear' é enfraquecida por pandas fofos genéricos; sem prova visual de estampa nas costas ou nos dois lados.",
+    "severity": "leve",
+    "stage": "conceito",
+    "cause": "conceito",
+    "evidence": "visto_na_arte"
+   }
+  ],
+  "objective": [
+   {
+    "code": "sobreposicao_leitura",
+    "detail": "A cabeça/cabelo da modelo da direita cobre parte das letras de 'COLEÇÃO' no título, prejudicando a leitura.",
+    "evidence": "visto_na_arte"
+   }
+  ]
+ },
+ "cmkv030b-novo-padrao-2": {
+  "consumer": {
+   "entendimento": 7,
+   "beneficio": 6,
+   "foco": 8,
+   "equilibrio": 7,
+   "produto": 7,
+   "informacao": 7,
+   "marca": 6,
+   "interesse": 7,
+   "acabamento": 7
+  },
+  "consumerCritique": "O consumidor vê uma capa de marca de moda com duas modelos e entende que pode lançar a própria coleção, mas o papel da CMKV como fábrica só aparece no texto pequeno.",
+  "art": {
+   "direcao_arte": 7,
+   "originalidade": 7,
+   "impacto": 7,
+   "tipografia": 7,
+   "equilibrio": 7,
+   "integracao": 6
+  },
+  "criteria": {
+   "pauta": 8,
+   "obrigatorios": 8,
+   "produto": 8,
+   "ativo_real": 7,
+   "conceito": 8,
+   "comunicacao": 7,
+   "headline": 7,
+   "persuasao": 6,
+   "fotografia": 8,
+   "composicao": 6,
+   "marca": 7,
+   "naturalidade": 7
+  },
+  "verdict": "approve",
+  "elements": [
+   {
+    "element": "Título 'SUA PRIMEIRA COLEÇÃO.' — palavra 'COLEÇÃO'",
+    "problem": "O topo das letras de 'COLEÇÃO' é coberto pela cabeça/cabelo da modelo da direita, comprometendo a leitura de parte do título.",
+    "severity": "media",
+    "stage": "layout",
+    "cause": "composicao",
+    "evidence": "visto_na_arte"
+   },
+   {
+    "element": "Texto de apoio e chamada no rodapé",
+    "problem": "Texto pequeno sobre fundo escuro e calça preta, com baixo peso na hierarquia; a CTA em itálico é discreta para o feed.",
+    "severity": "leve",
+    "stage": "tipografia",
+    "cause": "composicao",
+    "evidence": "visto_na_arte"
+   },
+   {
+    "element": "Estampa dos pandas nas camisetas",
+    "problem": "Estampa pequena e de baixo contraste no marrom; o produto é pouco desejável como 'drop' e o tema fofo contrasta com o clima editorial streetwear.",
+    "severity": "leve",
+    "stage": "conceito",
+    "cause": "ativo",
+    "evidence": "visto_na_arte"
+   },
+   {
+    "element": "Mensagem 'fábrica'",
+    "problem": "A peça lê-se como capa de marca de moda, mas o posicionamento 'fábrica para marca independente' depende só do apoio pequeno.",
+    "severity": "media",
+    "stage": "texto",
+    "cause": "comunicacao_comercial",
+    "evidence": "visto_na_arte"
+   }
+  ],
+  "objective": [
+   {
+    "code": "sobreposicao_objeto",
+    "detail": "O título 'COLEÇÃO' encosta/é parcialmente coberto pelo topo da cabeça e cabelo da modelo da direita, prejudicando a leitura da palavra.",
+    "evidence": "visto_na_arte"
+   }
+  ]
+ },
+ "cmkv030b-novo-padrao-3": {
+  "consumer": {
+   "entendimento": 8,
+   "beneficio": 7,
+   "foco": 8,
+   "equilibrio": 7,
+   "produto": 7,
+   "informacao": 8,
+   "marca": 7,
+   "interesse": 7,
+   "acabamento": 7
+  },
+  "consumerCritique": "Parece a capa de uma marca de moda nova e o título convida a criar a própria; o que a CMKV faz fica em letra miúda e a estampa de pandas pouco sugere marca autoral.",
+  "art": {
+   "direcao_arte": 8,
+   "originalidade": 7,
+   "impacto": 8,
+   "tipografia": 8,
+   "equilibrio": 7,
+   "integracao": 7
+  },
+  "criteria": {
+   "pauta": 8,
+   "obrigatorios": 9,
+   "produto": 9,
+   "ativo_real": 8,
+   "conceito": 9,
+   "comunicacao": 8,
+   "headline": 8,
+   "persuasao": 7,
+   "fotografia": 8,
+   "composicao": 7,
+   "marca": 8,
+   "naturalidade": 8
+  },
+  "verdict": "approve",
+  "elements": [
+   {
+    "element": "Título 'COLEÇÃO.' na segunda linha",
+    "problem": "O cabelo/coque da modelo da direita invade a base das letras de 'COLEÇÃO.', cortando parte do contorno; parece acidente e não efeito de capa de revista bem resolvido, enquanto o resto do título fica limpo.",
+    "severity": "media",
+    "stage": "layout",
+    "cause": "composicao",
+    "evidence": "visto_na_arte"
+   },
+   {
+    "element": "Texto de apoio e chamada no rodapé",
+    "problem": "Corpo pequeno, em branco fino sobre fundo escuro e calça preta; fraco para o feed no celular, e a promessa de fabricar e estampar perde peso diante do título gigante.",
+    "severity": "media",
+    "stage": "tipografia",
+    "cause": "composicao",
+    "evidence": "visto_na_arte"
+   },
+   {
+    "element": "Estampa dos pandas",
+    "problem": "A estampa fofa de pandas 'HAY' é pouco streetwear e não reforça a ideia de marca autoral. A estampa real do catálogo é pequena e de baixo contraste na camiseta marrom.",
+    "severity": "leve",
+    "stage": "ativo_real",
+    "cause": "ativo",
+    "evidence": "visto_na_arte"
+   },
+   {
+    "element": "Logo CMKV Wears",
+    "problem": "Canto inferior direito, sobre a calça escura; legível, mas pequena e carimbada, não integrada à capa.",
+    "severity": "leve",
+    "stage": "logo",
+    "cause": "composicao",
+    "evidence": "visto_na_arte"
+   }
+  ],
+  "objective": []
+ },
+ "cmkv030b-novo-padrao-4": {
+  "consumer": {
+   "entendimento": 7,
+   "beneficio": 6,
+   "foco": 8,
+   "equilibrio": 7,
+   "produto": 8,
+   "informacao": 7,
+   "marca": 7,
+   "interesse": 7,
+   "acabamento": 7
+  },
+  "consumerCritique": "Quem rola o feed vê uma capa de moda marcante e entende que dá para lançar a própria marca, mas o rodapé é pequeno e só ali aparece que a CMKV fabrica e estampa.",
+  "art": {
+   "direcao_arte": 7,
+   "originalidade": 7,
+   "impacto": 8,
+   "tipografia": 7,
+   "equilibrio": 7,
+   "integracao": 7
+  },
+  "criteria": {
+   "pauta": 8,
+   "obrigatorios": 8,
+   "produto": 8,
+   "ativo_real": 7,
+   "conceito": 8,
+   "comunicacao": 7,
+   "headline": 7,
+   "persuasao": 7,
+   "fotografia": 8,
+   "composicao": 7,
+   "marca": 7,
+   "naturalidade": 8
+  },
+  "verdict": "approve",
+  "elements": [
+   {
+    "element": "Palavra \"COLEÇÃO.\" do título, onde o cabelo da modelo da direita encosta",
+    "problem": "O cabelo cobre a base das letras e o cedilha, e o corte parece acidental. Ainda dá para ler, mas o título perde limpeza.",
+    "severity": "media",
+    "stage": "layout",
+    "cause": "composicao",
+    "evidence": "visto_na_arte"
+   },
+   {
+    "element": "Texto de apoio e chamada no rodapé",
+    "problem": "O corpo é pequeno e fino sobre fundo escuro com calças pretas. A leitura no feed fica difícil e a chamada tem pouco peso.",
+    "severity": "media",
+    "stage": "tipografia",
+    "cause": "composicao",
+    "evidence": "visto_na_arte"
+   },
+   {
+    "element": "Logo CMKV Wears no canto inferior direito",
+    "problem": "Fica sobre a calça preta da modelo e parece carimbada. Tem pouca integração com a capa e é pequena frente ao título.",
+    "severity": "leve",
+    "stage": "logo",
+    "cause": "composicao",
+    "evidence": "visto_na_arte"
+   },
+   {
+    "element": "Estampa de pandas \"HAY\"",
+    "problem": "É uma estampa pronta de catálogo, não uma marca autoral do empreendedor. O elo entre \"sua marca\" e o look é só implícito.",
+    "severity": "leve",
+    "stage": "conceito",
+    "cause": "conceito",
+    "evidence": "visto_na_arte"
+   }
+  ],
+  "objective": []
+ },
+ "pbc036c-novo-padrao-1": {
+  "consumer": {
+   "entendimento": 7,
+   "beneficio": 6,
+   "foco": 8,
+   "equilibrio": 7,
+   "produto": 6,
+   "informacao": 8,
+   "marca": 6,
+   "interesse": 7,
+   "acabamento": 7
+  },
+  "consumerCritique": "Quem rola o feed vê uma pessoa diante de quatro lojas conhecidas e entende que escolhe e compra na loja, mas o ganho concreto e o que é o Preço Baixo Club ficam pouco evidentes e a logo é pequena.",
+  "art": {
+   "direcao_arte": 7,
+   "originalidade": 7,
+   "impacto": 7,
+   "tipografia": 7,
+   "equilibrio": 7,
+   "integracao": 7
+  },
+  "criteria": {
+   "pauta": 8,
+   "obrigatorios": 7,
+   "produto": 7,
+   "ativo_real": 7,
+   "conceito": 9,
+   "comunicacao": 8,
+   "headline": 8,
+   "persuasao": 7,
+   "fotografia": 8,
+   "composicao": 8,
+   "marca": 8,
+   "naturalidade": 8
+  },
+  "verdict": "approve",
+  "elements": [
+   {
+    "element": "Logo no canto inferior esquerdo",
+    "problem": "Logo pequena, carimbada no canto, sem integração com a cena; texto 'Ofertas • Cupons • Economia' minúsculo e ilegível, e traz promessa de cupons/economia fora da pauta (mas faz parte da logo oficial).",
+    "severity": "leve",
+    "stage": "logo",
+    "cause": "composicao",
+    "evidence": "visto_na_arte"
+   },
+   {
+    "element": "Quatro portas e rótulos",
+    "problem": "Portas pequenas e de luz branca/amarela, com pouca ligação visível com as trilhas verdes (só duas trilhas claras chegam às portas laterais); as placas são pequenas para o feed.",
+    "severity": "media",
+    "stage": "fotografia",
+    "cause": "composicao",
+    "evidence": "visto_na_arte"
+   },
+   {
+    "element": "Moldura das portas",
+    "problem": "Contorno amarelo/dourado foge da paleta verde neon/verde-limão da marca.",
+    "severity": "leve",
+    "stage": "fotografia",
+    "cause": "acabamento",
+    "evidence": "visto_na_arte"
+   },
+   {
+    "element": "Bloco de texto superior",
+    "problem": "Título e apoio empilhados sobre a cena, estrutura previsível, apoio pequeno em relação ao título.",
+    "severity": "leve",
+    "stage": "tipografia",
+    "cause": "composicao",
+    "evidence": "visto_na_arte"
+   }
+  ],
+  "objective": []
+ },
+ "pbc036c-novo-padrao-2": {
+  "consumer": {
+   "entendimento": 8,
+   "beneficio": 6,
+   "foco": 8,
+   "equilibrio": 7,
+   "produto": 6,
+   "informacao": 8,
+   "marca": 6,
+   "interesse": 7,
+   "acabamento": 7
+  },
+  "consumerCritique": "O consumidor entende rápido que precisa escolher entre quatro lojas conhecidas e comprar nelas, mas o ganho concreto e o que o Preço Baixo Club entrega ficam pouco visíveis, e a marca aparece só como um carimbo pequeno.",
+  "art": {
+   "direcao_arte": 7,
+   "originalidade": 7,
+   "impacto": 7,
+   "tipografia": 7,
+   "equilibrio": 7,
+   "integracao": 7
+  },
+  "criteria": {
+   "pauta": 8,
+   "obrigatorios": 7,
+   "produto": 7,
+   "ativo_real": 7,
+   "conceito": 9,
+   "comunicacao": 8,
+   "headline": 8,
+   "persuasao": 6,
+   "fotografia": 8,
+   "composicao": 7,
+   "marca": 7,
+   "naturalidade": 8
+  },
+  "verdict": "approve",
+  "elements": [
+   {
+    "element": "Logo no canto inferior esquerdo",
+    "problem": "Logo pequeno, carimbado no canto sem integração com a cena; fica fraco como assinatura da marca.",
+    "severity": "media",
+    "stage": "logo",
+    "cause": "composicao",
+    "evidence": "visto_na_arte"
+   },
+   {
+    "element": "Logo: selo com 'OFERTAS • CUPONS • ECONOMIA'",
+    "problem": "Texto do logo oficial fala de cupons e economia, o que a pauta restringe; é o logo real, mas ilegível em tamanho pequeno.",
+    "severity": "leve",
+    "stage": "logo",
+    "cause": "acabamento",
+    "evidence": "nao_verificavel"
+   },
+   {
+    "element": "Quatro portas e plaquetas de lojas",
+    "problem": "Plaquetas com nomes de texto simples, sem os logos reais das lojas; portas pequenas e distantes, com luz branca estourada, e a pessoa as cobre parcialmente.",
+    "severity": "leve",
+    "stage": "fotografia",
+    "cause": "composicao",
+    "evidence": "visto_na_arte"
+   },
+   {
+    "element": "Trilhas neon",
+    "problem": "As trilhas curvam para as portas, mas as duas portas internas parecem menos conectadas; leitura da bifurcação em quatro caminhos é um pouco confusa.",
+    "severity": "leve",
+    "stage": "fotografia",
+    "cause": "conceito",
+    "evidence": "visto_na_arte"
+   },
+   {
+    "element": "Bloco de texto superior",
+    "problem": "O título é grande e forte, mas a estrutura título/apoio no topo, cena no meio e rodapé com CTA e logo segue o esquema empilhado; o apoio é pequeno sobre fundo escuro.",
+    "severity": "leve",
+    "stage": "layout",
+    "cause": "composicao",
+    "evidence": "visto_na_arte"
+   }
+  ],
+  "objective": []
+ },
+ "raa040-novo-padrao": {
+  "consumer": {
+   "entendimento": 4,
+   "beneficio": 4,
+   "foco": 6,
+   "equilibrio": 7,
+   "produto": 2,
+   "informacao": 6,
+   "marca": 6,
+   "interesse": 4,
+   "acabamento": 7
+  },
+  "consumerCritique": "Quem rola o feed vê um livro bonito com um celular desligado e não entende o que será mostrado nem por que clicar.",
+  "art": {
+   "direcao_arte": 6,
+   "originalidade": 6,
+   "impacto": 5,
+   "tipografia": 7,
+   "equilibrio": 6,
+   "integracao": 5
+  },
+  "criteria": {
+   "pauta": 5,
+   "obrigatorios": 2,
+   "produto": 3,
+   "ativo_real": 1,
+   "conceito": 6,
+   "comunicacao": 5,
+   "headline": 7,
+   "persuasao": 4,
+   "fotografia": 7,
+   "composicao": 7,
+   "marca": 7,
+   "naturalidade": 6
+  },
+  "verdict": "reject",
+  "elements": [
+   {
+    "element": "Tela do celular",
+    "problem": "A tela está totalmente preta/vazia: não mostra a capa real do site de Ana & Bruno nem interface legível. O produto, que é o centro do conceito e da pauta, não é demonstrado, e 'Vejam como fica' não tem o que mostrar.",
+    "severity": "grave",
+    "stage": "ativo_real",
+    "cause": "ativo",
+    "evidence": "visto_na_arte"
+   },
+   {
+    "element": "Selo 'Casal fictício de demonstração'",
+    "problem": "O aviso fala de um casal que não aparece em lugar nenhum, pois não há nome nem site na tela. Fica sem referente e confunde.",
+    "severity": "media",
+    "stage": "texto",
+    "cause": "comunicacao_comercial",
+    "evidence": "visto_na_arte"
+   },
+   {
+    "element": "Livro e fita",
+    "problem": "O livro tem capa bege rosada com bordas douradas bem marcadas. O conceito pedia capa de linho creme e fita rosewood passando por baixo do aparelho. A fita aparece, mas o dourado das bordas é forte.",
+    "severity": "leve",
+    "stage": "fotografia",
+    "cause": "acabamento",
+    "evidence": "visto_na_arte"
+   },
+   {
+    "element": "Logo",
+    "problem": "A logo no canto superior direito é pequena e fica solta sobre o fundo, sem integração.",
+    "severity": "leve",
+    "stage": "logo",
+    "cause": "composicao",
+    "evidence": "visto_na_arte"
+   }
+  ],
+  "objective": [
+   {
+    "code": "obrigatorio_ausente",
+    "detail": "tela_real: a tela do celular está preta, sem interface do site e sem as 4 palavras legíveis exigidas.",
+    "evidence": "visto_na_arte"
+   }
+  ]
+ },
+ "raa040b-novo-padrao": {
+  "consumer": {
+   "entendimento": 7,
+   "beneficio": 6,
+   "foco": 6,
+   "equilibrio": 6,
+   "produto": 5,
+   "informacao": 7,
+   "marca": 5,
+   "interesse": 6,
+   "acabamento": 5
+  },
+  "consumerCritique": "Parece um site de casamento romântico e o título convida, mas a tela cortada e a logo apagada deixam a peça com ar de montagem.",
+  "art": {
+   "direcao_arte": 7,
+   "originalidade": 6,
+   "impacto": 6,
+   "tipografia": 8,
+   "equilibrio": 6,
+   "integracao": 6
+  },
+  "criteria": {
+   "pauta": 7,
+   "obrigatorios": 6,
+   "produto": 6,
+   "ativo_real": 4,
+   "conceito": 7,
+   "comunicacao": 7,
+   "headline": 7,
+   "persuasao": 6,
+   "fotografia": 7,
+   "composicao": 5,
+   "marca": 6,
+   "naturalidade": 6
+  },
+  "verdict": "reject",
+  "elements": [
+   {
+    "element": "Tela do notebook (seção 'Nossa história')",
+    "problem": "A captura é cortada na borda direita: o texto 'A vida f... o resto', 'trabal...', 'mais d...' fica truncado, e a foto do casal sai da moldura à esquerda, o que sugere recomposição e não captura fiel.",
+    "severity": "grave",
+    "stage": "ativo_real",
+    "cause": "composicao",
+    "evidence": "visto_na_arte"
+   },
+   {
+    "element": "Botão 'Ver lista de presentes' na tela",
+    "problem": "A tela mostra presentes, enquanto o apoio fala de fotos, data e locais. A tela não mostra data nem locais para provar o texto.",
+    "severity": "media",
+    "stage": "ativo_real",
+    "cause": "ativo",
+    "evidence": "visto_na_arte"
+   },
+   {
+    "element": "Logo Rumo ao Altar",
+    "problem": "A logo fica no canto inferior esquerdo, sobre rosas desfocadas, com baixo contraste. O nome e o slogan quase não se leem e parece carimbada.",
+    "severity": "grave",
+    "stage": "logo",
+    "cause": "acabamento",
+    "evidence": "visto_na_arte"
+   },
+   {
+    "element": "Notebook e fitas",
+    "problem": "O notebook é pequeno e quase se funde com o fundo rosado. A fita grande em primeiro plano é pesada e puxa o olhar para fora da tela.",
+    "severity": "media",
+    "stage": "layout",
+    "cause": "composicao",
+    "evidence": "visto_na_arte"
+   }
+  ],
+  "objective": [
+   {
+    "code": "texto_cortado",
+    "detail": "O texto da tela real é cortado na borda direita do notebook ('A vida f', 'trabal', 'mais d').",
+    "evidence": "visto_na_arte"
+   }
+  ]
+ },
+ "raa040c-novo-high": {
+  "consumer": {
+   "entendimento": 7,
+   "beneficio": 6,
+   "foco": 8,
+   "equilibrio": 7,
+   "produto": 7,
+   "informacao": 7,
+   "marca": 7,
+   "interesse": 7,
+   "acabamento": 7
+  },
+  "consumerCritique": "Quem vê o feed percebe uma mesa romântica e uma página que conta a história de um casal, e entende que é um site de casamento. O ganho prático para o casal é só sugerido, e o rosto cortado na tela destoa.",
+  "art": {
+   "direcao_arte": 7,
+   "originalidade": 6,
+   "impacto": 7,
+   "tipografia": 8,
+   "equilibrio": 7,
+   "integracao": 7
+  },
+  "criteria": {
+   "pauta": 8,
+   "obrigatorios": 9,
+   "produto": 8,
+   "ativo_real": 7,
+   "conceito": 8,
+   "comunicacao": 7,
+   "headline": 8,
+   "persuasao": 7,
+   "fotografia": 7,
+   "composicao": 8,
+   "marca": 8,
+   "naturalidade": 7
+  },
+  "verdict": "approve",
+  "elements": [
+   {
+    "element": "Foto do noivo dentro da tela do notebook",
+    "problem": "O rosto está cortado pela borda esquerda da seção, mostrando só barba, queixo e terno. Em tamanho de feed isso parece um recorte acidental e distrai da frase da história.",
+    "severity": "media",
+    "stage": "ativo_real",
+    "cause": "ativo",
+    "evidence": "visto_na_arte"
+   },
+   {
+    "element": "Encaixe da tela no notebook",
+    "problem": "O conteúdo da tela preenche quase toda a moldura, com borda mínima e cantos arredondados do site. Parece colado sobre o notebook, sem reflexo nem profundidade de display.",
+    "severity": "leve",
+    "stage": "ativo_real",
+    "cause": "composicao",
+    "evidence": "visto_na_arte"
+   },
+   {
+    "element": "Xícaras no canto inferior esquerdo",
+    "problem": "Duas xícaras empilhadas e cortadas pela borda, com flores desfocadas à frente, criam um canto confuso. O prato sob a xícara de baixo é pouco legível.",
+    "severity": "leve",
+    "stage": "fotografia",
+    "cause": "composicao",
+    "evidence": "visto_na_arte"
+   }
+  ],
+  "objective": []
+ },
+ "raa040c-novo-padrao": {
+  "consumer": {
+   "entendimento": 7,
+   "beneficio": 6,
+   "foco": 8,
+   "equilibrio": 7,
+   "produto": 7,
+   "informacao": 7,
+   "marca": 6,
+   "interesse": 7,
+   "acabamento": 6
+  },
+  "consumerCritique": "O consumidor vê uma mesa romântica e um site de casal com uma frase bonita e entende que é uma página para contar a história do casal, embora a marca e o benefício prático fiquem discretos.",
+  "art": {
+   "direcao_arte": 7,
+   "originalidade": 6,
+   "impacto": 7,
+   "tipografia": 7,
+   "equilibrio": 7,
+   "integracao": 6
+  },
+  "criteria": {
+   "pauta": 8,
+   "obrigatorios": 8,
+   "produto": 8,
+   "ativo_real": 6,
+   "conceito": 8,
+   "comunicacao": 8,
+   "headline": 8,
+   "persuasao": 7,
+   "fotografia": 7,
+   "composicao": 7,
+   "marca": 8,
+   "naturalidade": 7
+  },
+  "verdict": "approve",
+  "elements": [
+   {
+    "element": "Tela do notebook (seção Nossa história)",
+    "problem": "A tela parece colada: cantos arredondados sem moldura, o texto do último parágrafo quase encosta na borda inferior e a foto do noivo está cortada (só meio rosto/terno), parecendo recorte arbitrário e sem a noiva. A tela é mais larga que a área útil do bezel e vaza à direita.",
+    "severity": "media",
+    "stage": "ativo_real",
+    "cause": "composicao",
+    "evidence": "visto_na_arte"
+   },
+   {
+    "element": "Selo 'Site demonstrativo'",
+    "problem": "Gravado no trackpad em letras espaçadas, de baixo contraste e pequenas; funciona como aviso mas é discreto e quase ilegível no feed.",
+    "severity": "leve",
+    "stage": "tipografia",
+    "cause": "acabamento",
+    "evidence": "visto_na_arte"
+   },
+   {
+    "element": "Logo Rumo ao Altar",
+    "problem": "Logo pequena no canto inferior direito sobre tecido rosado, com contraste baixo e pouco integrada; assinatura fraca.",
+    "severity": "media",
+    "stage": "logo",
+    "cause": "acabamento",
+    "evidence": "visto_na_arte"
+   },
+   {
+    "element": "Primeiro plano (xícaras e flores desfocadas)",
+    "problem": "Xícara cortada na borda esquerda e flores borradas no canto inferior esquerdo competem com a chamada e deixam a base confusa; objetos duplicados e algo artificiais de IA.",
+    "severity": "leve",
+    "stage": "fotografia",
+    "cause": "composicao",
+    "evidence": "visto_na_arte"
+   },
+   {
+    "element": "Chamada 'Veja como fica no link da bio'",
+    "problem": "Pílula rosewood legível, mas encostada na borda inferior esquerda, com pouco respiro e sobre fundo desfocado.",
+    "severity": "leve",
+    "stage": "layout",
+    "cause": "composicao",
+    "evidence": "visto_na_arte"
+   }
+  ],
+  "objective": []
+ }
+}

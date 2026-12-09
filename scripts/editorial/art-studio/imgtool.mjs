@@ -68,10 +68,16 @@ export function locateScreen(gray, width, height, { box, orientation, thresholds
   if (!best) {
     return { found: false, reason: closest ? `área escura mais próxima rejeitada: ${closest.problems.join("; ")} (${closest.rect.w}×${closest.rect.h} px em ${closest.rect.x},${closest.rect.y})` : "nenhuma área escura lisa com forma de tela na imagem gerada", ...(closest ? { nearest: { rect: closest.rect, fill: closest.fill, orientation: closest.orientation } } : {}) };
   }
-  // 1 px a mais de cada lado cobre a borda suavizada; o raio vem dos cantos que faltam ao retângulo (canto arredondado).
+  // 1 px a mais de cada lado cobre a borda suavizada. O raio é MEDIDO em cada canto (09/12/2026, RA-NOVA-2026-040c: deduzido
+  // de toda a área que faltava ao retângulo — reflexo, câmera, degradê — deu 82 px numa tela de cantos retos e a captura
+  // ficou "recortada e colada"): anda pela diagonal até a tela escura; num canto de raio R a diagonal vazia mede R·(1 − 1/√2).
   const r = best.rect;
   const rect = { x: Math.max(0, r.x - 1), y: Math.max(0, r.y - 1), w: Math.min(width, r.x + r.w + 1) - Math.max(0, r.x - 1), h: Math.min(height, r.y + r.h + 1) - Math.max(0, r.y - 1) };
-  const radius = Math.round(Math.min(Math.sqrt(best.corner / (4 - Math.PI)), Math.min(r.w, r.h) * 0.2));
+  const limit = Math.floor(Math.min(r.w, r.h) * 0.2);
+  const diagonal = (x0, y0, dx, dy) => { for (let k = 0; k <= limit; k += 1) { const x = x0 + dx * k, y = y0 + dy * k; if (gray[y * width + x] <= best.dark) return k; } return limit; };
+  const corners = [diagonal(r.x, r.y, 1, 1), diagonal(r.x + r.w - 1, r.y, -1, 1), diagonal(r.x, r.y + r.h - 1, 1, -1), diagonal(r.x + r.w - 1, r.y + r.h - 1, -1, -1)].sort((a, b) => a - b);
+  const empty = (corners[1] + corners[2]) / 2;
+  const radius = empty <= 1 ? 0 : Math.round(Math.min(empty / (1 - Math.SQRT1_2), limit));
   return { found: true, rect, box: { x: rect.x / width, y: rect.y / height, w: rect.w / width, h: rect.h / height }, radius, fill: best.fill, orientation: best.orientation, aspect: best.aspect, dark: best.dark };
 }
 

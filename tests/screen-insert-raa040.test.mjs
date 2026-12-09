@@ -85,3 +85,23 @@ test("piloto: tela indicada fora do kit para ANTES da geração paga; o encaixe 
   const tool = readFileSync("scripts/editorial/art-studio/imgtool.mjs", "utf8");
   assert.match(tool, /else \{ await sharp\(at\(o\.in\)\)\.png\(\)\.toFile\(at\(o\.out\)\); extra = \{ snap \}; \}/, "sem tela compatível: a imagem segue sem colagem");
 });
+
+test("raio da tela MEDIDO nos cantos: tela de cantos retos com reflexo dentro = raio 0; canto arredondado real = raio medido (RA-NOVA-2026-040c)", () => {
+  const width = 400, height = 300;
+  const box = { x: 0.2, y: 0.25, w: 0.6, h: 0.42 };
+  // Cantos retos + reflexo claro no meio (5% da tela): o cálculo antigo transformava o reflexo em "canto" de raio grande.
+  const square = canvas(width, height, [{ x: 80, y: 75, w: 240, h: 126 }, { x: 150, y: 100, w: 60, h: 25, value: 200 }]);
+  const flat = locateScreen(square, width, height, { box, orientation: "paisagem", minFill: 0.8 });
+  assert.equal(flat.found, true);
+  assert.equal(flat.radius, 0);
+  // Retângulo de cantos arredondados (raio 20).
+  const rounded = new Uint8Array(width * height).fill(210);
+  const R = 20, rx = 80, ry = 75, rw = 240, rh = 126;
+  for (let y = ry; y < ry + rh; y += 1) for (let x = rx; x < rx + rw; x += 1) {
+    const cx = Math.min(Math.max(x, rx + R), rx + rw - 1 - R), cy = Math.min(Math.max(y, ry + R), ry + rh - 1 - R);
+    if (Math.hypot(x - cx, y - cy) <= R) rounded[y * width + x] = 20;
+  }
+  const curved = locateScreen(rounded, width, height, { box, orientation: "paisagem" });
+  assert.equal(curved.found, true);
+  assert.ok(Math.abs(curved.radius - R) <= 4, `raio ${curved.radius}`);
+});

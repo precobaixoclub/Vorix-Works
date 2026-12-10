@@ -132,6 +132,39 @@
       }
     },
     {
+      "file": "reunioes-biblioteca.png",
+      "feature": "reunioes_analise",
+      "label": "Biblioteca de gravações com o estado de cada reunião",
+      "form": "desktop",
+      "keywords": [
+        "gravacoes",
+        "gravacao",
+        "biblioteca",
+        "historico",
+        "reunioes",
+        "reuniao",
+        "organizadas",
+        "lista",
+        "estado",
+        "processamento",
+        "transcricao",
+        "analise",
+        "resumo",
+        "encontrar",
+        "busca",
+        "filtros"
+      ],
+      "width": 2880,
+      "height": 2000,
+      "devicePixelRatio": 2,
+      "focus": {
+        "x": 503,
+        "y": 344,
+        "w": 2370,
+        "h": 1493
+      }
+    },
+    {
       "file": "reunioes-resumo.png",
       "feature": "reunioes_analise",
       "label": "Resumo e decisões da reunião gravada",

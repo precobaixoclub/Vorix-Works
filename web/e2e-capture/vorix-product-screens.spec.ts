@@ -185,7 +185,7 @@ const INSIGHTS = {
   crm: { available: false, suggestions: [] }, crmTasks: {}, questions: [], whatsAppAvailable: false, aiAvailable: true,
 };
 
-async function meetingsSetup(page: Page) {
+async function meetingsSetup(page: Page, list: unknown[] = []) {
   await page.clock.setFixedTime(FIXED);
   await loginCookie(page.context());
   await mockConversasBackend(page);
@@ -204,6 +204,7 @@ async function meetingsSetup(page: Page) {
     if (path === "/v1/meetings/mtg-demo/insights") return ok(INSIGHTS);
     if (/^\/v1\/meetings\/mtg-demo\/recordings\/[^/]+\/playback$/.test(path)) return ok({ url: "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=", mimeType: "audio/wav", expiresInSeconds: 600 });
     if (path === "/v1/meetings/mtg-demo/recorder-eligibility") return ok({ planCapacity: 2, tenantHealthyCapacity: 2, tenantAvailableCapacity: 1, meetingEligibleCapacity: 1, humanIdentityKnown: true, meetingEligibleRecorderCapacity: 1, tenantEffectiveRecordingCapacity: 2, connectedAccounts: 2, knownHumanEmails: [] });
+    if (path === "/v1/meetings") return ok({ items: list, total: list.length });
     if (path.startsWith("/v1/meetings")) return ok([]);
     return route.fallback();
   });
@@ -225,7 +226,37 @@ test.describe("Reuniões", () => {
       keywords: ["transcricao", "transcrita", "reuniao", "gravacao", "falou", "trechos", "registro"] },
     async () => page.getByTestId("transcript-segments").boundingBox());
   });
+
+  // 10/12/2026 (pauta VWX-CAMP-202612-031 "Encontre a gravação certa"): a Biblioteca não tinha a LISTA de gravações —
+  // só a página de uma reunião. É a tela "Gravações" (/meetings/central) com reuniões FICTÍCIAS em estados diferentes
+  // de processamento: gravação, transcrição e análise de cada uma, como a própria interface mostra.
+  test("biblioteca de gravações com o estado de cada reunião", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await meetingsSetup(page, LIBRARY);
+    await page.goto(`/workspaces/${WORKSPACE_ID}/meetings/central`);
+    await page.getByText(LIBRARY[0]!.title).first().waitFor();
+    await snap(page, { file: "reunioes-biblioteca.png", feature: "reunioes_analise", label: "Biblioteca de gravações com o estado de cada reunião", form: "desktop",
+      keywords: ["gravacoes", "gravacao", "biblioteca", "historico", "reunioes", "reuniao", "organizadas", "lista", "estado", "processamento", "transcricao", "analise", "resumo", "encontrar", "busca", "filtros"] },
+    async () => union([await boxOf(page.getByTestId("library-views")), ...(await Promise.all((await page.getByTestId("meeting-row").all()).map((row) => boxOf(row))))]));
+  });
 });
+
+/** Biblioteca de demonstração: empresas e pessoas fictícias, estados reais da interface (concluída, gerando resumo, transcrevendo, processando). */
+const listItem = (id: string, title: string, minutesAgo: number, minutes: number, over: Record<string, unknown>) => ({
+  id, workspaceId: WORKSPACE_ID, ownerUserId: "user-qa", ownerName: "Bruno Lima", createdByUserId: "user-qa", title, source: "calendar", status: "completed",
+  timezone: "America/Sao_Paulo", statusChangedAt: iso(-minutesAgo + minutes), createdAt: iso(-minutesAgo - 600), updatedAt: iso(-minutesAgo + minutes), scheduledStartAt: iso(-minutesAgo),
+  recordingDurationSeconds: minutes * 60, participantCount: 3, participants: [{ name: "Bruno Lima" }, { name: "Ana Ribeiro" }, { name: "Caio Martins" }],
+  hasRecording: true, recordingBytes: minutes * 420_000, transcriptStatus: "completed", hasAnalysis: true, ...over,
+});
+const LIBRARY = [
+  listItem("mtg-l1", "Alinhamento semanal — comercial", 35, 28, { status: "transcribing", transcriptStatus: "running", hasAnalysis: false }),
+  listItem("mtg-l2", "Proposta — Clínica Bem-Estar", 160, 41, { status: "analyzing", hasAnalysis: false, participants: [{ name: "Bruno Lima" }, { name: "Dra. Helena Rocha" }, { name: "Marcelo Dias" }] }),
+  listItem("mtg-l3", "Onboarding — Padaria Trigo Bom", 1440, 37, { source: "external_link", participants: [{ name: "Ana Ribeiro" }, { name: "Sérgio Prado" }] , participantCount: 2 }),
+  listItem("mtg-l4", "Revisão de proposta — Studio Lume", 2900, 52, { ownerUserId: "user-ana", ownerName: "Ana Ribeiro", participants: [{ name: "Ana Ribeiro" }, { name: "Paula Nogueira" }, { name: "Caio Martins" }] }),
+  listItem("mtg-l5", "Retrospectiva do mês — operações", 4380, 64, { source: "upload" }),
+  listItem("mtg-l6", "Kickoff — Construtora Horizonte", 7200, 46, { ownerUserId: "user-caio", ownerName: "Caio Martins", participants: [{ name: "Caio Martins" }, { name: "Renata Alves" }, { name: "Bruno Lima" }] }),
+  listItem("mtg-l7", "Treinamento da equipe de atendimento", 10080, 58, { source: "instant" }),
+];
 
 // ---------------------------------------------------------------- Marketing
 

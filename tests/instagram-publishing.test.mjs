@@ -266,6 +266,15 @@ test("Meta Provider: token inválido renova antes de repetir, e erros mapeiam ca
 
   const auth = new MetaContentPostingProvider("facebook", {}, async () => jsonResponse({ error: { message: "bad token", code: 190 } }, 401));
   assert.equal((await auth.publish(publishRequest("facebook", { content: { artifacts: [captionArtifact("x")] } }))).kind, "authentication_failure");
+
+  // 10/12/2026: o Meta devolve o limite de chamadas (código 4/17/32/613) com HTTP 403 — é limite, nunca "reconectar a conta".
+  for (const code of [4, 17, 32, 613]) {
+    const limited403 = new MetaContentPostingProvider("facebook", {}, async () => jsonResponse({ error: { message: "Application request limit reached", type: "OAuthException", code } }, 403));
+    assert.equal((await limited403.publish(publishRequest("facebook", { content: { artifacts: [captionArtifact("x")] } }))).kind, "rate_limited", `código ${code} com 403`);
+  }
+  // 403 sem código de limite continua sendo credencial.
+  const forbidden = new MetaContentPostingProvider("facebook", {}, async () => jsonResponse({ error: { message: "permissions", type: "OAuthException", code: 10 } }, 403));
+  assert.equal((await forbidden.publish(publishRequest("facebook", { content: { artifacts: [captionArtifact("x")] } }))).kind, "authentication_failure");
 });
 
 test("Meta: legenda e mídia são lidas do payload sem quebrar o formulário do painel", () => {

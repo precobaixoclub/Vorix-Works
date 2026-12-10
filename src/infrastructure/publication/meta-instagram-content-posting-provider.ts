@@ -334,8 +334,10 @@ function classifyGraphError(payload: GraphErrorPayload, httpStatus: number): Pub
   const errorCode = typeof code === "number" ? `META_${code}` : `META_HTTP_${httpStatus}`;
 
   if (typeof code === "number" && AUTH_CODES.has(code)) return { kind: "authentication_failure", errorCode, safeMessage, statusCode: httpStatus, rawResponseReference: "meta:error" };
-  if (httpStatus === 401 || httpStatus === 403) return { kind: "authentication_failure", errorCode, safeMessage, statusCode: httpStatus, rawResponseReference: "meta:error" };
+  // Limite de chamadas ANTES do status HTTP: o Meta responde o código 4 ("Application request limit reached") e o 17/32/613
+  // com HTTP 403 — tratado como credencial, derrubava a conta para "reconectar" sem o cliente ter feito nada (10/12/2026).
   if (typeof code === "number" && RATE_LIMIT_CODES.has(code)) return { kind: "rate_limited", errorCode, safeMessage, statusCode: httpStatus, rawResponseReference: "meta:error" };
+  if (httpStatus === 401 || httpStatus === 403) return { kind: "authentication_failure", errorCode, safeMessage, statusCode: httpStatus, rawResponseReference: "meta:error" };
   if (httpStatus === 429) return { kind: "rate_limited", errorCode, safeMessage, statusCode: httpStatus, rawResponseReference: "meta:error" };
   if (typeof code === "number" && TRANSIENT_CODES.has(code)) return { kind: "transient_failure", errorCode, safeMessage, statusCode: httpStatus, rawResponseReference: "meta:error" };
   if (httpStatus >= 500) return { kind: "transient_failure", errorCode, safeMessage, statusCode: httpStatus, rawResponseReference: "meta:error" };

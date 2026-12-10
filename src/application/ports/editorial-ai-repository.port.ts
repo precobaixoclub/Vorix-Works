@@ -42,9 +42,58 @@ export type EditorialSpendSummary = {
   month: { settledUsd: number; openReservedUsd: number };
 };
 
+/**
+ * REGISTRO UNIFICADO DE CONSUMO (migração 0220): uma linha por chamada de IA do motor. Cobrado (dinheiro, só chamadas
+ * por uso) e equivalente de API (estimativa informada pelo provedor) nunca se misturam; o que não foi medido é contado
+ * à parte ("sem medição"), nunca somado como zero.
+ */
+export type EditorialUsageGroup = {
+  key: string;
+  calls: number;
+  chargedUsd: number;
+  chargedUnmeasured: number;
+  equivalentUsd: number;
+  equivalentUnmeasured: number;
+  inputTokens: number;
+  outputTokens: number;
+  tokensUnmeasured: number;
+};
+
+export type EditorialUsageRun = {
+  runId: string;
+  parentRunId?: string;
+  workspace: string;
+  idea?: string;
+  kind: string;
+  outcome?: string;
+  engineVersion?: string;
+  calls: number;
+  chargedUsd: number;
+  equivalentUsd: number;
+  unmeasured: number;
+  startedAt: string;
+};
+
+export type EditorialUsageSummary = {
+  periodStart: string;
+  periodEnd: string;
+  workspaceId?: string;
+  totals: EditorialUsageGroup & { reusedCalls: number; subscriptionCalls: number; paidCalls: number; durationMs: number; runs: number };
+  byWorkspace: EditorialUsageGroup[];
+  byRunKind: EditorialUsageGroup[];
+  byProvider: EditorialUsageGroup[];
+  byModel: EditorialUsageGroup[];
+  byStep: EditorialUsageGroup[];
+  byOutcome: EditorialUsageGroup[];
+  byVersion: EditorialUsageGroup[];
+  workspaces: { id: string; name: string }[];
+  recentRuns: EditorialUsageRun[];
+};
+
 export interface EditorialAiRepositoryPort {
   getSettings(): Promise<EditorialAiSettings>;
   updateSettings(patch: Partial<Pick<EditorialAiSettings, "apiContingencyEnabled" | "apiImagesEnabled" | "imageModel" | "imageQuality" | "providerPriority" | "limits">>, actor: string): Promise<EditorialAiSettings>;
   setKeyState(state: { status: EditorialKeyStatus; masked?: string | null; checkMessage?: string | null; touchUpdated?: boolean; touchChecked?: boolean }, actor: string): Promise<void>;
   spendSummary(period: { start: Date; end: Date }): Promise<EditorialSpendSummary>;
+  usageSummary(period: { start: Date; end: Date; workspaceId?: string }): Promise<EditorialUsageSummary>;
 }

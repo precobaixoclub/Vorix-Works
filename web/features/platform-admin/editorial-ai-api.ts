@@ -37,6 +37,56 @@ export type EditorialSpendSummary = {
   month: { settledUsd: number; openReservedUsd: number };
 };
 
+/**
+ * Registro unificado de consumo (migração 0220): uma linha por chamada de IA do motor. Cobrado (dinheiro, chamadas por
+ * uso) e equivalente de API nunca se misturam; "sem medição" conta o que não foi medido (nunca somado como zero).
+ */
+export type EditorialUsageGroup = {
+  key: string;
+  calls: number;
+  chargedUsd: number;
+  chargedUnmeasured: number;
+  equivalentUsd: number;
+  equivalentUnmeasured: number;
+  inputTokens: number;
+  outputTokens: number;
+  tokensUnmeasured: number;
+};
+export type EditorialUsageRun = {
+  runId: string;
+  parentRunId?: string;
+  workspace: string;
+  idea?: string;
+  kind: string;
+  outcome?: string;
+  engineVersion?: string;
+  calls: number;
+  chargedUsd: number;
+  equivalentUsd: number;
+  unmeasured: number;
+  startedAt: string;
+};
+export type EditorialUsageSummary = {
+  periodStart: string;
+  periodEnd: string;
+  workspaceId?: string;
+  totals: EditorialUsageGroup & { reusedCalls: number; subscriptionCalls: number; paidCalls: number; durationMs: number; runs: number };
+  byWorkspace: EditorialUsageGroup[];
+  byRunKind: EditorialUsageGroup[];
+  byProvider: EditorialUsageGroup[];
+  byModel: EditorialUsageGroup[];
+  byStep: EditorialUsageGroup[];
+  byOutcome: EditorialUsageGroup[];
+  byVersion: EditorialUsageGroup[];
+  workspaces: { id: string; name: string }[];
+  recentRuns: EditorialUsageRun[];
+};
+
+export async function fetchEditorialAiUsage(query?: { periodStart?: string; periodEnd?: string; workspaceId?: string }): Promise<EditorialUsageSummary> {
+  const search = new URLSearchParams(Object.entries(query ?? {}).filter(([, value]) => Boolean(value)) as Array<[string, string]>).toString();
+  return (await apiClient.get<{ usage: EditorialUsageSummary }>(`/v1/admin/editorial-ai/usage${search ? `?${search}` : ""}`)).usage;
+}
+
 export async function fetchEditorialAi(): Promise<EditorialAiSettings> {
   return (await apiClient.get<{ settings: EditorialAiSettings }>("/v1/admin/editorial-ai")).settings;
 }

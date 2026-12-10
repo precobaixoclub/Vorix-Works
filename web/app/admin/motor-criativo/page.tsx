@@ -28,6 +28,7 @@ import {
   type EditorialSpendGroup,
   type EditorialSpendSummary,
 } from "@/features/platform-admin/editorial-ai-api";
+import { UsagePanel } from "./UsagePanel";
 
 const QUALITY_LABELS: Record<EditorialImageQuality, string> = { low: "Baixa (teste)", medium: "Média", high: "Alta", xhigh: "Muito alta", max: "Máxima" };
 
@@ -296,6 +297,8 @@ export default function AdminCreativeEnginePage() {
           )}
         </CardBody>
       </Card>
+
+      <UsagePanel />
 
       <ConfirmDialog
         open={confirmDisable}

@@ -38,6 +38,7 @@ import { boxesFromVariants, chooseLogoCorner, copyBoxes, edgeCrowding, mapToFram
 import { appendStrategyHistory, loadStrategyHistory, strategyEvidenceLines } from "./strategy-history.mjs";
 import { authorizedCaptionCleared, loadRecordedRun, parseTextAuthorization, recordedArtMatches, recordedImage, recordedProvider, withAuthorizedTexts } from "./resume-run.mjs";
 import { assertRegression, screenReplanModeFor } from "./regression-mode.mjs";
+import { engineProfileOf, runKindOf, shouldRecordUsage, usageRows } from "./usage-registry.mjs";
 import { applyScreenReplan, screenDiagnosisLines, screenReplanPrompt, screenReplanSchema } from "./screen-replan.mjs";
 import { adoptReturn, declaredTexts, contactSheetFiles, designerBlocked, verifyDerivedProducts, copyDesignFiles, designEvidence, designerContainerSession, designerLimits, designerPreflight, designerPrompt, designerSmokeRender, designerSchema, designPackage, fullAdDirectorLines, fullAdDirectorPrompt, fullAdDirectorSchema, fullAdEvidence, fullAdImageRequest, requestTextConsistency, screenInsertCapture, screenOrientation, fullAdOps, fullAdPrompt, fullAdReferences, fullAdSchema, textVerification, transcriptionCheck, withFullAd, IMGTOOL, keepRejectedImages, keptApprovedText, loadDesignSource, missingReferences, ocrTextGaps, prepareDesignKit, referenceProblems, renderDesignKit, repairLogoReferences, restoreProtected, runCapture, sansMarginName, saveDesignSource, snapshotProtected } from "./design-studio.mjs";
 
@@ -464,6 +465,29 @@ function recordImageApiUsage(step, made, usage) {
   if (Number.isFinite(made.ms)) row.ms = (row.ms ?? 0) + made.ms;
 }
 
+/** Versão do piloto implantada (deploy-pilot.sh grava DEPLOYED_SHA); cópia manual = "manual". */
+const ENGINE_VERSION = await readFile(new URL("DEPLOYED_SHA", basedir), "utf8").then((value) => value.trim().slice(0, 40) || "manual").catch(() => "manual");
+/**
+ * REGISTRO UNIFICADO DE CONSUMO (10/12/2026, migração 0220): uma linha por chamada de IA da execução, no fim dela (peça
+ * enviada, retida ou interrompida). Regressão: nunca. Falha do registro nunca derruba a peça (fica no log).
+ */
+async function recordUsage(entry, usage, { outcome, publicationId } = {}) {
+  try {
+    if (!entry || !shouldRecordUsage({ regression: REGRESSION, workspaceId: entry.workspaceId, runId: entry.runId })) return;
+    const rows = usageRows(usage, {
+      workspaceId: entry.workspaceId, runId: entry.runId, ideaId: entry.idea?.id ?? null, ideaExternalId: entry.idea?.externalId ?? null,
+      parentRunId: resumeRun?.runId ?? entry.resumeOf ?? null,
+      runKind: runKindOf({ resumed: Boolean(resumeRun), redo: Boolean(redoJob), homolog: Boolean(process.env.VORIX_HOMOLOG_OUT), mode, approvalOnly: ["1", "hold"].includes(process.env.VORIX_APPROVAL_ONLY) }),
+      engineProfile: engineProfileOf(process.env, { provider: relay ? (relay.server ? "claude" : "relay") : API_MODE ? "codex (chave)" : "codex", imageRoute }), engineVersion: ENGINE_VERSION,
+      provider: relay && !relay.server ? "relay" : "claude", codexApiMode: API_MODE, outcome: outcome ? String(outcome).slice(0, 160) : null, publicationId: publicationId ?? null,
+    }, { spendEntries: usage?.spend?.entries ?? [] });
+    if (!rows.length) return;
+    const saved = await callContainer(backend, { workspaceId: entry.workspaceId, action: "ai_usage_record", rows });
+    if (saved?.inserted !== rows.length) console.error(JSON.stringify({ usageRecord: { runId: entry.runId, rows: rows.length, inserted: saved?.inserted ?? null } }));
+  } catch (error) {
+    console.error(JSON.stringify({ usageRecordFailed: { runId: entry?.runId ?? null, error: String(error?.message ?? error).slice(0, 200) } }));
+  }
+}
 
 function processOutput(program, args, stdin, timeout, extra = {}) {
   return new Promise((resolve, reject) => {
@@ -3421,6 +3445,8 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
     await ledger.finish(homolog ? "homolog" : "complete", { stage: homolog ? "homologacao: nada enviado" : mode === "validate" ? "validada (nada enviado)" : "enviada",
       contract, ...runSnapshot({ operations, usage: usageStore.getStore() ?? {}, results, redo: Boolean(redoJob) }) });
     ledgers.delete(workspaceId);
+    await recordUsage(ledger.entry, usageStore.getStore(), { outcome: homolog ? "ensaio: nada enviado" : mode === "validate" ? "validada (nada enviado)" : submitted?.approval?.awaitingApproval ? "enviada para aprovação" : "enviada",
+      publicationId: submitted?.approval?.awaitingApproval?.id ?? submitted?.scheduled?.id ?? submitted?.submitted?.id });
     return submitted;
   } finally {
     await rm(jobDir, { recursive: true, force: true });
@@ -3441,6 +3467,7 @@ async function runWorkspaceOrNext(workspaceId, codexUsage, values) {
       await state.ledger.finish("interrupted", { interruption: { kind: "pauta_inviavel", message: String(first.message).slice(0, 400) }, resumeState: { stage: state.ledger.entry.stage, screensDone: 0, resumable: false },
         ...runSnapshot({ operations: state.operations, usage: codexUsage, results: [], redo: false, interrupted: true }) }).catch(() => undefined);
       ledgers.delete(workspaceId);
+      await recordUsage(state.ledger.entry, codexUsage, { outcome: "interrompida: pauta_inviavel" });
     }
     console.error(JSON.stringify({ time: new Date().toISOString(), ...values, inviable: String(first.message).slice(0, 400), next: "outra pauta da marca", usage: { ...codexUsage } }));
     // O consumo da pauta inviável ficou no registro DELA (acima): a próxima pauta conta só o que ela consumir.
@@ -3569,6 +3596,7 @@ for (const pair of [targets.slice(0,2), targets.slice(2)]) {
             ...runSnapshot({ operations: state.operations, usage: codexUsage, results: state.results, redo: state.redo, interrupted: true }),
           });
           ledgers.delete(workspaceId);
+          await recordUsage(state.ledger.entry, codexUsage, { outcome: `interrompida: ${kind}` });
         }
         throw error;
       }

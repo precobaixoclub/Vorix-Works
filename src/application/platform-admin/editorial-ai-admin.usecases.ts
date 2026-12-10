@@ -1,5 +1,5 @@
 import type { SecretManagerPort } from "../ports/secret-manager.port.js";
-import { EDITORIAL_IMAGE_MODELS, EDITORIAL_IMAGE_QUALITIES, EDITORIAL_PROVIDER_IDS, type EditorialAiRepositoryPort, type EditorialAiSettings, type EditorialImageModel, type EditorialImageQuality, type EditorialKeyStatus, type EditorialProviderId, type EditorialSpendSummary } from "../ports/editorial-ai-repository.port.js";
+import { EDITORIAL_IMAGE_MODELS, EDITORIAL_IMAGE_QUALITIES, EDITORIAL_PROVIDER_IDS, type EditorialAiRepositoryPort, type EditorialAiSettings, type EditorialImageModel, type EditorialImageQuality, type EditorialKeyStatus, type EditorialProviderId, type EditorialSpendSummary, type EditorialUsageSummary } from "../ports/editorial-ai-repository.port.js";
 
 /**
  * Provedores de IA do MOTOR CRIATIVO (08/12/2026). A chave da API da OpenAI do motor fica SÓ no cofre cifrado
@@ -94,6 +94,17 @@ export async function updateEditorialAiSettings(deps: EditorialAiAdminDeps, patc
     next.apiImagesEnabled = patch.apiImagesEnabled;
   }
   return deps.repository.updateSettings(next, actor);
+}
+
+/** Consumo do motor por chamada (registro unificado, migração 0220): período e, opcionalmente, uma empresa. */
+export async function getEditorialAiUsage(deps: EditorialAiAdminDeps, query: { start?: string; end?: string; workspaceId?: string }): Promise<EditorialUsageSummary> {
+  const now = deps.now();
+  const end = query.end ? new Date(query.end) : now;
+  const start = query.start ? new Date(query.start) : new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || start > end) throw new Error("EDITORIAL_AI_INVALID_PERIOD: período inválido.");
+  const workspaceId = query.workspaceId?.trim() || undefined;
+  if (workspaceId && !/^[A-Za-z0-9_-]{1,120}$/.test(workspaceId)) throw new Error("EDITORIAL_AI_INVALID_WORKSPACE: empresa inválida.");
+  return deps.repository.usageSummary({ start, end, workspaceId });
 }
 
 export async function getEditorialAiSpend(deps: EditorialAiAdminDeps, period: { start?: string; end?: string }): Promise<EditorialSpendSummary> {

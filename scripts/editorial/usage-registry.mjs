@@ -1,0 +1,119 @@
+// REGISTRO UNIFICADO DE CONSUMO (10/12/2026, fase 1, item 4.3 — migração 0220): converte o consumo MEDIDO de uma
+// execução (o mesmo `codexUsage` que já vai para o log e o registro da execução) em UMA linha por chamada de IA, com o
+// contexto da execução. Nada é estimado aqui:
+//   • campo não medido → null (nunca 0); `measured` diz o que foi medido;
+//   • cobrado (charged) ≠ equivalente de API (equivalent): assinatura não tem valor cobrado por chamada (charge_kind
+//     "assinatura", charged null); o equivalente só existe quando o provedor o informa (CLI do Claude) ou é o próprio
+//     custo calculado pelo uso (API de imagens);
+//   • resposta GRAVADA reaproveitada (retomada) → charge_kind "reutilizada", custo 0 medido (nenhuma chamada feita),
+//     apontando para a execução de origem — o custo dela continua só lá (sem duplicidade financeira);
+//   • id determinístico (execução:etapa:ordem) — reenvio não duplica (o backend insere com "on conflict do nothing").
+// JavaScript puro (host e testes).
+
+const num = (value) => (value === undefined || value === null || value === "" || !Number.isFinite(Number(value)) ? null : Number(value));
+const int = (value) => { const n = num(value); return n === null ? null : Math.round(n); };
+const money = (value) => { const n = num(value); return n === null ? null : Math.round(n * 1e6) / 1e6; };
+const RECORDED = /\(resposta gravada\)/;
+
+/** Tipo da execução para o registro (a regressão NUNCA é registrada — ver shouldRecordUsage). */
+export function runKindOf({ resumed = false, redo = false, homolog = false, mode = "publish", approvalOnly = false } = {}) {
+  if (resumed) return "retomada";
+  if (redo) return "refacao";
+  if (homolog || approvalOnly || mode === "validate") return "ensaio";
+  return "original";
+}
+
+/** A regressão determinística não gasta nem registra nada; execução sem marca/execução também não. */
+export const shouldRecordUsage = ({ regression = false, workspaceId, runId } = {}) => !regression && Boolean(workspaceId) && Boolean(runId);
+
+/** Linhas do registro a partir do consumo de uma execução. `spendEntries`: livro de gasto da API (acerto real por etapa). */
+export function usageRows(usage, context, { spendEntries = [] } = {}) {
+  const { workspaceId, runId } = context;
+  if (!usage || typeof usage !== "object" || !workspaceId || !runId) return [];
+  const base = {
+    workspace_id: String(workspaceId), idea_id: context.ideaId ?? null, idea_external_id: context.ideaExternalId ?? null,
+    run_id: String(runId), parent_run_id: context.parentRunId ?? null, run_kind: context.runKind ?? "original",
+    engine_profile: context.engineProfile ?? null, engine_version: context.engineVersion ?? null,
+    outcome: context.outcome ?? null, outcome_publication_id: context.publicationId ?? null,
+  };
+  const rows = [];
+  const idFor = (step, index) => `${runId}:${step}:${index}`.slice(0, 240);
+  for (const [step, row] of Object.entries(usage)) {
+    if (!row || typeof row !== "object" || !Number.isFinite(row.calls) || row.calls <= 0) continue;
+    const effort = String(row.effort ?? "");
+    const recorded = RECORDED.test(String(row.model ?? ""));
+    // ---- API direta de imagens: cobrada por uso; o acerto do livro de gasto é a fonte do valor cobrado.
+    if (/^api /.test(effort) || /^imagem-api/.test(step)) {
+      const book = spendEntries.filter((entry) => entry?.step === step);
+      // Acerto "não medido" (falha sem consumo informado) guarda o PIOR CASO no controle de orçamento — aqui fica sem valor.
+      const unmeasured = book.some((entry) => entry?.settledAt && /não medido|estimado/.test(String(entry.basis ?? "")));
+      const settled = book.filter((entry) => entry?.settledAt && Number.isFinite(entry?.costUsd));
+      const charged = unmeasured ? null : settled.length ? settled.reduce((sum, entry) => sum + entry.costUsd, 0) : num(row.costUSD);
+      const images = book.length ? book.reduce((sum, entry) => sum + (Number.isFinite(entry?.images) ? entry.images : 0), 0) : null;
+      rows.push({ ...base, id: idFor(step, 1), provider: "openai_images", auth_mode: "api", model: row.model ?? null, step, call_index: 1, calls: row.calls, turns: null,
+        input_tokens: int(row.inputTokens), cached_input_tokens: int(row.cachedInputTokens), cache_write_tokens: null, output_tokens: int(row.outputTokens), reasoning_tokens: null,
+        tool_uses: null, images, duration_ms: int(row.ms), charge_kind: "por_chamada", charged_usd: money(charged),
+        charge_basis: unmeasured ? "não medido — o controle de orçamento guarda o pior caso reservado" : settled.length ? "acerto do livro de gasto (uso medido pela API × tabela oficial)" : charged !== null ? "custo calculado pelo uso medido (tabela oficial)" : null,
+        equivalent_usd: money(charged), equivalent_basis: charged !== null ? "igual ao cobrado (API)" : null, reused_from: null,
+        measured: charged !== null ? "tokens e custo (uso da API)" : "chamada sem custo informado" });
+      continue;
+    }
+    // ---- Claude (servidor ou operador) e Codex: uma linha por chamada detalhada; o excedente numa linha agregada.
+    const claude = effort === "relay" || recorded;
+    const provider = recorded ? (context.provider ?? "claude") : claude ? (context.provider === "relay" ? "claude-code (operador)" : "claude") : "codex";
+    const apiKeyed = !claude && context.codexApiMode === true;
+    const authMode = recorded ? "gravada" : apiKeyed ? "api" : "assinatura";
+    const chargeKind = recorded ? "reutilizada" : apiKeyed ? "por_chamada" : "assinatura";
+    const stepSpend = apiKeyed ? spendEntries.filter((entry) => entry?.step === step && Number.isFinite(entry?.costUsd)) : [];
+    const detailed = Array.isArray(row.perCall) ? row.perCall : [];
+    const calls = detailed.length ? detailed : [{ input: row.inputTokens, cached: row.cachedInputTokens, output: row.outputTokens, thinking: row.thinkingTokens, newInput: row.newInputTokens,
+      cacheWrite: row.cacheWriteTokens, turns: row.turns, toolUses: row.toolUses, ms: row.ms, costUSD: row.costUSD, aggregated: row.calls }];
+    calls.forEach((call, position) => {
+      const equivalent = recorded ? 0 : claude ? money(call.costUSD) : null;
+      const measuredParts = [call.input, call.output].some((value) => num(value) !== null) ? "tokens por tipo" : num(call.total) !== null ? "só o total de tokens" : "tokens não informados";
+      rows.push({ ...base, id: idFor(step, position + 1), provider, auth_mode: authMode, model: row.model ?? null, step, call_index: position + 1,
+        calls: Number.isFinite(call.aggregated) ? call.aggregated : 1, turns: int(call.turns),
+        input_tokens: recorded ? 0 : int(call.input), cached_input_tokens: recorded ? 0 : int(call.cached), cache_write_tokens: recorded ? 0 : int(call.cacheWrite),
+        output_tokens: recorded ? 0 : int(call.output), reasoning_tokens: recorded ? 0 : int(call.thinking), tool_uses: int(call.toolUses), images: null, duration_ms: int(call.ms),
+        charge_kind: chargeKind,
+        charged_usd: recorded ? 0 : apiKeyed && stepSpend.length && position === 0 ? money(stepSpend.reduce((sum, entry) => sum + entry.costUsd, 0)) : null,
+        charge_basis: recorded ? "resposta gravada reaproveitada — nenhuma chamada feita; o custo fica na execução de origem"
+          : apiKeyed ? (stepSpend.length && position === 0 ? "acerto do livro de gasto da etapa (Codex por chave)" : "não medido nesta chamada") : "assinatura — valor fixo do plano, sem cobrança por chamada",
+        equivalent_usd: equivalent,
+        equivalent_basis: recorded ? "sem chamada" : claude ? (equivalent !== null ? "informado pelo CLI do Claude (tabela da API)" : null) : null,
+        reused_from: recorded ? (context.parentRunId ?? null) : null,
+        measured: recorded ? "resposta gravada (sem chamada)" : `${measuredParts}${int(call.ms) !== null ? " · tempo" : ""}${equivalent !== null ? " · equivalente" : ""}` });
+    });
+    if (detailed.length && row.calls > detailed.length) {
+      // O piloto detalha até 20 chamadas por etapa: as demais entram agregadas (diferença das somas, só quando medidas).
+      const rest = (key, field) => { const total = num(row[key]); if (total === null) return null; const used = detailed.reduce((sum, call) => sum + (num(call[field]) ?? 0), 0); return Math.max(0, Math.round(total - used)); };
+      rows.push({ ...base, id: idFor(step, "restante"), provider, auth_mode: authMode, model: row.model ?? null, step, call_index: detailed.length + 1, calls: row.calls - detailed.length, turns: null,
+        input_tokens: recorded ? 0 : rest("inputTokens", "input"), cached_input_tokens: recorded ? 0 : rest("cachedInputTokens", "cached"), cache_write_tokens: null,
+        output_tokens: recorded ? 0 : rest("outputTokens", "output"), reasoning_tokens: null, tool_uses: null, images: null, duration_ms: null, charge_kind: chargeKind,
+        charged_usd: recorded ? 0 : null, charge_basis: recorded ? "resposta gravada reaproveitada" : "chamadas agregadas (além das 20 detalhadas)",
+        equivalent_usd: recorded ? 0 : null, equivalent_basis: null, reused_from: recorded ? (context.parentRunId ?? null) : null, measured: "agregado (diferença das somas da etapa)" });
+    }
+    // Chamadas auxiliares do CLI (outro modelo, ex.: títulos): linha própria; o equivalente já está na chamada principal.
+    for (const [model, aux] of Object.entries(row.auxiliary ?? {})) {
+      if (!aux || !Number.isFinite(aux.calls) || aux.calls <= 0) continue;
+      rows.push({ ...base, id: idFor(`${step} (auxiliar ${model})`, 1), provider, auth_mode: authMode, model, step: `${step} (auxiliar)`, call_index: 1, calls: aux.calls, turns: null,
+        input_tokens: int(aux.inputTokens), cached_input_tokens: null, cache_write_tokens: null, output_tokens: int(aux.outputTokens), reasoning_tokens: null, tool_uses: null, images: null,
+        duration_ms: null, charge_kind: chargeKind, charged_usd: null, charge_basis: "chamada auxiliar do CLI", equivalent_usd: null,
+        equivalent_basis: "incluído no equivalente da chamada principal", reused_from: null, measured: "tokens por tipo (auxiliar)" });
+    }
+  }
+  return rows;
+}
+
+/** Perfil de produção desta execução (texto curto e estável, derivado da configuração — fase 2 o tornará versionado). */
+export function engineProfileOf(env = process.env, { provider, imageRoute } = {}) {
+  const parts = [
+    `provedor:${provider ?? env.VORIX_AI_PROVIDER ?? "codex"}`,
+    env.VORIX_RELAY_CREATIVE_MODEL ? `diretor:${env.VORIX_RELAY_CREATIVE_MODEL}` : null,
+    imageRoute?.route ? `imagem:${imageRoute.route}${imageRoute.model ? ` ${imageRoute.model}` : ""}${imageRoute.quality ? ` ${imageRoute.quality}` : ""}` : null,
+    env.VORIX_STRATEGY_ONLY ? `estrategia:${env.VORIX_STRATEGY_ONLY}` : null,
+    env.VORIX_BRIEF_LAYERS === "on" ? "pauta:camadas" : null,
+    env.VORIX_CLAUDE_LEAN === "on" ? "claude:enxuto" : null,
+  ].filter(Boolean);
+  return parts.join(" · ").slice(0, 300);
+}

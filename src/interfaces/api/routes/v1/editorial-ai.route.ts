@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import {
   getEditorialAiOverview,
   getEditorialAiSpend,
+  getEditorialAiUsage,
   recheckEditorialOpenAiKey,
   setEditorialOpenAiKey,
   updateEditorialAiSettings,
@@ -30,6 +31,7 @@ const SETTINGS_BODY_SCHEMA = {
   },
 } as const;
 const PERIOD_QUERY_SCHEMA = { type: "object", additionalProperties: false, properties: { periodStart: { type: "string" }, periodEnd: { type: "string" } } } as const;
+const USAGE_QUERY_SCHEMA = { type: "object", additionalProperties: false, properties: { periodStart: { type: "string" }, periodEnd: { type: "string" }, workspaceId: { type: "string", maxLength: 120 } } } as const;
 
 function translate(error: unknown): never {
   if (error instanceof Error && /^EDITORIAL_AI_[A-Z_]+:/.test(error.message)) throw new ValidationError(error.message.replace(/^EDITORIAL_AI_[A-Z_]+:\s*/, ""));
@@ -71,5 +73,12 @@ export async function registerEditorialAiRoutes(app: FastifyInstance, deps: Edit
     requirePlatformAdmin(request);
     const spend = await getEditorialAiSpend(deps, { start: request.query.periodStart, end: request.query.periodEnd }).catch(translate);
     return successEnvelope({ spend }, request.id);
+  });
+
+  // Registro unificado de consumo (migração 0220): uma linha por chamada de IA do motor; cobrado × equivalente separados.
+  app.get<{ Querystring: { periodStart?: string; periodEnd?: string; workspaceId?: string } }>("/admin/editorial-ai/usage", { schema: { querystring: USAGE_QUERY_SCHEMA } }, async (request) => {
+    requirePlatformAdmin(request);
+    const usage = await getEditorialAiUsage(deps, { start: request.query.periodStart, end: request.query.periodEnd, workspaceId: request.query.workspaceId }).catch(translate);
+    return successEnvelope({ usage }, request.id);
   });
 }

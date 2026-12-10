@@ -1,5 +1,5 @@
 import type { Pool } from "pg";
-import type { EditorialAiRepositoryPort, EditorialAiSettings, EditorialImageModel, EditorialImageQuality, EditorialKeyStatus, EditorialProviderId, EditorialSpendGroup, EditorialSpendSummary } from "../../../application/ports/editorial-ai-repository.port.js";
+import type { EditorialAiRepositoryPort, EditorialAiSettings, EditorialImageModel, EditorialImageQuality, EditorialKeyStatus, EditorialProviderId, EditorialSpendGroup, EditorialSpendSummary, EditorialUsageGroup, EditorialUsageRun, EditorialUsageSummary } from "../../../application/ports/editorial-ai-repository.port.js";
 
 type SettingsRow = {
   api_contingency_enabled: boolean; api_images_enabled: boolean | null; image_model: string | null; image_quality: string | null; provider_priority: string[]; limit_run_usd: string; limit_day_usd: string; limit_month_usd: string;
@@ -108,6 +108,68 @@ export class PostgresEditorialAiRepository implements EditorialAiRepositoryPort 
       byWorkspace, byFormat, byModel, byStep, byOutcome, byAuthMode,
       today: await windowSum("date_trunc('day', now())"),
       month: await windowSum("date_trunc('month', now())"),
+    };
+  }
+
+  async usageSummary(query: { start: Date; end: Date; workspaceId?: string }): Promise<EditorialUsageSummary> {
+    // Registro unificado (migração 0220). Cobrado = só chamadas por uso com valor medido; equivalente = só o informado.
+    // "Sem medição" conta as chamadas cujo valor não foi medido — nunca entram como zero. Resposta reutilizada (retomada)
+    // não tem custo (o custo fica na execução de origem) e não conta como "sem medição".
+    const params: unknown[] = [query.start, query.end];
+    let where = "u.created_at >= $1 and u.created_at < $2";
+    if (query.workspaceId) { params.push(query.workspaceId); where += ` and u.workspace_id = $${params.length}`; }
+    const measures = `coalesce(sum(u.calls), 0)::int as calls,
+      coalesce(sum(u.charged_usd) filter (where u.charge_kind = 'por_chamada'), 0)::float as charged,
+      coalesce(sum(u.calls) filter (where u.charge_kind = 'por_chamada' and u.charged_usd is null), 0)::int as charged_unmeasured,
+      coalesce(sum(u.equivalent_usd) filter (where u.charge_kind <> 'reutilizada'), 0)::float as equivalent,
+      coalesce(sum(u.calls) filter (where u.charge_kind <> 'reutilizada' and u.equivalent_usd is null), 0)::int as equivalent_unmeasured,
+      coalesce(sum(u.input_tokens), 0)::float as input_tokens, coalesce(sum(u.output_tokens), 0)::float as output_tokens,
+      coalesce(sum(u.calls) filter (where u.charge_kind <> 'reutilizada' and (u.input_tokens is null or u.output_tokens is null)), 0)::int as tokens_unmeasured`;
+    const toGroup = (row: Record<string, unknown>): EditorialUsageGroup => ({
+      key: String(row.key ?? "—"), calls: Number(row.calls), chargedUsd: Number(row.charged), chargedUnmeasured: Number(row.charged_unmeasured),
+      equivalentUsd: Number(row.equivalent), equivalentUnmeasured: Number(row.equivalent_unmeasured),
+      inputTokens: Number(row.input_tokens), outputTokens: Number(row.output_tokens), tokensUnmeasured: Number(row.tokens_unmeasured),
+    });
+    const group = async (expression: string): Promise<EditorialUsageGroup[]> => {
+      const { rows } = await this.pool.query(`select ${expression} as key, ${measures} from editorial_ai_usage u where ${where} group by 1 order by charged desc, equivalent desc, calls desc limit 50`, params);
+      return rows.map(toGroup);
+    };
+    const workspaceName = "coalesce((select w.name from workspaces w where w.id = u.workspace_id), u.workspace_id)";
+    const [byWorkspace, byRunKind, byProvider, byModel, byStep, byOutcome, byVersion] = await Promise.all([
+      group(workspaceName), group("u.run_kind"), group("u.provider || ' · ' || u.auth_mode"), group("coalesce(u.model, '—')"), group("u.step"),
+      group("coalesce(u.outcome, 'em andamento')"), group("coalesce(u.engine_version, 'manual')"),
+    ]);
+    const { rows: [totals] } = await this.pool.query(
+      `select 'total' as key, ${measures},
+         coalesce(sum(u.calls) filter (where u.charge_kind = 'reutilizada'), 0)::int as reused,
+         coalesce(sum(u.calls) filter (where u.charge_kind = 'assinatura'), 0)::int as subscription,
+         coalesce(sum(u.calls) filter (where u.charge_kind = 'por_chamada'), 0)::int as paid,
+         coalesce(sum(u.duration_ms), 0)::float as duration, count(distinct u.run_id)::int as runs
+       from editorial_ai_usage u where ${where}`,
+      params,
+    );
+    const { rows: runRows } = await this.pool.query(
+      `select u.run_id, max(u.parent_run_id) as parent_run_id, ${workspaceName} as workspace, max(u.idea_external_id) as idea, max(u.run_kind) as kind, max(u.outcome) as outcome,
+         max(u.engine_version) as engine_version, min(u.created_at) as started_at, ${measures}
+       from editorial_ai_usage u where ${where} group by u.run_id, u.workspace_id order by min(u.created_at) desc limit 20`,
+      params,
+    );
+    const recentRuns: EditorialUsageRun[] = runRows.map((row) => ({
+      runId: String(row.run_id), parentRunId: row.parent_run_id ?? undefined, workspace: String(row.workspace), idea: row.idea ?? undefined, kind: String(row.kind),
+      outcome: row.outcome ?? undefined, engineVersion: row.engine_version ?? undefined, calls: Number(row.calls), chargedUsd: Number(row.charged), equivalentUsd: Number(row.equivalent),
+      unmeasured: Number(row.charged_unmeasured) + Number(row.equivalent_unmeasured), startedAt: new Date(row.started_at).toISOString(),
+    }));
+    const { rows: workspaces } = await this.pool.query(
+      `select distinct u.workspace_id as id, coalesce(w.name, u.workspace_id) as name from editorial_ai_usage u left join workspaces w on w.id = u.workspace_id order by 2 limit 200`,
+    );
+    return {
+      periodStart: query.start.toISOString(),
+      periodEnd: query.end.toISOString(),
+      ...(query.workspaceId ? { workspaceId: query.workspaceId } : {}),
+      totals: { ...toGroup(totals), reusedCalls: Number(totals.reused), subscriptionCalls: Number(totals.subscription), paidCalls: Number(totals.paid), durationMs: Number(totals.duration), runs: Number(totals.runs) },
+      byWorkspace, byRunKind, byProvider, byModel, byStep, byOutcome, byVersion,
+      workspaces: workspaces.map((row) => ({ id: String(row.id), name: String(row.name) })),
+      recentRuns,
     };
   }
 }

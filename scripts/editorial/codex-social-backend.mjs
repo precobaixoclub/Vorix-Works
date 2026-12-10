@@ -1632,6 +1632,35 @@ async function aiAction() {
       [request.runId, String(request.outcome ?? "").slice(0, 120) || null, typeof request.publicationId === "string" ? request.publicationId : null]);
     return { updated: rowCount };
   }
+  // REGISTRO UNIFICADO DE CONSUMO (10/12/2026, migração 0220, usage-registry.mjs): uma linha por chamada de IA da execução.
+  // Idempotente (id determinístico + on conflict do nothing): reenvio não duplica; a empresa dona é a da execução (o
+  // tenant vem do cadastro do workspace, nunca do pedido). Valores não medidos chegam null e ficam null.
+  if (mode === "ai_usage_record") {
+    const rows = Array.isArray(request.rows) ? request.rows : [];
+    requireCondition(workspaceId && rows.length <= 400, "Registro de consumo inválido");
+    const text = (value, max) => (value === undefined || value === null || value === "" ? null : String(value).slice(0, max));
+    const whole = (value) => (value === undefined || value === null || value === "" || !Number.isFinite(Number(value)) ? null : Math.round(Number(value)));
+    const usdOrNull = (value) => (value === undefined || value === null || value === "" || !Number.isFinite(Number(value)) ? null : money(Number(value)));
+    let inserted = 0;
+    for (const row of rows) {
+      if (!row || typeof row !== "object" || row.workspace_id !== workspaceId) continue;
+      if (!["original", "ensaio", "retomada", "refacao"].includes(row.run_kind) || !["assinatura", "api", "gravada"].includes(row.auth_mode)
+        || !["por_chamada", "assinatura", "reutilizada", "sem_custo"].includes(row.charge_kind) || !row.id || !row.run_id || !row.step || !row.provider) continue;
+      const { rowCount } = await db.query(`insert into editorial_ai_usage (id, tenant_id, workspace_id, idea_id, idea_external_id, run_id, parent_run_id, run_kind, engine_profile, engine_version,
+          provider, auth_mode, model, step, call_index, calls, turns, input_tokens, cached_input_tokens, cache_write_tokens, output_tokens, reasoning_tokens, tool_uses, images, duration_ms,
+          charge_kind, charged_usd, charge_basis, equivalent_usd, equivalent_basis, reused_from, measured, outcome, outcome_publication_id)
+        values ($1, (select tenant_id from workspaces where id=$2), $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24,
+          $25, $26, $27, $28, $29, $30, $31, $32, $33)
+        on conflict (id) do nothing`,
+        [text(row.id, 240), workspaceId, text(row.idea_id, 120), text(row.idea_external_id, 120), text(row.run_id, 120), text(row.parent_run_id, 120), row.run_kind, text(row.engine_profile, 300), text(row.engine_version, 60),
+          text(row.provider, 60), row.auth_mode, text(row.model, 120), text(row.step, 120), whole(row.call_index) ?? 1, whole(row.calls) ?? 1, whole(row.turns), whole(row.input_tokens), whole(row.cached_input_tokens),
+          whole(row.cache_write_tokens), whole(row.output_tokens), whole(row.reasoning_tokens), whole(row.tool_uses), whole(row.images), whole(row.duration_ms),
+          row.charge_kind, row.charge_kind === "por_chamada" || row.charge_kind === "reutilizada" ? usdOrNull(row.charged_usd) : null, text(row.charge_basis, 300), usdOrNull(row.equivalent_usd), text(row.equivalent_basis, 200),
+          text(row.reused_from, 120), text(row.measured, 160), text(row.outcome, 160), text(row.outcome_publication_id, 120)]);
+      inserted += rowCount;
+    }
+    return { inserted, received: rows.length };
+  }
   if (mode === "ai_runtime_report") {
     const runtime = request.runtime && typeof request.runtime === "object" ? request.runtime : {};
     const text = JSON.stringify(runtime);

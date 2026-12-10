@@ -2,8 +2,9 @@
 # Deploy de produção do Vorix (host único, docker compose) — procedimento OFICIAL e automatizado.
 #
 # Uso (no host, como root):
-#   sh scripts/deploy/deploy-production.sh <tarball-do-commit.tgz> <sha> [api|web|publishing|meetings|all]
+#   sh scripts/deploy/deploy-production.sh <tarball-do-commit.tgz> <sha> [api|web|publishing|meetings|all|pilot]
 #     api (padrão) = zuno-api + vorix-worker + marketplaces-worker; web = zuno-web;
+#     pilot = só o piloto editorial (/opt/vorix-editorial), conferido contra a API no ar;
 #     publishing = api + web, sem reiniciar gateway ou Meetings;
 #     meetings = meetings-worker + meetings-recorder; all = todos (em sequência).
 #     Com gravação ou conexão de conta em andamento, `meetings` aborta e `all` pula os dois.
@@ -19,6 +20,11 @@
 #  7. restart dos serviços com as imagens novas (`--no-build`);
 #  8. health: containers healthy, /readyz, web 200, logs sem fatal/uncaught;
 #  9. se o health falhar: ROLLBACK automático para as imagens `:rollback-<stamp>` e código anterior.
+# 10. PILOTO EDITORIAL (10/12/2026, scripts/deploy/deploy-pilot.sh): todo alvo com a zuno-api também implanta o piloto
+#     do MESMO commit — janela e deriva conferidas ANTES do build (fora da janela nada é tocado), troca depois da API
+#     saudável, com compatibilidade, bateria de regressão, backup e smoke. Piloto reprovado = a API também volta (API e
+#     piloto nunca ficam em versões incompatíveis). VORIX_PILOT_SKIP=1: a API segue sem trocar o piloto SÓ se o piloto
+#     instalado for compatível com ela.
 set -eu
 umask 077
 # O passo 4 substitui scripts/: o sh lê o arquivo aos poucos, então nunca executa a partir do repo.
@@ -34,6 +40,7 @@ TARBALL="$1"; SHA="$2"; TARGET="${3:-api}"
 cleanup_run_files() {
   case "$TARBALL" in /tmp/zuno-*.tgz|/var/tmp/zuno-*.tgz) rm -f "$TARBALL" ;; esac
   case "$0" in /tmp/vorix-deploy-run-*) rm -f "$0" ;; esac
+  if [ -n "${PILOT_SRC:-}" ]; then rm -rf -- "$PILOT_SRC"; fi
 }
 trap cleanup_run_files EXIT
 ROOT=/opt/zuno
@@ -52,8 +59,40 @@ case "$TARGET" in
   publishing) SERVICES="zuno-api vorix-worker marketplaces-worker zuno-web" ;;
   meetings) SERVICES="meetings-worker meetings-recorder" ;;
   all) SERVICES="zuno-api vorix-worker marketplaces-worker social-provider-gateway zuno-web meetings-worker meetings-recorder" ;;
+  pilot) SERVICES="" ;;
   *) echo "alvo inválido: $TARGET"; echo DEPLOY_FAILED; exit 2 ;;
 esac
+
+# PILOTO: scripts do commit extraídos à parte (o /opt/zuno ainda é a versão no ar). Commit sem deploy-pilot.sh = piloto
+# não gerenciado (comportamento anterior).
+PILOT_SRC="/var/tmp/vorix-pilot-src-$SHA-$STAMP"
+PILOT_TOOL="$PILOT_SRC/scripts/deploy/deploy-pilot.sh"
+PILOT_MANAGED=0
+cleanup_pilot_src() { rm -rf -- "$PILOT_SRC"; }
+if [ "$TARGET" = pilot ] || echo "$SERVICES" | grep -q zuno-api; then
+  mkdir -p "$PILOT_SRC"
+  if tar -xzf "$TARBALL" -C "$PILOT_SRC" scripts/editorial scripts/deploy/deploy-pilot.sh 2>/dev/null && [ -f "$PILOT_TOOL" ]; then
+    PILOT_MANAGED=1
+  else
+    echo "PILOT_NAO_GERENCIADO: commit sem scripts/deploy/deploy-pilot.sh"
+    [ "$TARGET" = pilot ] && { cleanup_pilot_src; echo DEPLOY_FAILED; exit 1; }
+  fi
+fi
+pilot_log() { for f in $(ls -1t /var/log/vorix-pilot-deploy-"$SHA"-"$STAMP"-*.log 2>/dev/null); do echo "--- $f"; cat "$f"; done; }
+if [ "$PILOT_MANAGED" = 1 ] && [ "${VORIX_PILOT_SKIP:-0}" != 1 ]; then
+  # Janela maior quando a API também é trocada: o build leva até ~20 min antes da troca do piloto.
+  PILOT_WINDOW="${VORIX_PILOT_WINDOW_MIN:-45}"; [ "$TARGET" = pilot ] || PILOT_WINDOW="${VORIX_PILOT_WINDOW_MIN:-75}"
+  if ! VORIX_PILOT_WINDOW_MIN="$PILOT_WINDOW" VORIX_DEPLOY_STAMP="$STAMP" sh "$PILOT_TOOL" "$PILOT_SRC/scripts/editorial" "$SHA" preflight; then
+    pilot_log; cleanup_pilot_src; echo "PILOT_PREFLIGHT_FAILED: nada foi tocado"; echo DEPLOY_FAILED; exit 1
+  fi
+  pilot_log
+fi
+if [ "$TARGET" = pilot ]; then
+  if VORIX_DEPLOY_STAMP="$STAMP" sh "$PILOT_TOOL" "$PILOT_SRC/scripts/editorial" "$SHA" deploy; then
+    pilot_log; cleanup_pilot_src; echo "DEPLOYED $SHA (piloto)"; echo DEPLOY_DONE; exit 0
+  fi
+  pilot_log; cleanup_pilot_src; echo DEPLOY_FAILED; exit 1
+fi
 image_of() { case "$1" in zuno-api) echo zuno-zuno-api ;; vorix-worker) echo zuno-vorix-worker ;; marketplaces-worker) echo zuno-marketplaces-worker ;; zuno-web) echo zuno-zuno-web ;; social-provider-gateway) echo zuno-social-provider-gateway ;; meetings-worker) echo zuno-meetings-worker ;; meetings-recorder) echo zuno-meetings-recorder ;; esac; }
 
 # Reiniciar o recorder no meio de uma gravação (ou de um login Google) derruba a sessão.
@@ -147,6 +186,7 @@ rollback() {
   case "$TARGET" in api) RESTORE_SERVICES="zuno-api vorix-worker$(docker image inspect zuno-marketplaces-worker:rollback-$STAMP >/dev/null 2>&1 && echo ' marketplaces-worker')" ;; web) RESTORE_SERVICES="zuno-web" ;; publishing) RESTORE_SERVICES="zuno-api vorix-worker marketplaces-worker zuno-web" ;; meetings) RESTORE_SERVICES=$(echo "$RESTORE_SERVICES" | grep -o "meetings-[a-z]*" | tr '\n' ' ') ;; esac
   [ -n "$(echo "$RESTORE_SERVICES" | tr -d " ")" ] || { echo "ROLLED_BACK (nada anterior a restaurar)"; echo DEPLOY_FAILED; exit 1; }
   $COMPOSE up -d --no-build $RESTORE_SERVICES
+  cleanup_pilot_src
   echo "ROLLED_BACK (banco não é revertido: migrations são aditivas; dump em deploy_backups/db-pre-$SHA-$STAMP.sql.gz)"
   echo DEPLOY_FAILED
   exit 1
@@ -219,6 +259,18 @@ echo "READYZ $READY WEB $WEB LOG_ERRORS $ERRORS"
 [ "$READY" = '"ready":true' ] || rollback "readyz falhou"
 [ "$WEB" = "200" ] || rollback "web não respondeu 200"
 [ "$ERRORS" = "0" ] || rollback "erros fatais nos logs"
+
+# 10. piloto editorial do mesmo commit (ver o cabeçalho). Falhou = a API volta (o piloto se restaura sozinho).
+if [ "$PILOT_MANAGED" = 1 ]; then
+  if [ "${VORIX_PILOT_SKIP:-0}" = 1 ]; then
+    VORIX_DEPLOY_STAMP="$STAMP" sh "$PILOT_TOOL" "$PILOT_SRC/scripts/editorial" "$SHA" compat || { pilot_log; rollback "VORIX_PILOT_SKIP: o piloto instalado não é compatível com a API nova"; }
+    pilot_log; echo "PILOT_SKIPPED (compatível com a API nova; piloto continua na versão anterior)"
+  else
+    VORIX_DEPLOY_STAMP="$STAMP" sh "$PILOT_TOOL" "$ROOT/scripts/editorial" "$SHA" deploy || { pilot_log; rollback "piloto não implantado — API volta para manter as duas versões compatíveis"; }
+    pilot_log
+  fi
+fi
+cleanup_pilot_src
 
 # limpeza: mantém só as últimas N imagens de rollback por serviço
 for service in $SERVICES; do

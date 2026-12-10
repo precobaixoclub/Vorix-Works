@@ -6,6 +6,8 @@
 #
 # Uso: sh scripts/deploy/rollback-production.sh <stamp> [api|web|all]
 #   (o <stamp> e o backup aparecem no log do deploy: /var/log/vorix-deploy-<sha>-<stamp>.log)
+# PILOTO (10/12/2026): se o deploy desse <stamp> também trocou o piloto editorial (backup
+# /var/backups/vorix-editorial-pre-<sha>-<stamp>), o piloto volta junto — API e piloto nunca ficam incompatíveis.
 set -eu
 umask 077
 STAMP="$1"; TARGET="${2:-api}"
@@ -34,6 +36,14 @@ if [ "$TARGET" = all ]; then
   fi
 fi
 BACKUP=$(ls deploy_backups/pre-*-"$STAMP".tgz 2>/dev/null | head -1)
+# Piloto do mesmo deploy: o script de restauração é copiado ANTES do código voltar (a versão anterior pode não tê-lo).
+PILOT_BACKUP=""
+if [ "$TARGET" != web ]; then PILOT_BACKUP=$(ls -d /var/backups/vorix-editorial-pre-*-"$STAMP" 2>/dev/null | head -1); fi
+PILOT_TOOL="/var/tmp/vorix-pilot-rollback-$STAMP.sh"
+if [ -n "$PILOT_BACKUP" ]; then
+  [ -f scripts/deploy/deploy-pilot.sh ] || { echo "backup do piloto existe, mas scripts/deploy/deploy-pilot.sh não"; exit 1; }
+  cp scripts/deploy/deploy-pilot.sh "$PILOT_TOOL"
+fi
 [ -n "$BACKUP" ] || { echo "backup de código do stamp $STAMP não encontrado"; exit 1; }
 for service in $SERVICES; do
   image=$(image_of "$service")
@@ -67,4 +77,14 @@ done
 READY=$(curl -fsS --max-time 15 https://api.vorixworks.com/readyz | grep -o '"ready":[a-z]*')
 echo "READYZ $READY"
 [ "$READY" = '"ready":true' ] || { echo ROLLBACK_HEALTH_FAILED; exit 1; }
+if [ -n "$PILOT_BACKUP" ]; then
+  PILOT_SHA=$(echo "$PILOT_BACKUP" | sed 's#.*/vorix-editorial-pre-##; s#-'"$STAMP"'$##')
+  if VORIX_DEPLOY_STAMP="$STAMP" sh "$PILOT_TOOL" "$PILOT_BACKUP" "$PILOT_SHA" rollback; then
+    echo "PILOT_ROLLBACK_DONE ($PILOT_BACKUP)"
+  else
+    tail -5 /var/log/vorix-pilot-deploy-"$PILOT_SHA"-"$STAMP"-rollback.log 2>/dev/null
+    rm -f "$PILOT_TOOL"; echo PILOT_ROLLBACK_FAILED; exit 1
+  fi
+  rm -f "$PILOT_TOOL"
+fi
 echo ROLLBACK_DONE

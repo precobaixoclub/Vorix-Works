@@ -2474,9 +2474,9 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
           operations.push({ step: `tela ${i + 1}`, operation: "resume_art_check", engine: "local:sha256 (sem IA)", outcome: "kept",
             detail: `RECOMPOSIÇÃO: arte nova (sha256 ${createHash("sha256").update(Buffer.from(gated.image, "base64")).digest("hex").slice(0, 16)}) montada pelo motor a partir da imagem ORIGINAL gravada — a revisão gravada não vale; revisões ao vivo; nenhuma imagem gerada` });
         } else if (resumeRun) {
-          const same = recordedArtMatches(resumeRun, gated.image);
+          const same = recordedArtMatches(resumeRun, gated.image, gated.preview);
           operations.push({ step: `tela ${i + 1}`, operation: "resume_art_check", engine: "local:sha256 (sem IA)", outcome: same.ok ? "ok" : "rejected",
-            detail: same.ok ? `arte recomposta = arte gravada ${same.recorded} (sha256 ${same.sha256.slice(0, 16)}) — a revisão gravada vale para ela` : `arte recomposta ${same.sha256.slice(0, 16)} ≠ gravadas (${same.known.join("; ")})` });
+            detail: same.ok ? `arte recomposta = arte gravada ${same.recorded} (sha256 ${same.sha256.slice(0, 16)}${same.via ? `; conferida pela prévia julgada, sha256 ${same.previewSha256.slice(0, 16)}` : ""}) — a revisão gravada vale para ela` : `arte recomposta ${same.sha256.slice(0, 16)} ≠ gravadas (${same.known.join("; ")})` });
           if (!same.ok) throw new Error(`RETOMADA: a arte recomposta (sha256 ${same.sha256.slice(0, 12)}) não é a arte gravada — a revisão gravada não vale para ela; nada foi enviado`);
         }
         let sceneReview;

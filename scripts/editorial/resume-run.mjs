@@ -100,10 +100,18 @@ export async function recordedImage(recorded, step, dir, { writeFileImpl = write
 }
 
 /** A arte recomposta é a mesma arte gravada (byte a byte)? Só então a revisão gravada vale para ela. */
-export function recordedArtMatches(recorded, imageBase64) {
+/**
+ * A revisão gravada vale para a arte recomposta? Igualdade BYTE A BYTE com uma composição gravada — da arte final ou, nas
+ * auditorias de produção que guardam só a PRÉVIA (10/12/2026, CMKV-023), da prévia recomposta: é exatamente a imagem que a
+ * revisão julgou. Prévia diferente ou ausente = não vale (nada é aproximado).
+ */
+export function recordedArtMatches(recorded, imageBase64, previewBase64) {
   const sha = sha256(Buffer.from(String(imageBase64 ?? ""), "base64"));
-  const match = recorded.compositions.find((item) => item.sha256 === sha);
-  return { ok: Boolean(match), sha256: sha, recorded: match?.file ?? null, known: recorded.compositions.map((item) => `${item.file} ${item.sha256.slice(0, 12)}`) };
+  const previewSha = previewBase64 ? sha256(Buffer.from(String(previewBase64), "base64")) : undefined;
+  const full = recorded.compositions.find((item) => item.sha256 === sha);
+  const preview = full ? undefined : previewSha && recorded.compositions.find((item) => item.sha256 === previewSha);
+  const match = full ?? preview;
+  return { ok: Boolean(match), sha256: sha, ...(preview ? { via: "prévia", previewSha256: previewSha } : {}), recorded: match?.file ?? null, known: recorded.compositions.map((item) => `${item.file} ${item.sha256.slice(0, 12)}`) };
 }
 
 /**

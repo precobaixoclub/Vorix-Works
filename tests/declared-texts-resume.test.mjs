@@ -200,6 +200,10 @@ test("retomada: lê a auditoria, confere o sha256 da original e devolve as respo
     await assert.rejects(recordedImage(run, "imagem-api-peca-r2", dir), /a retomada não gera imagem/);
     assert.equal(recordedArtMatches(run, art.toString("base64")).ok, true);
     assert.equal(recordedArtMatches(run, Buffer.from("outra arte").toString("base64")).ok, false);
+    // Auditoria de produção com só a PRÉVIA gravada: vale a prévia recomposta idêntica (a imagem que a revisão julgou).
+    const viaPreview = recordedArtMatches(run, Buffer.from("arte final 1080").toString("base64"), art.toString("base64"));
+    assert.equal(viaPreview.ok, true); assert.equal(viaPreview.via, "prévia");
+    assert.equal(recordedArtMatches(run, Buffer.from("arte final 1080").toString("base64"), Buffer.from("outra prévia").toString("base64")).ok, false);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
@@ -246,7 +250,7 @@ test("piloto: retomada nunca gera (antes da chave/reserva), confere a arte e a a
   assert.ok(gen.indexOf(guard) < gen.indexOf("imageKey"), "a retomada sai antes da chave e da reserva");
   assert.match(src, /const relay = resumeRun \? recordedProvider\(resumeRun[,)]/);
   assert.match(src, /if \(resumeRun && !resumeGenerate && !probeImage\) \{[\s\S]{0,400}route: "openai_images", resumed: true/);
-  const art = src.indexOf("const same = recordedArtMatches(resumeRun, gated.image)");
+  const art = src.indexOf("const same = recordedArtMatches(resumeRun, gated.image, gated.preview)");
   const review = src.indexOf("sceneReview = await reviewScene(", art);
   assert.ok(art > 0 && review > art, "a arte é conferida antes da revisão (gravada) valer");
   assert.match(src, /AUTORIZACAO: o que o cliente autorizou não passou na conferência/);

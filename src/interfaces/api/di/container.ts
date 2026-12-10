@@ -1746,6 +1746,7 @@ export function buildApiContainer(config?: ApiConfig): ApiContainer {
       completePublishedIdeas: async () => {
         const { rowCount } = await repositories.pool!.query(`update editorial_ideas i set status='published', status_changed_at=now(), updated_at=now()
           from publication_plans p where p.state='published' and p.published_at > now() - interval '2 days'
+            and coalesce(p.source_artifacts->0->'payload'->>'removedFromNetworksAt', '') = ''
             and i.tenant_id=p.tenant_id and i.workspace_id=p.workspace_id and i.id = p.source_artifacts->0->'payload'->>'editorialIdeaId'
             and i.status in ('available','produced','approved')
             and exists (select 1 from publication_targets t where t.publication_id=p.id)

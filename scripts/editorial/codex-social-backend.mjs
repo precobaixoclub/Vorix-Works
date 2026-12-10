@@ -180,7 +180,7 @@ async function nearbyPieces(allIdeas) {
   const { rows } = await db.query(`select source_artifacts->0->'payload'->>'editorialIdeaId' as idea_id,
       case when jsonb_typeof(source_artifacts->0->'payload'->'imageUrls')='array' then jsonb_array_length(source_artifacts->0->'payload'->'imageUrls') else 0 end as images,
       coalesce(published_at, scheduled_at, created_at) as at
-    from publication_plans where tenant_id=$1 and workspace_id=$2 and state not in ('cancelled','failed','superseded') and ${NOT_EXPERIMENTAL_PLAN}
+    from publication_plans where tenant_id=$1 and workspace_id=$2 and state not in ('cancelled','failed','superseded') and ${NOT_EXPERIMENTAL_PLAN} and ${NOT_REMOVED_PLAN}
       and coalesce(published_at, scheduled_at, created_at) > now() - interval '14 days'
     order by at desc limit 30`, [tenantId, workspaceId]);
   return rows.map(row => {
@@ -269,6 +269,12 @@ const NOT_EXPERIMENTAL = "coalesce(p.source_artifacts->0->'payload'->>'experimen
 // A mesma marcação nas consultas sem apelido e por publication_id (variedade do calendário, cores recentes, travas de
 // peça reprovada e de legenda repetida): o post de teste nunca bloqueia nem orienta uma pauta normal.
 const NOT_EXPERIMENTAL_PLAN = "coalesce(source_artifacts->0->'payload'->>'experimental', '') <> 'true'";
+// REMOVIDA DAS REDES (10/12/2026): publicação que o cliente apagou nas redes sociais (payload.removedFromNetworksAt, gravado
+// pelo operador a pedido dele) deixa de existir para o motor — a pauta volta ao Bolsão (não conta como usada), não entra no
+// histórico visual, na variedade do calendário nem nas cores recentes, e a conferência não a remarca como publicada. As
+// decisões do cliente sobre ela (aprovou/reprovou e por quê) continuam ensinando a memória criativa da marca.
+const NOT_REMOVED_PLAN = "coalesce(source_artifacts->0->'payload'->>'removedFromNetworksAt', '') = ''";
+const NOT_REMOVED = "coalesce(p.source_artifacts->0->'payload'->>'removedFromNetworksAt', '') = ''";
 const NOT_EXPERIMENTAL_DESTINATION = "not exists (select 1 from publication_plans x where x.id=d.publication_id and x.tenant_id=d.tenant_id and coalesce(x.source_artifacts->0->'payload'->>'experimental', '') = 'true')";
 // Fotos de produto (P1…) que a composição livre pode usar — só as que o próprio brief ofereceu (key + id do plano).
 const layoutProductsOf = (req) => {
@@ -365,7 +371,7 @@ async function productFactsFor(codes) {
 async function recentHeroColors() {
   const { rows } = await db.query(`select r->>'variantLabel' as color from publication_plans p,
       jsonb_array_elements(p.source_artifacts->0->'payload'->'creative'->'trace'->'references') r
-    where p.tenant_id=$1 and p.workspace_id=$2 and p.created_at > now() - interval '21 days' and r->>'role'='product_photo' and ${NOT_EXPERIMENTAL}
+    where p.tenant_id=$1 and p.workspace_id=$2 and p.created_at > now() - interval '21 days' and r->>'role'='product_photo' and ${NOT_EXPERIMENTAL} and ${NOT_REMOVED}
     order by p.created_at desc`, [tenantId, workspaceId]);
   return rows.map(row => String(row.color ?? "")).filter(Boolean);
 }
@@ -717,7 +723,7 @@ async function reconcile() {
   const { rows } = await db.query(`select p.id, a.editorial_idea_id from publication_plans p
     cross join lateral (select p.source_artifacts->0->'payload'->>'editorialIdeaId' as editorial_idea_id) a
     join editorial_ideas e on e.id=a.editorial_idea_id and e.workspace_id=p.workspace_id
-    where p.tenant_id=$1 and p.workspace_id=$2 and p.idempotency_key like $3 and e.status in ('available','produced','approved')`,
+    where p.tenant_id=$1 and p.workspace_id=$2 and p.idempotency_key like $3 and e.status in ('available','produced','approved') and ${NOT_REMOVED}`,
   [tenantId, workspaceId, `social:${prefix}:%`]);
   for (const row of rows) {
     const post = await c.social.posts.get({ ...scope, postId: row.id });
@@ -946,7 +952,7 @@ async function videoMotionStatus() {
 async function videoRecentPieces(allIdeas) {
   const byId = new Map(allIdeas.map((idea) => [idea.id, idea]));
   const { rows } = await db.query(`select source_artifacts->0->'payload'->>'editorialIdeaId' as idea_id, coalesce(published_at, scheduled_at, created_at) as at
-    from publication_plans where tenant_id=$1 and workspace_id=$2 and state not in ('cancelled','failed','superseded') and ${NOT_EXPERIMENTAL_PLAN}
+    from publication_plans where tenant_id=$1 and workspace_id=$2 and state not in ('cancelled','failed','superseded') and ${NOT_EXPERIMENTAL_PLAN} and ${NOT_REMOVED_PLAN}
       and coalesce(published_at, scheduled_at, created_at) > now() - interval '14 days' order by at desc limit 30`, [tenantId, workspaceId]);
   return rows.map((row) => { const idea = row.idea_id ? byId.get(row.idea_id) : undefined;
     return { ...(idea ? { ideaId: idea.id, title: idea.title, category: idea.category, approach: idea.approach, text: idea.keyMessage } : {}), format: idea?.format ?? "single_image", at: new Date(row.at).toISOString() }; });
@@ -1041,7 +1047,7 @@ async function videoMaterials(idea, creative, modules) {
     // TODAS as publicações da marca (imagens, carrosséis e vídeos): antes só os vídeos contavam e o vídeo repetia uma estampa
     // que já tinha saído num post de imagem (04/12/2026: "essas já foi utilizado em uma imagem específica").
     const usedRows = (await db.query(`select source_artifacts->0->'payload'->'catalogProductCodes' as codes from publication_plans
-      where tenant_id=$1 and workspace_id=$2 and source_artifacts->0->'payload' ? 'catalogProductCodes' order by created_at desc limit 60`, [tenantId, workspaceId])).rows;
+      where tenant_id=$1 and workspace_id=$2 and source_artifacts->0->'payload' ? 'catalogProductCodes' and ${NOT_REMOVED_PLAN} order by created_at desc limit 60`, [tenantId, workspaceId])).rows;
     const usedCodes = new Set(usedRows.flatMap((row) => (Array.isArray(row.codes) ? row.codes : []).map(String)));
     const rotated = modules.memory.applyProductMemory(rotationOrder(creative.products.filter((code) => !creative.blockedProducts?.includes(code)), usedRows), memory).map((code) => ({ code, themes: creative.productThemes?.[code] ?? [] }));
     // Estampa INÉDITA primeiro: o assunto da pauta escolhe entre as que nunca saíram; só sem nenhuma inédita volta ao rodízio.
@@ -1124,7 +1130,7 @@ async function videoAction(workspace, brandConfig) {
       where p.tenant_id=$1 and p.workspace_id=$2 and p.settings->'origin'->>'kind'='editorial_pilot' and p.created_at > now() - interval '3 days'
       order by p.created_at desc`, [tenantId, workspaceId]);
     const { rows: usedRows } = await db.query(`select source_artifacts->0->'payload'->>'editorialIdeaId' as id, state from publication_plans
-      where tenant_id=$1 and workspace_id=$2 and idempotency_key like $3`, [tenantId, workspaceId, `social:${videoPrefix}:%`]);
+      where tenant_id=$1 and workspace_id=$2 and idempotency_key like $3 and ${NOT_REMOVED_PLAN}`, [tenantId, workspaceId, `social:${videoPrefix}:%`]);
     const used = new Set(usedRows.filter((row) => row.state !== "cancelled").map((row) => row.id));
     const { rows: redoing } = await db.query(`select idea_id from publication_redo_requests where workspace_id=$1 and status in ('pending','running')`, [workspaceId]);
     const skip = new Set([...(Array.isArray(request.skipIdeaIds) ? request.skipIdeaIds.map(String) : []), ...redoing.map((row) => row.idea_id)]);
@@ -1928,7 +1934,7 @@ async function run() {
     const usedQuery = await db.query(`select source_artifacts->0->'payload'->>'editorialIdeaId' as id,
       source_artifacts->0->'payload'->'catalogProductCodes' as codes, source_artifacts->0->'payload'->'creative' as creative,
       source_artifacts->0->'payload'->'imageUrls'->>0 as image, state from publication_plans
-      where tenant_id=$1 and workspace_id=$2 and idempotency_key like $3 order by created_at desc`, [tenantId,workspaceId,`social:${prefix}:%`]);
+      where tenant_id=$1 and workspace_id=$2 and idempotency_key like $3 and ${NOT_REMOVED_PLAN} order by created_at desc`, [tenantId,workspaceId,`social:${prefix}:%`]);
     const used = regressionIdea ? { rows: usedQuery.rows.filter(row => row.id !== regressionIdea.id) } : usedQuery;
     // Publicação cancelada (recusada no WhatsApp ou sem resposta) devolve a pauta ao Bolsão — ela volta a ser
     // candidata. Antes (26/11/2026) qualquer plano contava como "usado" e a pauta devolvida nunca mais saía.

@@ -324,6 +324,19 @@ export function connectionStatusForError(errorClass: SocialErrorClass): SocialCo
   return undefined;
 }
 
+/**
+ * Códigos de LIMITE DE CHAMADAS que já derrubaram conta para "reconectar" por engano (10/12/2026: o Meta responde 4/17/32/613
+ * com HTTP 403 e a regra "403 = credencial" vinha antes). A verificação de saúde volta a testar a conta REAUTH_REQUIRED
+ * cujo último erro é um destes: credencial boa → HEALTHY e retomada; credencial ruim → o erro novo é de autenticação e ela
+ * sai desta lista (sem repetir o aviso a cada ciclo).
+ */
+export const RATE_LIMIT_REAUTH_CODES = ["META_4", "META_17", "META_32", "META_613"] as const;
+
+/** Conta parada só por limite de chamadas classificado como credencial — a verificação de saúde testa de novo. */
+export function isRateLimitedReauth(status: SocialConnectionStatus, lastErrorCode?: string): boolean {
+  return status === "REAUTH_REQUIRED" && (RATE_LIMIT_REAUTH_CODES as readonly string[]).includes(lastErrorCode ?? "");
+}
+
 /** Conta pode receber publicação agora? */
 export function isAccountPublishable(status: SocialConnectionStatus): boolean {
   return status === "CONNECTED" || status === "HEALTHY" || status === "TEMPORARY_ERROR";

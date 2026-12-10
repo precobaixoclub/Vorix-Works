@@ -3,6 +3,7 @@ import type { SocialAccountPatch, SocialPublishLogEntry, SocialRepositoryPort } 
 import {
   DEFAULT_LATE_POLICY,
   DEFAULT_RATE_LIMITS,
+  RATE_LIMIT_REAUTH_CODES,
   type SocialAccount,
   type SocialAccountConnection,
   type SocialBlockReason,
@@ -116,8 +117,8 @@ export class PostgresSocialRepository implements SocialRepositoryPort {
 
   async listAccountsDueForHealthCheck(input: { olderThan: string; limit: number }): Promise<SocialAccount[]> {
     const result = await this.pool.query<AccountRow>(
-      "select * from social_accounts where status in ('CONNECTED','HEALTHY','TEMPORARY_ERROR') and (last_health_check_at is null or last_health_check_at <= $1) order by last_health_check_at nulls first limit $2",
-      [input.olderThan, input.limit],
+      "select * from social_accounts where (status in ('CONNECTED','HEALTHY','TEMPORARY_ERROR') or (status = 'REAUTH_REQUIRED' and last_error_code = any($3::text[]))) and (last_health_check_at is null or last_health_check_at <= $1) order by last_health_check_at nulls first limit $2",
+      [input.olderThan, input.limit, [...RATE_LIMIT_REAUTH_CODES]],
     );
     return this.withConnections(result.rows);
   }

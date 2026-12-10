@@ -1,5 +1,6 @@
 import type { SocialAccountPatch, SocialPublishLogEntry, SocialRepositoryPort } from "../../application/ports/social-repository.port.js";
 import type { SocialAccount, SocialAccountConnection, SocialBlockReason, SocialNetwork, SocialPostDestination, SocialProviderPolicy, SocialProviderSwitch, SocialProviderType } from "../../domain/social/social-publishing.model.js";
+import { isRateLimitedReauth } from "../../domain/social/social-publishing.model.js";
 
 export class InMemorySocialRepository implements SocialRepositoryPort {
   private readonly accounts = new Map<string, SocialAccount>();
@@ -50,7 +51,7 @@ export class InMemorySocialRepository implements SocialRepositoryPort {
 
   async listAccountsDueForHealthCheck(input: { olderThan: string; limit: number }): Promise<SocialAccount[]> {
     return [...this.accounts.values()]
-      .filter((account) => ["CONNECTED", "HEALTHY", "TEMPORARY_ERROR"].includes(account.status) && (!account.lastHealthCheckAt || account.lastHealthCheckAt <= input.olderThan))
+      .filter((account) => (["CONNECTED", "HEALTHY", "TEMPORARY_ERROR"].includes(account.status) || isRateLimitedReauth(account.status, account.lastErrorCode)) && (!account.lastHealthCheckAt || account.lastHealthCheckAt <= input.olderThan))
       .sort((left, right) => (left.lastHealthCheckAt ?? "").localeCompare(right.lastHealthCheckAt ?? ""))
       .slice(0, input.limit)
       .map((account) => this.view(account));

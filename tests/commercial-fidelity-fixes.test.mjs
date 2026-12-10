@@ -120,7 +120,8 @@ test("melhoria: causa de ativo/conceito NÃO abre rodada de layout (PBC-020 r1 a
   const layoutOnly = { ...r1, diagnosis: r1.diagnosis.filter((item) => item.cause === "composicao") };
   assert.equal(artImprovement(layoutOnly, { target: 7.5, round: 1, maxRounds: 2 }).improve, true);
   const schedule = source("scripts/editorial/codex-social-schedule.mjs");
-  assert.match(schedule, /const commercialCause = commercialProblems\(sceneReview\)\.filter\(\(item\) => item\.severity === "grave"\);/);
+  // 10/12/2026: conceito saiu do "comercial" (consolidação) — o conceito GRAVE continua barrando a rodada de layout.
+  assert.match(schedule, /const commercialCause = \[\.\.\.commercialProblems\(sceneReview\), \.\.\.conceptProblems\(sceneReview\)\]\.filter\(\(item\) => item\.severity === "grave"\);/);
 });
 
 test("melhor versão: arte 5,8→6,0 com média 7,9→7,0 NÃO substitui (antes arte×10 adotava a r2)", () => {

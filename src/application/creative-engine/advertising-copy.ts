@@ -145,7 +145,8 @@ export function stripInternalNotices(text: string, requiredTexts: readonly strin
     if (part.trim() && isInternal(part)) { removed.push(part.trim()); continue; }
     out += part + separator;
   }
-  const cleaned = out.replace(/^[\s·|—–;:,.-]+|[\s·|—–;:,-]+$/g, "").replace(/\s{2,}/g, " ").trim();
+  // Espaços repetidos somem, mas as QUEBRAS DE PARÁGRAFO da legenda ficam (10/12/2026, IDEIA-004 saiu num bloco só).
+  const cleaned = out.replace(/^[\s·|—–;:,.-]+|[\s·|—–;:,-]+$/g, "").replace(/[^\S\n]{2,}/g, " ").replace(/[^\S\n]*\n[^\S\n]*/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
   return { text: cleaned.charAt(0).toUpperCase() + cleaned.slice(1), removed };
 }
 
@@ -333,6 +334,10 @@ function unsupported(text: string, source: string): string | undefined {
  * Confere o texto proposto. `source` = todo o texto da pauta + fatos comprovados (o que pode ser dito);
  * `originalCaption` = legenda da pauta (regra de URL); `allowUrl` = a marca permite endereço na legenda.
  */
+/** Texto com parágrafos: normaliza quebras (\r\n), espaços dentro da linha e no máximo uma linha em branco entre parágrafos. */
+export function cleanParagraphs(input: unknown, max: number): string {
+  return String(input ?? "").replace(/\r\n?/g, "\n").split("\n").map((line) => line.replace(/[^\S\n]+/g, " ").trim()).join("\n").replace(/\n{3,}/g, "\n\n").trim().slice(0, max).trimEnd();
+}
 export function sanitizeAdvertisingCopy(raw: unknown, ctx: { source: string; originalCaption?: string; allowUrl?: boolean; slides?: number; requiredTexts?: readonly string[] }): AdvertisingCopy | undefined {
   const value = raw as Record<string, unknown> | undefined;
   if (!value || typeof value !== "object") return undefined;
@@ -364,8 +369,10 @@ export function sanitizeAdvertisingCopy(raw: unknown, ctx: { source: string; ori
   const support = headline ? check("support", clean(value.support, 300), 110) : undefined;
   // Chamada (pauta em camadas): mesmas travas do título — sem URL, sem promessa/número fora da fonte, não é orientação de produção.
   const cta = single && typeof value.cta === "string" ? check("cta", clean(value.cta, 200), 60) : undefined;
-  const captionText = clean(value.caption, 2600);
-  const caption = captionText && norm(captionText) !== norm(ctx.originalCaption ?? "") ? check("caption", captionText, 2200) : undefined;
+  // LEGENDA (10/12/2026): preserva os parágrafos do Diretor — só espaços dentro da linha e linhas vazias em excesso saem.
+  // Título, apoio e chamada continuam numa linha só (são texto da arte).
+  const captionText = cleanParagraphs(value.caption, 2600);
+  const caption = captionText && norm(captionText).replace(/\s+/g, " ") !== norm(ctx.originalCaption ?? "").replace(/\s+/g, " ").trim() ? check("caption", captionText, 2200) : undefined;
   const extras = single && headline ? sanitizeExtras(value.extras, { ...ctx, allowUrl, taken: [headline, support, cta].filter((item): item is string => Boolean(item)) }, rejected, internalRemoved, normalized) : [];
   // Sem título aprovado, os complementares não são conferidos — e não somem calados: cada um fica registrado.
   if (single && !headline && Array.isArray(value.extras)) {

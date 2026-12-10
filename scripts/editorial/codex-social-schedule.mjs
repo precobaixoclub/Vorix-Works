@@ -30,7 +30,7 @@ import { CLAUDE_QUOTA_FILE, claudeLimitState, createRelay, createServerClaude, N
 import { capabilitiesForBrief, claudeFallbackEnv, describeProvider, directorSchemaFor } from "./ai-providers.mjs";
 import { saveVersion } from "./version-store.mjs";
 import { conceptIntegrity, integrityError, requestIntegrity, strategyIntegrity } from "./creative-integrity.mjs";
-import { approvalDimensions, artImprovement, artOnlyRetention, assetCapacityLines, availableStrategies, fullAdExclusive, commercialProblems, kitAssetGaps, ownKitStrategiesOn, pickStrategy, STRATEGIES, strategyBriefLines, usesOwnProduction, versionChoice, withStrategy } from "./creative-strategies.mjs";
+import { approvalDimensions, artImprovement, artOnlyRetention, assetCapacityLines, availableStrategies, fullAdExclusive, commercialProblems, conceptProblems, kitAssetGaps, ownKitStrategiesOn, pickStrategy, STRATEGIES, strategyBriefLines, usesOwnProduction, versionChoice, withStrategy } from "./creative-strategies.mjs";
 import { applyImageRoute } from "./ai-providers.mjs";
 import { directCanvas, directImageSize, fallbackSizeFor, directPhotoPrompt, generateDirectImage, imageReserveUsd, resolveImageRoute, RETRYABLE_KINDS } from "./openai-images.mjs";
 import { captureLayout, essentialOnCapture, preflightScreen } from "./screen-fit.mjs";
@@ -39,8 +39,104 @@ import { appendStrategyHistory, loadStrategyHistory, strategyEvidenceLines } fro
 import { authorizedCaptionCleared, loadRecordedRun, parseTextAuthorization, recordedArtMatches, recordedImage, recordedProvider, withAuthorizedTexts } from "./resume-run.mjs";
 import { assertRegression, screenReplanModeFor } from "./regression-mode.mjs";
 import { engineProfileOf, runKindOf, shouldRecordUsage, usageRows } from "./usage-registry.mjs";
+import { commandOf, mergeProfileEnv, profileEnv, profileLabelOf, profilePlan, PROFILE_MODES } from "./production-profile.mjs";
+import { FAILURE_LABELS, failureKindOf, splitReviewQueue } from "./failure-kind.mjs";
 import { applyScreenReplan, screenDiagnosisLines, screenReplanPrompt, screenReplanSchema } from "./screen-replan.mjs";
-import { adoptReturn, declaredTexts, contactSheetFiles, designerBlocked, verifyDerivedProducts, copyDesignFiles, designEvidence, designerContainerSession, designerLimits, designerPreflight, designerPrompt, designerSmokeRender, designerSchema, designPackage, fullAdDirectorLines, fullAdDirectorPrompt, fullAdDirectorSchema, fullAdEvidence, fullAdImageRequest, requestTextConsistency, screenInsertCapture, screenOrientation, fullAdOps, fullAdPrompt, fullAdReferences, fullAdSchema, textVerification, transcriptionCheck, withFullAd, IMGTOOL, keepRejectedImages, keptApprovedText, loadDesignSource, missingReferences, ocrTextGaps, prepareDesignKit, referenceProblems, renderDesignKit, repairLogoReferences, restoreProtected, runCapture, sansMarginName, saveDesignSource, snapshotProtected } from "./design-studio.mjs";
+import { adoptReturn, declaredTexts, drawnScreenProblems, contactSheetFiles, designerBlocked, verifyDerivedProducts, copyDesignFiles, designEvidence, designerContainerSession, designerLimits, designerPreflight, designerPrompt, designerSmokeRender, designerSchema, designPackage, fullAdDirectorLines, fullAdDirectorPrompt, fullAdDirectorSchema, fullAdEvidence, fullAdImageRequest, requestTextConsistency, screenInsertCapture, screenOrientation, fullAdOps, fullAdPrompt, fullAdReferences, fullAdSchema, textVerification, transcriptionCheck, withFullAd, IMGTOOL, keepRejectedImages, keptApprovedText, loadDesignSource, missingReferences, ocrTextGaps, prepareDesignKit, referenceProblems, renderDesignKit, repairLogoReferences, restoreProtected, runCapture, sansMarginName, saveDesignSource, snapshotProtected } from "./design-studio.mjs";
+
+const cmkvWorkspaceId = "workspace-cee-prelaunch-mv47cmfh";
+const workspaces = [
+  "workspace-mwmumsxd-fmvh3h", "workspace-mscc9pi2-jkvwbo",
+  "workspace-mwmu8kgf-uhe66l", cmkvWorkspaceId,
+];
+
+/**
+ * PERFIL DE PRODUÇÃO (10/12/2026, production-profile.mjs): ANTES de qualquer trabalho (e antes da reserva automática), cada
+ * marca desta execução tem o seu perfil resolvido pelo backend — ativo, sombra, o perfil gravado na peça original (refação)
+ * ou o indicado pelo operador (VORIX_PROFILE_ID). Perfil ATIVO = a marca roda num processo próprio com o perfil somado ao
+ * ambiente (o que o operador definiu permanece). SOMBRA = só registro (o caminho atual segue). Sem perfil = como antes.
+ * Perfil inválido ou ilegível para uma marca com perfil: a marca PARA com o motivo — nunca roda outro motor em silêncio.
+ */
+let PROFILE_STAY;
+let PROFILE_SHADOW = {};
+let PROFILE_FAILED = {};
+{
+  const nowHour = Number(new Intl.DateTimeFormat("en-GB", { timeZone: "America/Sao_Paulo", hour: "2-digit", hour12: false }).format(new Date())) % 24;
+  const command = commandOf(process.argv.slice(2), nowHour);
+  const eligible = PROFILE_MODES.includes(command.mode) && process.env.VORIX_PROFILE !== "off" && process.env.VORIX_PROFILE_APPLIED !== "1"
+    && process.env.VORIX_REGRESSION !== "1" && !process.env.VORIX_RESUME_AUDIT && !process.argv[5] && (!command.workspace || workspaces.includes(command.workspace));
+  if (eligible) {
+    const targets = command.workspace ? [command.workspace] : workspaces;
+    if (process.env.VORIX_PROFILE_ID && !command.workspace) throw new Error("VORIX_PROFILE_ID exige a marca indicada");
+    const redoJobId = process.env.VORIX_REDO_JOB ? await readFile(process.env.VORIX_REDO_JOB, "utf8").then((text) => JSON.parse(text)?.id ?? null).catch(() => null) : null;
+    const resolved = {};
+    for (const workspaceId of targets) {
+      try {
+        const answer = await readProfile({ action: "ai_profile_resolve", workspaceId, profileId: process.env.VORIX_PROFILE_ID || null, redoJobId });
+        if (answer?.error) PROFILE_FAILED[workspaceId] = answer.error;
+        else if (answer?.profile) resolved[workspaceId] = answer;
+      } catch (error) {
+        // Backend ilegível: sem como saber se há perfil ativo — a marca não roda às cegas (o motivo vai para o registro).
+        PROFILE_FAILED[workspaceId] = `perfil de produção ilegível: ${String(error?.message ?? error).slice(0, 200)}`;
+      }
+    }
+    const plan = profilePlan({ targets: targets.filter((id) => !PROFILE_FAILED[id]), resolved });
+    PROFILE_SHADOW = plan.shadow;
+    const launches = [];
+    for (const workspaceId of plan.relaunch) {
+      const { profile, source, contingency } = resolved[workspaceId];
+      const blocked = await profileProviderBlocked(profile.config);
+      const use = blocked && contingency?.profile ? contingency.profile : profile;
+      const overlay = { ...profileEnv(use, { redo: Boolean(process.env.VORIX_REDO_JOB) }), VORIX_PROFILE_APPLIED: "1", VORIX_PROFILE_SOURCE: source,
+        ...(use !== profile ? { VORIX_PROFILE_CONTINGENCY: `${profileLabelOf(profile)} → ${profileLabelOf(use)}: ${blocked}`.slice(0, 300) } : {}) };
+      const merged = mergeProfileEnv(process.env, overlay);
+      console.error(JSON.stringify({ time: new Date().toISOString(), workspace: workspaceId, productionProfile: { label: profileLabelOf(use), id: use.id, status: use.status, source,
+        ...(use !== profile ? { contingency: overlay.VORIX_PROFILE_CONTINGENCY } : blocked ? { providerWait: blocked } : {}), operatorKept: merged.kept } }));
+      launches.push({ workspaceId, env: merged.env });
+    }
+    if (launches.length) {
+      // Uma marca de cada vez (a carga do servidor não muda); saída e código do filho passam direto (o executor de
+      // refação lê a última linha). O processo atual segue depois, só com as marcas sem perfil ativo.
+      let worst = 0;
+      for (const launch of launches) {
+        const child = spawn(process.execPath, [process.argv[1], command.hour, command.mode, launch.workspaceId], { stdio: "inherit", env: launch.env });
+        const forward = (signal) => child.kill(signal);
+        for (const signal of ["SIGTERM", "SIGINT"]) process.on(signal, forward);
+        const code = await new Promise((resolve) => child.once("close", (value) => resolve(value ?? 1)));
+        for (const signal of ["SIGTERM", "SIGINT"]) process.off(signal, forward);
+        worst = Math.max(worst, code);
+      }
+      PROFILE_STAY = plan.stay;
+      if (!PROFILE_STAY.length && !Object.keys(PROFILE_FAILED).length) process.exit(worst);
+      if (worst) process.exitCode = worst;
+    } else if (Object.keys(PROFILE_FAILED).length) PROFILE_STAY = plan.stay;
+  }
+}
+
+/** Resolução do perfil no backend (contêiner da API) — mesma ponte da política dos provedores. */
+async function readProfile(request) {
+  const code = await readFile(new URL("codex-social-backend.mjs", import.meta.url), "utf8");
+  const response = await processOutput("docker", ["exec", "-i", "zuno-zuno-api-1", "node", "--input-type=module"], `const request = ${JSON.stringify(request)};\n${code}`, 60000);
+  return JSON.parse(response.split("\n").at(-1));
+}
+
+/**
+ * Provedor de texto do perfil indisponível AGORA (cota gravada ou credencial ausente) → motivo; disponível → undefined.
+ * Só decide a CONTINGÊNCIA declarada no perfil; sem contingência, a execução segue e espera pela cota (pausa, sem troca).
+ */
+async function profileProviderBlocked(config) {
+  if (config.director.provider === "claude") {
+    if (config.director.access === "subscription" && !existsSync("/etc/vorix-claude/oauth-token")) return "Claude sem credencial da assinatura";
+    if (config.director.access === "api" && !existsSync("/etc/vorix-claude/api-key")) return "Claude sem chave de API cadastrada no servidor";
+    const quota = quotaBlocked(await readQuotaState(CLAUDE_QUOTA_FILE).catch(() => undefined));
+    return quota ? `cota do Claude: ${quota}` : undefined;
+  }
+  if (config.director.access === "subscription") {
+    const quota = quotaBlocked(await readQuotaState("/var/lib/vorix-codex/codex-quota.json").catch(() => undefined));
+    return quota ? `cota do Codex: ${quota}` : undefined;
+  }
+  return undefined;
+}
 
 // RESERVA AUTOMÁTICA (07/12/2026): cota do Codex esgotada (estado gravado) → esta mesma execução roda de novo, já com o
 // Claude do servidor (claudeFallbackEnv), ANTES de qualquer trabalho; saída e código do filho passam direto (o executor de
@@ -99,11 +195,6 @@ const generatedDir = join(codexHome, "generated_images");
 const executable = "/opt/vorix-editorial/tools/node_modules/.bin/codex";
 const container = "zuno-zuno-api-1";
 const timezone = "America/Sao_Paulo";
-const cmkvWorkspaceId = "workspace-cee-prelaunch-mv47cmfh";
-const workspaces = [
-  "workspace-mwmumsxd-fmvh3h", "workspace-mscc9pi2-jkvwbo",
-  "workspace-mwmu8kgf-uhe66l", cmkvWorkspaceId,
-];
 const localTime = () => new Intl.DateTimeFormat("sv-SE", { timeZone: timezone, dateStyle: "short", timeStyle: "short", hour12: false }).format(new Date()).replace(" ", "T");
 const [requestedHour, requestedMode = "schedule", workspace, probeImage] = process.argv.slice(2);
 const currentHour = Number(localTime().slice(11,13));
@@ -164,7 +255,7 @@ export const CODEX_ENGINE = {
   // Quem ESCREVE o pedido final à ferramenta de imagem também cria: no rápido/baixo ele resumia a direção e a imagem
   // perdia a ligação com o texto (04/12/2026, Rumo ao Altar: "as imagens não têm nada a ver com a escrita").
   image: { model: process.env.VORIX_CODEX_IMAGE_MODEL || "gpt-6.2-astra", effort: process.env.VORIX_CODEX_IMAGE_EFFORT || "medium" },
-  routine: { model: "gpt-6.2-sol", effort: "low" },
+  routine: { model: process.env.VORIX_CODEX_ROUTINE_MODEL || "gpt-6.2-sol", effort: "low" },
 };
 const engineArgs = ({ model, effort }) => ["-c", `model_reasoning_effort="${effort}"`, "--model", model];
 /**
@@ -374,7 +465,7 @@ function spendBook() {
     const workspaceId = store.workspaceId;
     const ledgerEntry = ledgers.get(workspaceId)?.ledger?.entry;
     Object.defineProperty(store, "spend", { value: createSpendBook({ call: (request) => callContainer(backend, request), runId: ledgerEntry?.runId ?? `${workspaceId}-${Date.now().toString(36)}`, workspaceId, ideaId: ledgerEntry?.idea?.id ?? null,
-      format: process.env.VORIX_EDITORIAL_FORMAT || null, experimental: process.env.VORIX_APPROVAL_ONLY === "1" || Boolean(process.env.VORIX_HOMOLOG_OUT), redo: Boolean(process.env.VORIX_REDO_JOB), purpose: API_MODE ? process.env.VORIX_API_PURPOSE || "prova" : imageRoute.purpose ?? "imagens" }), enumerable: false });
+      format: process.env.VORIX_EDITORIAL_FORMAT || null, experimental: process.env.VORIX_APPROVAL_ONLY === "1" || Boolean(process.env.VORIX_HOMOLOG_OUT), redo: Boolean(process.env.VORIX_REDO_JOB), purpose: API_MODE ? process.env.VORIX_API_PURPOSE || "prova" : imageRoute.purpose ?? "imagens", profileId: process.env.VORIX_PROFILE_APPLIED === "1" ? process.env.VORIX_PROFILE_ID : undefined }), enumerable: false });
   }
   return store.spend;
 }
@@ -478,8 +569,8 @@ async function recordUsage(entry, usage, { outcome, publicationId } = {}) {
       workspaceId: entry.workspaceId, runId: entry.runId, ideaId: entry.idea?.id ?? null, ideaExternalId: entry.idea?.externalId ?? null,
       parentRunId: resumeRun?.runId ?? entry.resumeOf ?? null,
       runKind: runKindOf({ resumed: Boolean(resumeRun), redo: Boolean(redoJob), homolog: Boolean(process.env.VORIX_HOMOLOG_OUT), mode, approvalOnly: ["1", "hold"].includes(process.env.VORIX_APPROVAL_ONLY) }),
-      engineProfile: engineProfileOf(process.env, { provider: relay ? (relay.server ? "claude" : "relay") : API_MODE ? "codex (chave)" : "codex", imageRoute }), engineVersion: ENGINE_VERSION,
-      provider: relay && !relay.server ? "relay" : "claude", codexApiMode: API_MODE, outcome: outcome ? String(outcome).slice(0, 160) : null, publicationId: publicationId ?? null,
+      engineProfile: engineProfileOf(process.env, { provider: relay ? (relay.server ? "claude" : "relay") : API_MODE ? "codex (chave)" : "codex", imageRoute, shadow: PROFILE_SHADOW[entry.workspaceId] }), engineVersion: ENGINE_VERSION,
+      provider: relay && !relay.server ? "relay" : "claude", codexApiMode: API_MODE, claudeApiMode: Boolean(relay?.server) && process.env.VORIX_CLAUDE_ACCESS === "api", outcome: outcome ? String(outcome).slice(0, 160) : null, publicationId: publicationId ?? null,
     }, { spendEntries: usage?.spend?.entries ?? [] });
     if (!rows.length) return;
     const saved = await callContainer(backend, { workspaceId: entry.workspaceId, action: "ai_usage_record", rows });
@@ -793,7 +884,10 @@ async function submitArt(key, idea, brand, images, quality, extra = {}) {
     return { brand: brand.name, homolog: dir, screens: images.length, quality };
   }
   if (mode === "schedule" && localTime() >= slot) throw new Error(`A peça ficou pronta depois de ${slot}`);
-  const result = await callContainer(backend, { ...key, action: mode, ideaId: idea.id, updatedAt: idea.updatedAt, images, ...extra });
+  // Perfil que produziu a peça (10/12/2026): gravado na publicação — a refação usa o MESMO perfil.
+  const productionProfile = process.env.VORIX_PROFILE_APPLIED === "1" && process.env.VORIX_PROFILE_ID
+    ? { productionProfile: { id: process.env.VORIX_PROFILE_ID, label: process.env.VORIX_PROFILE_LABEL ?? null, source: process.env.VORIX_PROFILE_SOURCE ?? null, ...(process.env.VORIX_PROFILE_CONTINGENCY ? { contingency: process.env.VORIX_PROFILE_CONTINGENCY } : {}) } } : {};
+  const result = await callContainer(backend, { ...key, action: mode, ideaId: idea.id, updatedAt: idea.updatedAt, images, ...productionProfile, ...extra });
   const post = result.scheduled ?? result.submitted;
   if (post) {
     const networks = new Set(post.destinations.map(item => item.network));
@@ -927,10 +1021,40 @@ async function readProviderWaits() {
   try { return JSON.parse(await readFile(providerWaitFile, "utf8")); } catch { return []; }
 }
 async function writeProviderWaits(waits) { await writeFile(providerWaitFile, JSON.stringify(waits, null, 2), { mode: 0o640 }); }
+/**
+ * SAÍDA DA FILA DE REVISÃO (10/12/2026): antes da seleção, as pautas retidas cuja condição foi cumprida (pauta editada,
+ * material novo, prazo de nova tentativa do tipo de falha) voltam ao Bolsão; reservadas pelo usuário e vídeo nunca.
+ * Cada saída fica registrada em review-queue-released.json. Falha aqui não muda nada (a fila fica como estava).
+ */
+async function releaseReviewHolds(workspaceIds) {
+  try {
+    const queue = await readReviewQueue();
+    const factsByIdea = {};
+    for (const workspaceId of workspaceIds) {
+      const ideaIds = queue.filter((item) => item.workspaceId === workspaceId).map((item) => item.ideaId);
+      if (!ideaIds.length) continue;
+      const answer = await callContainer(backend, { workspaceId, action: "ai_review_facts", ideaIds });
+      Object.assign(factsByIdea, answer?.facts ?? {});
+    }
+    const mine = queue.filter((item) => workspaceIds.includes(item.workspaceId));
+    const { released } = splitReviewQueue(mine, factsByIdea);
+    if (!released.length) return;
+    const gone = new Set(released.map((item) => `${item.workspaceId}:${item.ideaId}`));
+    await writeFile(reviewFile, JSON.stringify(queue.filter((item) => !gone.has(`${item.workspaceId}:${item.ideaId}`)), null, 2), { mode: 0o640 });
+    const historyFile = join(agentHome, "review-queue-released.json");
+    const history = await readFile(historyFile, "utf8").then(JSON.parse).catch(() => []);
+    await writeFile(historyFile, JSON.stringify([...(Array.isArray(history) ? history : []), ...released].slice(-500), null, 2), { mode: 0o640 });
+    for (const item of released) console.error(JSON.stringify({ time: new Date().toISOString(), workspace: item.workspaceId, reviewReleased: { idea: item.idea, kind: FAILURE_LABELS[item.releaseKind] ?? item.releaseKind, why: item.releaseWhy } }));
+  } catch (error) {
+    console.error(JSON.stringify({ time: new Date().toISOString(), reviewReleaseFailed: String(error?.message ?? error).slice(0, 200) }));
+  }
+}
+
 /** Encaminha a pauta para revisão manual: entra na fila uma vez e gera um único alerta por e-mail. */
 async function sendToReview(workspaceId, entry) {
   if (!submitting) return false;
-  const { queue, added } = addToReviewQueue(await readReviewQueue(), { workspaceId, ...entry, at: new Date().toISOString() });
+  // Tipo de falha (10/12/2026): decide quando a pauta volta ao Bolsão (failure-kind.mjs#reviewRelease).
+  const { queue, added } = addToReviewQueue(await readReviewQueue(), { workspaceId, failureKind: entry.failureKind ?? failureKindOf(entry.reason), ...entry, at: new Date().toISOString() });
   if (!added) return false;
   await writeFile(reviewFile, JSON.stringify(queue, null, 2), { mode: 0o640 });
   await callContainer(backend, { workspaceId, slot, action: "report_failure", code: "quality_review", ideaId: entry.ideaId, detail: `Pauta ${entry.idea}: ${entry.reason}` })
@@ -1250,7 +1374,11 @@ async function runWorkspace(workspaceId) {
     // Fatos verificados que o texto pode afirmar (Perfil da Marca, pesquisa com fonte, inventário): vão também à revisão da
     // legenda — antes ela recusava um recurso real como "promessa fora da pauta" (prova de 06/12/2026).
     const verifiedFacts = [];
-    let copySource = [idea.title, idea.keyMessage, ...(selection.ideaBrief?.layered ? [] : [idea.concept]), idea.commercialObjective, idea.targetAudience, idea.cta, idea.caption, ...(selection.ideaBrief?.layered ? [] : [idea.visualDirection])].filter(Boolean).join("\n");
+    // INFORMAÇÕES OBRIGATÓRIAS DA PAUTA EM CAMADAS (10/12/2026, pendência de 09/12): o que a pauta EXIGE (informação
+    // obrigatória, requisitos, texto literal, chamada literal) é fonte do texto — antes ficava fora da fonte e o título que
+    // a cumpria saía como "não comprovado". Sugestões visuais continuam fora (são inspiração, não fato).
+    const briefFacts = [...(selection.ideaBrief?.mandatoryInfo ?? []), ...(selection.ideaBrief?.requirements ?? []).map((item) => item?.text), ...(selection.ideaBrief?.requiredTexts ?? []), selection.ideaBrief?.ctaLiteral];
+    let copySource = [idea.title, idea.keyMessage, ...(selection.ideaBrief?.layered ? [] : [idea.concept]), idea.commercialObjective, idea.targetAudience, idea.cta, idea.caption, ...(selection.ideaBrief?.layered ? [] : [idea.visualDirection]), ...briefFacts].filter(Boolean).join("\n");
     let directorCalls = 0;
     // VIABILIDADE NA PRODUÇÃO INICIAL (08/12/2026): o Diretor declara, na mesma chamada, se a pauta cabe no que existe.
     const checkFeasibility = !redoJob && !pendingRedo && !probeImage;
@@ -2350,7 +2478,7 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
             }
             if (crowded.length) evidence.problems.push(`texto encostado na borda (sem margem de segurança): ${crowded.map((box) => box.word).slice(0, 6).join(", ")}`);
             if (placedLogo?.logoCheck && placedLogo.logoCheck.ok === false) evidence.problems.push(`logo pouco legível: ${(placedLogo.warnings ?? []).join("; ") || "contraste insuficiente"}`);
-            if (screenFit?.snap?.found && !screenFit.plan?.ok) evidence.problems.push(`TELA: a tela desenhada não comporta a captura legível — ${screenFit.plan?.reason ?? "conta indisponível"}`);
+            evidence.problems.push(...drawnScreenProblems(screenFit));
             // VERIFICAÇÕES (evidência): leitura do OCR na peça final, a conferência com o texto aprovado e os problemas abertos.
             await audit.record(`verificacao-texto-r${round}.json`, { approved: copy, ocrRead: readText ?? null, textCheck: textCheck ?? null, problems: evidence.problems, issues: evidence.text.issues });
           } else {
@@ -2573,7 +2701,7 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
         }
         // CAUSA ANTES DA CORREÇÃO (07/12/2026): reprovada porque o ativo escolhido, o conceito ou o texto não provam a mensagem
         // → outra rodada de designer só mexeria no layout. Para aqui (sem gastar a sessão) e o motivo segue registrado.
-        const commercialCause = commercialProblems(sceneReview).filter((item) => item.severity === "grave");
+        const commercialCause = [...commercialProblems(sceneReview), ...conceptProblems(sceneReview)].filter((item) => item.severity === "grave");
         if (commercialCause.length) {
           operations.push({ step: `tela ${i + 1}`, operation: "art_improvement", engine: "piloto", outcome: "skipped",
             detail: `reprovada por causa ${commercialCause.map((item) => causeOf(item)).join("/")}: ${commercialCause[0].element} — ${commercialCause[0].problem}; layout não resolve (sem rodada de designer)`.slice(0, 400) });
@@ -3476,7 +3604,12 @@ async function runWorkspaceOrNext(workspaceId, codexUsage, values) {
   }
 }
 
-const targets = workspace ? [workspace] : workspaces;
+// Marcas com perfil ativo já rodaram nos processos próprios (bloco do PERFIL DE PRODUÇÃO, no início): aqui só as demais.
+const targets = (workspace ? [workspace] : workspaces).filter((id) => !PROFILE_STAY || PROFILE_STAY.includes(id));
+for (const [workspaceId, reason] of Object.entries(PROFILE_FAILED)) {
+  console.error(JSON.stringify({ time: new Date().toISOString(), slot, workspace: workspaceId, error: `PERFIL_PRODUCAO: ${reason} — a marca não roda sem o perfil (nenhum outro motor é usado)` }));
+  process.exitCode = 1;
+}
 // Estado da cota gravado por uma execução anterior (codex-quota.mjs): ainda vale = nenhuma chamada ao Codex nesta execução.
 const QUOTA_FILE = join(agentHome, "codex-quota.json");
 // Modo API: a cota da assinatura não vale para a chave (autenticação e cobrança separadas).
@@ -3533,11 +3666,15 @@ if (REGRESSION && resumeGenerate) {
   console.error(JSON.stringify({ time: new Date().toISOString(), slot, imageRoute: { route: imageRoute.route, model: imageRoute.model ?? null, quality: imageRoute.quality ?? null, purpose: "retomada", reason: imageRoute.reason } }));
 } else if (!probeImage && (API_MODE || relay || String(process.env.VORIX_IMAGE_ROUTE ?? "").toLowerCase() === "openai" || String(process.env.VORIX_IMAGE_ROUTE ?? "").toLowerCase() === "off")) {
   const policy = API_MODE || relay || process.env.VORIX_IMAGE_ROUTE === "openai" ? await readAiPolicy().catch(() => undefined) : undefined;
-  imageRoute = resolveImageRoute({ apiMode: API_MODE, relay: Boolean(relay), policy, purpose: API_MODE ? apiPurpose : relay && process.env.VORIX_API_PURPOSE === "prova" ? "prova" : undefined });
+  // PERFIL DE PRODUÇÃO (10/12/2026): a imagem pela API direta é autorizada pelo PERFIL da marca (ativo, ou o indicado pelo
+  // operador numa pauta) — o backend confere o perfil antes de entregar a chave; o painel global não é mais alterado.
+  const profileImages = Boolean(process.env.VORIX_PROFILE_ID) && process.env.VORIX_PROFILE_APPLIED === "1" && String(process.env.VORIX_IMAGE_ROUTE ?? "").toLowerCase() === "openai";
+  imageRoute = resolveImageRoute({ apiMode: API_MODE, relay: Boolean(relay), policy, purpose: profileImages ? "perfil" : API_MODE ? apiPurpose : relay && process.env.VORIX_API_PURPOSE === "prova" ? "prova" : undefined });
   if (imageRoute.route === "openai_images" && (apiLoginError || toolError)) imageRoute = { route: null, reason: "execução sem preparação válida — nenhuma chamada paga" };
   if (imageRoute.route === "openai_images") {
     try {
-      const key = await callContainer(backend, { action: "ai_openai_key", purpose: imageRoute.purpose, onlyIdea: onlyIdea ?? null, approvalOnly: process.env.VORIX_APPROVAL_ONLY === "1" && mode === "validate" });
+      const key = await callContainer(backend, { action: "ai_openai_key", purpose: imageRoute.purpose, onlyIdea: onlyIdea ?? null, approvalOnly: process.env.VORIX_APPROVAL_ONLY === "1" && mode === "validate",
+        ...(imageRoute.purpose === "perfil" ? { workspaceId: workspace ?? null, profileId: process.env.VORIX_PROFILE_ID } : {}) });
       if (!/^sk-[A-Za-z0-9_-]{20,}$/.test(String(key?.apiKey ?? ""))) throw new Error("chave em formato inválido");
       imageKey = key.apiKey;
     } catch (error) {
@@ -3556,7 +3693,8 @@ if (!probeImage && !REGRESSION && (submitting || mode === "validate")) {
   await callContainer(backend, { action: "ai_runtime_report", runtime: {
     at: new Date().toISOString(), mode, homolog: Boolean(process.env.VORIX_HOMOLOG_OUT),
     providerLabel: relay?.server ? "Claude do servidor" : relay ? "Relay (operado)" : API_MODE ? "Codex pela API da OpenAI (chave)" : "Codex pela assinatura",
-    authModeLabel: relay ? "assinatura do Claude" : API_MODE ? `chave de API (${apiPurpose})` : "assinatura do ChatGPT",
+    authModeLabel: relay ? (process.env.VORIX_CLAUDE_ACCESS === "api" ? "chave de API do Claude" : "assinatura do Claude") : API_MODE ? `chave de API (${apiPurpose})` : "assinatura do ChatGPT",
+    profile: process.env.VORIX_PROFILE_APPLIED === "1" ? { label: process.env.VORIX_PROFILE_LABEL ?? null, source: process.env.VORIX_PROFILE_SOURCE ?? null, workspace: workspace ?? null } : null,
     codex: { status: codexState ? "sem cota" : "disponível", until: codexState ? await quotaUntil(QUOTA_FILE) : null, detail: codexState ?? null },
     claude: { status: claudeState ? "sem cota" : existsSync("/etc/vorix-claude/oauth-token") ? "disponível" : "sem token", until: claudeState ? await quotaUntil(CLAUDE_QUOTA_FILE) : null, detail: claudeState ?? null },
     api: { status: API_MODE ? (apiLoginError ? "falhou" : "em uso") : "reserva", detail: apiLoginError ? String(apiLoginError.message).slice(0, 200) : null },
@@ -3569,6 +3707,8 @@ if (mode === "schedule" && !relay && !toolError && targets.some(workspaceId => w
   try { await processOutput("runuser", [...agent, "login", "status"], "", 15000); }
   catch (error) { if (codexLoginFailure(error)) loginError = error; else console.error(JSON.stringify({ time: new Date().toISOString(), slot, warning: `login do Codex não conferido: ${String(error?.message ?? error).slice(0, 200)}` })); }
 }
+// Fila de revisão com saída: só na produção real (nem pauta fixa, nem prova, nem regressão).
+if (submitting && !REGRESSION && !probeImage && !onlyIdea && !process.env.VORIX_HOMOLOG_OUT) await releaseReviewHolds(targets);
 for (const pair of [targets.slice(0,2), targets.slice(2)]) {
   await Promise.all(pair.map(async workspaceId => {
     const values = { slot, workspace: workspaceId };
@@ -3591,12 +3731,13 @@ for (const pair of [targets.slice(0,2), targets.slice(2)]) {
         if (state) {
           const kind = interruptionKind(error?.message);
           await state.ledger.finish("interrupted", {
-            interruption: { kind, message: String(error?.message ?? error).replace(/([?&]sig=)[^&\s]+/g, "$1[redacted]").slice(0, 400) },
+            // Tipo de falha (10/12/2026): técnica, material, artística, criativa ou comercial — separado do "kind" da interrupção.
+            interruption: { kind, failureKind: failureKindOf(error?.message), message: String(error?.message ?? error).replace(/([?&]sig=)[^&\s]+/g, "$1[redacted]").slice(0, 400) },
             resumeState: { stage: state.ledger.entry.stage, screensDone: state.results.length, resumable: kind === "pausa_cota" || kind === "interrompida_tempo" || kind === "falha" || kind === "ativo_essencial" || kind === "orcamento_execucao" },
             ...runSnapshot({ operations: state.operations, usage: codexUsage, results: state.results, redo: state.redo, interrupted: true }),
           });
           ledgers.delete(workspaceId);
-          await recordUsage(state.ledger.entry, codexUsage, { outcome: `interrompida: ${kind}` });
+          await recordUsage(state.ledger.entry, codexUsage, { outcome: `interrompida: ${kind} · falha ${FAILURE_LABELS[failureKindOf(error?.message)]}` });
         }
         throw error;
       }

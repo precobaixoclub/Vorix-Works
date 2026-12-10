@@ -232,8 +232,10 @@ export function approvalDimensions({ gate, review, env = process.env } = {}) {
   const artistic = !art || !Number.isFinite(art.mean) ? { ok: true, measured: false, why: "sem notas de arte (não medido)" } : { ok: art.mean >= artMin, measured: true, mean: art.mean, why: `arte ${art.mean} (mínimo ${artMin})${art.weakest?.length ? `; mais fracos: ${art.weakest.join(", ")}` : ""}` };
   const originality = Number(art?.scores?.originalidade);
   const creativeKnown = has("conceito") || Number.isFinite(originality);
-  const creative = !creativeKnown ? { ok: true, measured: false, why: "sem notas de conceito/originalidade (não medido)" }
-    : { ok: (!has("conceito") || scores.conceito >= 7) && (!Number.isFinite(originality) || originality >= 6), measured: true, why: `conceito ${scores.conceito ?? "?"} (mín. 7), originalidade ${Number.isFinite(originality) ? originality : "?"} (mín. 6)` };
+  const conceptIssues = conceptProblems(review);
+  const creative = !creativeKnown ? { ok: conceptIssues.length === 0, measured: false, why: conceptIssues.length ? `conceito com defeito grave: ${conceptIssues[0].element}` : "sem notas de conceito/originalidade (não medido)" }
+    : { ok: !conceptIssues.length && (!has("conceito") || scores.conceito >= 7) && (!Number.isFinite(originality) || originality >= 6), measured: true,
+      why: `conceito ${scores.conceito ?? "?"} (mín. 7), originalidade ${Number.isFinite(originality) ? originality : "?"} (mín. 6)${conceptIssues.length ? `; defeito grave de conceito: ${conceptIssues[0].element} — ${conceptIssues[0].problem}` : ""}` };
   const commercialIssues = commercialProblems(review);
   const commercialKnown = has("pauta") || has("comunicacao") || has("persuasao");
   const commercial = !commercialKnown ? { ok: commercialIssues.length === 0, measured: false, why: commercialIssues.length ? `problema comercial: ${commercialIssues[0].element}` : "sem notas comerciais (não medido)" }
@@ -301,8 +303,18 @@ export const usesOwnProduction = (id) => NEW_STRATEGIES.includes(id);
  * Uma rodada no máximo, dentro do orçamento; a melhor versão é preservada por quem chama.
  */
 /** Defeitos (média ou grave) cuja causa é o ativo, o conceito ou a comunicação comercial. */
+/**
+ * PROBLEMA COMERCIAL (10/12/2026, consolidação): só o que compromete a COMUNICAÇÃO — ativo errado/insuficiente (o que a peça
+ * mostra não prova o que diz) e texto/oferta (comunicação comercial). Conceito convencional ou previsível é questão CRIATIVA,
+ * não incorreção comercial: sai daqui e só retém quando o revisor o marca como GRAVE (ver conceptProblems).
+ */
 export function commercialProblems(review) {
-  return (review?.diagnosis ?? []).filter((item) => item && item.severity !== "leve" && COMMERCIAL_CAUSES.includes(causeOf(item)));
+  return (review?.diagnosis ?? []).filter((item) => item && item.severity !== "leve" && COMMERCIAL_CAUSES.includes(causeOf(item)) && causeOf(item) !== "conceito");
+}
+
+/** Defeito GRAVE de conceito apontado pelo revisor (preferência estética de grau "média" não retém a peça). */
+export function conceptProblems(review) {
+  return (review?.diagnosis ?? []).filter((item) => item && item.severity === "grave" && causeOf(item) === "conceito");
 }
 
 /** Critérios de FIDELIDADE (a peça diz e prova a coisa certa) — uma melhoria estética não pode piorá-los. */

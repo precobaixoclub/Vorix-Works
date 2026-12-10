@@ -1468,6 +1468,26 @@ export function fullAdEvidence(results, capture, { product, plan } = {}) {
     ...(logo?.placement ? { placement: logo.placement.chosen, calm: logo.placement.calm === true, contrastOk: logo.logoCheck?.ok !== false } : {}) } };
 }
 
+/**
+ * CONFERÊNCIA DA TELA DESENHADA (10/12/2026, pendência 6 da consolidação): depois da geração, a tela apagada é medida
+ * (locateScreen) e o trecho replanejado no tamanho real (screen_fit). Dois casos não podiam sair calados: (1) a tela foi
+ * achada mas não comporta a captura legível; (2) o gerador desenhou uma área escura LISA com forma de tela, mas fora da
+ * orientação/tamanho planejados — nada é colado e a peça ficaria com uma tela preta vazia. Sem tela desenhada nenhuma não é
+ * defeito aqui (a obrigatoriedade da interface é do Gate). Pura, sem IA.
+ */
+export function drawnScreenProblems(screenFit, { width = 1080, height = 1350 } = {}) {
+  const snap = screenFit?.snap;
+  if (!snap) return [];
+  if (snap.found) return screenFit.plan?.ok ? [] : [`TELA: a tela desenhada não comporta a captura legível — ${screenFit.plan?.reason ?? "conta indisponível"}`];
+  const near = snap.nearest;
+  const r = near?.rect;
+  if (!r || !(Number(near.fill) >= 0.9)) return [];
+  const touches = r.x <= 0 || r.y <= 0 || r.x + r.w >= width || r.y + r.h >= height;
+  const share = (r.w * r.h) / (width * height);
+  if (touches || share < 0.02) return [];
+  return [`TELA: o gerador desenhou uma tela apagada fora do planejado e a captura real não foi colada — a peça ficaria com uma tela preta vazia (${r.w}×${r.h} px em ${r.x},${r.y}; ${snap.reason})`];
+}
+
 /** Texto desenhado pelo gerador conferido por OCR: o que falta do texto aprovado (palavras ≥ 3 letras). */
 export function ocrTextGaps(approved, ocrText) {
   const norm = (text) => String(text ?? "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();

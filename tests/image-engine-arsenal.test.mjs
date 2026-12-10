@@ -450,7 +450,7 @@ test("Codex sem imagem: nova tentativa e depois composição controlada — nunc
 test("motor do GPT por etapa: criação no modelo mais capaz (raciocínio alto), conferências no rápido; consumo medido por marca", async () => {
   const src = (await import("node:fs")).readFileSync("scripts/editorial/codex-social-schedule.mjs", "utf8");
   assert.match(src, /creative: \{ model: process\.env\.VORIX_CODEX_CREATIVE_MODEL \|\| "gpt-6\.2-astra", effort: process\.env\.VORIX_CODEX_CREATIVE_EFFORT \|\| \(AUTO_ENGINE \? "medium" : "high"\) \}/);
-  assert.match(src, /routine: \{ model: "gpt-6\.2-sol", effort: "low" \}/);
+  assert.match(src, /routine: \{ model: process\.env\.VORIX_CODEX_ROUTINE_MODEL \|\| "gpt-6\.2-sol", effort: "low" \}/, "rotina no rápido; o perfil de produção pode trocar (10/12/2026)");
   assert.match(src, /image: \{ model: process\.env\.VORIX_CODEX_IMAGE_MODEL \|\| "gpt-6\.2-astra", effort: process\.env\.VORIX_CODEX_IMAGE_EFFORT \|\| "medium" \}/, "quem escreve o pedido à ferramenta de imagem também cria");
   assert.match(src, /async function generate\(jobDir, schema, prompt, references, engine = CODEX_ENGINE\.image, \{ lean = false \} = \{\}\)/, "a geração recebe o motor (auto: rápido na 1ª, forte só com diagnóstico)");
   assert.match(src, /ilustra de forma EVIDENTE a "Mensagem da peça"/, "a imagem tem de ter relação direta com o texto");

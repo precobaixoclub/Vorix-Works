@@ -10,6 +10,7 @@ import { classifyObjectKeyOwner, parseOwnedObjectUrl, signForExternalPublication
 import { PRODUCT_THEME_DEMANDS, instructionScreens, planEditorialCreative, rankProductsForIdea, rotationOrder, screensForIdea } from "./dist/application/creative-engine/plan-editorial-creative.js";
 import { COMPOSITION_ARCHETYPES, palettePlan, palettePlanLines, palettePlanRoles } from "./dist/application/creative-engine/creative-spec.js";
 import { redactSecrets } from "./dist/application/creative-engine/creative-trace.js";
+import { validateProfileConfig } from "./dist/domain/editorial/production-profile.js";
 import { rankIdeasForSlot } from "./dist/application/creative-engine/editorial-calendar.js";
 import { matchesRejectedPiece, redoArtText, redoScopeViolations, resolveRedoScope, scopedText } from "./dist/application/creative-engine/redo-scope.js";
 import { applyProductMemory, buildCreativeMemory, feedbackEventsFromRows, memoryGuidance } from "./dist/application/creative-engine/creative-memory.js";
@@ -18,7 +19,7 @@ import { verifyApprovedArt } from "./dist/application/creative-engine/publicatio
 import { layoutSummary, planScreenInsert, sanitizeLayoutSpec, sceneInstructionLines, screenContentLines, screenFeasibilityLines } from "./dist/application/creative-engine/layout-spec.js";
 import { screenUsageFrom, briefFromIdea, directionImageLines, directionRecord, directionVideoLines, materialInventory, preferredArchetypes, recentConceptsFrom, selectCreativeDirection } from "./dist/application/creative-engine/creative-director.js";
 import { catalogPhotoSignals } from "./dist/infrastructure/media/creative/catalog-photo-signals.js";
-import { briefSummary, colorGuidance, forbidsUrl, resolveIdeaBrief, stripCaptionUrls } from "./dist/domain/editorial/idea-brief.js";
+import { briefExpired, briefSummary, colorGuidance, forbidsUrl, resolveIdeaBrief, stripCaptionUrls } from "./dist/domain/editorial/idea-brief.js";
 import { versionPublishBlock, humanReviewRequired } from "./dist/application/video-editing/programmatic/publication-guard.js";
 import { mergeBrandText } from "./dist/application/knowledge/brand-intelligence.js";
 import { dHash, dominantColors, rgbHex, sha256Prefix, siteCaptureScore, textureStats } from "./dist/infrastructure/media/creative/image-analysis.js";
@@ -1549,7 +1550,63 @@ async function aiWindows(client, runId) {
     from editorial_ai_spend where created_at >= date_trunc('month', now()) or run_id=$1`, [runId ?? ""]);
   return row;
 }
+/**
+ * PERFIL DE PRODUÇÃO (10/12/2026, migração 0221): linha do banco → perfil validado pelo domínio (a única validação).
+ * Inválido nunca é "corrigido": volta o motivo e a marca não roda com outro motor.
+ */
+function checkedProfile(row) {
+  const valid = validateProfileConfig(row.config);
+  if (!valid.ok) return { invalid: `perfil ${row.profile_key}@v${row.version} inválido: ${valid.errors.join("; ")}`.slice(0, 600) };
+  return { id: row.id, workspaceId: row.workspace_id, profileKey: row.profile_key, version: row.version, name: row.name, status: row.status, config: valid.config };
+}
+async function profileResolve() {
+  requireCondition(typeof workspaceId === "string" && workspaceId, "Perfil sem a marca");
+  const select = "select id, workspace_id, profile_key, version, name, status, config from editorial_production_profiles";
+  let row, source;
+  if (typeof request.profileId === "string" && request.profileId) {
+    // Indicado pelo operador (uma execução avulsa): rascunho, sombra ou ativo da MESMA marca.
+    ({ rows: [row] } = await db.query(`${select} where id=$1 and workspace_id=$2 and status <> 'retired'`, [request.profileId, workspaceId]));
+    requireCondition(row, "Perfil indicado não existe nesta marca (ou está aposentado)");
+    source = "explicito";
+  } else if (typeof request.redoJobId === "string" && request.redoJobId) {
+    // REFAÇÃO: o perfil gravado na peça original (mesmo aposentado depois). Peça feita sem perfil = refação sem perfil.
+    const { rows: [origin] } = await db.query(`select p.source_artifacts->0->'payload'->'productionProfile'->>'id' as profile_id from publication_redo_requests r
+      join publication_plans p on p.id=r.publication_id where r.id=$1 and r.workspace_id=$2`, [request.redoJobId, workspaceId]);
+    if (!origin?.profile_id) return { profile: null, source: "refacao-sem-perfil" };
+    ({ rows: [row] } = await db.query(`${select} where id=$1 and workspace_id=$2`, [origin.profile_id, workspaceId]));
+    if (!row) return { error: `perfil ${origin.profile_id} da peça original não encontrado` };
+    source = "refacao";
+  } else {
+    ({ rows: [row] } = await db.query(`${select} where workspace_id=$1 and status in ('active','shadow') order by (status='active') desc limit 1`, [workspaceId]));
+    source = row?.status === "active" ? "ativo" : "sombra";
+  }
+  if (!row) return { profile: null };
+  const profile = checkedProfile(row);
+  if (profile.invalid) return { error: profile.invalid };
+  let contingency;
+  if (profile.config.contingency.mode === "profile" && source !== "sombra") {
+    // Contingência DECLARADA: a versão ativa do perfil alternativo; sem ativa, a mais nova não aposentada.
+    const { rows: [alt] } = await db.query(`${select} where workspace_id=$1 and profile_key=$2 and status <> 'retired' order by (status='active') desc, version desc limit 1`,
+      [workspaceId, profile.config.contingency.profileKey]);
+    const checked = alt ? checkedProfile(alt) : undefined;
+    contingency = checked && !checked.invalid ? { profile: checked } : { unavailable: checked?.invalid ?? `perfil de contingência ${profile.config.contingency.profileKey} não encontrado` };
+  }
+  return { profile, source, ...(contingency ? { contingency } : {}) };
+}
+
 async function aiAction() {
+  if (mode === "ai_profile_resolve") return profileResolve();
+  // FILA DE REVISÃO COM SAÍDA (10/12/2026, failure-kind.mjs): fatos do banco para decidir se uma pauta retida volta —
+  // quando a pauta foi editada e quando a Biblioteca da empresa recebeu material novo. Só leitura.
+  if (mode === "ai_review_facts") {
+    requireCondition(typeof workspaceId === "string" && workspaceId, "Fila de revisão sem a marca");
+    const ids = (Array.isArray(request.ideaIds) ? request.ideaIds : []).map(String).filter(Boolean).slice(0, 200);
+    const { rows: ideas } = ids.length ? await db.query("select id, updated_at, status from editorial_ideas where workspace_id=$1 and id = any($2::text[])", [workspaceId, ids]) : { rows: [] };
+    const { rows: [library] } = await db.query(`select max(greatest(a.created_at, a.updated_at)) as changed_at from assets a join asset_libraries l on l.id=a.library_id
+      where l.workspace_id=$1 and a.status='active'`, [workspaceId]);
+    const libraryChangedAt = library?.changed_at ? new Date(library.changed_at).toISOString() : null;
+    return { facts: Object.fromEntries(ideas.map((row) => [row.id, { ideaUpdatedAt: row.updated_at ? new Date(row.updated_at).toISOString() : null, libraryChangedAt, status: row.status }])) };
+  }
   if (mode === "ai_provider_policy") {
     const row = await aiSettings().catch(() => undefined);
     if (!row) return { available: false };
@@ -1569,6 +1626,16 @@ async function aiAction() {
     if (request.purpose === "contingencia") requireCondition(row.api_contingency_enabled === true, "Contingência pela API desligada no painel");
     // IMAGENS (08/12/2026): a chave vai ao piloto SÓ para a rota direta de imagens, e só com a opção ligada no painel.
     else if (request.purpose === "imagens") requireCondition(row.api_images_enabled === true, "Imagens pela API direta desligadas no painel");
+    // PERFIL (10/12/2026): a autorização é o perfil da marca — ativo, ou outro (rascunho/sombra/o da peça original na refação)
+    // só numa execução de UMA pauta indicada. O perfil precisa declarar a API direta de imagens.
+    else if (request.purpose === "perfil") {
+      requireCondition(typeof workspaceId === "string" && workspaceId && typeof request.profileId === "string" && request.profileId, "Uso da chave pelo perfil sem a marca ou o perfil");
+      const { rows: [profileRow] } = await db.query("select id, workspace_id, profile_key, version, name, status, config from editorial_production_profiles where id=$1 and workspace_id=$2", [request.profileId, workspaceId]);
+      requireCondition(profileRow, "Perfil de produção não encontrado nesta marca");
+      const checked = checkedProfile(profileRow);
+      requireCondition(!checked.invalid && checked.config.image.provider === "openai_images", checked.invalid ?? "O perfil não autoriza a API direta de imagens");
+      requireCondition(profileRow.status === "active" || (typeof request.onlyIdea === "string" && request.onlyIdea), "Perfil não ativo: a chave só vai para uma pauta indicada");
+    }
     else requireCondition(request.purpose === "prova" && typeof request.onlyIdea === "string" && request.onlyIdea && request.approvalOnly === true, "Uso da chave fora da prova autorizada (uma pauta, somente aprovação)");
     const stored = await c.secretManager.get(EDITORIAL_OPENAI_SECRET).catch(() => undefined);
     requireCondition(typeof stored?.value?.apiKey === "string" && stored.value.apiKey.startsWith("sk-"), "Chave da API do motor ausente no cofre");
@@ -1603,6 +1670,24 @@ async function aiAction() {
         if (used[window] + estimate > limits[window] + 1e-9) {
           await client.query("rollback");
           return { ok: false, window, used: { run: money(used.run), day: money(used.day), month: money(used.month) }, reason: `limite ${label} (US$ ${limits[window].toFixed(2)}): já usado/reservado US$ ${used[window].toFixed(4)} + esta chamada até US$ ${estimate.toFixed(2)}` };
+        }
+      }
+      // LIMITES DO PERFIL DA EMPRESA (10/12/2026): somados aos globais (que continuam o teto da plataforma), sob a mesma trava.
+      // Execução = a mesma conta acima; dia e mês = só o gasto DESTA empresa.
+      if (typeof request.profileId === "string" && request.profileId) {
+        const { rows: [profileRow] } = await client.query("select id, workspace_id, profile_key, version, name, status, config from editorial_production_profiles where id=$1 and workspace_id=$2", [request.profileId, workspaceId ?? ""]);
+        const checked = profileRow ? checkedProfile(profileRow) : { invalid: "perfil de produção não encontrado nesta marca" };
+        if (checked.invalid) { await client.query("rollback"); return { ok: false, window: "profile", reason: checked.invalid }; }
+        const { rows: [company] } = await client.query(`select
+            coalesce(sum(case when created_at >= date_trunc('day', now()) then (case when status='reserved' then estimate_usd else coalesce(cost_usd, estimate_usd) end) end), 0)::float as day,
+            coalesce(sum(case when status='reserved' then estimate_usd else coalesce(cost_usd, estimate_usd) end), 0)::float as month
+          from editorial_ai_spend where workspace_id=$1 and created_at >= date_trunc('month', now())`, [workspaceId]);
+        const own = checked.config.limits;
+        for (const [window, label, spent, limit] of [["run", "da execução (perfil)", used.run, own.runUsd], ["day", "do dia da empresa (perfil)", company.day, own.dayUsd], ["month", "do mês da empresa (perfil)", company.month, own.monthUsd]]) {
+          if (spent + estimate > limit + 1e-9) {
+            await client.query("rollback");
+            return { ok: false, window, reason: `limite ${label} (US$ ${limit.toFixed(2)}): já usado/reservado US$ ${spent.toFixed(4)} + esta chamada até US$ ${estimate.toFixed(2)}` };
+          }
         }
       }
       const id = `aispend-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -1948,11 +2033,18 @@ async function run() {
     const redoIds = new Set(redoing.map(row => row.idea_id));
     // Formato pedido pelo operador (VORIX_EDITORIAL_FORMAT): filtrado aqui, antes de qualquer chamada de IA.
     const format = ["single_image", "carousel"].includes(request.format) ? request.format : undefined;
-    const eligible = ideas.filter(item => !usedIds.has(item.id) && !reviewIds.has(item.id) && ["single_image", "carousel"].includes(item.format)
+    // VALIDADE (10/12/2026, pautas promocionais): vencida para o dia do horário = não concorre (fica no Bolsão, intacta).
+    const slotDate = slot.slice(0, 10);
+    const expiredIds = new Set(ideas.filter(item => briefExpired(layersOf(item), slotDate) && item !== regressionIdea).map(item => item.id));
+    const eligible = ideas.filter(item => !usedIds.has(item.id) && !reviewIds.has(item.id) && !expiredIds.has(item.id) && ["single_image", "carousel"].includes(item.format)
       && (!format || item.format === format) && (only ? item.id === only || item.externalId === only : !redoIds.has(item.id)));
+    if (only && !eligible.length && ideas.some(item => expiredIds.has(item.id) && (item.id === only || item.externalId === only))) throw new Error(`PAUTA_VENCIDA: ${only} passou da validade — nada é produzido`);
     // Calendário inteligente: data marcada pelo cliente na frente; entre as demais, variedade em relação ao que
     // já foi ao ar ou está agendado perto do horário (categoria, abordagem, formato, assunto). Nada é descartado.
-    const ranking = rankIdeasForSlot(eligible, { slot, recent: await nearbyPieces(allIdeas) });
+    // A validade entra no desempate: a que vence em até 3 dias ganha a vez.
+    const eligibleById = new Map(eligible.map(item => [item.id, item]));
+    const ranking = rankIdeasForSlot(eligible.map(item => { const validUntil = layersOf(item)?.validUntil; return validUntil ? { ...item, validUntil } : item; }), { slot, recent: await nearbyPieces(allIdeas) })
+      .map(entry => ({ ...entry, idea: eligibleById.get(entry.idea.id) ?? entry.idea }));
     const candidates = ranking.map(entry => entry.idea).map(withTextOverride);
     // Refação: o escopo decide se a peça do catálogo muda (motivo falou do produto) ou fica a mesma.
     const redoScope = only && candidates[0] ? redoScopeFor(candidates[0]) : undefined;
@@ -2014,7 +2106,7 @@ async function run() {
       const layers = layersOf(idea);
       // O que a pauta EXIGE e PROÍBE, para o contrato e a revisão final do piloto (sempre; não depende da chave).
       const ideaBrief = layers ? { restrictions: layers.restrictions.map((item) => item.text), requiredTexts: layers.requirements.filter((item) => item.kind === "literal_text").map((item) => item.literal ?? item.text),
-        requirements: layers.requirements.map(({ kind, text }) => ({ kind, text })), ctaLiteral: layers.ctaLiteral, ctaDestination: layers.ctaDestination, noUrl: forbidsUrl(idea), layered: briefLayers, summary: briefSummary(layers), colors: colorGuidance(layers) } : undefined;
+        requirements: layers.requirements.map(({ kind, text }) => ({ kind, text })), mandatoryInfo: layers.mandatoryInfo ?? [], ctaLiteral: layers.ctaLiteral, ctaDestination: layers.ctaDestination, noUrl: forbidsUrl(idea), layered: briefLayers, summary: briefSummary(layers), colors: colorGuidance(layers) } : undefined;
       return { idea, brand: await brandFor(workspace, brandConfig, context.profile), plan: planned.plan, ...(registeredFacts.length ? { registeredFacts } : {}), ...(ideaBrief ? { ideaBrief } : {}), assets: planned.assets, trace: { references: planned.traced }, productCodes: planned.productCodes, history: context.history, archetypes: ARCHETYPES, blocked,
         ...(Object.keys(productFacts).length ? { productFacts } : {}),
         ...(creativeBrief ? { creativeBrief } : {}), ...(screenCatalog.length ? { screenCatalog } : {}), ...(productCatalog.length ? { productCatalog } : {}), calendar, ...(brandConfig?.site ? { site: brandConfig.site } : {}),
@@ -2169,7 +2261,11 @@ async function run() {
       checksum: createHash("sha256").update(media.map(item => item.url).join("\n")).digest("hex"),
       payload: { editorialIdeaId: idea.id, externalId: idea.externalId, imageUrls: media.map(item => item.url),
         ...(catalogProductCodes ? { catalogProductCodes } : {}), ...(creativeRecord ? { creative: creativeRecord } : {}),
-        ...(typeof request.redoJobId === "string" ? { redoJobId: request.redoJobId } : {}) } }],
+        ...(typeof request.redoJobId === "string" ? { redoJobId: request.redoJobId } : {}),
+        // Perfil de produção que fez a peça (10/12/2026) — a refação usa o mesmo.
+        ...(request.productionProfile && typeof request.productionProfile.id === "string" ? { productionProfile: {
+          id: request.productionProfile.id.slice(0, 80), label: String(request.productionProfile.label ?? "").slice(0, 80) || null, source: String(request.productionProfile.source ?? "").slice(0, 40) || null,
+          ...(request.productionProfile.contingency ? { contingency: String(request.productionProfile.contingency).slice(0, 300) } : {}) } } : {}) } }],
   } });
   if (artException) {
     // A autorização fica ligada à publicação criada (auditoria) — e nunca mais vale para outra.

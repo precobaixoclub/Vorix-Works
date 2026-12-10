@@ -51,6 +51,11 @@ export type IdeaBrief = {
   references?: string[];
   /** A pauta exige demonstração do produto funcionando (tutorial, passo a passo, "veja como"). */
   demonstrative?: boolean;
+  /**
+   * VALIDADE (10/12/2026, pautas promocionais): último dia (AAAA-MM-DD, horário de Brasília) em que a pauta pode ir ao ar.
+   * Vencida, o piloto não a escolhe (ela fica no Bolsão, sem ser apagada); perto de vencer, ela ganha a vez no calendário.
+   */
+  validUntil?: string;
 };
 
 /** Pauta como o motor a recebe (os campos antigos do Bolsão + a classificação explícita opcional). */
@@ -84,6 +89,8 @@ export type ResolvedBrief = {
   pending: PendingItem[];
   /** Alternativas condicionais ("se não houver captura, use…"): valem só se a condição ocorrer. */
   fallbacks: string[];
+  /** Último dia em que a pauta pode ir ao ar (só na classificação explícita). */
+  validUntil?: string;
 };
 
 const LIMIT = { item: 400, list: 20 } as const;
@@ -150,6 +157,8 @@ export function parseIdeaBrief(input: unknown): IdeaBrief | undefined {
   const restrictions = strList(raw.restrictions, "restrição");
   const references = strList(raw.references, "referência");
   const ctaLiteral = typeof raw.ctaLiteral === "string" && raw.ctaLiteral.trim() ? raw.ctaLiteral.trim().slice(0, 120) : undefined;
+  const validUntil = raw.validUntil === undefined || raw.validUntil === null || raw.validUntil === "" ? undefined : String(raw.validUntil).trim();
+  if (validUntil !== undefined && !isCalendarDate(validUntil)) throw new IdeaBriefError(`validade "${validUntil}" inválida (use AAAA-MM-DD).`);
   return {
     version: IDEA_BRIEF_VERSION,
     ...(mandatoryInfo ? { mandatoryInfo } : {}),
@@ -161,6 +170,7 @@ export function parseIdeaBrief(input: unknown): IdeaBrief | undefined {
     ...(Object.keys(suggestions).length ? { suggestions } : {}),
     ...(references ? { references } : {}),
     ...(raw.demonstrative === true ? { demonstrative: true } : {}),
+    ...(validUntil ? { validUntil } : {}),
   };
 }
 
@@ -326,7 +336,20 @@ export function resolveIdeaBrief(idea: BriefSourceIdea): ResolvedBrief {
     demonstrative: explicit.demonstrative === true || (explicit.requirements ?? []).some((item) => item.kind === "real_capture"),
     pending: [],
     fallbacks: [],
+    ...(explicit.validUntil ? { validUntil: explicit.validUntil } : {}),
   };
+}
+
+/** Data de calendário real no formato AAAA-MM-DD. */
+export function isCalendarDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T12:00:00Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+/** A pauta já venceu para o dia do horário (AAAA-MM-DD)? Sem validade = nunca vence. */
+export function briefExpired(brief: Pick<ResolvedBrief, "validUntil"> | undefined, slotDate: string): boolean {
+  return Boolean(brief?.validUntil) && String(brief?.validUntil) < slotDate;
 }
 
 /**

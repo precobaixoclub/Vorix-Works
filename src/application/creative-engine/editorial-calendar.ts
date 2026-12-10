@@ -26,6 +26,8 @@ export type CalendarIdea = {
   priority?: string;
   scheduledDate?: string;
   suggestedDate?: string;
+  /** Último dia em que a pauta pode ir ao ar (validade da pauta promocional, AAAA-MM-DD). */
+  validUntil?: string;
   createdAt: string;
 };
 
@@ -50,6 +52,11 @@ const normalize = (value: string) => value.normalize("NFD").replace(/[̀-ͯ]/g, 
 /** Palavras de conteúdo da pauta (sem acento, sem palavras vazias, plural simples reduzido). */
 export function topicWords(text: string): Set<string> {
   return new Set(normalize(text).split(/[^a-z0-9]+/).filter((word) => word.length >= 4 && !STOPWORDS.has(word)).map((word) => (word.length > 5 && word.endsWith("s") ? word.slice(0, -1) : word)));
+}
+
+/** Dias inteiros entre duas datas AAAA-MM-DD (b − a). */
+export function daysBetween(a: string, b: string): number {
+  return Math.round((Date.parse(`${b}T12:00:00Z`) - Date.parse(`${a}T12:00:00Z`)) / 86_400_000);
 }
 
 export function topicSimilarity(a: Set<string>, b: Set<string>): number {
@@ -90,6 +97,8 @@ export function rankIdeasForSlot<T extends CalendarIdea>(candidates: readonly T[
     let score = -index * 0.001;
     if (idea.priority === "high") { score += 3; reasons.push("Prioridade alta."); }
     if (idea.suggestedDate && idea.suggestedDate <= slotDate) { score += 1; reasons.push(`Data sugerida (${idea.suggestedDate}) já chegou.`); }
+    // VALIDADE (10/12/2026): a pauta que vence nos próximos 3 dias ganha a vez — sai antes de perder o prazo.
+    if (idea.validUntil && idea.validUntil >= slotDate && daysBetween(slotDate, idea.validUntil) <= 3) { score += 2; reasons.push(`Válida até ${idea.validUntil}: produzir antes de vencer.`); }
     const categoryHits = recent.slice(0, 6).map((piece, position) => (same(piece.category, idea.category) ? position : -1)).filter((position) => position >= 0);
     if (categoryHits.length) {
       const penalty = categoryHits.reduce((sum, position) => sum + (position === 0 ? 2 : position === 1 ? 1 : 0.4), 0);

@@ -1496,6 +1496,43 @@ function editDistance(a, b, cap = 3) {
 }
 
 /**
+ * ELEMENTO TIPOGRÁFICO SÓ DE SÍMBOLOS (10/12/2026, PBC-044): "?", "!", "%", "●", "=", "&", "R$", "? ?"… não tem palavra —
+ * plainWords dá vazio e a conferência por palavras nunca o via (o "?" de cada etiqueta, lido pela revisão, saía como
+ * "ausente"). Ele é confirmado SÓ por evidência da imagem e SÓ como elemento INDEPENDENTE: a sequência declarada aparece
+ * isolada (separada por espaço/quebra) — "tem?" no título não prova o "?" das etiquetas. A declaração do Diretor nunca basta.
+ */
+export function symbolOnly(text) {
+  const value = String(text ?? "").normalize("NFC").trim();
+  // Sinal de moeda é símbolo mesmo com letras grudadas no "$" (R$, US$); número ao lado nunca é.
+  return Boolean(value) && !plainWords(value.replace(/\b[A-Z]{1,3}\$/g, " ")).length;
+}
+const symbolTokens = (text) => String(text ?? "").normalize("NFC").replace(/[“”"'‘’«»]/g, " ").split(/\s+/).filter(Boolean);
+// Separadores de lista que a transcrição põe entre repetições ("?, ?, ?") — nunca os que fazem parte do próprio símbolo.
+const listTokens = (text, symbol) => {
+  const own = new Set([...String(symbol)]);
+  const edges = [",", ";", "|", "·", "/"].filter((char) => !own.has(char)).map((char) => `\\${char}`).join("");
+  const trim = edges ? new RegExp(`^[${edges}]+|[${edges}]+$`, "g") : undefined;
+  return symbolTokens(text).map((token) => (trim ? token.replace(trim, "") : token)).filter(Boolean);
+};
+/** A sequência de símbolos aparece isolada (como elemento próprio) no texto lido? */
+export function symbolShown(symbol, text) {
+  const want = symbolTokens(symbol);
+  if (!want.length) return false;
+  const tokens = listTokens(text, symbol);
+  for (let i = 0; i + want.length <= tokens.length; i += 1) if (want.every((token, j) => tokens[i + j] === token)) return true;
+  return false;
+}
+/** Linha do OCR formada SÓ pelo símbolo (uma ou mais repetições da sequência) — elemento visual próprio, sem outro texto. */
+export function symbolLine(symbol, readText) {
+  const want = symbolTokens(symbol);
+  if (!want.length) return false;
+  return String(readText ?? "").split(/\n+/).some((line) => {
+    const tokens = listTokens(line, symbol);
+    return tokens.length > 0 && tokens.length % want.length === 0 && tokens.every((token, index) => token === want[index % want.length]);
+  });
+}
+
+/**
  * TEXTO DESENHADO PELO GERADOR × LEITURA AUTOMÁTICA (09/12/2026, prova CMKV-030: o título grande, legível a olho nu, não foi
  * lido e a peça foi reprovada como "texto ilegível"). O OCR só CONFIRMA: palavra lida = confirmada; palavra não lida ou
  * lida parecida = NÃO CONFIRMADA (pendente da leitura visual) — nunca "erro de grafia" por conta própria. `readText` =
@@ -1517,6 +1554,10 @@ export function textVerification(approved, readText) {
   for (const item of extraEntries(approved?.extras).filter((entry) => entry.essential)) {
     const words = plainWords(item.text).filter((word) => word.length >= 3);
     if (words.length && words.every((word) => read.has(word) || (word.length >= 6 && readList.some((seen) => editDistance(seen, word, 1) <= 1)))) confirmed.push(`extra:${item.text}`);
+    // Só de símbolos: uma linha do OCR com APENAS ele. Se o mesmo símbolo existe no título/apoio/chamada, a linha pode ser
+    // um pedaço deles quebrado pelo OCR — aí só a leitura visual da revisão (texto fora dos campos) o confirma.
+    const inMain = ["headline", "support", "cta"].some((field) => String(approved?.[field] ?? "").normalize("NFC").includes(String(item.text).normalize("NFC").trim()));
+    if (symbolOnly(item.text) && !inMain && symbolLine(item.text, readText)) confirmed.push(`extra:${item.text}`);
   }
   return { confirmed, unconfirmed };
 }
@@ -1548,11 +1589,15 @@ export function transcriptionCheck(approved, reading, { ocrConfirmed = [] } = {}
   let rest = ` ${plainWords(reading.other).join(" ")} `;
   const extrasRead = [];
   for (const text of extras) {
+    // Só de símbolos (10/12/2026): conferido SÓ como símbolo isolado no texto que a revisão leu FORA de título/apoio/chamada
+    // ("R" não confirma "R$"). Não consome nada de `rest`: número ao lado de "%"/"R$" continua sobrando e bloqueando abaixo.
+    if (symbolOnly(text)) { if (symbolShown(text, reading.other)) extrasRead.push(text); continue; }
     const words = plainWords(text).join(" ");
     if (words && rest.includes(` ${words} `)) { rest = rest.replace(` ${words} `, " "); extrasRead.push(text); }
   }
   const other = String(reading.other ?? "").trim();
-  if (other && rest.trim().split(" ").some((word) => word.length >= 2)) mismatch.push(`texto não aprovado desenhado na arte: "${(extrasRead.length ? rest.trim() : other).slice(0, 160)}"`);
+  // Algarismo solto também é texto não aprovado (10/12/2026): sem isto, "5 %" passaria com um "%" declarado.
+  if (other && rest.trim().split(" ").some((word) => word.length >= 2 || /\d/.test(word))) mismatch.push(`texto não aprovado desenhado na arte: "${(extrasRead.length ? rest.trim() : other).slice(0, 160)}"`);
   if (extrasRead.length) confirmed.push(...extrasRead.map((text) => `complementar "${text}"`));
   // ESSENCIAL AO CONCEITO (PBC-036b): o complementar de que o conceito depende não é opcional — ausente é defeito do texto.
   const absent = essentials.filter((text) => !extrasRead.includes(text) && !ocrConfirmed.includes(`extra:${text}`));

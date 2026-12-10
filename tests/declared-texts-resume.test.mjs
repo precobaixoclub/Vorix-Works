@@ -298,7 +298,7 @@ test("piloto: retomada com geração reaproveita o Diretor gravado, gera pela ro
   assert.match(src, /loadRecordedRun\(process\.env\.VORIX_RESUME_AUDIT, \{ requireImage: !resumeGenerate \}\)/);
   // O Diretor nunca vai ao vivo; o replanejamento da tela só ao vivo no modo "live" (gravado no modo "recorded").
   assert.match(src, /recordedOnly: screenReplanMode === "recorded" \? \/\^\(diretor\|replanejamento-tela\)\/ : \/\^diretor\//);
-  assert.match(src, /const screenReplanMode = resumeGenerate && \["live", "recorded"\]\.includes\(process\.env\.VORIX_SCREEN_REPLAN\)/);
+  assert.match(src, /const screenReplanMode = screenReplanModeFor\(process\.env, \{ resumeGenerate, regression: REGRESSION \}\);/);
   // A reserva do livro de gasto continua valendo na retomada com geração (nenhum atalho antes do gasto).
   const gen = src.slice(src.indexOf("async function generateViaApi("));
   assert.ok(gen.indexOf("spendBook()") > gen.indexOf("if (resumeRun && !resumeGenerate) return recordedImage"));

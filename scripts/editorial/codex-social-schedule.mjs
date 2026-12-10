@@ -37,6 +37,7 @@ import { captureLayout, essentialOnCapture, preflightScreen } from "./screen-fit
 import { boxesFromVariants, chooseLogoCorner, copyBoxes, edgeCrowding, mapToFrame, planFrame, sizeRefused } from "./framing.mjs";
 import { appendStrategyHistory, loadStrategyHistory, strategyEvidenceLines } from "./strategy-history.mjs";
 import { authorizedCaptionCleared, loadRecordedRun, parseTextAuthorization, recordedArtMatches, recordedImage, recordedProvider, withAuthorizedTexts } from "./resume-run.mjs";
+import { assertRegression, screenReplanModeFor } from "./regression-mode.mjs";
 import { applyScreenReplan, screenDiagnosisLines, screenReplanPrompt, screenReplanSchema } from "./screen-replan.mjs";
 import { adoptReturn, declaredTexts, contactSheetFiles, designerBlocked, verifyDerivedProducts, copyDesignFiles, designEvidence, designerContainerSession, designerLimits, designerPreflight, designerPrompt, designerSmokeRender, designerSchema, designPackage, fullAdDirectorLines, fullAdDirectorPrompt, fullAdDirectorSchema, fullAdEvidence, fullAdImageRequest, requestTextConsistency, screenInsertCapture, screenOrientation, fullAdOps, fullAdPrompt, fullAdReferences, fullAdSchema, textVerification, transcriptionCheck, withFullAd, IMGTOOL, keepRejectedImages, keptApprovedText, loadDesignSource, missingReferences, ocrTextGaps, prepareDesignKit, referenceProblems, renderDesignKit, repairLogoReferences, restoreProtected, runCapture, sansMarginName, saveDesignSource, snapshotProtected } from "./design-studio.mjs";
 
@@ -137,6 +138,9 @@ if (mode === "publish" && !onlyIdea && (workspace !== cmkvWorkspaceId || localTi
   throw new Error("A recuperação imediata exige indicar a CMKV e um horário de hoje já encerrado");
 }
 const submitting = mode === "schedule" || mode === "publish";
+// MODO REGRESSÃO (VORIX_REGRESSION=1, 10/12/2026 — regression-mode.mjs): reprodução gravada só para conferir o veredito do
+// código; sem IA, sem imagem paga, sem escrita na produção. Faltou trava → recusa antes de qualquer outra coisa.
+const REGRESSION = assertRegression(process.env, { mode, workspace, onlyIdea });
 const backend = await readFile(new URL("codex-social-backend.mjs", basedir), "utf8");
 const renderer = await readFile(new URL("codex-social-render.mjs", basedir), "utf8");
 /**
@@ -180,14 +184,17 @@ if (resumeGenerate && process.env.VORIX_RESUME_RECOMPOSE === "1") throw new Erro
 // REPLANEJAMENTO DA TELA (VORIX_SCREEN_REPLAN, 09/12/2026 — autorização explícita, só na retomada com geração): "live" = UMA
 // chamada ao Diretor para replanejar só a apresentação da tela quando o pré-voo a prova inviável; "recorded" = a resposta
 // dessa chamada vem da auditoria retomada (nunca uma segunda chamada). Sem a variável: nenhum replanejamento (como antes).
-const screenReplanMode = resumeGenerate && ["live", "recorded"].includes(process.env.VORIX_SCREEN_REPLAN) ? process.env.VORIX_SCREEN_REPLAN : undefined;
+// Regressão (10/12/2026): só a resposta GRAVADA do replanejamento, também na retomada gravada (a execução reproduzida foi
+// replanejada) — sem a variável na regressão, nenhum replanejamento.
+const screenReplanMode = screenReplanModeFor(process.env, { resumeGenerate, regression: REGRESSION });
 const resumeRun = process.env.VORIX_RESUME_AUDIT ? await loadRecordedRun(process.env.VORIX_RESUME_AUDIT, { requireImage: !resumeGenerate }) : undefined;
 // AUTORIZAÇÃO DE TEXTO DO CLIENTE (VORIX_TEXT_AUTHORIZATION=<arquivo>): textos complementares e legenda aprovados por ele.
 const textAuthorization = process.env.VORIX_TEXT_AUTHORIZATION ? parseTextAuthorization(await readFile(process.env.VORIX_TEXT_AUTHORIZATION, "utf8")) : undefined;
 // RECOMPOSIÇÃO (VORIX_RESUME_RECOMPOSE=1, 09/12/2026): a mesma imagem original montada de novo pelo motor corrigido — a arte
 // muda, então a guarda byte a byte não se aplica e as revisões (sem resposta gravada) rodam ao vivo no Claude do servidor.
 const resumeRecompose = Boolean(resumeRun) && process.env.VORIX_RESUME_RECOMPOSE === "1";
-const relay = resumeRun ? recordedProvider(resumeRun, (resumeRecompose || resumeGenerate)
+// Regressão: SÓ respostas gravadas — nenhuma etapa cai num provedor ao vivo (etapa sem gravação falha com "RETOMADA:").
+const relay = resumeRun ? recordedProvider(resumeRun, (resumeRecompose || resumeGenerate) && !REGRESSION
     ? { live: createServerClaude({ scope: () => usageStore.getStore()?.workspaceId }), ...(resumeGenerate ? { recordedOnly: screenReplanMode === "recorded" ? /^(diretor|replanejamento-tela)/ : /^diretor/ } : {}) } : {})
   : process.env.VORIX_AI_PROVIDER === "relay" ? createRelay({ dir: process.env.VORIX_RELAY_DIR })
   // Orçamento de chamadas POR MARCA (cada execução de peça tem o seu): a marca vem do contexto assíncrono da execução.
@@ -372,7 +379,8 @@ function spendBook() {
 }
 /** Desfecho da execução no livro de gasto (aprovada/reprovada vem depois, pela decisão do pedido de aprovação) + cópia na pasta da prova. */
 async function apiOutcome(book, { outcome, publicationId }) {
-  await callContainer(backend, { action: "ai_spend_outcome", runId: book.runId, outcome, publicationId: publicationId ?? null }).catch(() => undefined);
+  // Regressão: nenhum desfecho no livro de gasto da produção (nada foi gasto; a cópia fica só na pasta da prova).
+  if (!REGRESSION) await callContainer(backend, { action: "ai_spend_outcome", runId: book.runId, outcome, publicationId: publicationId ?? null }).catch(() => undefined);
   if (process.env.VORIX_HOMOLOG_OUT) await writeFile(join(process.env.VORIX_HOMOLOG_OUT, `gasto-api-${book.runId}.json`), JSON.stringify({ outcome, publicationId: publicationId ?? null, totals: book.totals(), entries: book.entries }, null, 1)).catch(() => undefined);
 }
 /** Chamada paga: reserva antes; recusa = ORCAMENTO_IA (nenhuma chamada feita nesta etapa). */
@@ -455,6 +463,7 @@ function recordImageApiUsage(step, made, usage) {
   if (Number.isFinite(made.cost?.usd)) row.costUSD = Math.round((row.costUSD + made.cost.usd) * 1e6) / 1e6;
   if (Number.isFinite(made.ms)) row.ms = (row.ms ?? 0) + made.ms;
 }
+
 
 function processOutput(program, args, stdin, timeout, extra = {}) {
   return new Promise((resolve, reject) => {
@@ -1126,7 +1135,7 @@ async function runWorkspace(workspaceId) {
   if (redo) console.error(JSON.stringify({ workspace: workspaceId, redoPlan: { headline: redo.text.headline, body: redo.text.body, changeProduct: redo.changeProduct, imageCorrection: redo.imageCorrection, captionChanged: Boolean(redo.caption), criteria: redo.criteria, reconsiderConcept: redo.reconsiderConcept } }));
   // Refação direcionada: o backend cruza o motivo com a leitura do Codex e devolve o escopo (o que muda, o que fica).
   const redoRequest = redo ? { textOverride: redo.text, ...(redoJob.previousCopy?.headline ? { previousCopy: redoJob.previousCopy } : {}), redoReason: redoJob.reason, redoCodex: redo.codex, previousProducts: redoJob.previousProducts ?? [], previousVersionProducts: redoJob.previousVersionProducts ?? [] } : {};
-  const selection = await callContainer(backend, { ...key, action: "select", allowCreate: submitting && !onlyIdea && !onlyFormat, ...(onlyFormat ? { format: onlyFormat } : {}), ...(ownKitStrategiesOn() ? { strategyProducts: true, ownKit: true } : {}), skipIdeaIds: onlyIdea ? [] : [...reviewSkipIds(await readReviewQueue(), workspaceId), ...providerWaitIds(await readProviderWaits(), workspaceId, providerCaps)], ...(FREE_LAYOUT && !fullAdExclusive(process.env, providerCaps) ? { freeLayout: true } : {}), ...(FREE_LAYOUT_PRODUCTS && !fullAdExclusive(process.env, providerCaps) ? { freeLayoutProducts: true } : {}), ...(FREE_LAYOUT_REDO && redoJob?.previousLayouts?.length ? { freeLayoutRedo: true } : {}), ...(BRIEF_LAYERS ? { briefLayers: true } : {}), ...(capabilitiesForBrief(provider) ? { capabilities: capabilitiesForBrief(provider) } : {}), ...redoRequest });
+  const selection = await callContainer(backend, { ...key, action: "select", allowCreate: submitting && !onlyIdea && !onlyFormat, ...(onlyFormat ? { format: onlyFormat } : {}), ...(REGRESSION ? { regression: true } : {}), ...(ownKitStrategiesOn() ? { strategyProducts: true, ownKit: true } : {}), skipIdeaIds: onlyIdea ? [] : [...reviewSkipIds(await readReviewQueue(), workspaceId), ...providerWaitIds(await readProviderWaits(), workspaceId, providerCaps)], ...(FREE_LAYOUT && !fullAdExclusive(process.env, providerCaps) ? { freeLayout: true } : {}), ...(FREE_LAYOUT_PRODUCTS && !fullAdExclusive(process.env, providerCaps) ? { freeLayoutProducts: true } : {}), ...(FREE_LAYOUT_REDO && redoJob?.previousLayouts?.length ? { freeLayoutRedo: true } : {}), ...(BRIEF_LAYERS ? { briefLayers: true } : {}), ...(capabilitiesForBrief(provider) ? { capabilities: capabilitiesForBrief(provider) } : {}), ...redoRequest });
   // Pautas bloqueadas (sem material obrigatório ou referência que não carrega): revisão manual, sem gerar.
   for (const item of selection.blocked ?? []) {
     if (item.ideaId) await sendToReview(workspaceId, { ideaId: item.ideaId, idea: item.idea, reason: `${item.reason}: ${(item.guidance ?? []).join(" ")}` });
@@ -2475,9 +2484,13 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
             detail: `RECOMPOSIÇÃO: arte nova (sha256 ${createHash("sha256").update(Buffer.from(gated.image, "base64")).digest("hex").slice(0, 16)}) montada pelo motor a partir da imagem ORIGINAL gravada — a revisão gravada não vale; revisões ao vivo; nenhuma imagem gerada` });
         } else if (resumeRun) {
           const same = recordedArtMatches(resumeRun, gated.image, gated.preview);
-          operations.push({ step: `tela ${i + 1}`, operation: "resume_art_check", engine: "local:sha256 (sem IA)", outcome: same.ok ? "ok" : "rejected",
-            detail: same.ok ? `arte recomposta = arte gravada ${same.recorded} (sha256 ${same.sha256.slice(0, 16)}${same.via ? `; conferida pela prévia julgada, sha256 ${same.previewSha256.slice(0, 16)}` : ""}) — a revisão gravada vale para ela` : `arte recomposta ${same.sha256.slice(0, 16)} ≠ gravadas (${same.known.join("; ")})` });
-          if (!same.ok) throw new Error(`RETOMADA: a arte recomposta (sha256 ${same.sha256.slice(0, 12)}) não é a arte gravada — a revisão gravada não vale para ela; nada foi enviado`);
+          operations.push({ step: `tela ${i + 1}`, operation: "resume_art_check", engine: "local:sha256 (sem IA)", outcome: same.ok ? "ok" : REGRESSION ? "changed" : "rejected",
+            detail: same.ok ? `arte recomposta = arte gravada ${same.recorded} (sha256 ${same.sha256.slice(0, 16)}${same.via ? `; conferida pela prévia julgada, sha256 ${same.previewSha256.slice(0, 16)}` : ""}) — a revisão gravada vale para ela` : `arte recomposta ${same.sha256.slice(0, 16)} ≠ gravadas (${same.known.join("; ")})${REGRESSION ? " — REGRESSÃO: segue com a revisão gravada (julgou outra montagem); composição marcada como alterada" : ""}` });
+          // REGRESSÃO (10/12/2026): a montagem mudou desde a gravação (mudança de código no enquadramento/logo/texto) — a
+          // bateria segue para conferir o veredito do determinístico, e a composição alterada fica declarada no resultado
+          // (nunca "passou" sem uma pessoa aceitar a nova montagem em casos.json). Fora da regressão: para, como antes.
+          if (REGRESSION) console.error(JSON.stringify({ regressao: { tela: i + 1, composicao: same.ok ? "igual" : "alterada", sha256: same.sha256, previewSha256: gated.preview ? createHash("sha256").update(Buffer.from(String(gated.preview), "base64")).digest("hex") : null, ...(same.via ? { via: same.via } : {}), gravada: same.recorded, gravadas: same.known } }));
+          if (!same.ok && !REGRESSION) throw new Error(`RETOMADA: a arte recomposta (sha256 ${same.sha256.slice(0, 12)}) não é a arte gravada — a revisão gravada não vale para ela; nada foi enviado`);
         }
         let sceneReview;
         // PENDÊNCIAS QUE A REVISÃO VISUAL RESOLVE (09/12/2026): fidelidade do produto fotografado de novo e texto que o OCR
@@ -3479,7 +3492,13 @@ if (API_MODE && !relay && !probeImage) {
 // recebe estratégias que esta execução executa. Assinatura do Codex = nativa (como antes, sem custo por chamada). Chave da
 // OpenAI ou Claude = só a API direta, e só quando autorizada (prova/contingência desta execução ou a opção do painel,
 // DESLIGADA por padrão). A chave fica só na memória do processo; nunca é registrada.
-if (resumeRun && !resumeGenerate && !probeImage) {
+if (REGRESSION && resumeGenerate) {
+  // REGRESSÃO de uma execução que parou ANTES do gerador (ex.: PREFLIGHT): a rota é a mesma da execução gravada (as
+  // capacidades e as estratégias do Diretor não mudam), mas a chave NUNCA é buscada — a geração para em GERACAO_INDISPONIVEL.
+  imageRoute = { route: "openai_images", model: process.env.VORIX_REGRESSION_IMAGE_MODEL || "gpt-image-2.6-sunburst", quality: process.env.VORIX_IMAGE_QUALITY || "high", purpose: "regressao", reason: "regressão: rota da execução gravada, sem chave — nenhuma geração" };
+  applyImageRoute(provider, imageRoute);
+  console.error(JSON.stringify({ time: new Date().toISOString(), slot, imageRoute: { route: imageRoute.route, model: imageRoute.model, quality: imageRoute.quality, purpose: "regressao", reason: imageRoute.reason } }));
+} else if (resumeRun && !resumeGenerate && !probeImage) {
   // RETOMADA: a rota é a da imagem gravada (mesmo modelo e qualidade) — sem chave, sem política de gasto, nada pago.
   const original = [...resumeRun.originals.values()][0];
   imageRoute = { route: "openai_images", resumed: true, model: original.model, quality: original.quality, purpose: "retomada", reason: `retomada gravada: imagem original de ${resumeRun.runId} (nenhuma chamada paga)` };
@@ -3501,8 +3520,9 @@ if (resumeRun && !resumeGenerate && !probeImage) {
   applyImageRoute(provider, imageRoute);
   console.error(JSON.stringify({ time: new Date().toISOString(), slot, imageRoute: { route: imageRoute.route, model: imageRoute.model ?? null, quality: imageRoute.quality ?? null, purpose: imageRoute.purpose ?? null, reason: imageRoute.reason } }));
 }
-// Estado em uso para o painel (provedor, modalidade, cotas) — melhor esforço, nunca derruba a execução.
-if (!probeImage && (submitting || mode === "validate")) {
+// Estado em uso para o painel (provedor, modalidade, cotas) — melhor esforço, nunca derruba a execução. A regressão não
+// escreve no painel (não é uma execução da produção).
+if (!probeImage && !REGRESSION && (submitting || mode === "validate")) {
   const codexState = quotaBlocked(await readQuotaState(QUOTA_FILE).catch(() => undefined));
   const claudeState = quotaBlocked(await readQuotaState(CLAUDE_QUOTA_FILE).catch(() => undefined));
   const quotaUntil = async (file) => (await readQuotaState(file).catch(() => undefined))?.blockedUntil ?? null;

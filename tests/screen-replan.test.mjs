@@ -63,7 +63,7 @@ test("aplicação recusa: texto entre aspas mudado, cena reescrita, sem tela ou 
 
 test("piloto: replanejamento só com autorização (retomada com geração), uma vez, na rodada 1, e a nova tela passa pela mesma conferência", async () => {
   const src = await readFile(new URL("../scripts/editorial/codex-social-schedule.mjs", import.meta.url), "utf8");
-  assert.match(src, /const screenReplanMode = resumeGenerate && \["live", "recorded"\]\.includes\(process\.env\.VORIX_SCREEN_REPLAN\) \? process\.env\.VORIX_SCREEN_REPLAN : undefined;/);
+  assert.match(src, /const screenReplanMode = screenReplanModeFor\(process\.env, \{ resumeGenerate, regression: REGRESSION \}\);/);
   assert.match(src, /for \(let screenAttempt = 0; directed\.screen_insert\?\.use; screenAttempt \+= 1\) \{/);
   assert.match(src, /if \(screenAttempt === 0 && screenReplanMode && round === 1 && lastDirectorRaw\) \{/);
   const loop = src.slice(src.indexOf("for (let screenAttempt = 0;"), src.indexOf("// D10 (preparado, desligado)"));

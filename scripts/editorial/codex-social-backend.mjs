@@ -1890,11 +1890,17 @@ async function run() {
 
   if (mode === "select") {
     const allIdeas = await c.editorialIdeaRepository.listByWorkspace(workspaceId);
-    const ideas = allIdeas.filter(idea => idea.status === "available" && (!idea.scheduledDate || idea.scheduledDate <= slot.slice(0,10)));
-    const used = await db.query(`select source_artifacts->0->'payload'->>'editorialIdeaId' as id,
+    // MODO REGRESSÃO (10/12/2026, regression-mode.mjs): a pauta indicada é reproduzida mesmo já publicada (a referência
+    // positiva foi ao ar) e a(s) publicação(ões) DELA não contam como vizinhas/repetição — senão a peça seria comparada com
+    // ela mesma. Só com a pauta indicada; sem o modo, nada muda.
+    const regressionIdea = request.regression === true && request.onlyIdea
+      ? allIdeas.find(item => item.id === String(request.onlyIdea) || item.externalId === String(request.onlyIdea)) : undefined;
+    const ideas = allIdeas.filter(idea => (idea.status === "available" && (!idea.scheduledDate || idea.scheduledDate <= slot.slice(0,10))) || idea === regressionIdea);
+    const usedQuery = await db.query(`select source_artifacts->0->'payload'->>'editorialIdeaId' as id,
       source_artifacts->0->'payload'->'catalogProductCodes' as codes, source_artifacts->0->'payload'->'creative' as creative,
       source_artifacts->0->'payload'->'imageUrls'->>0 as image, state from publication_plans
       where tenant_id=$1 and workspace_id=$2 and idempotency_key like $3 order by created_at desc`, [tenantId,workspaceId,`social:${prefix}:%`]);
+    const used = regressionIdea ? { rows: usedQuery.rows.filter(row => row.id !== regressionIdea.id) } : usedQuery;
     // Publicação cancelada (recusada no WhatsApp ou sem resposta) devolve a pauta ao Bolsão — ela volta a ser
     // candidata. Antes (26/11/2026) qualquer plano contava como "usado" e a pauta devolvida nunca mais saía.
     const usedIds = new Set(used.rows.filter(row => row.state !== "cancelled").map(row => row.id));

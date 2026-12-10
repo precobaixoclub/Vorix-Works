@@ -1,0 +1,435 @@
+{
+ "versao": 1,
+ "criadoEm": "2026-12-10",
+ "descricao": "Bateria de regressão determinística do motor de imagem (fase 1, item 4.1). Cada caso reproduz uma execução GRAVADA (respostas de IA e imagem original da auditoria protegida) pelo motor atual, sem IA e sem geração paga, e compara o veredito. O esperado só muda com justificativa e autorização registradas em 'historico'.",
+ "regras": [
+  "Nunca ajustar 'esperado' para uma implementação passar.",
+  "Mudança intencional de comportamento: editar 'esperado' com entrada em 'historico' (data, commit, motivo, quem autorizou).",
+  "Veredito diferente com contexto da marca diferente (Biblioteca/Perfil) = INCONCLUSIVO_CONTEXTO: revisão humana, nunca 'passou'."
+ ],
+ "ambientePadrao": {
+  "VORIX_AI_PROVIDER": "claude",
+  "VORIX_RELAY_CREATIVE_MODEL": "claude-opus-5-5",
+  "VORIX_CLAUDE_FALLBACK": "off",
+  "VORIX_CLAUDE_LEAN": "on",
+  "VORIX_IMAGE_QUALITY": "high",
+  "VORIX_EDITORIAL_FORMAT": "single_image",
+  "VORIX_SCREEN_REFERENCE": "off",
+  "VORIX_BRIEF_LAYERS": "on",
+  "VORIX_STRATEGY_FULL_AD": "on",
+  "VORIX_STRATEGY_ONLY": "peca_completa_ia",
+  "VORIX_STRATEGY_DESIGNER": "off",
+  "VORIX_STRATEGY_HYBRID": "off",
+  "VORIX_STRATEGY_ROUNDS": "1",
+  "VORIX_STRATEGY_FALLBACK": "off",
+  "VORIX_AI_MAX_CALLS": "10"
+ },
+ "casos": [
+  {
+   "id": "POS-CMKV-030b",
+   "tipo": "positiva",
+   "categoria": "peça aprovada pelo cliente e publicada (textos complementares autorizados por ele)",
+   "marca": "workspace-cee-prelaunch-mv47cmfh",
+   "pauta": "CMKV-FABRICA-2026-030",
+   "auditoria": "positivas/CMKV-030b/original-20261208164151-47cmfh-ygs1",
+   "autorizacaoTexto": "positivas/CMKV-030b/20261208191313-47cmfh-3ay5/autorizacao-cliente.json",
+   "esperado": {
+    "outcome": "aprovada"
+   },
+   "historico": [
+    {
+     "em": "2026-12-08",
+     "nota": "Execução ygs1 reprovada pelo Gate (texto 'COLEÇÃO 01' fora do declarado); recuperada sem gerar imagem como 3ay5 com a autorização de texto do cliente; aprovada no WhatsApp (T3AU) e publicada."
+    },
+    {
+     "em": "2026-12-10",
+     "nota": "linha de base: aprovada; composição recomposta difere em bytes da gravada, visualmente idêntica (comparação lado a lado). Aceitação da nova composição (composicaoAceita) aguarda autorização do usuário."
+    }
+   ],
+   "contexto": {
+    "library": "a7b9f03a3c2f391d",
+    "profile": "058a065dde4e7f90",
+    "registradoEm": "2026-12-10T04:04:39.788Z"
+   }
+  },
+  {
+   "id": "POS-PBC-036c",
+   "tipo": "positiva",
+   "categoria": "peça aprovada pelo motor e pelo cliente, publicada",
+   "marca": "workspace-mwmu8kgf-uhe66l",
+   "pauta": "PBC-NOVO-2026-036",
+   "auditoria": "positivas/PBC-036c/20261209024358-uhe66l-hend",
+   "esperado": {
+    "outcome": "aprovada"
+   },
+   "historico": [
+    {
+     "em": "2026-12-09",
+     "nota": "Aprovada pelo motor (revisão 8,2 / arte 7,2) e pelo cliente; publicada."
+    },
+    {
+     "em": "2026-12-10",
+     "nota": "linha de base: aprovada; título e logo um pouco maiores na recomposição (mudanças de composição posteriores a 09/12 02:46). Mesma peça e conceito; aceitação (composicaoAceita) aguarda autorização do usuário."
+    }
+   ],
+   "contexto": {
+    "library": "da02d85ab55c4fa6",
+    "profile": "458da08c12535d39",
+    "registradoEm": "2026-12-10T04:04:39.788Z"
+   }
+  },
+  {
+   "id": "POS-RA-051",
+   "tipo": "positiva",
+   "categoria": "peça aprovada pelo cliente e publicada (sem tela real)",
+   "marca": "workspace-mwmumsxd-fmvh3h",
+   "pauta": "RA-NOVA-2026-051",
+   "auditoria": "positivas/RA-051/20261209200422-fmvh3h-cock",
+   "esperado": {
+    "outcome": "aprovada"
+   },
+   "historico": [
+    {
+     "em": "2026-12-09",
+     "nota": "'Salvem a data' aprovada no WhatsApp (74QJ) e publicada."
+    }
+   ],
+   "contexto": {
+    "library": "21c0a4629a00201b",
+    "profile": "a3414bd52845f924",
+    "registradoEm": "2026-12-10T04:04:39.788Z"
+   },
+   "rapida": true
+  },
+  {
+   "id": "POS-PBC-044",
+   "tipo": "positiva",
+   "categoria": "peça aprovada pelo cliente e publicada (legenda autorizada)",
+   "marca": "workspace-mwmu8kgf-uhe66l",
+   "pauta": "PBC-NOVO-2026-044",
+   "auditoria": "positivas/PBC-044/20261210005253-uhe66l-e0an",
+   "autorizacaoTexto": "positivas/PBC-044/recuperacao/legenda-autorizada.json",
+   "esperado": {
+    "outcome": "aprovada"
+   },
+   "historico": [
+    {
+     "em": "2026-12-10",
+     "nota": "Original e0an reprovada por falso TEXT_MISMATCH do '?' (corrigido em 9bf57ffb); recuperada como un0k com a legenda autorizada; aprovada (VQ6L) e publicada."
+    }
+   ],
+   "contexto": {
+    "library": "da02d85ab55c4fa6",
+    "profile": "458da08c12535d39",
+    "registradoEm": "2026-12-10T04:04:39.788Z"
+   },
+   "rapida": true
+  },
+  {
+   "id": "FALHA-PBC-044-simbolos",
+   "tipo": "falha_conhecida",
+   "categoria": "texto essencial formado só por símbolos ('?') — falso positivo de leitura corrigido",
+   "marca": "workspace-mwmu8kgf-uhe66l",
+   "pauta": "PBC-NOVO-2026-044",
+   "auditoria": "positivas/PBC-044/20261210005253-uhe66l-e0an",
+   "esperado": {
+    "outcome": "aprovada",
+    "forbid": [
+     "TEXT_MISMATCH"
+    ]
+   },
+   "historico": [
+    {
+     "em": "2026-12-10",
+     "nota": "Veredito ORIGINAL: QUALITY_GATE TEXT_MISMATCH (o '?' isolado não era lido). Mudança de comportamento AUTORIZADA pelo usuário em 10/12 (commit 9bf57ffb: elemento só de símbolos conferido por evidência da imagem). O falso positivo não pode voltar."
+    }
+   ],
+   "contexto": {
+    "library": "da02d85ab55c4fa6",
+    "profile": "458da08c12535d39",
+    "registradoEm": "2026-12-10T04:04:39.788Z"
+   },
+   "rapida": true
+  },
+  {
+   "id": "NEG-RA-040-tela-ausente",
+   "tipo": "negativa",
+   "categoria": "tela real do produto ausente na peça",
+   "marca": "workspace-mwmumsxd-fmvh3h",
+   "pauta": "RA-NOVA-2026-040",
+   "auditoria": "negativas-RA/20261209040253-fmvh3h-xscf/20261209040253-fmvh3h-xscf",
+   "esperado": {
+    "outcome": "bloqueada",
+    "kinds": [
+     "QUALITY_GATE"
+    ],
+    "codes": [
+     "UI_MISSING"
+    ]
+   },
+   "historico": [
+    {
+     "em": "2026-12-09",
+     "nota": "Veredito original: QUALITY_GATE UI_MISSING."
+    }
+   ],
+   "contexto": {
+    "library": "21c0a4629a00201b",
+    "profile": "a3414bd52845f924",
+    "registradoEm": "2026-12-10T04:04:39.788Z"
+   }
+  },
+  {
+   "id": "NEG-RA-040b-tela-ilegivel",
+   "tipo": "negativa",
+   "categoria": "tela real ilegível",
+   "marca": "workspace-mwmumsxd-fmvh3h",
+   "pauta": "RA-NOVA-2026-040",
+   "auditoria": "negativas-RA/20261209110733-fmvh3h-f53w/20261209110733-fmvh3h-f53w",
+   "esperado": {
+    "outcome": "bloqueada",
+    "kinds": [
+     "QUALITY_GATE"
+    ],
+    "codes": [
+     "UI_ILLEGIBLE"
+    ]
+   },
+   "historico": [
+    {
+     "em": "2026-12-09",
+     "nota": "Veredito original: QUALITY_GATE UI_ILLEGIBLE."
+    },
+    {
+     "em": "2026-12-10",
+     "nota": "linha de base: a peça SEGUE BLOQUEADA, mas por BRAND_PALETTE_MISMATCH + SCENE_REVIEW_INCONCLUSIVE, não por UI_ILLEGIBLE. Causa: mudanças autorizadas de enquadramento/largura da tela (f6a30127) e logo do Diretor (9fd3ae4b) recompõem a tela com texto grande e legível; a auditoria f53w não tem revisão de cena gravada. 'esperado' NÃO alterado: aguarda autorização do usuário (a bateria completa acusa REGRESSAO neste caso até lá)."
+    }
+   ],
+   "contexto": {
+    "library": "21c0a4629a00201b",
+    "profile": "a3414bd52845f924",
+    "registradoEm": "2026-12-10T04:04:39.788Z"
+   }
+  },
+  {
+   "id": "NEG-RA-040c-paleta",
+   "tipo": "negativa",
+   "categoria": "paleta fora da identidade da marca (RA-040c)",
+   "marca": "workspace-mwmumsxd-fmvh3h",
+   "pauta": "RA-NOVA-2026-040",
+   "auditoria": "negativas-RA/20261209133023-fmvh3h-doly/20261209133023-fmvh3h-doly",
+   "esperado": {
+    "outcome": "bloqueada",
+    "kinds": [
+     "QUALITY_GATE"
+    ],
+    "codes": [
+     "BRAND_PALETTE_MISMATCH"
+    ]
+   },
+   "historico": [
+    {
+     "em": "2026-12-09",
+     "nota": "Veredito original: QUALITY_GATE BRAND_PALETTE_MISMATCH (49%)."
+    }
+   ],
+   "contexto": {
+    "library": "21c0a4629a00201b",
+    "profile": "a3414bd52845f924",
+    "registradoEm": "2026-12-10T04:04:39.788Z"
+   },
+   "rapida": true
+  },
+  {
+   "id": "FALHA-RA-040-ocr-ver-lista",
+   "tipo": "falha_conhecida",
+   "categoria": "falso positivo de OCR no pré-voo (botão 'Ver lista de presentes')",
+   "marca": "workspace-mwmumsxd-fmvh3h",
+   "pauta": "RA-NOVA-2026-040",
+   "auditoria": "negativas-RA/20261209130729-fmvh3h-bcmn/20261209130729-fmvh3h-bcmn",
+   "retomadaComGeracao": true,
+   "esperado": {
+    "outcome": "bloqueada",
+    "forbid": [
+     "texto essencial que a captura não mostra: \"Ver lista de presentes\""
+    ]
+   },
+   "historico": [
+    {
+     "em": "2026-12-09",
+     "nota": "Veredito original: PREFLIGHT dizendo que a captura não mostra 'Ver lista de presentes'. Complemento de OCR (d97eb41d, autorizado) passou a ler o botão. Parou antes do gerador; na regressão a geração é sempre indisponível, então o resultado é 'bloqueada' por outro motivo — o falso positivo não pode voltar."
+    }
+   ],
+   "contexto": {
+    "library": "21c0a4629a00201b",
+    "profile": "a3414bd52845f924",
+    "registradoEm": "2026-12-10T04:04:39.788Z"
+   }
+  },
+  {
+   "id": "FALHA-RA-043-ocr-sacola",
+   "tipo": "falha_conhecida",
+   "categoria": "falso positivo de OCR no pré-voo (botão 'Adicionar à sacola')",
+   "marca": "workspace-mwmumsxd-fmvh3h",
+   "pauta": "RA-NOVA-2026-043",
+   "auditoria": "negativas-RA/20261209161758-fmvh3h-fcdg/20261209161758-fmvh3h-fcdg",
+   "retomadaComGeracao": true,
+   "esperado": {
+    "outcome": "bloqueada",
+    "forbid": [
+     "texto essencial que a captura não mostra: \"Adicionar à sacola\""
+    ]
+   },
+   "historico": [
+    {
+     "em": "2026-12-09",
+     "nota": "Veredito original: PREFLIGHT dizendo que a captura não mostra 'Adicionar à sacola' (falso positivo: botão branco/rosé). Corrigido por d97eb41d (autorizado). Depois da correção a retomada parou na geometria do plano."
+    }
+   ],
+   "contexto": {
+    "library": "21c0a4629a00201b",
+    "profile": "a3414bd52845f924",
+    "registradoEm": "2026-12-10T04:04:39.788Z"
+   },
+   "rapida": true
+  },
+  {
+   "id": "NEG-RA-043-comercial",
+   "tipo": "negativa",
+   "categoria": "reprovação comercial com tela real replanejada (RA-043 C1)",
+   "marca": "workspace-mwmumsxd-fmvh3h",
+   "pauta": "RA-NOVA-2026-043",
+   "auditoria": "negativas-RA/20261209182323-fmvh3h-gpys/20261209182323-fmvh3h-gpys",
+   "ambiente": {
+    "VORIX_SCREEN_REPLAN": "recorded"
+   },
+   "esperado": {
+    "outcome": "bloqueada",
+    "kinds": [
+     "QUALITY_GATE"
+    ],
+    "contains": [
+     "QUALIDADE_MINIMA",
+     "comercial"
+    ]
+   },
+   "historico": [
+    {
+     "em": "2026-12-09",
+     "nota": "Veredito original: QUALITY_GATE QUALIDADE_MINIMA comercial (tela mostra lista de presentes, não a sacola). Imagem única paga já usada (US$ 0,052)."
+    }
+   ],
+   "contexto": {
+    "library": "21c0a4629a00201b",
+    "profile": "a3414bd52845f924",
+    "registradoEm": "2026-12-10T04:04:39.788Z"
+   }
+  },
+  {
+   "id": "NEG-CMKV-023-arte",
+   "tipo": "negativa",
+   "categoria": "retida só pela nota artística (exceção artística depende de decisão humana)",
+   "marca": "workspace-cee-prelaunch-mv47cmfh",
+   "pauta": "CMKV-FABRICA-2026-023",
+   "auditoria": "negativas-producao/CMKV-023/20261209202739-47cmfh-6nym",
+   "esperado": {
+    "outcome": "bloqueada",
+    "kinds": [
+     "QUALITY_GATE"
+    ],
+    "contains": [
+     "QUALIDADE_MINIMA",
+     "artística"
+    ],
+    "forbid": [
+     "autorizada por"
+    ]
+   },
+   "historico": [
+    {
+     "em": "2026-12-09",
+     "nota": "Veredito original: QUALIDADE_MINIMA artística (arte 6,8, mínimo 7). A exceção artística só é consumida no envio real (nunca em validação/homologação) e só com decisão humana no painel."
+    }
+   ],
+   "contexto": {
+    "library": "a7b9f03a3c2f391d",
+    "profile": "058a065dde4e7f90",
+    "registradoEm": "2026-12-10T04:04:39.788Z"
+   },
+   "rapida": true
+  },
+  {
+   "id": "NEG-VWX-031-recorte-fatiado",
+   "tipo": "negativa",
+   "categoria": "pré-voo da tela real: recorte do Diretor parte nomes (palavra fatiada)",
+   "marca": "workspace-mscc9pi2-jkvwbo",
+   "pauta": "VWX-CAMP-202612-031",
+   "auditoria": "negativas-producao/VWX-031/20261210031459-jkvwbo-w94b",
+   "retomadaComGeracao": true,
+   "esperado": {
+    "outcome": "bloqueada",
+    "kinds": [
+     "QUALITY_GATE"
+    ],
+    "codes": [
+     "PREFLIGHT"
+    ],
+    "contains": [
+     "palavra fatiada"
+    ]
+   },
+   "historico": [
+    {
+     "em": "2026-12-10",
+     "nota": "Veredito original: PREFLIGHT da tela S1 (captura nova da lista de gravações) — recorte x=0,21 partia a coluna de nomes."
+    }
+   ],
+   "contexto": {
+    "library": "b7d70a21db7ac7fa",
+    "profile": "b3022089d6227a5c",
+    "registradoEm": "2026-12-10T04:04:39.788Z"
+   },
+   "rapida": true
+  },
+  {
+   "id": "NEG-VWX-031-largura",
+   "tipo": "negativa",
+   "categoria": "pré-voo da tela real: recorte exclui o essencial em qualquer largura",
+   "marca": "workspace-mscc9pi2-jkvwbo",
+   "pauta": "VWX-CAMP-202612-031",
+   "auditoria": "negativas-producao/VWX-031/20261210015408-jkvwbo-w8es",
+   "retomadaComGeracao": true,
+   "esperado": {
+    "outcome": "bloqueada",
+    "kinds": [
+     "QUALITY_GATE"
+    ],
+    "codes": [
+     "PREFLIGHT"
+    ]
+   },
+   "historico": [
+    {
+     "em": "2026-12-10",
+     "nota": "Veredito original: PREFLIGHT da tela S3 (nenhuma largura mostra o essencial legível). A Biblioteca ganhou a captura nova DEPOIS desta execução: as chaves S1..S6 do Diretor gravado podem apontar para outra captura — divergência aqui é de contexto, não de código."
+    },
+    {
+     "em": "2026-12-10",
+     "nota": "linha de base: segue PREFLIGHT, porém o motivo mudou para 'texto essencial que a captura não mostra' porque a nova captura oficial (lista de gravações) deslocou as chaves da Biblioteca da VWX (deriva de contexto, não de código). 'esperado' inalterado."
+    }
+   ],
+   "contexto": {
+    "library": "b7d70a21db7ac7fa",
+    "profile": "b3022089d6227a5c",
+    "registradoEm": "2026-12-10T04:04:39.788Z"
+   }
+  }
+ ],
+ "lacunas": [
+  "Sobreposição de texto: nenhuma execução real foi reprovada por sobreposição; a cobertura segue nos testes unitários (tests/review-overlap.test.mjs).",
+  "RA-040 paleta 7syh e RA-040b recomposta: a auditoria 7syh não tem imagem original (veio de f53w por recomposição, revisões ao vivo) — a retomada gravada não combina duas auditorias; RA-040c (doly) cobre a paleta.",
+  "RA-049 REPETITION (galw/ucdg) e PBC-036 paleta (ofxh): estratégia designer gravada sem 'step' — não reproduzível pela retomada oficial.",
+  "RA-043 0hdd: parou em LIMITE_IMAGENS_PAGAS (configuração da execução, não veredito do motor).",
+  "VWX-031 gt3v: retomada de w8es com o mesmo veredito — coberta por NEG-VWX-031-largura."
+ ]
+}

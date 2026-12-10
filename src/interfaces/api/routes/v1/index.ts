@@ -31,6 +31,8 @@ import { resolveEffectiveEntitlements } from "../../../../application/billing/en
 import { registerAiProvidersRoutes } from "./ai-providers.route.js";
 import { registerEditorialAiRoutes } from "./editorial-ai.route.js";
 import { PostgresEditorialAiRepository } from "../../../../infrastructure/storage/postgres/postgres-editorial-ai-repository.js";
+import { registerEditorialProfileRoutes } from "./editorial-profiles.route.js";
+import { PostgresEditorialProfileRepository } from "../../../../infrastructure/storage/postgres/postgres-editorial-profile-repository.js";
 import { registerArtExceptionRoutes } from "./art-exceptions.route.js";
 import { PostgresArtExceptionRepository } from "../../../../infrastructure/storage/postgres/postgres-art-exception-repository.js";
 import { verifyOpenAiKey } from "../../../../infrastructure/ai-providers/openai-key-verifier.js";
@@ -1040,6 +1042,9 @@ export async function registerV1Routes(app: FastifyInstance): Promise<void> {
       verifyKey: (apiKey) => verifyOpenAiKey(apiKey),
       now: () => new Date(),
     });
+
+    // PERFIS DE PRODUÇÃO do motor criativo (10/12/2026, migração 0221): versões por empresa, sombra/ativação e histórico.
+    await registerEditorialProfileRoutes(app, { repository: new PostgresEditorialProfileRepository(identity.pool), now: () => new Date() });
 
     // AUTORIZAÇÃO ARTÍSTICA EXCEPCIONAL (10/12/2026, migração 0219): decisão humana, por empresa, sobre a imagem exata.
     await registerArtExceptionRoutes(app, { repository: new PostgresArtExceptionRepository(identity.pool), now: () => new Date() });

@@ -84,7 +84,8 @@ export function resolveImageRoute({ env = process.env, apiMode = false, relay = 
   // Assinatura do Codex: a ferramenta nativa (sem custo por chamada) — preservada; a API direta só se pedida explicitamente.
   if (!apiMode && !relay && forced !== "openai") return { route: "codex_native", reason: "Codex pela assinatura: ferramenta nativa de imagem" };
   // Modelo e qualidade do painel; valor fora da lista validada NÃO vira outro em silêncio — a rota fica fechada com o motivo.
-  const model = policy?.imageModel || DEFAULT_IMAGE_MODEL;
+  // Perfil de produção (10/12/2026): modelo e qualidade do PERFIL (VORIX_IMAGE_MODEL/QUALITY); sem perfil, os do painel.
+  const model = env.VORIX_IMAGE_MODEL || policy?.imageModel || DEFAULT_IMAGE_MODEL;
   const quality = env.VORIX_IMAGE_QUALITY || policy?.imageQuality || DEFAULT_IMAGE_QUALITY;
   if (!IMAGE_MODELS.includes(model)) return { route: null, reason: `modelo de imagem fora da lista validada (${String(model).slice(0, 60)}) — nada é trocado em silêncio` };
   if (!IMAGE_QUALITIES.includes(quality)) return { route: null, reason: `qualidade de imagem inválida (${String(quality).slice(0, 20)})` };
@@ -93,6 +94,9 @@ export function resolveImageRoute({ env = process.env, apiMode = false, relay = 
   if (!keyActive) return { route: null, reason: `chave da API não está ativa (${policy?.keyStatus ?? "desconhecida"})` };
   // Execução já autorizada a usar a chave (prova de uma pauta, contingência ligada): a imagem vem pela mesma autorização.
   if (purpose === "prova" || (purpose === "contingencia" && policy.contingency)) return { route: "openai_images", purpose, model, quality, reason: `API direta de imagens pela autorização da execução (${purpose})` };
+  // PERFIL: autorização do perfil da marca (conferida de novo no backend ao entregar a chave); os limites do perfil e os
+  // globais são conferidos em cada reserva de gasto.
+  if (purpose === "perfil") return { route: "openai_images", purpose, model, quality, reason: `API direta de imagens pelo perfil de produção (${env.VORIX_PROFILE_LABEL ?? "perfil"})` };
   if (policy.imagesEnabled !== true) return { route: null, reason: "imagens pela API direta desligadas no painel (nada pago é usado automaticamente)" };
   if (policy.budgetOk === false) return { route: null, reason: `limites de gasto sem folga (${policy.budgetReason ?? "dia/mês"})` };
   return { route: "openai_images", purpose: "imagens", model, quality, reason: "API direta de imagens ligada no painel" };

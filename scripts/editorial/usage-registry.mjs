@@ -62,8 +62,11 @@ export function usageRows(usage, context, { spendEntries = [] } = {}) {
     const claude = effort === "relay" || recorded;
     const provider = recorded ? (context.provider ?? "claude") : claude ? (context.provider === "relay" ? "claude-code (operador)" : "claude") : "codex";
     const apiKeyed = !claude && context.codexApiMode === true;
-    const authMode = recorded ? "gravada" : apiKeyed ? "api" : "assinatura";
-    const chargeKind = recorded ? "reutilizada" : apiKeyed ? "por_chamada" : "assinatura";
+    // Claude por CHAVE de API (perfil com acesso "api", 10/12/2026): cobrado por chamada — o valor é o que o CLI informa
+    // pelo uso medido (o mesmo número que, na assinatura, é só o equivalente).
+    const claudeKeyed = claude && !recorded && context.claudeApiMode === true;
+    const authMode = recorded ? "gravada" : apiKeyed || claudeKeyed ? "api" : "assinatura";
+    const chargeKind = recorded ? "reutilizada" : apiKeyed || claudeKeyed ? "por_chamada" : "assinatura";
     const stepSpend = apiKeyed ? spendEntries.filter((entry) => entry?.step === step && Number.isFinite(entry?.costUsd)) : [];
     const detailed = Array.isArray(row.perCall) ? row.perCall : [];
     const calls = detailed.length ? detailed : [{ input: row.inputTokens, cached: row.cachedInputTokens, output: row.outputTokens, thinking: row.thinkingTokens, newInput: row.newInputTokens,
@@ -76,8 +79,9 @@ export function usageRows(usage, context, { spendEntries = [] } = {}) {
         input_tokens: recorded ? 0 : int(call.input), cached_input_tokens: recorded ? 0 : int(call.cached), cache_write_tokens: recorded ? 0 : int(call.cacheWrite),
         output_tokens: recorded ? 0 : int(call.output), reasoning_tokens: recorded ? 0 : int(call.thinking), tool_uses: int(call.toolUses), images: null, duration_ms: int(call.ms),
         charge_kind: chargeKind,
-        charged_usd: recorded ? 0 : apiKeyed && stepSpend.length && position === 0 ? money(stepSpend.reduce((sum, entry) => sum + entry.costUsd, 0)) : null,
+        charged_usd: recorded ? 0 : claudeKeyed ? equivalent : apiKeyed && stepSpend.length && position === 0 ? money(stepSpend.reduce((sum, entry) => sum + entry.costUsd, 0)) : null,
         charge_basis: recorded ? "resposta gravada reaproveitada — nenhuma chamada feita; o custo fica na execução de origem"
+          : claudeKeyed ? (equivalent !== null ? "chave de API do Claude — custo informado pelo CLI pelo uso medido" : "não medido nesta chamada")
           : apiKeyed ? (stepSpend.length && position === 0 ? "acerto do livro de gasto da etapa (Codex por chave)" : "não medido nesta chamada") : "assinatura — valor fixo do plano, sem cobrança por chamada",
         equivalent_usd: equivalent,
         equivalent_basis: recorded ? "sem chamada" : claude ? (equivalent !== null ? "informado pelo CLI do Claude (tabela da API)" : null) : null,
@@ -105,9 +109,14 @@ export function usageRows(usage, context, { spendEntries = [] } = {}) {
   return rows;
 }
 
-/** Perfil de produção desta execução (texto curto e estável, derivado da configuração — fase 2 o tornará versionado). */
-export function engineProfileOf(env = process.env, { provider, imageRoute } = {}) {
+/**
+ * Perfil de produção desta execução (texto curto e estável). Com o perfil versionado (10/12/2026) o rótulo dele vem primeiro
+ * (`perfil:<chave>@v<n>`); perfil em sombra aparece como `sombra:<chave>@v<n>` (registrado, não usado).
+ */
+export function engineProfileOf(env = process.env, { provider, imageRoute, shadow } = {}) {
   const parts = [
+    env.VORIX_PROFILE_LABEL ? `perfil:${env.VORIX_PROFILE_LABEL}` : "perfil:nenhum",
+    shadow ? `sombra:${shadow}` : null,
     `provedor:${provider ?? env.VORIX_AI_PROVIDER ?? "codex"}`,
     env.VORIX_RELAY_CREATIVE_MODEL ? `diretor:${env.VORIX_RELAY_CREATIVE_MODEL}` : null,
     imageRoute?.route ? `imagem:${imageRoute.route}${imageRoute.model ? ` ${imageRoute.model}` : ""}${imageRoute.quality ? ` ${imageRoute.quality}` : ""}` : null,

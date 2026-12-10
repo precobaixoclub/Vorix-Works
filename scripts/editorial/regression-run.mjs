@@ -27,7 +27,8 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { profileEnv } from "./production-profile.mjs";
 
 const args = process.argv.slice(2);
 const opt = (name, fallback) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : fallback; };
@@ -154,6 +155,10 @@ async function main() {
   const doc = JSON.parse(await readFile(CASES_FILE, "utf8"));
   const cases = doc.casos.filter((item) => (!ONLY.length || ONLY.includes(item.id)) && (!QUICK || item.rapida === true));
   if (!cases.length) throw new Error("nenhum caso selecionado");
+  // PERFIL OFICIAL (10/12/2026): o ambiente das execuções vem do perfil versionado (o mesmo que o piloto aplica); o
+  // `ambientePadrao` antigo fica só como registro e é conferido pelos testes (mesmas chaves, mesmos valores).
+  const officialProfile = doc.perfil ? JSON.parse(await readFile(resolve(dirname(CASES_FILE), doc.perfil), "utf8")) : undefined;
+  const baseEnv = officialProfile ? { ...profileEnv(officialProfile), VORIX_PROFILE_APPLIED: "1", VORIX_PROFILE_SOURCE: "regressao" } : (doc.ambientePadrao ?? {});
   await mkdir(OUT, { recursive: true });
   const before = await productionSnapshot();
   const results = [];
@@ -164,7 +169,7 @@ async function main() {
     const audit = join(REF_ROOT, item.auditoria);
     const env = {
       PATH: process.env.PATH, HOME: caseDir, LANG: "C.UTF-8", NODE_ENV: "production",
-      ...(doc.ambientePadrao ?? {}), ...(item.ambiente ?? {}),
+      ...baseEnv, ...(item.ambiente ?? {}),
       VORIX_REGRESSION: "1", VORIX_RESUME_AUDIT: audit, VORIX_MAX_PAID_IMAGES: "0", VORIX_EDITORIAL_IDEA: item.pauta,
       VORIX_HOMOLOG_OUT: join(caseDir, "homologacao"), VORIX_LEDGER_DIR: join(caseDir, "registro"),
       ...(item.retomadaComGeracao ? { VORIX_RESUME_GENERATE: "1" } : {}),

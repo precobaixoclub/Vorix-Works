@@ -1,0 +1,18 @@
+{
+  "comentario": "Perfil oficial 'Peça completa por IA' v1 (10/12/2026). Cópia exata de PECA_COMPLETA_V1 (src/domain/editorial/production-profile.ts) e da semente da migração 0221. A bateria monta o ambiente das execuções POR ESTE PERFIL (production-profile.mjs#profileEnv) — prova de que a configuração oficial reproduz o fluxo das peças aprovadas, sem variáveis do operador.",
+  "id": "regressao-peca-completa-v1",
+  "profileKey": "peca-completa",
+  "version": 1,
+  "status": "active",
+  "config": {
+    "schema": 1,
+    "director": { "provider": "claude", "model": "claude-opus-5-5", "access": "subscription", "effort": null },
+    "review": { "provider": "claude", "model": "claude-sonnet-5-5", "access": "subscription", "effort": null },
+    "image": { "provider": "openai_images", "model": "gpt-image-2.6-sunburst", "quality": "high", "access": "api" },
+    "strategy": { "allowed": ["peca_completa_ia"], "rounds": 1, "fallback": false },
+    "brief": { "layers": true },
+    "formats": ["single_image"],
+    "limits": { "runUsd": 1, "dayUsd": 1, "monthUsd": 10, "maxPaidImagesPerRun": 1, "maxAiCallsPerRun": 10 },
+    "contingency": { "mode": "wait", "profileKey": null }
+  }
+}

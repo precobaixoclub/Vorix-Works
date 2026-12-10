@@ -127,7 +127,9 @@ export function maxPaidImages(env = process.env) {
 }
 export const countsAsPaidImage = (entry) => entry?.provider === "openai_images" && !(entry.settledAt && (entry.images ?? 0) === 0 && entry.costUsd === 0);
 
-export function createSpendBook({ call, runId, workspaceId, ideaId, format, experimental = false, redo = false, purpose = "prova", maxImages = maxPaidImages() }) {
+// `profileId` (10/12/2026): perfil de produção da execução — o backend soma os limites da empresa (dia/mês) e o da execução
+// do perfil aos limites globais, sob a mesma trava.
+export function createSpendBook({ call, runId, workspaceId, ideaId, format, experimental = false, redo = false, purpose = "prova", maxImages = maxPaidImages(), profileId }) {
   const entries = [];
   return {
     entries, runId, maxImages,
@@ -141,7 +143,7 @@ export function createSpendBook({ call, runId, workspaceId, ideaId, format, expe
       if (image && maxImages !== undefined && entries.filter(countsAsPaidImage).length >= maxImages) {
         throw Object.assign(new Error(`LIMITE_IMAGENS_PAGAS: ${maxImages} imagem(ns) paga(s) por execução já usada(s) ou com resultado desconhecido — nenhuma nova geração (VORIX_MAX_PAID_IMAGES)`), { kind: "limite_imagens" });
       }
-      const result = await call({ workspaceId, action: "ai_spend_reserve", runId, ideaId, step, model, format, estimate, experimental, redo, purpose, ...extra, ...(image && maxImages !== undefined ? { maxPaidImages: maxImages } : {}) });
+      const result = await call({ workspaceId, action: "ai_spend_reserve", runId, ideaId, step, model, format, estimate, experimental, redo, purpose, ...(profileId ? { profileId } : {}), ...extra, ...(image && maxImages !== undefined ? { maxPaidImages: maxImages } : {}) });
       if (!result?.ok && result?.window === "images") throw Object.assign(new Error(`LIMITE_IMAGENS_PAGAS: ${result.reason ?? "limite de imagens pagas da execução"} — nenhuma nova geração`), { kind: "limite_imagens" });
       if (!result?.ok) throw new Error(`ORCAMENTO_IA: ${result?.reason ?? "reserva recusada"} — nenhuma chamada paga feita nesta etapa`);
       const entry = { id: result.id, step, model, estimate, reservedAt: new Date().toISOString(), used: result.used, ...(extra.provider ? { provider: extra.provider } : {}) };

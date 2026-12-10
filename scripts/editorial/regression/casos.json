@@ -7,7 +7,8 @@
   "Mudança intencional de comportamento: editar 'esperado' com entrada em 'historico' (data, commit, motivo, quem autorizou).",
   "Veredito diferente com contexto da marca diferente (Biblioteca/Perfil) = INCONCLUSIVO_CONTEXTO: revisão humana, nunca 'passou'."
  ],
- "ambientePadrao": {
+ "perfil": "perfil-peca-completa-v1.json",
+  "ambientePadrao": {
   "VORIX_AI_PROVIDER": "claude",
   "VORIX_RELAY_CREATIVE_MODEL": "claude-opus-5-5",
   "VORIX_CLAUDE_FALLBACK": "off",

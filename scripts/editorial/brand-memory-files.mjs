@@ -56,7 +56,9 @@ async function readCalibrationDir(dir, jobDir, prefix, scope) {
       // 08/12/2026: motivos e pontos fortes da avaliação (calibração por marca: o que puxou a nota para baixo e o que preservar)
       // e o sha256 (a mesma imagem não entra duas vezes na revisão — régua × referência de excelência).
       const texts = (value) => (Array.isArray(value) ? value : []).map((entry) => String(entry).slice(0, 160)).filter(Boolean).slice(0, 6);
-      out.push({ path: target, sha256: createHash("sha256").update(bytes).digest("hex"), ...(graded ? { grade } : {}), ...(verdict ? { verdict } : {}), note: String(item.note ?? "").slice(0, 200), date: String(item.date ?? "").slice(0, 10), scope,
+      // ESCOPO (10/12/2026): `scope` era recebido e nunca gravado — peça de outra marca saía na revisão como "esta marca" e a
+      // prioridade da própria marca na régua não funcionava. `source` = pasta de origem (marca × _geral).
+      out.push({ path: target, scope, source: scope, sha256: createHash("sha256").update(bytes).digest("hex"), ...(graded ? { grade } : {}), ...(verdict ? { verdict } : {}), note: String(item.note ?? "").slice(0, 200), date: String(item.date ?? "").slice(0, 10), scope,
         ...(item.brand ? { brand: String(item.brand).slice(0, 60) } : {}), ...(item.workspaceId ? { workspaceId: String(item.workspaceId).slice(0, 80) } : {}),
         ...(texts(item.reasons).length ? { reasons: texts(item.reasons) } : {}), ...(texts(item.strengths).length ? { strengths: texts(item.strengths) } : {}) });
     } catch { /* imagem ausente: fica fora */ }

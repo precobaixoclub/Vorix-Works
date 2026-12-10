@@ -23,6 +23,7 @@ import { versionPublishBlock, humanReviewRequired } from "./dist/application/vid
 import { mergeBrandText } from "./dist/application/knowledge/brand-intelligence.js";
 import { dHash, dominantColors, rgbHex, sha256Prefix, siteCaptureScore, textureStats } from "./dist/infrastructure/media/creative/image-analysis.js";
 import { assessCaptureQuality } from "./dist/infrastructure/media/creative/capture-quality.js";
+import { claimArtException, consumedArtExceptionMatches, linkArtExceptionPublication, releaseArtException, requestArtException } from "./dist/infrastructure/storage/postgres/editorial-art-exception-store.js";
 
 // Loaded on stdin from the host, in the Vorix API container. The renderer has no DB access.
 const tenantId = "tenant-vorix";
@@ -1706,6 +1707,28 @@ async function run() {
     return { brand: workspace.name, reconciled: true };
   }
   if (mode === "claim_redo") return claimRedo(undefined, Array.isArray(request.holdIds) ? request.holdIds.map(String).slice(0, 50) : []);
+  // AUTORIZAÇÃO ARTÍSTICA EXCEPCIONAL (10/12/2026, migração 0219): o piloto só REGISTRA o pedido (peça retida SÓ pela nota
+  // artística) e CONSOME a autorização que uma pessoa deu no painel — nunca decide. Tudo preso à imagem exata (sha256).
+  if (mode === "art_exception_request") {
+    const sha = String(request.sha256 ?? "");
+    const mean = Number(request.artMean), minimum = Number(request.artMinimum);
+    requireCondition(/^[0-9a-f]{64}$/.test(sha) && typeof request.ideaExternalId === "string" && request.ideaExternalId && typeof request.runId === "string" && request.runId, "Pedido de exceção artística inválido");
+    requireCondition(Number.isFinite(mean) && Number.isFinite(minimum) && mean < minimum, "Exceção artística só existe para nota de arte abaixo do piso");
+    const preview = typeof request.preview === "string" && request.preview ? Buffer.from(request.preview, "base64") : null;
+    requireCondition(!preview || preview.length <= 400000, "Prévia da exceção artística grande demais");
+    return requestArtException(db, { tenantId, workspaceId }, { sha256: sha, ideaExternalId: request.ideaExternalId, runId: request.runId, ideaId: request.ideaId, ideaTitle: request.ideaTitle,
+      versionLabel: request.versionLabel, width: request.width, height: request.height, preview, caption: request.caption, artMean: mean, artMinimum: minimum, artDetail: request.artDetail,
+      retentionReason: request.retentionReason, dimensions: request.dimensions }, () => `artx-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`);
+  }
+  if (mode === "art_exception_claim") {
+    const sha = String(request.sha256 ?? "");
+    requireCondition(/^[0-9a-f]{64}$/.test(sha) && typeof request.runId === "string" && request.runId && typeof request.ideaExternalId === "string", "Consumo de exceção artística inválido");
+    return claimArtException(db, { tenantId, workspaceId }, { sha256: sha, runId: request.runId, ideaExternalId: request.ideaExternalId });
+  }
+  if (mode === "art_exception_release") {
+    requireCondition(typeof request.id === "string" && typeof request.runId === "string", "Liberação de exceção artística inválida");
+    return releaseArtException(db, { tenantId, workspaceId }, { id: request.id, runId: request.runId });
+  }
   if (mode === "operator_reject") {
     // REPROVAÇÃO PELO OPERADOR (07/12/2026): o cliente avaliou a peça fora do WhatsApp ("não quero publicar uma arte cuja
     // demonstração contradiz a mensagem") depois de já ter aprovado. Mesmo efeito da reprovação com motivo no WhatsApp:
@@ -1990,6 +2013,19 @@ async function run() {
     const guard = verifyApprovedArt(request.images.map(image => Buffer.from(image, "base64")), request.creative?.approvals);
     requireCondition(guard.ok, guard.ok ? "" : guard.reason);
   }
+  // EXCEÇÃO ARTÍSTICA (10/12/2026): a peça retida só pela nota artística segue SOMENTE com a autorização humana consumida
+  // por ESTA execução para ESTA imagem e ESTA pauta — e somente para a aprovação explícita no WhatsApp (sem prazo: nunca
+  // publica sozinha pela regra de tempo esgotado). Marca sem aprovação por WhatsApp ligada: não segue.
+  const artException = request.artException && typeof request.artException === "object" ? request.artException : undefined;
+  if (artException) {
+    requireCondition(mode === "schedule" || mode === "publish", "Exceção artística só no agendamento/publicação");
+    requireCondition(request.images.length === 1, "Exceção artística vale para uma única imagem");
+    const sha = createHash("sha256").update(Buffer.from(request.images[0], "base64")).digest("hex");
+    const granted = await consumedArtExceptionMatches(db, { tenantId, workspaceId }, { id: String(artException.id ?? ""), runId: String(artException.runId ?? ""), sha256: sha, ideaExternalId: idea.externalId });
+    requireCondition(granted, "Autorização artística excepcional não confere com esta imagem, pauta ou execução");
+    const { rows: [rule] } = await db.query("select enabled from whatsapp_approval_rules where tenant_id=$1 and workspace_id=$2", [tenantId, workspaceId]);
+    requireCondition(rule?.enabled === true, "Exceção artística exige a aprovação por WhatsApp ligada nesta marca — sem ela a peça publicaria sem aprovação explícita");
+  }
   requireCondition(selected.every(account => account.formats.some(item => item.format === format && item.maxItems >= count)), "Formato da pauta incompatível com uma das redes da marca");
   const media = [];
   for (const png of request.images) {
@@ -2086,7 +2122,7 @@ async function run() {
   const seen = await db.query(`select count(*)::int as total from social_post_destinations d join publication_targets t on t.id=d.target_id
     where d.tenant_id=$1 and d.workspace_id=$2 and t.status not in ('cancelled','failed') and d.caption=$3 and d.created_at >= $4 and ${NOT_EXPERIMENTAL_DESTINATION}`, [tenantId, workspaceId, caption, idea.createdAt]);
   requireCondition(seen.rows[0].total === 0, "Já existe uma publicação com a mesma legenda desta pauta");
-  const when = publishNow ? { mode: "now" } : { mode: "schedule", localDateTime: slot, timezone };
+  const when = publishNow || artException ? { mode: "now" } : { mode: "schedule", localDateTime: slot, timezone };
   const post = await c.social.posts.create({ ...input, actor, idempotencyKey, when, source: {
     artifacts: [{ artifactId: idea.id, artifactType: "image", schemaId: "social.post", schemaVersion: 1,
       checksum: createHash("sha256").update(media.map(item => item.url).join("\n")).digest("hex"),
@@ -2094,6 +2130,15 @@ async function run() {
         ...(catalogProductCodes ? { catalogProductCodes } : {}), ...(creativeRecord ? { creative: creativeRecord } : {}),
         ...(typeof request.redoJobId === "string" ? { redoJobId: request.redoJobId } : {}) } }],
   } });
+  if (artException) {
+    // A autorização fica ligada à publicação criada (auditoria) — e nunca mais vale para outra.
+    await linkArtExceptionPublication(db, { tenantId, workspaceId }, { id: String(artException.id), publicationId: post.id });
+    if (post.state !== "AWAITING_APPROVAL") {
+      // Nunca publica sem a aprovação explícita: cancela na hora e para (a autorização fica gasta nesta publicação cancelada).
+      await c.social.posts.cancel({ tenantId, workspaceId, postId: post.id, actor }).catch(() => undefined);
+      throw new Error(`Exceção artística: a publicação ${post.id} nasceu em ${post.state} (esperado AWAITING_APPROVAL) — cancelada, nada será publicado`);
+    }
+  }
   if (typeof request.redoJobId === "string") {
     // O que mudou e o que ficou: vai na mensagem de aprovação da nova versão.
     const summary = pieceRedoScope ? `Mudou: ${pieceRedoScope.changed}.${pieceRedoScope.kept ? ` Mantive: ${pieceRedoScope.kept}.` : ""}` : null;

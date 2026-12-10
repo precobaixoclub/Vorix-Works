@@ -229,7 +229,7 @@ export function approvalDimensions({ gate, review, env = process.env } = {}) {
   const has = (key) => Number.isFinite(Number(scores[key]));
   const art = review?.art;
   const technical = { ok: Boolean(gate?.approved ?? true) && (!review || review.verdict === "approve"), why: !review ? "sem revisão por critérios" : review.verdict === "approve" ? "Gate e revisão aprovados" : `revisão ${review.verdict ?? "sem veredito"}` };
-  const artistic = !art || !Number.isFinite(art.mean) ? { ok: true, measured: false, why: "sem notas de arte (não medido)" } : { ok: art.mean >= artMin, measured: true, why: `arte ${art.mean} (mínimo ${artMin})${art.weakest?.length ? `; mais fracos: ${art.weakest.join(", ")}` : ""}` };
+  const artistic = !art || !Number.isFinite(art.mean) ? { ok: true, measured: false, why: "sem notas de arte (não medido)" } : { ok: art.mean >= artMin, measured: true, mean: art.mean, why: `arte ${art.mean} (mínimo ${artMin})${art.weakest?.length ? `; mais fracos: ${art.weakest.join(", ")}` : ""}` };
   const originality = Number(art?.scores?.originalidade);
   const creativeKnown = has("conceito") || Number.isFinite(originality);
   const creative = !creativeKnown ? { ok: true, measured: false, why: "sem notas de conceito/originalidade (não medido)" }
@@ -246,6 +246,16 @@ export function approvalDimensions({ gate, review, env = process.env } = {}) {
       why: `consumidor ${seen.mean} (mínimo ${CONSUMER_MINIMUM})${compromised.length ? `; compromete: ${compromised.map((key) => `${key} ${seen.scores[key]}`).join(", ")}` : ""}${seen.weakest?.length ? `; mais fracos: ${seen.weakest.join(", ")}` : ""}` };
   const failed = Object.entries({ técnica: technical, artística: artistic, criativa: creative, comercial: commercial, consumidor: consumer }).filter(([, item]) => !item.ok).map(([name, item]) => `${name} (${item.why})`);
   return { technical, artistic, creative, commercial, consumer, ok: failed.length === 0, failed, artMinimum: artMin };
+}
+
+/**
+ * RETIDA SÓ PELA NOTA ARTÍSTICA (10/12/2026): a única dimensão reprovada é a artística, MEDIDA, e todas as outras
+ * (técnica = Gate + revisão, criativa, comercial, consumidor) aprovaram. Só neste caso existe a autorização artística
+ * excepcional (decisão humana no painel) — qualquer outra falha continua retendo, sem exceção possível.
+ */
+export function artOnlyRetention(dims) {
+  return Boolean(dims && !dims.ok && dims.artistic?.measured === true && dims.artistic.ok === false
+    && dims.technical?.ok === true && dims.creative?.ok === true && dims.commercial?.ok === true && dims.consumer?.ok === true);
 }
 
 /** Schema do Diretor com o campo `strategy` (cópia) — só quando há escolha. */

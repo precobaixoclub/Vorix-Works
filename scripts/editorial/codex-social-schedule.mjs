@@ -30,7 +30,7 @@ import { CLAUDE_QUOTA_FILE, claudeLimitState, createRelay, createServerClaude, N
 import { capabilitiesForBrief, claudeFallbackEnv, describeProvider, directorSchemaFor } from "./ai-providers.mjs";
 import { saveVersion } from "./version-store.mjs";
 import { conceptIntegrity, integrityError, requestIntegrity, strategyIntegrity } from "./creative-integrity.mjs";
-import { approvalDimensions, artImprovement, assetCapacityLines, availableStrategies, fullAdExclusive, commercialProblems, kitAssetGaps, ownKitStrategiesOn, pickStrategy, STRATEGIES, strategyBriefLines, usesOwnProduction, versionChoice, withStrategy } from "./creative-strategies.mjs";
+import { approvalDimensions, artImprovement, artOnlyRetention, assetCapacityLines, availableStrategies, fullAdExclusive, commercialProblems, kitAssetGaps, ownKitStrategiesOn, pickStrategy, STRATEGIES, strategyBriefLines, usesOwnProduction, versionChoice, withStrategy } from "./creative-strategies.mjs";
 import { applyImageRoute } from "./ai-providers.mjs";
 import { directCanvas, directImageSize, fallbackSizeFor, directPhotoPrompt, generateDirectImage, imageReserveUsd, resolveImageRoute, RETRYABLE_KINDS } from "./openai-images.mjs";
 import { captureLayout, essentialOnCapture, preflightScreen } from "./screen-fit.mjs";
@@ -905,6 +905,51 @@ async function sendToReview(workspaceId, entry) {
   return true;
 }
 
+/** Largura × altura de um JPEG (cabeçalho SOF) — sem dependência; undefined se não for JPEG. */
+function jpegSize(bytes) {
+  if (bytes?.[0] !== 0xff || bytes[1] !== 0xd8) return undefined;
+  for (let i = 2; i + 9 < bytes.length;) {
+    if (bytes[i] !== 0xff) { i += 1; continue; }
+    const marker = bytes[i + 1];
+    if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) return { width: bytes.readUInt16BE(i + 7), height: bytes.readUInt16BE(i + 5) };
+    i += 2 + bytes.readUInt16BE(i + 2);
+  }
+  return undefined;
+}
+
+/**
+ * AUTORIZAÇÃO ARTÍSTICA EXCEPCIONAL (10/12/2026): peça retida SÓ pela nota artística. Primeiro tenta CONSUMIR uma
+ * autorização humana já dada para esta imagem exata (sha256) e esta pauta; se não houver, REGISTRA o pedido (prévia,
+ * nota original do motor, motivo e estado das outras dimensões) para a decisão de uma pessoa no painel. Nunca autoriza.
+ * Falha de comunicação = sem exceção (a peça continua retida, como antes).
+ */
+async function artExceptionFor({ workspaceId, idea, runId, result, dims, screen, operations }) {
+  const bytes = Buffer.from(String(result.image ?? ""), "base64");
+  if (!bytes.length) return undefined;
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  const base = { workspaceId, slot, sha256, runId, ideaExternalId: idea.externalId };
+  try {
+    const claim = await callContainer(backend, { ...base, action: "art_exception_claim" });
+    if (claim?.claimed) {
+      operations.push({ step: `tela ${screen}`, operation: "art_exception", engine: "decisão humana (painel)", outcome: "ok",
+        detail: `exceção artística ${claim.exception.id} autorizada por ${claim.exception.decidedBy} em ${claim.exception.decidedAt} (${claim.exception.channel}): "${String(claim.exception.reason ?? "").slice(0, 200)}" · nota do motor mantida: ${dims.artistic.why} · vale só para sha256 ${sha256.slice(0, 16)} · segue para a aprovação explícita no WhatsApp`.slice(0, 700) });
+      return { ...claim, sha256 };
+    }
+    const size = jpegSize(bytes);
+    const passed = Object.fromEntries(["technical", "creative", "commercial", "consumer"].map((key) => [key, { ok: dims[key].ok, why: String(dims[key].why ?? "").slice(0, 300) }]));
+    const caption = String(result.caption ?? idea.caption ?? "").slice(0, 2200);
+    const requested = await callContainer(backend, { ...base, action: "art_exception_request", ideaId: idea.id, ideaTitle: idea.title, versionLabel: `tela${screen}-melhor-versao-retida`,
+      ...(size ?? {}), preview: result.preview ?? undefined, caption, artMean: dims.artistic.mean ?? Number(/arte ([\d.]+)/.exec(dims.artistic.why)?.[1]), artMinimum: dims.artMinimum,
+      artDetail: dims.artistic.why, retentionReason: dims.failed.join("; "), dimensions: { artistic: { ok: false, why: dims.artistic.why }, ...passed } });
+    operations.push({ step: `tela ${screen}`, operation: "art_exception", engine: "piloto (sem IA)", outcome: "kept",
+      detail: `retida só pela nota artística (${dims.artistic.why}); pedido de exceção ${requested.id} ${requested.status === "pending" ? "aguardando a decisão de uma pessoa no painel" : `em estado ${requested.status}`} · sha256 ${sha256.slice(0, 16)}`.slice(0, 500) });
+    return { claimed: false, id: requested.id, status: requested.status, sha256 };
+  } catch (error) {
+    operations.push({ step: `tela ${screen}`, operation: "art_exception", engine: "piloto (sem IA)", outcome: "failed", detail: `pedido/consumo da exceção artística indisponível: ${String(error?.message ?? error).slice(0, 200)} — peça segue retida` });
+    return undefined;
+  }
+}
+
 // ---------------------------------------------------------------- prova de correção, revisão final e registro da execução
 
 // Refação que não pôde ser verificada (revisor indisponível): a arte produzida fica aqui até a verificação — nunca é
@@ -1369,7 +1414,9 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
       if (capacity.length) directionPrompt = [directionPrompt, ...capacity].join(String.fromCharCode(10));
       // AVALIAÇÃO DO CLIENTE NESTA MARCA (08/12/2026, PBC-036 nota 5,5): o Diretor recebe, em texto, o que puxou a nota para
       // baixo e o que preservar — princípio da marca, não proibição de tela real nem de linguagem. A imagem fica na revisão.
-      const brandEvaluations = (await loadCalibration(workspaceId, jobDir).catch(() => [])).filter((item) => item.scope === "marca" && (item.reasons?.length || item.strengths?.length)).slice(0, 2);
+      // DIRETOR INALTERADO (10/12/2026): com o escopo gravado, a pasta da marca passaria a entrar aqui; até a autorização (pedido de
+      // 10/12: não alterar o Diretor), vale exatamente o que entrava antes — só a avaliação geral feita sobre peça desta marca.
+      const brandEvaluations = (await loadCalibration(workspaceId, jobDir).catch(() => [])).filter((item) => item.source === "geral" && item.scope === "marca" && (item.reasons?.length || item.strengths?.length)).slice(0, 2);
       if (brandEvaluations.length) directionPrompt = `${directionPrompt}\nAVALIAÇÃO DO CLIENTE NESTA MARCA (calibração — vale o princípio, não é proibição de tela real nem de linguagem): ${brandEvaluations.map((item) => `${item.grade !== undefined ? `nota ${item.grade}` : "reprovada"}${item.date ? ` em ${item.date}` : ""}${item.note ? ` (${item.note})` : ""}${item.reasons?.length ? ` — abaixo por: ${item.reasons.join("; ")}` : ""}${item.strengths?.length ? ` — pontos fortes a preservar: ${item.strengths.join("; ")}` : ""}`).join(" | ")}`;
       // REFERÊNCIAS DE EXCELÊNCIA (experimental, só com VORIX_ART_REFERENCES): nível de acabamento, nunca molde.
       if (excellence.length) {
@@ -1709,6 +1756,8 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
     };
     const final = [];
     const results = [];
+    // Autorização artística excepcional consumida nesta execução (só peça única retida só pela arte; ver artExceptionFor).
+    let artExceptionUse;
     // Tela planejada que gerou cada resultado (a correção da revisão final recompõe a partir dela).
     const plannedScreens = [];
     ledgerState.results = results;
@@ -3193,9 +3242,17 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
         const dims = review ? approvalDimensions({ gate: result.gate, review }) : undefined;
         if (dims) operations.push({ step: `tela ${i + 1}`, operation: "quality_dimensions", engine: "piloto (sem IA)", outcome: dims.ok ? "ok" : "rejected",
           detail: `técnica: ${dims.technical.ok ? "ok" : "não"} (${dims.technical.why}) · artística: ${dims.artistic.ok ? "ok" : "não"} (${dims.artistic.why}) · criativa: ${dims.creative.ok ? "ok" : "não"} (${dims.creative.why}) · comercial: ${dims.commercial.ok ? "ok" : "não"} (${dims.commercial.why}) · consumidor: ${dims.consumer.ok ? "ok" : "não"} (${dims.consumer.why})`.slice(0, 700) });
-        if (dims && !dims.ok) {
-          await audit.composition({ label: `tela${i + 1}-melhor-versao-retida`, image: result.image, preview: result.preview, meta: { screen: i + 1, stage: "retida por qualidade mínima", failures: dims.failed } }).catch(() => undefined);
-          result = { ...result, ok: false, reason: `QUALIDADE_MINIMA: ${dims.failed.join("; ")} — melhor versão preservada no registro da execução, sem aprovação automática` };
+        // AUTORIZAÇÃO ARTÍSTICA EXCEPCIONAL (10/12/2026, migração 0219): retida SÓ pela nota artística (Gate, revisão, criativa,
+        // comercial e consumidor aprovados) → a decisão é de uma PESSOA no painel, para esta imagem exata. Autorizada antes
+        // (mesmo sha256, mesma pauta): a execução consome a autorização e a peça segue SÓ para a aprovação explícita no
+        // WhatsApp; sem autorização, o pedido fica registrado para decisão e a peça continua retida, como antes.
+        const exception = dims && !dims.ok && artOnlyRetention(dims) && singleImage && submitting && !homolog
+          ? await artExceptionFor({ workspaceId, idea, runId: ledger.entry.runId, result, dims, screen: i + 1, operations }) : undefined;
+        if (exception?.claimed) {
+          artExceptionUse = { id: exception.exception.id, runId: ledger.entry.runId, sha256: exception.sha256, record: { ...exception.exception, sha256: exception.sha256, engineArt: dims.artistic.why, retainedBy: dims.failed } };
+        } else if (dims && !dims.ok) {
+          await audit.composition({ label: `tela${i + 1}-melhor-versao-retida`, image: result.image, preview: result.preview, meta: { screen: i + 1, stage: "retida por qualidade mínima", failures: dims.failed, ...(exception?.id ? { artException: { id: exception.id, status: exception.status } } : {}) } }).catch(() => undefined);
+          result = { ...result, ok: false, reason: `QUALIDADE_MINIMA: ${dims.failed.join("; ")} — melhor versão preservada no registro da execução, sem aprovação automática${exception?.id ? ` · exceção artística ${exception.status === "pending" ? "aguardando decisão no painel" : exception.status} (${exception.id})` : ""}` };
         }
       }
       await recordStrategyRun(result);
@@ -3225,6 +3282,8 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
     const creative = {
       mode: plan.mode, modeReasons: plan.modeReasons, feature: plan.feature, autoSelected: plan.autoSelected, excluded: plan.excluded,
       archetypes: qualityReports.map(item => item.archetype), fingerprints, approvals: screenApprovals(results), trace: { version: 1, references: trace.references, operations },
+      // Exceção artística consumida (10/12/2026): quem autorizou, quando, por quê, e a nota ORIGINAL do motor que reteve.
+      ...(artExceptionUse ? { artException: artExceptionUse.record } : {}),
       // Conceito escolhido pelo Diretor Criativo (é daqui que a memória lê os conceitos recentes da marca).
       ...(direction ? { direction: direction.record } : {}),
       // Fonte usada sem Diretor (refação): fica registrada para a próxima refação herdar.
@@ -3338,7 +3397,13 @@ ${research.length ? "FATOS REAIS PESQUISADOS AGORA (confirmados na página, com 
     // LEGENDA AUTORIZADA PELO CLIENTE (conferida pelo backend como qualquer texto): vai como ele escreveu, quebras de linha incluídas.
     const captionExtra = clientCaption?.ok ? { captionOverride: textAuthorization.caption, captionSource: "cliente" } : captionApplied ? { captionOverride: proposedCaption } : {};
     if (clientCaption?.ok && copyRecord?.caption) Object.assign(copyRecord.caption, { applied: true, source: "cliente", authorizedBy: textAuthorization.authorizedBy, authorizedAt: textAuthorization.authorizedAt });
-    const submitted = await submitArt(key, idea, brand, final, qualityReports, { creative, productCodes, bases, ...captionExtra, ...redoExtra });
+    // Exceção artística consumida: vai junto (o backend confere imagem, pauta e execução, e força a aprovação explícita).
+    // Falhou antes de virar publicação: a autorização volta a valer para a mesma imagem.
+    const submitted = await submitArt(key, idea, brand, final, qualityReports, { creative, productCodes, bases, ...captionExtra, ...redoExtra, ...(artExceptionUse ? { artException: { id: artExceptionUse.id, runId: artExceptionUse.runId } } : {}) })
+      .catch(async (error) => {
+        if (artExceptionUse) await callContainer(backend, { workspaceId, slot, action: "art_exception_release", id: artExceptionUse.id, runId: artExceptionUse.runId }).catch(() => undefined);
+        throw error;
+      });
     // Homologação não envia nada: o registro diz isso (antes ficava "complete/enviada").
     await ledger.finish(homolog ? "homolog" : "complete", { stage: homolog ? "homologacao: nada enviado" : mode === "validate" ? "validada (nada enviado)" : "enviada",
       contract, ...runSnapshot({ operations, usage: usageStore.getStore() ?? {}, results, redo: Boolean(redoJob) }) });

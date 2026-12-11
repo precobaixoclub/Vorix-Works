@@ -13,6 +13,7 @@ import { existsSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { studioSession } from "./programmatic-studio.mjs";
+import { bestNaturalTake, describeNatural, naturalOk, speechMeasures } from "./brand-voice.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const lib = (name) => import(new URL(`lib/${name}`, import.meta.url).href).catch(() => import(new URL(`../../dist/application/video-editing/programmatic/${name}`, import.meta.url).href));
@@ -21,6 +22,8 @@ const { redoProgrammaticVideo } = await lib("programmatic-redo.js");
 const { compositionPath } = await lib("composition-check.js");
 const { timingModule, resolveSfx, speechText } = await lib("programmatic-brief.js");
 const { buildSkillPack } = await lib("skill-pack.js");
+// Ajuste determinístico de layout (11/12/2026): lib antiga sem o módulo = kit sem ajustes (nunca quebra o fluxo).
+const { fitModule } = await lib("layout-fit.js").catch(() => ({ fitModule: () => "export type Fit = { kind: \"geometry\" | \"contrast\"; from: number; to: number; texts: string[]; depth?: number; scale?: number; cx?: number; cy?: number; dx?: number; dy?: number; color?: string };\nexport const FITS: readonly Fit[] = [];\n" }));
 
 /** Motor de IA registrado no consumo da versão (Claude no audiovisual quando VORIX_VIDEO_ENGINE=claude). */
 export const AI_MODEL = process.env.VORIX_VIDEO_ENGINE === "claude" ? (process.env.VORIX_CLAUDE_MODEL || "claude") : "gpt-6.2-sol";
@@ -167,7 +170,7 @@ async function whisperVolume() {
  * materials: [{ id, path (arquivo local), kind: image|product|logo|screen_recording, label, width?, height?, capture? }]
  * ask(stage, prompt, imagePaths) → { output, usage } (Codex do piloto, schema programmaticSchema).
  */
-async function setupJob({ jobDir, brief, materials, ask, askPlan, familySheet, judge, assess, voice = "pf_dora", log = () => undefined, referenceImages = [] }) {
+async function setupJob({ jobDir, brief, materials, ask, askPlan, familySheet, judge, assess, voice = "pf_dora", voiceProfile, log = () => undefined, referenceImages = [] }) {
   await rm(jobDir, { recursive: true, force: true });
   const dirs = { in: join(jobDir, "in"), prep: join(jobDir, "prep"), kit: join(jobDir, "kit"), out: join(jobDir, "out"), speak: join(jobDir, "speak"), boards: join(jobDir, "storyboards") };
   for (const d of Object.values(dirs)) await mkdir(d, { recursive: true, mode: 0o755 });
@@ -211,7 +214,10 @@ async function setupJob({ jobDir, brief, materials, ask, askPlan, familySheet, j
     await rm(video, { recursive: true, force: true });
     for (const f of files) { const rel = compositionPath(f.path); if (!rel) throw new Error(`caminho não permitido: ${f.path}`); await mkdir(dirname(join(video, rel)), { recursive: true }); await writeFile(join(video, rel), f.content); }
   };
+  // Ajustes medidos (sem IA) em vigor: gravados no kit a CADA render (lib/vorix/fit.ts); o orquestrador decide quais.
+  let fits = [];
   const render = async (mode, frames = "") => {
+    await writeFile(join(dirs.kit, "src", "lib", "vorix", "fit.ts"), fitModule(fits));
     await rm(dirs.out, { recursive: true, force: true }); await mkdir(dirs.out); await own(dirs.out);
     const r = await isolatedRun({ name: mode, mounts: [{ host: dirs.kit, at: "/kit" }, { host: dirs.out, at: "/out", rw: true }], args: ["/kit/render.mjs", mode, frames], env: { RENDER_CONCURRENCY: String(Math.max(1, Number(SANDBOX_CPUS) - 1)), OMP_NUM_THREADS: SANDBOX_CPUS }, memory: "5g", timeoutMs: mode === "final" ? 1_200_000 : 600_000 });
     ops.push({ step: `render ${mode}`, ms: r.ms, ok: r.result?.ok === true });
@@ -223,6 +229,7 @@ async function setupJob({ jobDir, brief, materials, ask, askPlan, familySheet, j
     materialThumbs: thumbs,
     ...(catalogSheet ? { catalogSheet } : {}),
     log,
+    setFits: (next) => { fits = [...(next ?? [])]; },
     // Referências VISUAIS vão junto das chamadas que CRIAM (direção e crítica); correções e juízes não precisam delas.
     ask: async (stage, prompt, images) => ask(stage, prompt, /^(direcao|critica)/.test(stage) ? [...(images ?? []), ...refs.map((r) => r.path)] : images),
     ...(askPlan ? { askPlan: async (stage, prompt, images) => askPlan(stage, prompt, images) } : {}),
@@ -272,8 +279,9 @@ async function setupJob({ jobDir, brief, materials, ask, askPlan, familySheet, j
       return { audio: join(out, "voice.wav") };
     },
     narrateWith: async (voices, chosen) => {
-      // VoxCPM2 (voz de locutor) quando ligado: grava as tomadas num contêiner próprio; o worker alinha cada uma e fica a
-      // MELHOR pela medição. Falha = Kokoro, registrado nas operações e na identidade do áudio (nunca troca silenciosa).
+      // VoxCPM2 (voz de locutor) quando a EMPRESA tem voz própria (registro brand-voices) ou o motor está ligado: grava as
+      // tomadas num contêiner próprio; o worker alinha cada uma e fica a MELHOR pela medição. Sem voz da empresa e sem
+      // VoxCPM2 = Kokoro. Com voz da empresa, nunca troca para outra voz (falha = erro registrado).
       const volume = await whisperVolume();
       if (!volume) throw new Error("cache do Whisper não encontrado (alinhamento da locução)");
       const align = async (tag, audio) => {
@@ -284,42 +292,30 @@ async function setupJob({ jobDir, brief, materials, ask, askPlan, familySheet, j
         ops.push({ step: `locução ${tag}`, ms: r.ms, ok: r.result?.ok === true });
         if (r.result?.ok !== true) return { error: r.result?.error ?? r.stderr.slice(-300) };
         const speech = JSON.parse(await readFile(join(out, "speech.json"), "utf8"));
-        return { audio: join(out, "voice.wav"), seconds: speech.seconds, words: speech.words, coverage: speech.coverage, extra: extraWords(speech.heard, voices) };
+        return { audio: join(out, "voice.wav"), seconds: speech.seconds, words: speech.words, coverage: speech.coverage, heard: speech.heard, extra: extraWords(speech.heard, voices) };
       };
-      // TOMADAS ADAPTATIVAS (03/12/2026, otimização com a mesma qualidade): grava UMA tomada e mede; a próxima só é gravada
-      // se a medida não for boa o bastante (palavra do roteiro perdida ou som a mais). Antes: sempre 2 (~35 min no servidor).
-      // TOMADA ESCOLHIDA (11/12/2026, PBC-029 reprovado pela narração): a tomada única sorteada saiu robotizada. Com
-      // VORIX_VOICE_TAKE_FILE, usa uma tomada VoxCPM2 já gravada e escolhida por medição (entonação, pergunta, pronúncia)
-      // entre várias sementes. Passa pelo MESMO alinhamento e pela MESMA régua de cobertura; nunca é troca silenciosa.
-      const provided = process.env.VORIX_VOICE_TAKE_FILE;
-      if (provided) {
-        if (!existsSync(provided)) throw new Error(`tomada escolhida não encontrada: ${provided}`);
-        const m = await align("tomada-escolhida", provided);
-        if (m.error) throw new Error(`tomada escolhida não alinhou: ${m.error}`);
-        if (!goodTake(m)) throw new Error(`tomada escolhida reprovada na cobertura (${Math.round((m.coverage ?? 0) * 100)}%, ${m.extra ?? 0} palavra(s) a mais)`);
-        const model = process.env.VORIX_VOICE_TAKE_MODEL || "openbmb/VoxCPM2 (tomada escolhida)";
-        ops.push({ step: "tomada escolhida", outcome: model, detail: `cobertura ${Math.round((m.coverage ?? 0) * 100)}%, ${Number(m.seconds).toFixed(1)}s` });
-        return { audio: m.audio, seconds: m.seconds, words: m.words, coverage: m.coverage, engine: "voxcpm2", model };
-      }
+      // TOMADAS ADAPTATIVAS: grava UMA tomada e mede; a próxima só é gravada se a medida não for boa o bastante (palavra do
+      // roteiro perdida, som a mais e — com voz da empresa — ritmo/pausas fora da referência dela). Nada acelera a fala.
       const measured = [];
-      // Voz fixa configurada: confere ANTES de gravar e, se nenhuma tomada sair, não cai no Kokoro (seria outra voz).
-      const fixed = process.env.VORIX_VOICE_ENGINE === "voxcpm2" ? await voxcpmReference() : undefined;
-      if (process.env.VORIX_VOICE_ENGINE === "voxcpm2") {
+      const profile = voiceProfile ? await voxcpmProfile(voiceProfile) : undefined;
+      if (profile || process.env.VORIX_VOICE_ENGINE === "voxcpm2") {
         const text = speechText(voices.join(" "));
-        for (const seed of voxcpmSeeds()) {
-          const [take] = await voxcpmTakes(dirs.speak, text, chosen, ops, [seed]);
+        const best = () => (profile ? bestNaturalTake(measured, profile.pace) : bestTake(measured));
+        for (const seed of voxcpmSeeds(profile?.maxTakes)) {
+          const [take] = await voxcpmTakes(dirs.speak, text, chosen, ops, [seed], profile);
           if (!take) continue;
           const m = await align(`tomada-${measured.length + 1}`, take.path);
-          if (!m.error) measured.push({ ...m, seed: take.seed });
-          if (measured.length && goodTake(bestTake(measured))) break;
+          if (!m.error) measured.push({ ...m, seed: take.seed, natural: speechMeasures(m.words, m.heard, text) });
+          if (measured.length && goodTake(best()) && (!profile || naturalOk(best().natural, profile.pace))) break;
         }
       }
       if (measured.length) {
-        const best = bestTake(measured);
-        ops.push({ step: "melhor tomada", outcome: `semente ${best.seed}`, detail: measured.map((m) => `${m.seed}: cobertura ${Math.round((m.coverage ?? 0) * 100)}%, ${m.extra ?? 0} palavra(s) a mais, ${Number(m.seconds).toFixed(1)}s`).join(" | ") });
-        return { audio: best.audio, seconds: best.seconds, words: best.words, coverage: best.coverage, ...voxcpmEngine(fixed) };
+        const pick = profile ? bestNaturalTake(measured, profile.pace) : bestTake(measured);
+        ops.push({ step: "melhor tomada", outcome: `semente ${pick.seed}`, detail: measured.map((m) => `${m.seed}: cobertura ${Math.round((m.coverage ?? 0) * 100)}%, ${m.extra ?? 0} palavra(s) a mais, ${Number(m.seconds).toFixed(1)}s, ${describeNatural(m.natural)}`).join(" | ") });
+        if (profile && !naturalOk(pick.natural, profile.pace)) ops.push({ step: "naturalidade", outcome: "fora da referência da empresa", detail: `${describeNatural(pick.natural)} × meta ${profile.pace.syllablesPerSecond} síl/s, pausas ${Math.round(profile.pace.pauseShare * 100)}% (nada foi acelerado; segue para a avaliação humana)` });
+        return { audio: pick.audio, seconds: pick.seconds, words: pick.words, coverage: pick.coverage, ...voxcpmEngine(profile?.ref, profile?.style), ...(pick.natural ? { natural: pick.natural } : {}) };
       }
-      if (fixed) throw new Error("locução VoxCPM2 com a voz fixa da empresa falhou (não troca para outra voz)");
+      if (profile) throw new Error("locução VoxCPM2 com a voz da empresa falhou (não troca para outra voz)");
       const k = await align("kokoro");
       if (k.error) throw new Error(`locução falhou: ${k.error}`);
       return k;
@@ -358,9 +354,9 @@ export async function produceIdeaVideo(input) {
  * da versão anterior; refaz só a etapa responsável (ver programmatic-redo.ts). previousMp4 = MP4 da fila (render mudo +
  * locução crua), separado num contêiner isolado. Não publica nada: a nova versão segue para a aprovação como sempre.
  */
-export async function redoIdeaVideo({ jobDir, brief, materials, ask, previous, previousMp4, reason, log = () => undefined }) {
+export async function redoIdeaVideo({ jobDir, brief, materials, ask, previous, previousMp4, reason, voiceProfile, log = () => undefined }) {
   const voice = previous.audio?.voice ?? previous.narration?.voice ?? "pf_dora";
-  const job = await setupJob({ jobDir, brief, materials, ask, voice, log });
+  const job = await setupJob({ jobDir, brief, materials, ask, voice, voiceProfile, log });
   if (job.blocked) return job.blocked;
   const split = join(jobDir, "anterior"), out = join(split, "out");
   await mkdir(out, { recursive: true }); await own(out);
@@ -371,7 +367,7 @@ export async function redoIdeaVideo({ jobDir, brief, materials, ask, previous, p
   const prevNarration = previous.narration && r.result.voice ? { audio: join(out, "voice.wav"), seconds: previous.narration.seconds, words: previous.narration.words, coverage: previous.narration.coverage, script: previous.narration.script } : undefined;
   const result = await redoProgrammaticVideo({
     brief: job.fullBrief, reason,
-    prev: { files: previous.code, copy: previous.fullCopy ?? previous.copy, ...(prevNarration ? { narration: prevNarration } : {}), ...(previous.sceneTimes ? { sceneTimes: previous.sceneTimes } : {}), seconds: previous.seconds, video: join(out, "video.mp4"), voice },
+    prev: { files: previous.code, copy: previous.fullCopy ?? previous.copy, ...(prevNarration ? { narration: prevNarration } : {}), ...(previous.sceneTimes ? { sceneTimes: previous.sceneTimes } : {}), seconds: previous.seconds, video: join(out, "video.mp4"), voice, ...(previous.fits?.length ? { fits: previous.fits } : {}) },
   }, job.ports);
   await job.cleanup();
   return { ...result, ops: job.ops, prepared: { materials: job.prepared.materials, notes: job.prepared.notes } };
@@ -390,12 +386,12 @@ const VOXCPM_MODEL = "/opt/vorix-voz/modelo";
  * Uma tomada VoxCPM2 do texto inteiro (prosódia contínua) num contêiner SEM rede, só leitura, sem segredos, com teto
  * de memória (a reserva em disco cobre o pico ao carregar o modelo). Devolve o caminho do WAV ou undefined (falhou).
  */
-export async function voxcpmTakes(dir, text, voice, ops = [], seeds = voxcpmSeeds()) {
+export async function voxcpmTakes(dir, text, voice, ops = [], seeds = voxcpmSeeds(), profile) {
   const work = join(dir, "voxcpm"); const out = join(work, "out");
   try {
-    const ref = await voxcpmReference();
+    const ref = profile?.ref;
     await mkdir(out, { recursive: true }); await own(out);
-    await writeFile(join(work, "in.json"), JSON.stringify({ text, voice: voice ?? "", seeds, steps: 12, dtype: "float32", ...(ref ? { reference: "/job/ref.wav" } : {}) }));
+    await writeFile(join(work, "in.json"), JSON.stringify(voxcpmJob(text, voice, seeds, profile)));
     const id = `vorix-sbx-voxcpm-${Date.now()}`;
     const t0 = Date.now();
     const r = await exec("timeout", ["2400", "docker", "run", "--rm", "--name", id, "--network", "none", "--read-only", "--tmpfs", "/tmp:rw,size=1g",
@@ -412,17 +408,27 @@ export async function voxcpmTakes(dir, text, voice, ops = [], seeds = voxcpmSeed
     return [];
   }
 }
+/** Pedido ao contêiner VoxCPM2 (puro): com voz da empresa vão a referência de timbre, o estilo e a expressividade dela. */
+export const voxcpmJob = (text, voice, seeds, profile) => ({ text, voice: voice ?? "", seeds, steps: 12, dtype: "float32", ...(profile?.ref ? { reference: "/job/ref.wav" } : {}), ...(profile?.style ? { style: profile.style } : {}), ...(profile?.cfg ? { cfg: profile.cfg } : {}) });
 /**
- * VOZ FIXA DA EMPRESA (11/12/2026): VORIX_VOICE_REFERENCE = WAV da locução sintética aprovada da marca. O VoxCPM2 grava com
- * esse timbre (o estilo segue guiando a interpretação). Configurada e ausente = erro (nunca outra voz em silêncio).
+ * VOZ DA EMPRESA (11/12/2026): referência = WAV da locução sintética aprovada da PRÓPRIA marca (registro por workspace,
+ * brand-voice.mjs). Ausente ou alterada = erro (nunca outra voz em silêncio). Não existe voz global.
  */
-export async function voxcpmReference(path = process.env.VORIX_VOICE_REFERENCE) {
+export async function voxcpmReference(path, sha256) {
   if (!path) return undefined;
   if (!existsSync(path)) throw new Error(`voz fixa da empresa não encontrada: ${path}`);
-  return { path, sha: createHash("sha256").update(await readFile(path)).digest("hex") };
+  const sha = createHash("sha256").update(await readFile(path)).digest("hex");
+  if (sha256 && sha !== sha256) throw new Error("referência de voz da empresa alterada (sha256 não confere)");
+  return { path, sha };
 }
-/** Identidade do modelo de voz na versão: com voz fixa, entra o hash da referência (outra referência = outro áudio). */
-export const voxcpmEngine = (ref) => ref ? { ...VOXCPM_ENGINE, model: `${VOXCPM_ENGINE.model} + voz fixa ${ref.sha.slice(0, 12)}` } : VOXCPM_ENGINE;
+/** Perfil de voz da empresa (registro validado) → referência conferida + estilo, expressividade, ritmo e tomadas. */
+export async function voxcpmProfile(p) {
+  const ref = await voxcpmReference(p.reference?.file, p.reference?.sha256);
+  if (!ref) throw new Error("voz da empresa sem referência");
+  return { ref, ...(p.style ? { style: p.style } : {}), cfg: p.cfg ?? 2, pace: p.pace, maxTakes: p.maxTakes ?? 2 };
+}
+/** Identidade do modelo de voz na versão: referência e estilo entram (outra referência/estilo = outro áudio). */
+export const voxcpmEngine = (ref, style) => ref ? { ...VOXCPM_ENGINE, model: `${VOXCPM_ENGINE.model} + voz fixa ${ref.sha.slice(0, 12)}${style ? ` + estilo ${createHash("sha256").update(style).digest("hex").slice(0, 8)}` : ""}` } : VOXCPM_ENGINE;
 /** Tomadas por vídeo (padrão 2: em fp32 cabem no tempo que 1 tomada levava em bf16). VORIX_VOXCPM_TAKES=1..4. */
 export const voxcpmSeeds = (n = Number(process.env.VORIX_VOXCPM_TAKES ?? 2)) => [51, 13, 5, 29].slice(0, Math.max(1, Math.min(4, Number.isFinite(n) ? n : 2)));
 /** Tomada boa o bastante para não gravar outra: o roteiro ouvido quase inteiro e no máximo 1 palavra a mais. */
@@ -505,6 +511,9 @@ export function programmaticDraft(result, { audio, voice, redo, extra, sourceSha
       notes: result.notes, usage: result.usage, materials: (result.prepared?.materials ?? []).map((m) => ({ file: m.file, kind: m.kind, ...(m.evidence ? { evidence: m.evidence } : {}) })),
       // Para a REFAÇÃO reaproveitar (sem refazer storyboard/crítica): código, copy completa e o briefing com as FONTES.
       code: result.code, fullCopy: result.copy,
+      // Ajustes medidos (sem IA) do render julgado: a refação parte deles enquanto o código for o mesmo.
+      ...(result.fits?.length ? { fits: result.fits } : {}),
+      ...(result.layoutFit ? { layoutFit: result.layoutFit } : {}),
       // Veredito ABSOLUTO (com o hash do código julgado): sem ele — ou com outro código — nada é agendado sozinho.
       ...(result.evaluation ? { evaluation: verdictFor(result, { audio: { narration: Boolean(result.narration), voice, music: audio.music, ...(audio.musicGainDb !== undefined ? { musicGainDb: audio.musicGainDb } : {}), ...(audio.sfx?.length ? { sfx: audio.sfx } : {}) }, narration: result.narration ? { script: result.narration.script, voice, engine: result.narration.engine ?? NARRATION_ENGINE.engine, model: result.narration.model ?? NARRATION_ENGINE.model } : null }, sourceSha) } : {}),
       ...(redo ? { brief: redo.brief, sources: redo.sources } : {}),
@@ -549,7 +558,8 @@ export function redoDraft(previousDraft, redo, reason) {
   if (redo.voice) audio = { ...audio, voice: redo.voice };
   const narration = redo.narrationOff ? undefined : redo.narration ? { script: redo.narration.script, seconds: redo.narration.seconds, words: redo.narration.words, coverage: redo.narration.coverage ?? prev.narration?.coverage ?? 0, voice: redo.voice ?? prev.narration?.voice } : prev.narration;
   // A refação NUNCA herda o veredito nem o fechamento da versão anterior: é outra versão, sem julgamento próprio.
-  const { narration: _n, evaluation: _e, finish: _f, ...rest } = prev;
+  const { narration: _n, evaluation: _e, finish: _f, fits: _fits, layoutFit: _lf, ...rest } = prev;
+  const fits = redo.fits ?? prev.fits ?? [];
   return {
     ...previousDraft,
     warnings: (redo.notes ?? []).map((n) => String(n).slice(0, 240)).slice(0, 10),
@@ -557,7 +567,7 @@ export function redoDraft(previousDraft, redo, reason) {
     music: audio.music.mode === "none" ? "none" : "present",
     programmatic: {
       ...rest, audio, ...(narration ? { narration } : {}),
-      seconds: redo.seconds, sceneTimes: redo.sceneTimes ?? prev.sceneTimes, code: redo.code, fullCopy: redo.copy,
+      seconds: redo.seconds, sceneTimes: redo.sceneTimes ?? prev.sceneTimes, code: redo.code, fullCopy: redo.copy, ...(fits.length ? { fits } : {}), ...(redo.layoutFit ? { layoutFit: redo.layoutFit } : {}),
       copy: { hook: redo.copy.hook, cta: redo.copy.cta, scenes: redo.copy.scenes },
       ...(redo.kind === "rerender" ? { transitions: { dips: redo.transitions?.dips ?? [], measured: redo.transitions?.measured ?? false }, ...(redo.review ? { review: redo.review } : {}), ...(redo.copyCheck ? { copyCheck: redo.copyCheck } : {}) } : {}),
       usage: redo.usage, notes: redo.notes,

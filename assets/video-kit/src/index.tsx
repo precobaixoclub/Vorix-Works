@@ -6,8 +6,90 @@ import React, { useLayoutEffect, useRef, useState } from "react";
 import { Composition, registerRoot, useCurrentFrame, useVideoConfig } from "remotion";
 import { Video, DURATION_IN_FRAMES } from "./video/Video";
 import { FontsLoader } from "./lib/vorix/fonts";
+import { FITS } from "./lib/vorix/fit";
 
 type Rect = { l: number; t: number; r: number; b: number };
+
+/** Caminho do elemento a partir da raiz medida: índices entre os irmãos ("0.2.1"). Mesmo formato do planejador de ajuste. */
+const pathOf = (el: Element, host: Element): string => {
+  const out: number[] = [];
+  for (let e: Element | null = el; e && e !== host; e = e.parentElement) {
+    const parent: Element | null = e.parentElement;
+    if (!parent) return "";
+    out.push(Array.prototype.indexOf.call(parent.children, e));
+  }
+  return out.reverse().join(".");
+};
+const normText = (t: string) => t.replace(/\s+/g, " ").trim().toLowerCase().slice(0, 80);
+
+// AJUSTES MEDIDOS (lib/vorix/fit.ts, gravado pelo sistema, sem IA): escala/deslocamento do GRUPO com texto fora da área
+// segura ou pequeno, e cor do texto sem contraste. Usa as propriedades CSS `scale`/`translate` (compõem com o `transform`
+// da composição — a rotação da roleta continua), com o valor original guardado para voltar fora da janela do ajuste.
+const original = new WeakMap<HTMLElement, { scale: string; translate: string; color: string }>();
+const touched = new Set<HTMLElement>();
+const FitApplier: React.FC<{ root: React.RefObject<HTMLDivElement | null> }> = ({ root }) => {
+  const frame = useCurrentFrame();
+  const { fps, width } = useVideoConfig();
+  useLayoutEffect(() => {
+    const host = root.current;
+    if (!host) return;
+    const t = frame / fps;
+    const active = FITS.filter((f) => t >= f.from && t < f.to);
+    const geo = new Map<HTMLElement, { S: number; Tx: number; Ty: number }>();
+    const colors = new Map<HTMLElement, string>();
+    if (active.length) {
+      const byText = new Map<string, HTMLElement[]>();
+      const walker = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        const el = n.parentElement, tx = normText(n.textContent ?? "");
+        if (el && tx) { const list = byText.get(tx) ?? []; list.push(el); byText.set(tx, list); }
+      }
+      for (const f of active) {
+        const els = f.texts.flatMap((x) => byText.get(normText(x)) ?? []);
+        if (!els.length) continue;
+        if (f.kind === "contrast") { for (const el of els) colors.set(el, f.color ?? ""); continue; }
+        // Grupo = ancestral comum na profundidade medida (estrutura diferente = não aplica: nunca move outra coisa).
+        const paths = els.map((el) => pathOf(el, host).split("."));
+        const common: string[] = [];
+        for (let i = 0; i < paths[0]!.length; i += 1) { const v = paths[0]![i]; if (paths.every((p) => p[i] === v)) common.push(v!); else break; }
+        const depth = f.depth ?? common.length;
+        if (common.length < depth || depth < 1) continue;
+        let target: Element | undefined = host;
+        for (const idx of common.slice(0, depth)) target = target?.children[Number(idx)];
+        if (!(target instanceof HTMLElement)) continue;
+        // Afim acumulado p → S·p + T (px da composição), na ordem dos ajustes.
+        const s = f.scale ?? 1, cx = f.cx ?? 0, cy = f.cy ?? 0, dx = f.dx ?? 0, dy = f.dy ?? 0;
+        const prev = geo.get(target) ?? { S: 1, Tx: 0, Ty: 0 };
+        geo.set(target, { S: prev.S * s, Tx: s * prev.Tx + (1 - s) * cx + dx, Ty: s * prev.Ty + (1 - s) * cy + dy });
+      }
+    }
+    const remember = (el: HTMLElement) => { if (!original.has(el)) original.set(el, { scale: el.style.scale, translate: el.style.translate, color: el.style.color }); touched.add(el); };
+    for (const el of [...touched]) {
+      if (geo.has(el) || colors.has(el)) continue;
+      const o = original.get(el);
+      if (o) { el.style.scale = o.scale; el.style.translate = o.translate; el.style.color = o.color; }
+      touched.delete(el);
+    }
+    const box = host.getBoundingClientRect();
+    const k = width / (box.width || width);
+    for (const [el, a] of geo) {
+      remember(el);
+      el.style.scale = ""; el.style.translate = "";
+      // Origem da transformação do elemento (ponto fixo da escala) em px da composição, sem a transformação dele.
+      const saved = el.style.transform;
+      el.style.transform = "none";
+      const r = el.getBoundingClientRect();
+      const [ox = "0", oy = "0"] = getComputedStyle(el).transformOrigin.split(" ");
+      el.style.transform = saved;
+      const Ox = (r.left - box.left + parseFloat(ox)) * k, Oy = (r.top - box.top + parseFloat(oy)) * k;
+      // p' = S·p + T, com a escala em torno de O: translate = T − (1 − S)·O (px da composição → px CSS).
+      el.style.scale = String(a.S);
+      el.style.translate = `${((a.Tx - (1 - a.S) * Ox) / k).toFixed(2)}px ${((a.Ty - (1 - a.S) * Oy) / k).toFixed(2)}px`;
+    }
+    for (const [el, c] of colors) { remember(el); el.style.color = c; }
+  });
+  return null;
+};
 const effectiveOpacity = (el: Element | null, stop: Element): number => {
   let o = 1;
   for (let e = el; e && e !== stop.parentElement; e = e.parentElement) {
@@ -54,7 +136,7 @@ const LayoutProbe: React.FC<{ root: React.RefObject<HTMLDivElement | null>; step
     const all = Array.from(host.querySelectorAll("*")).slice(0, 1500);
     const zOf = new Map(all.map((el, i) => [el, i]));
     const textZ: number[] = [];
-    const items: { text: string; x: number; y: number; w: number; h: number; fs: number; color: string; o: number; vis: number; visible?: { x: number; y: number; w: number; h: number } }[] = [];
+    const items: { text: string; p: string; x: number; y: number; w: number; h: number; fs: number; color: string; o: number; vis: number; visible?: { x: number; y: number; w: number; h: number } }[] = [];
     const walker = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
     for (let n = walker.nextNode(); n && items.length < 60; n = walker.nextNode()) {
       const text = (n.textContent ?? "").replace(/\s+/g, " ").trim();
@@ -72,7 +154,7 @@ const LayoutProbe: React.FC<{ root: React.RefObject<HTMLDivElement | null>; step
       const scale = el.offsetHeight > 0 ? el.getBoundingClientRect().height / el.offsetHeight : 1;
       const fs = parseFloat(getComputedStyle(el).fontSize || "0") * scale * k;
       textZ.push(zOf.get(el) ?? 0);
-      items.push({ text: text.slice(0, 80), x: Math.round((r.left - box.left) * k), y: Math.round((r.top - box.top) * k), w: Math.round(r.width * k), h: Math.round(r.height * k), fs: Math.round(fs), color: getComputedStyle(el).color, o: Math.round(o * 100) / 100, vis: Math.round(vis * 100) / 100, ...(vis > 0 && vis < 0.999 ? { visible: { x: Math.round((c.l - box.left) * k), y: Math.round((c.t - box.top) * k), w: Math.round(Math.max(0, c.r - c.l) * k), h: Math.round(Math.max(0, c.b - c.t) * k) } } : {}) });
+      items.push({ text: text.slice(0, 80), p: pathOf(el, host), x: Math.round((r.left - box.left) * k), y: Math.round((r.top - box.top) * k), w: Math.round(r.width * k), h: Math.round(r.height * k), fs: Math.round(fs), color: getComputedStyle(el).color, o: Math.round(o * 100) / 100, vis: Math.round(vis * 100) / 100, ...(vis > 0 && vis < 0.999 ? { visible: { x: Math.round((c.l - box.left) * k), y: Math.round((c.t - box.top) * k), w: Math.round(Math.max(0, c.r - c.l) * k), h: Math.round(Math.max(0, c.b - c.t) * k) } } : {}) });
     }
     const px = (r: DOMRect) => ({ x: Math.round((r.left - box.left) * k), y: Math.round((r.top - box.top) * k), w: Math.round(r.width * k), h: Math.round(r.height * k) });
     const imgs: { src: string; x: number; y: number; w: number; h: number; o: number; z: number; blur?: number; clip?: { x: number; y: number; w: number; h: number } }[] = [];
@@ -117,6 +199,7 @@ const Measured: React.FC<{ probeEvery?: boolean; probeStep?: number; hideText?: 
       <FontsLoader onReady={() => setReady(true)} />
       {hideText ? <style>{`#vorix-raiz, #vorix-raiz * { color: transparent !important; -webkit-text-stroke-color: transparent !important; text-shadow: none !important; }`}</style> : null}
       <div id="vorix-raiz" ref={root} style={{ position: "absolute", inset: 0 }}>{ready ? <Video /> : null}</div>
+      {ready ? <FitApplier root={root} /> : null}
       {ready ? <LayoutProbe root={root} step={probeEvery ? 1 : probeStep} /> : null}
     </>
   );

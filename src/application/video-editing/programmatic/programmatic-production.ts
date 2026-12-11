@@ -18,6 +18,7 @@ import { familyPlanPrompt, normalizePlan, planToOutput, type FamilyOptions, type
 import { codeSha } from "./publication-guard.js";
 import { syncToMusic, type MusicSync, type TrackAnalysis } from "./music-sync.js";
 import { findContentDips, longestStill, type ContentDip } from "./transition-check.js";
+import { fitPass, type LayoutFit } from "./layout-fit.js";
 import { BRAND_DELAY_MAX, brandDelay, emptyBands, obstructionProblems, renderProblems, reviewLayout, reviewObstruction, reviewPacing, reviewText, textProblems, type ProductMaterial, type LayoutReview, type LayoutSample, type PacingReview, type TextReview } from "./render-review.js";
 
 export type AskResult = { output: ProgrammaticOutput; usage: { inputTokens: number; cachedInputTokens: number; outputTokens: number } };
@@ -46,6 +47,8 @@ export type ProgrammaticPorts = {
   /** Julgamento ABSOLUTO de publicabilidade (5 camadas) sobre os quadros do vídeo final. */
   assess?(stage: string, prompt: string, images: readonly string[]): Promise<{ output: AssessOutput; usage: { inputTokens: number; cachedInputTokens: number; outputTokens: number } }>;
   respace?(audio: string, placements: readonly { from: number; to: number; at: number }[], total: number): Promise<{ audio: string }>;
+  /** AJUSTE DETERMINÍSTICO (11/12/2026): ajustes medidos de layout aplicados pela raiz do kit nos PRÓXIMOS renders. */
+  setFits?(fits: readonly LayoutFit[]): void;
   log?(message: string, data?: unknown): void;
   now?(): number;
 };
@@ -86,7 +89,7 @@ export function componentsUsed(files: readonly CompositionFile[]): { imports: st
 }
 
 export type ProgrammaticResult =
-  | { ok: true; video: string; narration?: Narration; copy: ProgrammaticOutput["copy"]; code: CompositionFile[]; rationale: string; direction?: ProgrammaticOutput["direction"]; components?: string[]; skillsApplied?: ProgrammaticOutput["skillsApplied"]; music?: ProgrammaticOutput["music"]; critique?: string; executed: ReturnType<typeof componentsUsed>; previews: string[]; storyboards: string[]; seconds: number; sceneTimes?: SceneTime[]; transitions: { dips: ContentDip[]; ok: boolean; measured: boolean; longestStill?: { at: number; seconds: number } }; review?: RenderReview; copyCheck: ReturnType<typeof copyNumbersCheck>; evaluation?: { assessment?: AssessOutput; publishable: boolean; minLayer: number; reasons: string[]; codeSha?: string }; musicSync?: MusicSync; sfx?: { at: number; kind: string }[]; sfxCues?: ProgrammaticOutput["sfx"]; corrections: { round: number; origin: string; problems: string[]; before: number; after: number; kept: boolean }[]; usage: ReturnType<typeof usageSummary>; calls: CallUsage[]; notes: string[] }
+  | { ok: true; video: string; narration?: Narration; copy: ProgrammaticOutput["copy"]; code: CompositionFile[]; rationale: string; direction?: ProgrammaticOutput["direction"]; components?: string[]; skillsApplied?: ProgrammaticOutput["skillsApplied"]; music?: ProgrammaticOutput["music"]; critique?: string; executed: ReturnType<typeof componentsUsed>; previews: string[]; storyboards: string[]; seconds: number; sceneTimes?: SceneTime[]; transitions: { dips: ContentDip[]; ok: boolean; measured: boolean; longestStill?: { at: number; seconds: number } }; review?: RenderReview; copyCheck: ReturnType<typeof copyNumbersCheck>; evaluation?: { assessment?: AssessOutput; publishable: boolean; minLayer: number; reasons: string[]; codeSha?: string }; musicSync?: MusicSync; sfx?: { at: number; kind: string }[]; sfxCues?: ProgrammaticOutput["sfx"]; fits?: LayoutFit[]; layoutFit?: { fixed: string[]; unresolved: string[]; renders: number }; corrections: { round: number; origin: string; problems: string[]; before: number; after: number; kept: boolean }[]; usage: ReturnType<typeof usageSummary>; calls: CallUsage[]; notes: string[] }
   | { ok: false; blocked: { stage: string; reason: string }; usage: ReturnType<typeof usageSummary>; calls: CallUsage[]; notes: string[]; storyboards: string[]; previews: string[] };
 
 export const SCENES_RE = /export const SCENES\s*=\s*(\d+)/;
@@ -313,12 +316,33 @@ export async function produceProgrammaticVideo(input: ProgrammaticBrief, ports: 
     const ctx = { seconds: brief.seconds, ...(narration ? { words: narration.words } : {}), sceneTimes, text: textCtx(brief, current.copy) };
     let best = { out: current, result: final.result, rv: reviewRender(final.result, ctx) };
     if (!best.rv.measured) notes.push("transições não medidas (sem brilho por quadro)");
+    // 6a) AJUSTE DETERMINÍSTICO (11/12/2026, sem IA) ANTES das correções pela IA: área segura, fonte mínima e contraste
+    // medidos no render se corrigem pelo código (escala/posição do grupo, cor). Não consome o orçamento de correções.
+    // Código novo (correção da IA, estúdio) renderiza sem os ajustes; a versão que fica leva os seus (bestFits).
+    let bestFits: LayoutFit[] = [];
+    let layoutFit: { fixed: string[]; unresolved: string[]; renders: number } | undefined;
+    if (ports.setFits) {
+      const brandInk = brief.brand.design?.ink;
+      const post = await fitPass({ scenes: sceneTimes, fits: [], ...(brandInk ? { brandInk } : {}), measure: async (f) => { ports.setFits!(f); const r = await ports.renderFinal(best.out.files, finalPlan()); return r.ok ? r : null; } }, best.result);
+      if (post.applied && post.result) {
+        const rv2 = reviewRender(post.result, ctx);
+        if ((rv2.review?.problems.length ?? 0) <= (best.rv.review?.problems.length ?? 0)) { best = { ...best, result: post.result, rv: rv2 }; bestFits = post.fits; notes.push(`ajuste determinístico (sem IA): ${post.before} → ${post.after} defeito(s) de layout — ${post.fixed.slice(0, 3).join("; ")}`.slice(0, 400)); }
+        else notes.push("ajuste determinístico descartado: a revisão medida piorou");
+      }
+      for (const u of post.unresolved.filter((x) => !/layout não medido/.test(x))) notes.push(`diagnóstico do ajuste (sem IA): ${u}`.slice(0, 240));
+      layoutFit = { fixed: bestFits.length ? post.fixed : [], unresolved: post.unresolved, renders: post.renders };
+      ports.setFits(bestFits);
+      await record("ajuste-deterministico", { applied: bestFits.length > 0, fits: bestFits, fixed: post.fixed, unresolved: post.unresolved, before: post.before, after: post.after });
+    }
+    const withFits = (f: readonly LayoutFit[]) => ports.setFits?.(f);
     const maxMeasured = Math.min(PROGRAMMATIC_BUDGET.corrections, options.measuredCorrections ?? 1);
     for (let round = 1; round <= maxMeasured && (best.rv.review?.problems.length ?? 0) > 0 && spent() < PROGRAMMATIC_BUDGET.inputTokens; round += 1) {
       const problems = best.rv.review!.problems;
       const fixed = keepVoice(await ask(`correcao-${round}`, correctionPrompt(brief, codeOf(best.out.files), problems, round, "medição do vídeo renderizado"), images(), "correction", { problems }));
       const st = checkComposition(fixed.files);
+      withFits([]);
       const again = st.ok ? await ports.renderFinal(fixed.files, finalPlan()) : ({ ok: false, error: st.issues.join("; "), kind: "code" } as RenderFailure);
+      withFits(bestFits);
       if (!again.ok) { corrections.push({ round, origin: "medição", problems, before: problems.length, after: problems.length, kept: false }); notes.push(`correção ${round} não executou: ${again.error.slice(0, 160)}`); adopt(best.out); continue; }
       const rv2 = reviewRender(again, ctx);
       const after = rv2.review?.problems.length ?? Infinity;
@@ -326,7 +350,9 @@ export async function produceProgrammaticVideo(input: ProgrammaticBrief, ports: 
       // Menos alertas não basta: o juiz compara as prévias (mesmos quadros) e veta uma versão visualmente pior.
       if (kept && ports.judge) {
         const a = await ports.renderPreview(best.out.files, frames, `previa-antes-${round}`, timing);
+        withFits([]);
         const b = a.ok ? await ports.renderPreview(fixed.files, frames, `previa-correcao-${round}`, timing) : a;
+        withFits(bestFits);
         if (a.ok && b.ok) {
           const verdict = await judge(`juiz-correcao-${round}`, `depois = correção dos problemas medidos: ${problems.slice(0, 3).join("; ")}`, a.sheet, b.sheet);
           if (verdict?.better === "antes") { kept = false; notes.push(`juiz vetou a correção ${round}: ${verdict.reason.slice(0, 160)}`); }
@@ -334,7 +360,7 @@ export async function produceProgrammaticVideo(input: ProgrammaticBrief, ports: 
       }
       corrections.push({ round, origin: "medição", problems, before: problems.length, after, kept });
       await record(`correcao-${round}-resultado`, { before: problems, after: rv2.review?.problems ?? [], kept });
-      if (kept) best = { out: fixed, result: again, rv: rv2 };
+      if (kept) { best = { out: fixed, result: again, rv: rv2 }; bestFits = []; withFits(bestFits); }
       else notes.push(`correção ${round} não reduziu os problemas medidos (${problems.length} → ${after}); mantida a melhor versão`);
       adopt(best.out);
     }
@@ -387,7 +413,9 @@ export async function produceProgrammaticVideo(input: ProgrammaticBrief, ports: 
           else notes.push(`estúdio não corrigiu o julgamento (${String(st?.reason ?? "prévia-base falhou").slice(0, 120)})`);
         }
         if (!viaStudio) fixed = keepVoice(await ask(`correcao-${corrections.length + 1}`, correctionPrompt(brief, codeOf(best.out.files), issues, corrections.length + 1, "julgamento absoluto de publicabilidade"), fam ? [...lastAssessSheets] : images(), "correction", { problems: issues }));
+        withFits([]);
         const again = fixed && checkComposition(fixed.files).ok ? await ports.renderFinal(fixed.files, finalPlan()) : ({ ok: false, error: "análise estática", kind: "code" } as RenderFailure);
+        if (!again.ok || !fixed) withFits(bestFits);
         if (again.ok && fixed) {
           const rv2 = reviewRender(again, ctx);
           // Defeito MEDIDO grave reprova sozinho: se a correção não o reduziu, o 2º julgamento não mudaria o veredito.
@@ -398,7 +426,9 @@ export async function produceProgrammaticVideo(input: ProgrammaticBrief, ports: 
           const e2 = { ...(a2 ? { assessment: a2 } : {}), ...publishable(a2, blocking(rv2)) };
           const better = (e2.publishable && !evaluation.publishable) || (e2.minLayer > evaluation.minLayer && blocking(rv2).length <= blocking(best.rv).length);
           corrections.push({ round: corrections.length + 1, origin: "julgamento absoluto", problems: issues, before: evaluation.reasons.length, after: e2.reasons.length, kept: better });
-          if (better) { best = { out: fixed, result: again, rv: rv2 }; evaluation = e2; } else notes.push(`correção pelo julgamento absoluto não melhorou (mín. ${evaluation.minLayer} → ${e2.minLayer}); mantida a anterior`);
+          if (better) { best = { out: fixed, result: again, rv: rv2 }; evaluation = e2; bestFits = []; }
+          withFits(bestFits);
+          if (!better) notes.push(`correção pelo julgamento absoluto não melhorou (mín. ${evaluation.minLayer} → ${e2.minLayer}); mantida a anterior`);
         }
       }
       notes.push(`publicabilidade: ${evaluation.publishable ? "PUBLICÁVEL" : "NÃO publicável"} (menor camada ${evaluation.minLayer})${evaluation.reasons.length ? ` — ${evaluation.reasons.slice(0, 3).join("; ")}` : ""}`);
@@ -411,7 +441,7 @@ export async function produceProgrammaticVideo(input: ProgrammaticBrief, ports: 
     const executed = componentsUsed(out.files);
     const sfx = fam && plan ? plan.scenes.flatMap((sc, i) => (sc.sfx && sceneTimes[i] ? [{ at: +Math.max(0, sceneTimes[i]!.start - (sc.sfx === "riser" ? 0.9 : sc.sfx.startsWith("whoosh") ? 0.15 : 0)).toFixed(3), kind: sc.sfx }] : [])).slice(0, 6) : [];
     await record("final", { code: out.files, direction: out.direction, components: out.components, executed, skillsApplied: out.skillsApplied, music: out.music, review: best.rv.review, corrections, notes });
-    return { ok: true, video: best.result.video, narration, copy: out.copy, code: out.files, rationale: out.rationale, direction: out.direction ?? out1.direction, components: out.components, skillsApplied: out.skillsApplied, music: out.music ?? out1.music, critique: out.critique, executed, previews, storyboards: previews, seconds: brief.seconds, sceneTimes, transitions: { dips: best.rv.dips, ok: best.rv.measured && best.rv.dips.length === 0, measured: best.rv.measured, ...(still ? { longestStill: still } : {}) }, ...(best.rv.review ? { review: best.rv.review } : {}), copyCheck, corrections, ...(evaluation ? { evaluation } : {}), ...(musicSync ? { musicSync } : {}), ...(sfx.length ? { sfx } : {}), ...((out.sfx ?? out1.sfx)?.length ? { sfxCues: out.sfx ?? out1.sfx } : {}), usage: usageSummary(calls, brief), calls, notes };
+    return { ok: true, video: best.result.video, narration, copy: out.copy, code: out.files, rationale: out.rationale, direction: out.direction ?? out1.direction, components: out.components, skillsApplied: out.skillsApplied, music: out.music ?? out1.music, critique: out.critique, executed, previews, storyboards: previews, seconds: brief.seconds, sceneTimes, transitions: { dips: best.rv.dips, ok: best.rv.measured && best.rv.dips.length === 0, measured: best.rv.measured, ...(still ? { longestStill: still } : {}) }, ...(best.rv.review ? { review: best.rv.review } : {}), copyCheck, corrections, ...(evaluation ? { evaluation } : {}), ...(musicSync ? { musicSync } : {}), ...(sfx.length ? { sfx } : {}), ...((out.sfx ?? out1.sfx)?.length ? { sfxCues: out.sfx ?? out1.sfx } : {}), fits: bestFits, ...(layoutFit ? { layoutFit } : {}), usage: usageSummary(calls, brief), calls, notes };
   } catch (e) {
     if (e instanceof Blocked) return { ok: false, blocked: { stage: e.stage, reason: e.message }, usage: usageSummary(calls, brief), calls, notes, storyboards: previews, previews };
     throw e;

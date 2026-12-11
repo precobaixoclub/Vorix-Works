@@ -4,6 +4,7 @@ import { isAbsolute, join, relative, sep } from "node:path";
 import { addToReviewQueue, reviewSkipIds } from "./creative-pipeline.mjs";
 import { parseCodexEvents } from "./codex-events.mjs";
 import { claudeAsk } from "./claude-ask.mjs";
+import { loadBrandVoice } from "./brand-voice.mjs";
 import { photoStores, researchFacts as researchFactsShared } from "./editorial-research.mjs";
 import { STUDIO_CALLS } from "./programmatic-studio.mjs";
 import { runKindOf, usageRows, videoUsageFrom } from "./usage-registry.mjs";
@@ -420,7 +421,11 @@ async function runProgrammatic({ jobDir, workspaceId, selection, idea, materials
   const narration = audioSettings.narration !== "off";
   // Voz automática pela marca/ideia (mesma regra do domínio): Alex para tom técnico/direto, Dora como padrão.
   const tone = `${selection.profile?.identity?.toneOfVoice ?? selection.brandStyle?.tone ?? ""}`.toLowerCase();
-  const voice = audioSettings.voice !== "auto" ? audioSettings.voice : /(tecnolog|direto|técnic|gestão)/.test(tone) ? "pm_alex" : "pf_dora";
+  // VOZ DA EMPRESA (11/12/2026): registro próprio por workspace (timbre autorizado, estilo, ritmo, expressividade). Sem
+  // registro = regra padrão; registro inválido ou referência alterada = a produção para (nunca outra voz em silêncio).
+  const voiceProfile = narration ? await loadBrandVoice(workspaceId) : undefined;
+  const voice = audioSettings.voice !== "auto" ? audioSettings.voice : voiceProfile ? (voiceProfile.gender === "f" ? "pf_dora" : "pm_alex") : /(tecnolog|direto|técnic|gestão)/.test(tone) ? "pm_alex" : "pf_dora";
+  if (voiceProfile) operations.push({ step: "voz da empresa", outcome: `referência ${voiceProfile.reference.sha256.slice(0, 12)}`, detail: `ritmo-referência ${voiceProfile.pace.syllablesPerSecond} síl/s, pausas ${Math.round(voiceProfile.pace.pauseShare * 100)}%, expressividade ${voiceProfile.cfg}, até ${voiceProfile.maxTakes} tomada(s)` });
   let music = audioSettings.music ?? { mode: "auto" };
   if (music.mode === "upload") {
     const track = (selection.clientMusic ?? []).find((t) => t.id === music.clientTrackId);
@@ -530,7 +535,7 @@ async function runProgrammatic({ jobDir, workspaceId, selection, idea, materials
   // MODO TERMINAL (04/12/2026, pedido do cliente): no somente aprovação com o estúdio, o Claude faz, assiste e corrige no
   // próprio estúdio e o vídeo vai para a pessoa — sem avaliação/juiz por cima. Só o controle TÉCNICO do worker bloqueia.
   const terminalMode = studioOn && mode === "approval";
-  const result = await host.produceIdeaVideo({ jobDir: work, brief, materials: local, ask, judge, ...(terminalMode ? {} : { assess }), voice, log: log2, measuredCorrections: terminalMode ? 0 : 1, referenceImages, ...(studioOn ? { assessCorrection: false } : {}) });
+  const result = await host.produceIdeaVideo({ jobDir: work, brief, materials: local, ask, judge, ...(terminalMode ? {} : { assess }), voice, ...(voiceProfile ? { voiceProfile } : {}), log: log2, measuredCorrections: terminalMode ? 0 : 1, referenceImages, ...(studioOn ? { assessCorrection: false } : {}) });
   if (!result.ok) return { status: { status: "failed", error: `programático bloqueado em ${result.blocked.stage}: ${result.blocked.reason}`.slice(0, 600) } };
   // 3) MÚSICA: a escolha da IA (biblioteca) quando o cliente deixou automático; a do cliente sempre prevalece.
   const decided = briefing.resolveMusic(music, result.music, selection.musicCatalog ?? []);
@@ -812,7 +817,9 @@ async function redoProgrammatic({ job, jobDir, workspaceId, previous, operations
   const previousMp4 = join(jobDir, "anterior.mp4");
   await writeFile(previousMp4, Buffer.from(mp4.files[0].data, "base64"));
   const work = join(jobDir, "programatico");
-  const result = await host.redoIdeaVideo({ jobDir: work, brief: prev.brief, materials: local, ask: programmaticAsk(jobDir, operations, programmaticSchema), previous: prev, previousMp4, reason: job.reason, log: (m, d) => log({ workspace: workspaceId, step: `refação programática: ${m}`, detail: d ? JSON.stringify(d).slice(0, 300) : undefined }) });
+  // A refação usa a MESMA voz da empresa (registro por workspace) se precisar regravar a locução.
+  const voiceProfile = prev.narration ? await loadBrandVoice(workspaceId) : undefined;
+  const result = await host.redoIdeaVideo({ jobDir: work, brief: prev.brief, materials: local, ask: programmaticAsk(jobDir, operations, programmaticSchema), previous: prev, previousMp4, reason: job.reason, ...(voiceProfile ? { voiceProfile } : {}), log: (m, d) => log({ workspace: workspaceId, step: `refação programática: ${m}`, detail: d ? JSON.stringify(d).slice(0, 300) : undefined }) });
   operations.push({ step: "refação programática", outcome: result.ok ? result.kind : "blocked", detail: (result.ok ? result.steps.join("; ") : `${result.blocked.stage}: ${result.blocked.reason}`).slice(0, 300) });
   if (!result.ok) throw new Error(`refação programática bloqueada em ${result.blocked.stage}: ${result.blocked.reason}`);
   const packaged = await host.packageForQueue(work, result);

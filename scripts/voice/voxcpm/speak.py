@@ -1,5 +1,6 @@
 # Locução VoxCPM2 (texto inteiro por tomada = prosódia contínua). Entrada /job/in.json:
-# {"text": "...", "voice": "pm_alex|pf_dora|...", "seeds": [51, 13], "steps": 12, "reference": "/job/ref.wav"?}.
+# {"text": "...", "voice": "pm_alex|pf_dora|...", "seeds": [51, 13], "steps": 12, "reference": "/job/ref.wav"?,
+#  "style": "(...)"?, "cfg": 2.0?}  — style/cfg = voz POR EMPRESA (registro brand-voices); ausentes = padrão do motor.
 # Saída /out/voice-<seed>.wav + JSON.
 # fp32 (03/12/2026): o processador virtual do servidor só tem AVX2 (sem bf16 nativo) — em fp32 a geração ficou 2,3x
 # mais rápida com o mesmo modelo (precisão igual ou maior). O modelo carrega UMA vez para todas as tomadas.
@@ -45,16 +46,23 @@ def main():
     if reference and not os.path.exists(reference):
         print(json.dumps({"ok": False, "error": f"voz de referência não encontrada: {reference}"})); return
     extra = {"reference_wav_path": reference} if reference else {}
+    # ESTILO E EXPRESSIVIDADE DA EMPRESA (11/12/2026): interpretação própria de cada marca; sem registro = padrão do motor.
+    style = str(job.get("style") or "").strip()[:600]
+    prefix = (style if style.startswith("(") else f"({style})") if style else STYLE[gender]
+    try:
+        cfg = min(3.0, max(1.5, float(job.get("cfg", 2.0))))
+    except (TypeError, ValueError):
+        cfg = 2.0
     takes = []
     for seed in seeds:
         torch.manual_seed(seed)
         t1 = time.time()
-        wav = model.generate(text=STYLE[gender] + text, cfg_value=2.0, inference_timesteps=int(job.get("steps", 12)), **extra)
+        wav = model.generate(text=prefix + text, cfg_value=cfg, inference_timesteps=int(job.get("steps", 12)), **extra)
         sr = model.tts_model.sample_rate
         name = f"voice-{seed}.wav"
         sf.write(f"/out/{name}", wav, sr)
         takes.append({"file": name, "seed": seed, "seconds": round(len(wav) / sr, 3), "genS": round(time.time() - t1, 1)})
-    print(json.dumps({"ok": True, "engine": "voxcpm2", "dtype": job.get("dtype", "float32"), "gender": gender, "reference": bool(reference), "loadS": round(load, 1), "takes": takes}))
+    print(json.dumps({"ok": True, "engine": "voxcpm2", "dtype": job.get("dtype", "float32"), "gender": gender, "reference": bool(reference), "style": bool(style), "cfg": cfg, "loadS": round(load, 1), "takes": takes}))
 
 if __name__ == "__main__":
     main()

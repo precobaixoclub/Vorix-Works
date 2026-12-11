@@ -4,19 +4,23 @@
  * - música (trocar, tirar, volume)  → só o fechamento de áudio (sem IA, sem render);
  * - voz (outra voz, sem narração)   → nova locução; tempos das cenas reajustados no código SEM IA (SCENE_TIMES) e render
  *                                      só se os tempos mudarem além da tolerância; sem narração → só fechamento;
- * - texto / cena / composição / ritmo → 1 chamada de IA que muda SÓ o pedido + render + revisão medida.
+ * - texto / cena / composição / ritmo → 1 chamada de IA que muda SÓ o pedido + render + revisão medida;
+ * - defeito MEDIDO de layout (área segura, texto pequeno, contraste, cortado) → AJUSTE DETERMINÍSTICO sem IA (layout-fit):
+ *   mede numa prévia, ajusta, confere ANTES do render completo; sem solução = diagnóstico para a pessoa (sem gastar IA).
+ * Em toda refação que renderiza, a mesma verificação roda antes do render completo e uma vez depois dele (sem IA).
  * Orçamento próprio (menor que a produção). Histórico e versionamento ficam com a fila (nova versão, a anterior fica).
  */
 import { animationPrompt, copyNumbersCheck, lastSpoken, PROGRAMMATIC_BUDGET, sceneTimesFromSpeech, spokenNumbers, usageSummary, type CallUsage, type ProgrammaticBrief, type ProgrammaticOutput } from "./programmatic-brief.js";
 import { checkComposition, type CompositionFile } from "./composition-check.js";
 import { reviewRender, studioCall, type FinalRender, type Narration, type ProgrammaticPorts, type RenderFailure, type RenderReview, type SceneTime } from "./programmatic-production.js";
 import type { ContentDip } from "./transition-check.js";
+import { fitPass, gridFrames, type LayoutFit } from "./layout-fit.js";
 
 export const REDO_BUDGET = { creativeCalls: 1, compileFixes: 1, inputTokens: 120_000 } as const;
 /** Diferença máxima entre os tempos de cena antigos e os novos para manter o render (s). */
 export const RETIME_TOLERANCE = 0.3;
 
-export type RedoTarget = "music" | "voice" | "text" | "scene" | "composition" | "pace";
+export type RedoTarget = "music" | "voice" | "text" | "scene" | "composition" | "pace" | "fit";
 export type MusicChange = { mode?: "none" | "auto" | "library"; mood?: "elegant" | "pop" | "cinematic"; gainDeltaDb?: number };
 export type VoiceChange = { voice?: string; off?: boolean; /** Regravar com a MESMA voz (pronúncia, preço lido errado). */ rerecord?: boolean };
 export type RedoClassification = { targets: RedoTarget[]; scenes: number[]; music?: MusicChange; voice?: VoiceChange; matched: string[] };
@@ -26,7 +30,13 @@ const ORDINALS: Record<string, number> = { primeira: 1, segunda: 2, terceira: 3,
 
 /** Interpreta o motivo (regras explícitas e auditáveis; o que não casar vira ajuste de composição pela IA). */
 export function classifyRedo(reason: string, sceneCount = 6): RedoClassification {
-  const t = plain(reason);
+  const full = plain(reason);
+  // DEFEITO MEDIDO DE LAYOUT (11/12/2026): frases do controle técnico (área segura, zona da interface, texto pequeno,
+  // contraste, fora do quadro) se resolvem pelo código, sem IA. Saem do texto antes das demais regras.
+  // O sujeito ("o texto", "a letra", "o preço") vai junto: é o defeito medido, não um pedido de mudar o texto.
+  const FIT_RE = /((?:(?:o|os|a|as) )?(?:texto|letra|fonte|titulo|preco|valor|rotulo|legenda)s? (?:(?:esta|estao|ficou|ficaram|saiu|sairam|muito|bem|meio|na|no|da|do) ){0,3}(?:pequen\w*|ilegive\w*|miud\w*|cortad\w*|sobrepost\w*|fora da area segura|fora da area|fora do quadro)|(?:fora da |na )?area segura|zonas? (?:da|de) (?:interface|tela|instagram|tiktok|reels|botoes)|coluna de botoes|pouco contraste|sem contraste|contraste\w*(?: baixo| fraco)?)/g;
+  const fitHits = [...full.matchAll(FIT_RE)].map((m) => m[0]);
+  const t = full.replace(FIT_RE, " ");
   const targets = new Set<RedoTarget>(), matched: string[] = [];
   const hit = (target: RedoTarget, re: RegExp) => { const m = re.exec(t); if (m) { targets.add(target); matched.push(`${target}: "${m[0]}"`); } return Boolean(m); };
   let music: MusicChange | undefined, voice: VoiceChange | undefined;
@@ -51,6 +61,7 @@ export function classifyRedo(reason: string, sceneCount = 6): RedoClassification
   hit("text", /\b(texto|frase|escrit\w*|titulo|palavra|cta|chamada|ortograf\w*|portugues|troca\w* (?!(?:a |o |de )?(?:voz|musica|trilha|narra|locu))\S.{0,40} por|mud\w* (?!(?:a |o |de )?(?:voz|musica|trilha|narra|locu))\S.{0,30} para)\b/);
   hit("composition", /\b(composi\w*|layout|enquadr\w*|tamanho|pequen\w*|grande|cor|cores|fundo|posi\w*|centraliz\w*|vazi\w*|logo|imagem|foto|produto|tela)\b/);
   hit("pace", /\b(ritmo|rapid\w*|devagar|lent\w*|longo|curto|demor\w*|corrid\w*|aceler\w*)\b/);
+  if (fitHits.length) { targets.add("fit"); matched.push(`fit: ${fitHits.slice(0, 3).map((h) => `"${h}"`).join(", ")}`); }
   const scenes = new Set<number>();
   for (const m of t.matchAll(/cena\s*(\d)/g)) scenes.add(Number(m[1]));
   for (const [w, n] of Object.entries(ORDINALS)) if (new RegExp(`\\b${w}\\s+cena\\b`).test(t)) scenes.add(n);
@@ -64,11 +75,13 @@ export function classifyRedo(reason: string, sceneCount = 6): RedoClassification
   return { targets: [...targets], scenes: [...scenes].filter((n) => n >= 1 && n <= sceneCount).sort(), ...(music ? { music } : {}), ...(voice ? { voice } : {}), matched };
 }
 
-export type RedoPlan = { aiEdit: boolean; narrate: boolean; finishOnly: boolean; reuse: string[]; unclear?: string };
+export type RedoPlan = { aiEdit: boolean; narrate: boolean; finishOnly: boolean; reuse: string[]; unclear?: string; /** Só ajuste determinístico de layout (sem IA). */ fitOnly?: boolean };
 export function planRedo(c: RedoClassification): RedoPlan {
   const onlyAudio = c.targets.every((x) => x === "music" || x === "voice");
   if (onlyAudio && c.targets.includes("voice") && !c.voice?.voice && !c.voice?.off && !c.voice?.rerecord) return { aiEdit: false, narrate: false, finishOnly: false, reuse: [], unclear: "pedido sobre a voz sem dizer qual mudança (outra voz? sem narração?): vai para a pessoa decidir" };
   if (onlyAudio && c.targets.includes("music") && !c.music?.mode && c.music?.gainDeltaDb === undefined && !c.targets.includes("voice")) return { aiEdit: false, narrate: false, finishOnly: false, reuse: [], unclear: "pedido sobre a música sem dizer qual mudança (outra? mais baixa? sem música?): vai para a pessoa decidir" };
+  // Só defeito medido de layout (com ou sem a cena indicada): ajuste determinístico, sem IA, reaproveitando todo o resto.
+  if (c.targets.includes("fit") && c.targets.every((x) => x === "fit" || x === "scene")) return { aiEdit: false, narrate: false, finishOnly: false, fitOnly: true, reuse: ["materiais preparados", "código da composição", "locução", "decisões criativas"] };
   const aiEdit = c.targets.some((x) => x === "text" || x === "scene" || x === "composition" || x === "pace");
   const narrate = !aiEdit && c.targets.includes("voice") && !c.voice?.off && Boolean(c.voice?.voice || c.voice?.rerecord);
   const finishOnly = !aiEdit && !narrate;
@@ -107,10 +120,10 @@ ${code}`;
 export type RedoInput = {
   brief: ProgrammaticBrief;
   reason: string;
-  prev: { files: CompositionFile[]; copy: ProgrammaticOutput["copy"]; narration?: Narration; sceneTimes?: SceneTime[]; seconds: number; video?: string; voice?: string };
+  prev: { files: CompositionFile[]; copy: ProgrammaticOutput["copy"]; narration?: Narration; sceneTimes?: SceneTime[]; seconds: number; video?: string; voice?: string; fits?: LayoutFit[] };
 };
 export type RedoResult =
-  | { ok: true; classification: RedoClassification; plan: RedoPlan; kind: "finish-only" | "rerender"; video?: string; narration?: Narration; voice?: string; narrationOff?: boolean; music?: MusicChange; code: CompositionFile[]; copy: ProgrammaticOutput["copy"]; sceneTimes?: SceneTime[]; seconds: number; transitions?: { dips: ContentDip[]; measured: boolean }; review?: RenderReview; copyCheck?: ReturnType<typeof copyNumbersCheck>; usage: ReturnType<typeof usageSummary>; calls: CallUsage[]; notes: string[]; steps: string[] }
+  | { ok: true; classification: RedoClassification; plan: RedoPlan; kind: "finish-only" | "rerender"; video?: string; narration?: Narration; voice?: string; narrationOff?: boolean; music?: MusicChange; code: CompositionFile[]; copy: ProgrammaticOutput["copy"]; sceneTimes?: SceneTime[]; seconds: number; fits: LayoutFit[]; layoutFit?: { fixed: string[]; unresolved: string[]; renders: number }; transitions?: { dips: ContentDip[]; measured: boolean }; review?: RenderReview; copyCheck?: ReturnType<typeof copyNumbersCheck>; usage: ReturnType<typeof usageSummary>; calls: CallUsage[]; notes: string[]; steps: string[] }
   | { ok: false; classification: RedoClassification; blocked: { stage: string; reason: string }; usage: ReturnType<typeof usageSummary>; calls: CallUsage[]; notes: string[]; steps: string[] };
 
 export async function redoProgrammaticVideo(input: RedoInput, ports: ProgrammaticPorts & { narrateWith?(voices: readonly string[], voice: string): ReturnType<NonNullable<ProgrammaticPorts["narrate"]>> }): Promise<RedoResult> {
@@ -133,15 +146,39 @@ export async function redoProgrammaticVideo(input: RedoInput, ports: Programmati
     calls.push({ stage, ms: now() - t0, ...r.usage });
     return r.output;
   };
+  // Ajustes medidos da versão anterior continuam valendo enquanto o código for o mesmo.
+  let fits: LayoutFit[] = [...(prev.fits ?? [])];
+  ports.setFits?.(fits);
+  const fitLog = { fixed: [] as string[], unresolved: [] as string[], renders: 0 };
+  const brandInk = brief.brand.design?.ink;
   const music = classification.music;
   const narrationOff = Boolean(classification.voice?.off);
   // 1) Só fechamento: música, volume ou tirar a narração → mesmo render, mesma locução (sem IA, sem render).
   if (plan.finishOnly) {
     steps.push("refeito: só o fechamento de áudio");
-    return { ok: true, classification, plan, kind: "finish-only", ...(prev.video ? { video: prev.video } : {}), ...(prev.narration && !narrationOff ? { narration: prev.narration } : {}), ...(narrationOff ? { narrationOff } : {}), ...(music ? { music } : {}), code: prev.files, copy: prev.copy, ...(prev.sceneTimes ? { sceneTimes: prev.sceneTimes } : {}), seconds: prev.seconds, usage: usageSummary(calls), calls, notes, steps };
+    return { ok: true, classification, plan, kind: "finish-only", ...(prev.video ? { video: prev.video } : {}), ...(prev.narration && !narrationOff ? { narration: prev.narration } : {}), ...(narrationOff ? { narrationOff } : {}), ...(music ? { music } : {}), code: prev.files, copy: prev.copy, ...(prev.sceneTimes ? { sceneTimes: prev.sceneTimes } : {}), seconds: prev.seconds, fits, usage: usageSummary(calls), calls, notes, steps };
   }
   let files = prev.files, copy = prev.copy, narration = prev.narration, sceneTimes = prev.sceneTimes, seconds = prev.seconds;
   const voice = classification.voice?.voice ?? prev.voice;
+  const spans = () => (sceneTimes?.length ? sceneTimes : [{ start: 0, end: seconds }]);
+  let checkN = 0;
+  // VERIFICAÇÃO ANTES DO RENDER COMPLETO (sem IA): prévia em grade de 0,5 s com o layout medido → ajuste → confere.
+  const preCheck = async () => {
+    if (!ports.setFits) return undefined;
+    const timing = sceneTimes ? { times: sceneTimes, seconds } : undefined;
+    const r = await fitPass({ scenes: spans(), fits, ...(brandInk ? { brandInk } : {}), measure: async (f) => { ports.setFits!(f); const pv = await ports.renderPreview(files, gridFrames(seconds), `verificacao-${++checkN}`, timing); return pv.ok ? pv : null; } });
+    fits = r.fits; ports.setFits(fits);
+    fitLog.renders += r.renders; fitLog.fixed.push(...r.fixed); fitLog.unresolved = r.unresolved;
+    if (r.applied) steps.push(`ajuste determinístico antes do render (sem IA): ${r.before} → ${r.after} defeito(s) medido(s)`);
+    return r;
+  };
+  // 1b) SÓ DEFEITO MEDIDO DE LAYOUT: nenhuma chamada de IA. Sem solução geométrica = diagnóstico para a pessoa decidir.
+  if (plan.fitOnly) {
+    if (!ports.setFits) return blocked("ajuste", "ajuste determinístico indisponível neste motor (sem gastar IA)");
+    const r = await preCheck();
+    if (!r?.applied) return blocked("ajuste", `diagnóstico sem IA — ${r && r.before === 0 ? "nenhum defeito de layout medido na prévia (área segura, fonte mínima, contraste): o pedido precisa de outra mudança" : (r?.unresolved ?? []).slice(0, 4).join("; ") || "sem ajuste possível"}. Nenhuma chamada de IA foi feita; uma edição pela IA depende da sua decisão.`.slice(0, 900));
+    steps.push("refeito: só o ajuste geométrico/contraste medido (código, locução e criação reaproveitados)");
+  }
   // 2) Edição pela IA (texto/cena/composição/ritmo): 1 chamada, muda só o pedido.
   if (plan.aiEdit) {
     const out = await ask("refacao", redoPrompt(brief, { files, copy, ...(sceneTimes ? { sceneTimes } : {}) }, input.reason, classification), [], "creative");
@@ -149,6 +186,8 @@ export async function redoProgrammaticVideo(input: RedoInput, ports: Programmati
     const st = checkComposition(out.files);
     if (!st.ok) return blocked("refacao", `ANÁLISE ESTÁTICA recusou: ${st.issues.join("; ")}`);
     files = out.files; copy = out.copy;
+    // Código novo: ajustes medidos sobre o código anterior deixam de valer (a verificação mede de novo).
+    fits = []; ports.setFits?.(fits);
     steps.push("refeito: edição dirigida pela IA (1 chamada)");
   }
   // 3) Locução: grava de novo só se a fala mudou ou a voz mudou.
@@ -168,7 +207,7 @@ export async function redoProgrammaticVideo(input: RedoInput, ports: Programmati
     const speechFits = lastSpoken(n) + 0.6 <= seconds;
     if (!plan.aiEdit && shift <= RETIME_TOLERANCE && Math.abs(total - seconds) <= RETIME_TOLERANCE && speechFits) {
       steps.push("tempos dentro da tolerância: render visual reaproveitado");
-      return { ok: true, classification, plan, kind: "finish-only", ...(prev.video ? { video: prev.video } : {}), narration, ...(voice ? { voice } : {}), ...(music ? { music } : {}), code: files, copy, ...(sceneTimes ? { sceneTimes } : {}), seconds, usage: usageSummary(calls), calls, notes, steps };
+      return { ok: true, classification, plan, kind: "finish-only", ...(prev.video ? { video: prev.video } : {}), narration, ...(voice ? { voice } : {}), ...(music ? { music } : {}), code: files, copy, ...(sceneTimes ? { sceneTimes } : {}), seconds, fits, usage: usageSummary(calls), calls, notes, steps };
     }
     const retimed = retimeCode(files, times, total);
     if (retimed) { files = retimed; steps.push("tempos reajustados no código sem IA (SCENE_TIMES)"); }
@@ -188,21 +227,32 @@ export async function redoProgrammaticVideo(input: RedoInput, ports: Programmati
     const sc = studioCall("estudio-refacao", studio?.usage, now() - tStudio);
     if (sc) calls.push(sc);
     if (studio?.ok && studio.files?.length && checkComposition(studio.files).ok) {
-      files = studio.files;
+      files = studio.files; fits = []; ports.setFits?.(fits);
       steps.push(`estúdio do Claude: ${studio.renders ?? "?"} prévia(s) — ${String(studio.summary ?? "").slice(0, 200)}`);
     } else notes.push(`estúdio sem resultado aproveitável (${String(studio?.reason ?? (base.ok ? "composição inválida" : "prévia-base falhou")).slice(0, 160)}): segue a edição da IA`);
   }
-  // 4) Render final isolado + revisão medida (uma correção de compilação, se precisar).
+  // 4) Verificação medida antes do render completo (o caminho só-ajuste já verificou), render final isolado + revisão
+  // medida (uma correção de compilação, se precisar) + UMA rodada determinística depois do render, se ainda houver defeito.
+  if (!plan.fitOnly && checkComposition(files).ok) await preCheck();
   let rendered = checkComposition(files).ok ? await ports.renderFinal(files, { seconds, ...(sceneTimes ? { sceneTimes } : {}) }) : ({ ok: false, error: "análise estática", kind: "code" } as RenderFailure);
   if (!rendered.ok && rendered.kind === "code") {
     const out = await ask("refacao-compilacao", `${redoPrompt(brief, { files, copy, ...(sceneTimes ? { sceneTimes } : {}) }, input.reason, classification)}\n\nSEU CÓDIGO NÃO EXECUTOU. Corrija só o necessário.\n${rendered.error.slice(0, 3000)}`, [], "fix");
-    if (out && checkComposition(out.files).ok) { files = out.files; rendered = await ports.renderFinal(files, { seconds, ...(sceneTimes ? { sceneTimes } : {}) }); }
+    if (out && checkComposition(out.files).ok) { files = out.files; fits = []; ports.setFits?.(fits); rendered = await ports.renderFinal(files, { seconds, ...(sceneTimes ? { sceneTimes } : {}) }); }
   }
   if (!rendered.ok) return blocked("render", rendered.error.slice(0, 300));
+  if (ports.setFits) {
+    const finalPlan = { seconds, ...(sceneTimes ? { sceneTimes } : {}) };
+    const post = await fitPass({ scenes: spans(), fits, ...(brandInk ? { brandInk } : {}), measure: async (f) => { ports.setFits!(f); const r = await ports.renderFinal(files, finalPlan); return r.ok ? r : null; } }, rendered);
+    fits = post.fits; ports.setFits(fits);
+    fitLog.renders += post.renders; fitLog.fixed.push(...post.fixed);
+    if (post.applied && post.result) { rendered = post.result; steps.push(`ajuste determinístico depois do render (sem IA): ${post.before} → ${post.after} defeito(s)`); }
+    fitLog.unresolved = post.unresolved;
+    for (const u of post.unresolved.filter((x) => !/layout não medido/.test(x))) notes.push(`diagnóstico (sem IA): ${u}`.slice(0, 240));
+  }
   const rv = reviewRender(rendered as FinalRender, { seconds, ...(narration ? { words: narration.words } : {}), ...(sceneTimes ? { sceneTimes } : {}) });
   for (const x of rv.review?.problems ?? []) notes.push(`medido: ${x}`);
   steps.push("render visual refeito no contêiner isolado");
-  return { ok: true, classification, plan, kind: "rerender", video: rendered.video, ...(narration && !narrationOff ? { narration } : {}), ...(voice ? { voice } : {}), ...(narrationOff ? { narrationOff } : {}), ...(music ? { music } : {}), code: files, copy, ...(sceneTimes ? { sceneTimes } : {}), seconds, transitions: { dips: rv.dips, measured: rv.measured }, ...(rv.review ? { review: rv.review } : {}), copyCheck: copyNumbersCheck(copy, brief.facts), usage: usageSummary(calls), calls, notes, steps };
+  return { ok: true, classification, plan, kind: "rerender", video: rendered.video, ...(narration && !narrationOff ? { narration } : {}), ...(voice ? { voice } : {}), ...(narrationOff ? { narrationOff } : {}), ...(music ? { music } : {}), code: files, copy, ...(sceneTimes ? { sceneTimes } : {}), seconds, fits, ...(fitLog.renders ? { layoutFit: fitLog } : {}), transitions: { dips: rv.dips, measured: rv.measured }, ...(rv.review ? { review: rv.review } : {}), copyCheck: copyNumbersCheck(copy, brief.facts), usage: usageSummary(calls), calls, notes, steps };
 }
 
 export { PROGRAMMATIC_BUDGET };

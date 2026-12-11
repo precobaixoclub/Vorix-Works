@@ -8,7 +8,9 @@
 // JavaScript puro (host).
 
 import { copyFile, cp, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { basename, extname, join } from "node:path";
+import { accessOf, apiFailureMessage, classifyApiError, CLAUDE_CALL_RESERVE, readRoute, ROUTE_FILES, routeFor, routeTransition, writeRoute } from "./hybrid-access.mjs";
 
 /** Modelo por papel: criação (Diretor, reescrita da refação) no forte; julgamentos no intermediário. */
 export function relayModelFor(role, env = process.env) {
@@ -100,7 +102,11 @@ export function claudeLimitState(message, now = Date.now()) {
  * designer barrado) e a PBC ficou sem a chamada da revisão. O limite continua o mesmo POR EXECUÇÃO (VORIX_AI_MAX_CALLS);
  * `scope()` diz de qual execução é a chamada (a marca do contexto assíncrono). Sem escopo: um contador só, como antes.
  */
-export function createServerClaude({ budget = relayBudget(), ask, now = () => Date.now(), env = process.env, recordQuota, scope = () => undefined } = {}) {
+// ACESSO POR CHAMADA (10/12/2026, hybrid-access.mjs): `spend()` = livro de gasto da execução (reserva antes, acerto depois —
+// só a rota "api" passa por ele); `events(evento)` = registro de alternância/retorno/bloqueio (painel); `quota()` = mensagem
+// da cota gravada da assinatura (ou undefined); `hasKey()` = a chave de API existe; `routeFile` = última rota usada.
+export function createServerClaude({ budget = relayBudget(), ask, now = () => Date.now(), env = process.env, recordQuota, scope = () => undefined,
+  spend = () => undefined, events = async () => undefined, quota, hasKey = () => existsSync("/etc/vorix-claude/api-key"), routeFile = ROUTE_FILES.anthropic, routeStore } = {}) {
   const counters = new Map();
   const used = () => counters.get(scope() ?? "") ?? 0;
   const log = [];
@@ -110,32 +116,94 @@ export function createServerClaude({ budget = relayBudget(), ask, now = () => Da
     counters.set(scope() ?? "", calls + 1);
     return `${String(calls + 1).padStart(2, "0")}-${slug(step)}`;
   };
-  return {
+  const api = {
     server: true,
     get calls() { return used(); },
     get remaining() { return Math.max(0, budget.maxCalls - used()); },
     log,
     /** Sessão do designer no contêiner: conta no mesmo orçamento (a chamada em si é do designerContainerSession). */
     spend(step) { return charge(step); },
+    /**
+     * CHAMADA ROTEADA (10/12/2026): qualquer chamada ao Claude do motor (etapas e a pesquisa de fatos) pela mesma decisão de
+     * rota — assinatura, chave ou híbrido — e, pela chave, sempre com reserva e acerto no livro de gasto. `request` = os
+     * argumentos do claudeAsk (com o modelo). Devolve o resultado do claudeAsk + `route` e `chargedUsd`.
+     */
+    async routedCall({ step, role = "routine", request }) {
+      const model = request.model;
+      const call = ask ?? (await import("./claude-ask.mjs")).claudeAsk;
+      const access = accessOf(env.VORIX_CLAUDE_ACCESS);
+      const readStoredQuota = quota ?? (async () => { const { quotaBlocked, readQuotaState } = await import("./codex-quota.mjs"); return quotaBlocked(await readQuotaState(CLAUDE_QUOTA_FILE), now()); });
+      const lastRoute = routeStore ?? { read: () => readRoute(routeFile), write: (route, reason) => writeRoute(routeFile, route, reason, now()) };
+      // Registra a troca de rota uma vez (alternância ou retorno), com o motivo.
+      const noteRoute = async (route, reason) => {
+        if (access !== "hybrid") return;
+        const previous = await lastRoute.read().catch(() => undefined);
+        const kind = routeTransition(previous, route);
+        if (kind) await events({ provider: "anthropic", kind, from: previous ?? "subscription", to: route, reason }).catch(() => undefined);
+        if (previous !== route) await lastRoute.write(route, reason).catch(() => undefined);
+      };
+      // Mesma chamada nas duas rotas: modelo, esforço, contexto, ferramentas, imagens e pedido idênticos — só a credencial muda.
+      const viaApi = async () => {
+        const book = spend();
+        if (!book) throw new Error("ORCAMENTO_IA: chamada pela chave de API sem o livro de gasto da execução — nenhuma chamada paga sem reserva");
+        let entry;
+        try { entry = await book.reserve(step, model, CLAUDE_CALL_RESERVE[role] ?? CLAUDE_CALL_RESERVE.routine, { provider: "anthropic" }); }
+        catch (error) { await events({ provider: "anthropic", kind: "limite", from: null, to: null, reason: String(error?.message ?? error).slice(0, 300) }).catch(() => undefined); throw error; }
+        const callStarted = now();
+        try {
+          const result = await call({ ...request, route: "api" });
+          const cost = Number(result?.detail?.costUSD);
+          await book.settle(entry, { ms: now() - callStarted, usage: { inputTokens: result?.usage?.inputTokens, cachedInputTokens: result?.usage?.cachedInputTokens, outputTokens: result?.usage?.outputTokens, reasoningIncluded: true },
+            computed: Number.isFinite(cost) ? { usd: cost, basis: "Claude pela chave: custo informado pelo CLI (uso medido × tabela oficial)" } : { usd: entry.estimate, basis: "Claude pela chave: custo não medido — mantido o pior caso reservado" } });
+          return { ...result, route: "api", chargedUsd: Number.isFinite(cost) ? cost : null };
+        } catch (error) {
+          const classified = classifyApiError(error?.message);
+          await book.settle(entry, { ms: now() - callStarted, error: String(error?.message ?? error),
+            computed: classified.billed ? { usd: entry.estimate, basis: "Claude pela chave: falha sem consumo informado — mantido o pior caso reservado" } : { usd: 0, basis: `Claude pela chave: recusada antes do uso (${classified.code}) — nada cobrado` } }).catch(() => undefined);
+          if (["saldo", "modelo"].includes(classified.kind) || classified.code === "CHAVE_API_RECUSADA") {
+            const message = apiFailureMessage(classified, { model, detail: error?.message });
+            await events({ provider: "anthropic", kind: classified.kind === "erro" ? "erro" : classified.kind, from: "api", to: null, reason: message }).catch(() => undefined);
+            throw new Error(message);
+          }
+          throw error;
+        }
+      };
+      const decided = routeFor({ access, quota: access === "hybrid" ? await readStoredQuota().catch(() => undefined) : undefined, hasKey: hasKey() });
+      if (decided.route === "blocked") {
+        await events({ provider: "anthropic", kind: "erro", from: null, to: null, reason: decided.reason }).catch(() => undefined);
+        throw new Error(access === "api" ? `CLAUDE_API_SEM_CHAVE: ${decided.reason}` : `COTA_CLAUDE: ${decided.reason}`);
+      }
+      await noteRoute(decided.route, decided.reason);
+      let res;
+      if (decided.route === "api") res = await viaApi();
+      else {
+        try {
+          // Imagens na própria mensagem (sem uma leitura por turno); VORIX_CLAUDE_INLINE_IMAGES=off volta à leitura por arquivo.
+          res = { ...(await call(access === "subscription" ? request : { ...request, route: "subscription" })), route: "subscription" };
+        } catch (error) {
+          // Limite de uso: grava o estado (a reserva não escolhe um Claude sem cota) e a etapa falha como COTA_CLAUDE.
+          const state = claudeLimitState(error?.message, now());
+          if (!state) throw error;
+          await (recordQuota ?? (async (value) => (await import("./codex-quota.mjs")).writeQuotaState(CLAUDE_QUOTA_FILE, value)))(state).catch(() => undefined);
+          if (access !== "hybrid") throw new Error(`COTA_CLAUDE: ${state.message} — bloqueada até ${state.blockedUntil}`);
+          if (!hasKey()) {
+            await events({ provider: "anthropic", kind: "erro", from: "subscription", to: null, reason: `cota da assinatura esgotada e chave de API ausente — até ${state.blockedUntil}` }).catch(() => undefined);
+            throw new Error(`COTA_CLAUDE: ${state.message} — bloqueada até ${state.blockedUntil} (híbrido sem chave de API)`);
+          }
+          // HÍBRIDO: a tentativa pela assinatura parou no limite, sem resposta do modelo — a MESMA chamada vai pela chave.
+          await noteRoute("api", `cota da assinatura esgotada nesta chamada — ${state.message}, bloqueada até ${state.blockedUntil}`);
+          res = await viaApi();
+        }
+      }
+      return res;
+    },
     async ask({ step, role = "routine", prompt, schema, images = [], kind }) {
       if (kind === "design") throw new Error("Designer com o Claude do servidor roda no contêiner (designerContainerSession), não pelo ask");
       const id = charge(step);
       const model = relayModelFor(role, env);
-      const call = ask ?? (await import("./claude-ask.mjs")).claudeAsk;
       const started = now();
-      let res;
-      try {
-        // Imagens na própria mensagem (sem uma leitura por turno); VORIX_CLAUDE_INLINE_IMAGES=off volta à leitura por arquivo.
-        res = await call({ prompt, schema, images, model, timeout: role === "creative" ? 900000 : 600000, tag: `imagem:${slug(step)}`, inlineImages: env.VORIX_CLAUDE_INLINE_IMAGES !== "off" });
-      } catch (error) {
-        // Limite de uso: grava o estado (a reserva não escolhe um Claude sem cota) e a etapa falha como COTA_CLAUDE.
-        const state = claudeLimitState(error?.message, now());
-        if (state) {
-          await (recordQuota ?? (async (value) => (await import("./codex-quota.mjs")).writeQuotaState(CLAUDE_QUOTA_FILE, value)))(state).catch(() => undefined);
-          throw new Error(`COTA_CLAUDE: ${state.message} — bloqueada até ${state.blockedUntil}`);
-        }
-        throw error;
-      }
+      // Imagens na própria mensagem (sem uma leitura por turno); VORIX_CLAUDE_INLINE_IMAGES=off volta à leitura por arquivo.
+      const res = await api.routedCall({ step, role, request: { prompt, schema, images, model, timeout: role === "creative" ? 900000 : 600000, tag: `imagem:${slug(step)}`, inlineImages: env.VORIX_CLAUDE_INLINE_IMAGES !== "off" } });
       const detail = res.detail ?? {};
       const usage = res.usage ?? {};
       const meta = { id, step, model: detail.model ?? usage.model ?? model, durationMs: now() - started, agentMs: res.ms ?? null,
@@ -143,11 +211,14 @@ export function createServerClaude({ budget = relayBudget(), ask, now = () => Da
         totalTokens: usage.inputTokens !== undefined && usage.outputTokens !== undefined ? usage.inputTokens + usage.outputTokens : null,
         toolUses: Number.isFinite(detail.turns) ? Math.max(0, detail.turns - 1) : null, newInputTokens: detail.newInputTokens ?? null, cacheWriteTokens: detail.cacheWriteTokens ?? null,
         thinkingTokens: detail.thinkingTokens ?? null, turns: detail.turns ?? null, auxiliary: detail.auxiliary ?? null, costUSD: detail.costUSD ?? null,
+        // Rota desta chamada (assinatura ou chave) e o valor cobrado (só pela chave; na assinatura o custo é equivalente).
+        route: res.route ?? "subscription", chargedUsd: res.route === "api" ? (res.chargedUsd ?? null) : null,
         ...(res.inline ? { inlineImages: res.inline.images, fileImages: res.inline.files, ...(res.inline.fallback ? { inlineFallback: res.inline.fallback } : {}) } : {}) };
       log.push(meta);
       return { output: res.output, meta };
     },
   };
+  return api;
 }
 
 /** Consumo no formato do registro do piloto (por etapa), a partir do que o agente informou (tokens totais quando só houver isso). */

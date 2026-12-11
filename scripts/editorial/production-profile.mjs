@@ -13,7 +13,7 @@
 /** Chaves que o perfil controla. Uma variável dessas já definida pelo operador nunca é trocada (fica registrada). */
 export const PROFILE_KEYS = [
   "VORIX_AI_PROVIDER", "VORIX_RELAY_CREATIVE_MODEL", "VORIX_RELAY_ROUTINE_MODEL", "VORIX_CLAUDE_FALLBACK", "VORIX_CLAUDE_LEAN", "VORIX_CLAUDE_ACCESS",
-  "VORIX_CODEX_CREATIVE_MODEL", "VORIX_CODEX_CREATIVE_EFFORT", "VORIX_CODEX_ROUTINE_MODEL", "VORIX_CODEX_AUTH", "VORIX_API_PURPOSE",
+  "VORIX_CODEX_CREATIVE_MODEL", "VORIX_CODEX_CREATIVE_EFFORT", "VORIX_CODEX_ROUTINE_MODEL", "VORIX_CODEX_AUTH", "VORIX_CODEX_ACCESS", "VORIX_API_PURPOSE",
   "VORIX_IMAGE_ROUTE", "VORIX_IMAGE_MODEL", "VORIX_IMAGE_QUALITY", "VORIX_MAX_PAID_IMAGES", "VORIX_AI_MAX_CALLS",
   "VORIX_BRIEF_LAYERS", "VORIX_STRATEGY_FULL_AD", "VORIX_STRATEGY_DESIGNER", "VORIX_STRATEGY_HYBRID", "VORIX_STRATEGY_ONLY",
   "VORIX_STRATEGY_ROUNDS", "VORIX_STRATEGY_FALLBACK", "VORIX_SCREEN_REFERENCE", "VORIX_EDITORIAL_FORMAT",
@@ -51,11 +51,16 @@ export function profileEnv(profile, { redo = false } = {}) {
   if (config.director.provider === "claude") {
     Object.assign(env, { VORIX_AI_PROVIDER: "claude", VORIX_RELAY_CREATIVE_MODEL: config.director.model, VORIX_RELAY_ROUTINE_MODEL: config.review.model,
       // Contingência do perfil decide (nunca a reserva automática antiga); contexto enxuto do Claude, como nas peças aprovadas.
-      VORIX_CLAUDE_FALLBACK: "off", VORIX_CLAUDE_LEAN: "on", VORIX_CLAUDE_ACCESS: config.director.access === "api" ? "api" : "subscription" });
+      VORIX_CLAUDE_FALLBACK: "off", VORIX_CLAUDE_LEAN: "on",
+      // Acesso por CHAMADA (ai-relay.mjs): assinatura, chave de API ou híbrido (assinatura → API na falta de cota → volta).
+      VORIX_CLAUDE_ACCESS: ["api", "hybrid"].includes(config.director.access) ? config.director.access : "subscription" });
   } else {
     Object.assign(env, { VORIX_CODEX_CREATIVE_MODEL: config.director.model, VORIX_CODEX_ROUTINE_MODEL: config.review.model, VORIX_CLAUDE_FALLBACK: "off",
       ...(config.director.effort ? { VORIX_CODEX_CREATIVE_EFFORT: config.director.effort } : {}),
-      ...(config.director.access === "api" ? { VORIX_CODEX_AUTH: "api", VORIX_API_PURPOSE: "perfil" } : {}) });
+      ...(config.director.access === "api" ? { VORIX_CODEX_AUTH: "api", VORIX_API_PURPOSE: "perfil" } : {}),
+      // HÍBRIDO DO CODEX (10/12/2026): decidido por EXECUÇÃO no lançamento da marca (codex-social-schedule.mjs) — cota da
+      // assinatura gravada como esgotada → a execução inteira vai pela chave; cota livre → assinatura.
+      ...(config.director.access === "hybrid" ? { VORIX_CODEX_ACCESS: "hybrid" } : {}) });
   }
   if (config.image.provider === "openai_images") Object.assign(env, { VORIX_IMAGE_ROUTE: "openai", VORIX_IMAGE_MODEL: config.image.model, VORIX_IMAGE_QUALITY: config.image.quality });
   else if (config.image.provider === "none") env.VORIX_IMAGE_ROUTE = "off";

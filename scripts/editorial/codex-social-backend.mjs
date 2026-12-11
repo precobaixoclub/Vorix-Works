@@ -1633,13 +1633,29 @@ async function aiAction() {
       const { rows: [profileRow] } = await db.query("select id, workspace_id, profile_key, version, name, status, config from editorial_production_profiles where id=$1 and workspace_id=$2", [request.profileId, workspaceId]);
       requireCondition(profileRow, "Perfil de produção não encontrado nesta marca");
       const checked = checkedProfile(profileRow);
-      requireCondition(!checked.invalid && checked.config.image.provider === "openai_images", checked.invalid ?? "O perfil não autoriza a API direta de imagens");
+      // A chave da OpenAI vai para a API direta de imagens OU para o Codex por chave (perfil Codex "api"/"hybrid", 10/12/2026).
+      const codexKeyed = checked.config && checked.config.director.provider === "codex" && checked.config.director.access !== "subscription";
+      requireCondition(!checked.invalid && (checked.config.image.provider === "openai_images" || codexKeyed), checked.invalid ?? "O perfil não autoriza a chave da OpenAI (nem imagens pela API nem Codex por chave)");
       requireCondition(profileRow.status === "active" || (typeof request.onlyIdea === "string" && request.onlyIdea), "Perfil não ativo: a chave só vai para uma pauta indicada");
     }
     else requireCondition(request.purpose === "prova" && typeof request.onlyIdea === "string" && request.onlyIdea && request.approvalOnly === true, "Uso da chave fora da prova autorizada (uma pauta, somente aprovação)");
     const stored = await c.secretManager.get(EDITORIAL_OPENAI_SECRET).catch(() => undefined);
     requireCondition(typeof stored?.value?.apiKey === "string" && stored.value.apiKey.startsWith("sk-"), "Chave da API do motor ausente no cofre");
     return { apiKey: stored.value.apiKey };
+  }
+  // VALIDAÇÃO DA CHAVE DA OPENAI (10/12/2026, credentials-check.mjs): só leitura e sem crédito — GET /v1/models/<modelo>
+  // para os modelos pedidos (imagem e texto). Devolve só o status de cada modelo; a chave nunca sai do contêiner.
+  if (mode === "ai_credentials_check") {
+    const stored = await c.secretManager.get(EDITORIAL_OPENAI_SECRET).catch(() => undefined);
+    const apiKey = stored?.value?.apiKey;
+    if (typeof apiKey !== "string" || !apiKey.startsWith("sk-")) return { openai: { key: "ausente", models: [] } };
+    const models = (Array.isArray(request.models) ? request.models : []).map(String).filter((id) => /^[a-z0-9.-]{3,60}$/i.test(id)).slice(0, 6);
+    const checked = [];
+    for (const id of models) {
+      const response = await fetch(`https://api.openai.com/v1/models/${encodeURIComponent(id)}`, { headers: { authorization: `Bearer ${apiKey}` }, signal: AbortSignal.timeout(15000) }).catch((error) => ({ status: 0, error }));
+      checked.push({ model: id, status: response.status, available: response.status === 200 });
+    }
+    return { openai: { key: "presente", models: checked } };
   }
   if (mode === "ai_spend_reserve") {
     const estimate = money(request.estimate);
@@ -1649,7 +1665,7 @@ async function aiAction() {
       await client.query("begin");
       // Trava única do gasto: reservas concorrentes (marcas em paralelo, refação) são decididas uma de cada vez.
       await client.query("select pg_advisory_xact_lock(hashtext('editorial_ai_spend'))");
-      const { rows: [row] } = await client.query("select limit_run_usd, limit_day_usd, limit_month_usd from editorial_ai_settings where id='default'");
+      const { rows: [row] } = await client.query("select limit_run_usd, limit_day_usd, limit_month_usd, limit_month_openai_usd, limit_month_anthropic_usd from editorial_ai_settings where id='default'");
       const used = await aiWindows(client, request.runId);
       const limits = { run: Number(row.limit_run_usd), day: Number(row.limit_day_usd), month: Number(row.limit_month_usd) };
       // LIMITE DE IMAGENS PAGAS DA EXECUÇÃO (08/12/2026): decidido sob a MESMA trava das reservas. Conta toda reserva de imagem
@@ -1672,6 +1688,18 @@ async function aiAction() {
           return { ok: false, window, used: { run: money(used.run), day: money(used.day), month: money(used.month) }, reason: `limite ${label} (US$ ${limits[window].toFixed(2)}): já usado/reservado US$ ${used[window].toFixed(4)} + esta chamada até US$ ${estimate.toFixed(2)}` };
         }
       }
+      // LIMITE MENSAL DO PROVEDOR (10/12/2026, migração 0222): OpenAI (Codex por chave + imagens) e Anthropic (Claude por
+      // chave) têm teto próprio, conferido junto com o da plataforma e o da empresa — sob a mesma trava.
+      const vendor = request.provider === "anthropic" ? "anthropic" : "openai";
+      const vendorLimit = Number(vendor === "anthropic" ? row.limit_month_anthropic_usd : row.limit_month_openai_usd);
+      if (Number.isFinite(vendorLimit)) {
+        const { rows: [vendorUsed] } = await client.query(`select coalesce(sum(case when status='reserved' then estimate_usd else coalesce(cost_usd, estimate_usd) end), 0)::float as month
+          from editorial_ai_spend where created_at >= date_trunc('month', now()) and ${vendor === "anthropic" ? "provider = 'anthropic'" : "provider in ('codex', 'openai_images')"}`);
+        if (vendorUsed.month + estimate > vendorLimit + 1e-9) {
+          await client.query("rollback");
+          return { ok: false, window: "provider", reason: `limite do mês da ${vendor === "anthropic" ? "Anthropic" : "OpenAI"} (US$ ${vendorLimit.toFixed(2)}): já usado/reservado US$ ${vendorUsed.month.toFixed(4)} + esta chamada até US$ ${estimate.toFixed(2)}` };
+        }
+      }
       // LIMITES DO PERFIL DA EMPRESA (10/12/2026): somados aos globais (que continuam o teto da plataforma), sob a mesma trava.
       // Execução = a mesma conta acima; dia e mês = só o gasto DESTA empresa.
       if (typeof request.profileId === "string" && request.profileId) {
@@ -1692,7 +1720,7 @@ async function aiAction() {
       }
       const id = `aispend-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
       // Provedor real da chamada (08/12/2026): Codex por chave ou a API direta de imagens (com qualidade e tamanho pedidos).
-      const spendProvider = request.provider === "openai_images" ? "openai_images" : "codex";
+      const spendProvider = request.provider === "openai_images" ? "openai_images" : request.provider === "anthropic" ? "anthropic" : "codex";
       const quality = spendProvider === "openai_images" && ["low", "medium", "high", "xhigh", "max"].includes(request.imageQuality) ? request.imageQuality : null;
       const size = spendProvider === "openai_images" && /^\d{3,4}x\d{3,4}$/.test(String(request.imageSize ?? "")) ? request.imageSize : null;
       await client.query(`insert into editorial_ai_spend (id, run_id, workspace_id, idea_id, provider, auth_mode, model, step, format, status, estimate_usd, redo, experimental, image_quality, image_size)
@@ -1706,6 +1734,19 @@ async function aiAction() {
     } finally {
       client.release();
     }
+  }
+  // ALTERNÂNCIAS E BLOQUEIOS (10/12/2026, migração 0222): o piloto registra assinatura → API, retorno, limite, saldo e
+  // modelo indisponível, com o motivo — o painel lista. Sem chave, sem segredo: só o texto já sem credenciais.
+  if (mode === "ai_auth_event") {
+    const kinds = ["alternancia", "retorno", "limite", "saldo", "modelo", "erro"];
+    requireCondition(["anthropic", "openai"].includes(request.provider) && kinds.includes(request.kind), "Evento de acesso inválido");
+    const reason = String(request.reason ?? "").replace(/sk-[A-Za-z0-9_-]{8,}/g, "sk-…").slice(0, 400);
+    requireCondition(reason, "Evento de acesso sem motivo");
+    const route = (value) => (["subscription", "api"].includes(value) ? value : null);
+    const id = `aiauth-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    await db.query("insert into editorial_ai_auth_events (id, workspace_id, run_id, provider, kind, from_route, to_route, reason) values ($1,$2,$3,$4,$5,$6,$7,$8)",
+      [id, typeof workspaceId === "string" && workspaceId ? workspaceId : null, request.runId ? String(request.runId).slice(0, 120) : null, request.provider, request.kind, route(request.from), route(request.to), reason]);
+    return { recorded: true, id };
   }
   if (mode === "ai_spend_settle") {
     const usage = request.usage && typeof request.usage === "object" ? request.usage : {};

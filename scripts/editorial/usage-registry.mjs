@@ -73,15 +73,19 @@ export function usageRows(usage, context, { spendEntries = [] } = {}) {
       cacheWrite: row.cacheWriteTokens, turns: row.turns, toolUses: row.toolUses, ms: row.ms, costUSD: row.costUSD, aggregated: row.calls }];
     calls.forEach((call, position) => {
       const equivalent = recorded ? 0 : claude ? money(call.costUSD) : null;
+      // HÍBRIDO (10/12/2026): a rota é da CHAMADA (assinatura ou chave) — numa mesma etapa pode haver as duas.
+      const keyed = call.route ? claude && !recorded && call.route === "api" : claudeKeyed;
+      const callAuth = call.route && claude && !recorded ? (keyed ? "api" : "assinatura") : authMode;
+      const callCharge = call.route && claude && !recorded ? (keyed ? "por_chamada" : "assinatura") : chargeKind;
       const measuredParts = [call.input, call.output].some((value) => num(value) !== null) ? "tokens por tipo" : num(call.total) !== null ? "só o total de tokens" : "tokens não informados";
-      rows.push({ ...base, id: idFor(step, position + 1), provider, auth_mode: authMode, model: row.model ?? null, step, call_index: position + 1,
+      rows.push({ ...base, id: idFor(step, position + 1), provider, auth_mode: callAuth, model: row.model ?? null, step, call_index: position + 1,
         calls: Number.isFinite(call.aggregated) ? call.aggregated : 1, turns: int(call.turns),
         input_tokens: recorded ? 0 : int(call.input), cached_input_tokens: recorded ? 0 : int(call.cached), cache_write_tokens: recorded ? 0 : int(call.cacheWrite),
         output_tokens: recorded ? 0 : int(call.output), reasoning_tokens: recorded ? 0 : int(call.thinking), tool_uses: int(call.toolUses), images: null, duration_ms: int(call.ms),
-        charge_kind: chargeKind,
-        charged_usd: recorded ? 0 : claudeKeyed ? equivalent : apiKeyed && stepSpend.length && position === 0 ? money(stepSpend.reduce((sum, entry) => sum + entry.costUsd, 0)) : null,
+        charge_kind: callCharge,
+        charged_usd: recorded ? 0 : keyed ? (money(call.chargedUsd) ?? equivalent) : apiKeyed && stepSpend.length && position === 0 ? money(stepSpend.reduce((sum, entry) => sum + entry.costUsd, 0)) : null,
         charge_basis: recorded ? "resposta gravada reaproveitada — nenhuma chamada feita; o custo fica na execução de origem"
-          : claudeKeyed ? (equivalent !== null ? "chave de API do Claude — custo informado pelo CLI pelo uso medido" : "não medido nesta chamada")
+          : keyed ? (equivalent !== null || money(call.chargedUsd) !== null ? "chave de API do Claude — custo informado pelo CLI pelo uso medido" : "não medido nesta chamada")
           : apiKeyed ? (stepSpend.length && position === 0 ? "acerto do livro de gasto da etapa (Codex por chave)" : "não medido nesta chamada") : "assinatura — valor fixo do plano, sem cobrança por chamada",
         equivalent_usd: equivalent,
         equivalent_basis: recorded ? "sem chamada" : claude ? (equivalent !== null ? "informado pelo CLI do Claude (tabela da API)" : null) : null,

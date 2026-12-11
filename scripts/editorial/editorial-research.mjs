@@ -30,7 +30,9 @@ const RESEARCH_SCHEMA = { type: "object", additionalProperties: false, required:
     fact: { type: "string" }, source: { type: "string" }, seenAt: { type: "string" }, confirmed: { type: "boolean" } } } },
   images: { type: "array", maxItems: 4, items: { type: "object", additionalProperties: false, required: ["url", "page", "what"], properties: {
     url: { type: "string" }, page: { type: "string" }, what: { type: "string" } } } } } };
-export async function researchFacts(selection, idea, operations = [], { medium = "vídeo", model } = {}) {
+// `ask` (10/12/2026, acesso híbrido): chamada do Claude pela rota do motor (assinatura, chave com reserva, ou híbrido);
+// sem ele, o claudeAsk direto, como antes (vídeo).
+export async function researchFacts(selection, idea, operations = [], { medium = "vídeo", model, ask = claudeAsk } = {}) {
   if (process.env.VORIX_RESEARCH === "off" || process.env.VORIX_VIDEO_RESEARCH === "off") return [];
   const today = new Date().toISOString().slice(0, 10);
   const prompt = [
@@ -46,7 +48,7 @@ export async function researchFacts(selection, idea, operations = [], { medium =
   ].filter(Boolean).join("\n");
   const t0 = Date.now();
   try {
-    const { output } = await claudeAsk({ prompt, schema: RESEARCH_SCHEMA, timeout: 600000, maxTurns: 6, research: true, ...(model ? { model } : {}) });
+    const { output } = await ask({ prompt, schema: RESEARCH_SCHEMA, timeout: 600000, maxTurns: 6, research: true, ...(model ? { model } : {}) });
     // Só dado CONFIRMADO na página aberta vira fato do vídeo (03/12/2026: lojas bloquearam e vieram preços de busca).
     const facts = (output?.facts ?? []).filter((f) => f.confirmed === true && /^https?:\/\//.test(String(f.source ?? "")) && String(f.fact ?? "").trim()).slice(0, 8)
       .map((f) => ({ fact: String(f.fact).trim().slice(0, 300), source: String(f.source).trim().slice(0, 300), ...(f.seenAt ? { seenAt: String(f.seenAt).slice(0, 20) } : {}) }));

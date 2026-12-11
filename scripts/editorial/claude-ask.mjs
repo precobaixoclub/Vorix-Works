@@ -198,8 +198,10 @@ async function userIds() {
 }
 
 /** Uma chamada isolada ao Claude. Pasta própria (apagada no fim), imagens copiadas para entrada/. */
-export async function claudeAsk({ prompt, schema, images = [], timeout = 600000, maxTurns, model = process.env.VORIX_CLAUDE_MODEL || undefined, webDomains = [], research = false, tag = "video", lean, inlineImages = false, effort }) {
-  const credential = await claudeCredential();
+// `route` (10/12/2026, acesso híbrido — hybrid-access.mjs): "api" ou "subscription" decididos por CHAMADA pelo motor; sem
+// ele, a forma de acesso do ambiente (VORIX_CLAUDE_ACCESS), como antes. O resto da chamada é idêntico nas duas rotas.
+export async function claudeAsk({ prompt, schema, images = [], timeout = 600000, maxTurns, model = process.env.VORIX_CLAUDE_MODEL || undefined, webDomains = [], research = false, tag = "video", lean, inlineImages = false, effort, route }) {
+  const credential = await claudeCredential(route ? { env: { ...process.env, VORIX_CLAUDE_ACCESS: route === "api" ? "api" : "subscription" } } : undefined);
   const [uid, gid] = await userIds();
   await mkdir(join(CLAUDE.home, "jobs"), { recursive: true });
   const dir = await mkdtemp(join(CLAUDE.home, "jobs", "video-"));

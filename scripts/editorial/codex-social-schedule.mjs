@@ -40,6 +40,7 @@ import { authorizedCaptionCleared, loadRecordedRun, parseTextAuthorization, reco
 import { assertRegression, screenReplanModeFor } from "./regression-mode.mjs";
 import { engineProfileOf, runKindOf, shouldRecordUsage, usageRows } from "./usage-registry.mjs";
 import { commandOf, mergeProfileEnv, profileEnv, profileLabelOf, profilePlan, PROFILE_MODES } from "./production-profile.mjs";
+import { readRoute, ROUTE_FILES, routeTransition, writeRoute } from "./hybrid-access.mjs";
 import { FAILURE_LABELS, failureKindOf, splitReviewQueue } from "./failure-kind.mjs";
 import { applyScreenReplan, screenDiagnosisLines, screenReplanPrompt, screenReplanSchema } from "./screen-replan.mjs";
 import { adoptReturn, declaredTexts, drawnScreenProblems, contactSheetFiles, designerBlocked, verifyDerivedProducts, copyDesignFiles, designEvidence, designerContainerSession, designerLimits, designerPreflight, designerPrompt, designerSmokeRender, designerSchema, designPackage, fullAdDirectorLines, fullAdDirectorPrompt, fullAdDirectorSchema, fullAdEvidence, fullAdImageRequest, requestTextConsistency, screenInsertCapture, screenOrientation, fullAdOps, fullAdPrompt, fullAdReferences, fullAdSchema, textVerification, transcriptionCheck, withFullAd, IMGTOOL, keepRejectedImages, keptApprovedText, loadDesignSource, missingReferences, ocrTextGaps, prepareDesignKit, referenceProblems, renderDesignKit, repairLogoReferences, restoreProtected, runCapture, sansMarginName, saveDesignSource, snapshotProtected } from "./design-studio.mjs";
@@ -89,6 +90,21 @@ let PROFILE_FAILED = {};
       const use = blocked && contingency?.profile ? contingency.profile : profile;
       const overlay = { ...profileEnv(use, { redo: Boolean(process.env.VORIX_REDO_JOB) }), VORIX_PROFILE_APPLIED: "1", VORIX_PROFILE_SOURCE: source,
         ...(use !== profile ? { VORIX_PROFILE_CONTINGENCY: `${profileLabelOf(profile)} → ${profileLabelOf(use)}: ${blocked}`.slice(0, 300) } : {}) };
+      // CODEX HÍBRIDO (10/12/2026): cota da assinatura gravada como esgotada → a execução desta marca vai inteira pela chave
+      // (mesmos modelos e esforço); cota livre → assinatura. A troca e o retorno ficam registrados com o motivo.
+      if (overlay.VORIX_CODEX_ACCESS === "hybrid") {
+        const codexQuotaNow = quotaBlocked(await readQuotaState("/var/lib/vorix-codex/codex-quota.json").catch(() => undefined));
+        const route = codexQuotaNow ? "api" : "subscription";
+        if (route === "api") Object.assign(overlay, { VORIX_CODEX_AUTH: "api", VORIX_API_PURPOSE: "perfil" });
+        const previous = await readRoute(ROUTE_FILES.openai);
+        const kind = routeTransition(previous, route);
+        if (kind) {
+          const reason = route === "api" ? `híbrido: ${codexQuotaNow}` : "híbrido: cota da assinatura do Codex disponível de novo";
+          console.error(JSON.stringify({ time: new Date().toISOString(), workspace: workspaceId, authEvent: { provider: "openai", kind, from: previous ?? "subscription", to: route, reason } }));
+          await readProfile({ action: "ai_auth_event", workspaceId, provider: "openai", kind, from: previous ?? "subscription", to: route, reason: reason.slice(0, 400) }).catch(() => undefined);
+        }
+        if (previous !== route) await writeRoute(ROUTE_FILES.openai, route, codexQuotaNow ?? "cota disponível").catch(() => undefined);
+      }
       const merged = mergeProfileEnv(process.env, overlay);
       console.error(JSON.stringify({ time: new Date().toISOString(), workspace: workspaceId, productionProfile: { label: profileLabelOf(use), id: use.id, status: use.status, source,
         ...(use !== profile ? { contingency: overlay.VORIX_PROFILE_CONTINGENCY } : blocked ? { providerWait: blocked } : {}), operatorKept: merged.kept } }));
@@ -127,14 +143,17 @@ async function readProfile(request) {
 async function profileProviderBlocked(config) {
   if (config.director.provider === "claude") {
     if (config.director.access === "subscription" && !existsSync("/etc/vorix-claude/oauth-token")) return "Claude sem credencial da assinatura";
-    if (config.director.access === "api" && !existsSync("/etc/vorix-claude/api-key")) return "Claude sem chave de API cadastrada no servidor";
+    if (config.director.access === "api") return existsSync("/etc/vorix-claude/api-key") ? undefined : "Claude sem chave de API cadastrada no servidor";
     const quota = quotaBlocked(await readQuotaState(CLAUDE_QUOTA_FILE).catch(() => undefined));
+    // Híbrido: a chave cobre a falta de cota da assinatura — bloqueado só sem as duas.
+    if (config.director.access === "hybrid") return quota && !existsSync("/etc/vorix-claude/api-key") ? `cota do Claude: ${quota} e sem chave de API` : undefined;
     return quota ? `cota do Claude: ${quota}` : undefined;
   }
   if (config.director.access === "subscription") {
     const quota = quotaBlocked(await readQuotaState("/var/lib/vorix-codex/codex-quota.json").catch(() => undefined));
     return quota ? `cota do Codex: ${quota}` : undefined;
   }
+  // Codex híbrido: sem cota a execução vai pela chave (decidido no lançamento da marca) — não é bloqueio.
   return undefined;
 }
 
@@ -180,6 +199,9 @@ const designVersionBase = process.env.VORIX_HOMOLOG_OUT ? join(process.env.VORIX
 // API DA OPENAI POR CHAVE (VORIX_CODEX_AUTH=api, 08/12/2026): mesmo Codex, CODEX_HOME próprio (~/.codex-api) — ver
 // openai-api-mode.mjs. Sem a variável, tudo como antes (assinatura em ~/.codex).
 const API_MODE = apiModeOf(process.env);
+// CLAUDE PELA CHAVE (10/12/2026): perfil com acesso "api" ou "hybrid" — as chamadas pagas do Claude reservam e acertam no
+// livro de gasto (limites da execução, da empresa, do provedor e da plataforma).
+const CLAUDE_KEY_ACCESS = process.env.VORIX_AI_PROVIDER === "claude" && ["api", "hybrid"].includes(process.env.VORIX_CLAUDE_ACCESS);
 const codexHome = codexHomeFor(agentHome, process.env);
 /**
  * ROTA DE IMAGEM DESTA EXECUÇÃO (08/12/2026, openai-images.mjs): resolvida antes de qualquer pauta e aplicada às
@@ -287,10 +309,10 @@ const textAuthorization = process.env.VORIX_TEXT_AUTHORIZATION ? parseTextAuthor
 const resumeRecompose = Boolean(resumeRun) && process.env.VORIX_RESUME_RECOMPOSE === "1";
 // Regressão: SÓ respostas gravadas — nenhuma etapa cai num provedor ao vivo (etapa sem gravação falha com "RETOMADA:").
 const relay = resumeRun ? recordedProvider(resumeRun, (resumeRecompose || resumeGenerate) && !REGRESSION
-    ? { live: createServerClaude({ scope: () => usageStore.getStore()?.workspaceId }), ...(resumeGenerate ? { recordedOnly: screenReplanMode === "recorded" ? /^(diretor|replanejamento-tela)/ : /^diretor/ } : {}) } : {})
+    ? { live: createServerClaude({ scope: () => usageStore.getStore()?.workspaceId, spend: () => spendBook(), events: (event) => recordAuthEvent(event) }), ...(resumeGenerate ? { recordedOnly: screenReplanMode === "recorded" ? /^(diretor|replanejamento-tela)/ : /^diretor/ } : {}) } : {})
   : process.env.VORIX_AI_PROVIDER === "relay" ? createRelay({ dir: process.env.VORIX_RELAY_DIR })
   // Orçamento de chamadas POR MARCA (cada execução de peça tem o seu): a marca vem do contexto assíncrono da execução.
-  : process.env.VORIX_AI_PROVIDER === "claude" ? createServerClaude({ scope: () => usageStore.getStore()?.workspaceId }) : undefined;
+  : process.env.VORIX_AI_PROVIDER === "claude" ? createServerClaude({ scope: () => usageStore.getStore()?.workspaceId, spend: () => spendBook(), events: (event) => recordAuthEvent(event) }) : undefined;
 const AI_ENGINE = resumeGenerate ? `retomada com geração de ${resumeRun.runId} (Diretor gravado; imagem e revisões ao vivo)` : resumeRecompose ? `recomposição de ${resumeRun.runId} (Diretor gravado; revisões ao vivo no Claude do servidor)` : resumeRun ? `retomada gravada (${resumeRun.runId})` : relay?.server ? "claude (servidor)" : relay ? "claude-code (relay)" : "codex";
 // Auditoria (06/12/2026): "codex" no contrato do Diretor quer dizer "a escolha da IA foi mantida" (× override/fallback),
 // não o provedor — no texto da operação mostra o provedor real desta execução.
@@ -441,7 +463,7 @@ function recordRelayUsage(step, meta) {
   }
   if (row.measured !== usage.measured) row.measured = "misto (ver perCall)";
   (row.perCall ??= []).length < 20 && row.perCall.push({ id: meta.id, total: usage.totalTokens, input: usage.inputTokens, output: usage.outputTokens, cached: usage.cachedInputTokens, ms: meta.durationMs, agentMs: meta.agentMs, toolUses: meta.toolUses,
-    ...(usage.newInputTokens !== null ? { newInput: usage.newInputTokens, cacheWrite: usage.cacheWriteTokens, thinking: usage.thinkingTokens, turns: usage.turns } : {}), ...(usage.costUSD !== null ? { costUSD: usage.costUSD } : {}), ...(usage.auxiliary?.length ? { auxiliary: usage.auxiliary } : {}) });
+    ...(usage.newInputTokens !== null ? { newInput: usage.newInputTokens, cacheWrite: usage.cacheWriteTokens, thinking: usage.thinkingTokens, turns: usage.turns } : {}), ...(usage.costUSD !== null ? { costUSD: usage.costUSD } : {}), ...(usage.auxiliary?.length ? { auxiliary: usage.auxiliary } : {}), ...(meta?.route ? { route: meta.route, chargedUsd: meta.chargedUsd ?? null } : {}) });
   Object.defineProperty(store, "lastCall", { value: { inputTokens: usage.inputTokens, cachedInputTokens: usage.cachedInputTokens, outputTokens: usage.outputTokens }, writable: true, configurable: true, enumerable: false });
 }
 const agent = ["-u", "vorix-codex", "--", "env", "-i", "PATH=/usr/local/bin:/usr/bin:/bin", `HOME=${agentHome}`, `CODEX_HOME=${codexHome}`, executable];
@@ -454,11 +476,24 @@ async function readAiPolicy() {
 }
 
 /**
+ * ALTERNÂNCIAS E BLOQUEIOS (10/12/2026, hybrid-access.mjs): assinatura → API, retorno, limite, saldo, modelo indisponível —
+ * com a marca e a execução — vão para o painel (editorial_ai_auth_events) e para o log. Regressão não grava.
+ */
+async function recordAuthEvent(event) {
+  const workspaceId = usageStore.getStore()?.workspaceId ?? null;
+  const runId = ledgers.get(workspaceId)?.ledger?.entry?.runId ?? null;
+  console.error(JSON.stringify({ time: new Date().toISOString(), authEvent: { ...event, workspaceId } }));
+  if (REGRESSION) return;
+  await callContainer(backend, { action: "ai_auth_event", workspaceId, runId, provider: event.provider, kind: event.kind, from: event.from ?? null, to: event.to ?? null, reason: String(event.reason ?? "").slice(0, 400) }).catch(() => undefined);
+}
+
+/**
  * GASTO DA API (só no modo API): o livro da marca fica no armazenamento de consumo dela (não enumerável — não entra no
  * registro de tokens). Fora do modo API, nada disso roda.
  */
 function spendBook() {
-  if (!API_MODE && imageRoute.route !== "openai_images") return undefined;
+  // Claude pela chave de API (perfil "api" ou "hybrid", 10/12/2026): toda chamada paga do Claude reserva e acerta aqui.
+  if (!API_MODE && imageRoute.route !== "openai_images" && !CLAUDE_KEY_ACCESS) return undefined;
   const store = usageStore.getStore();
   if (!store) return undefined;
   if (!store.spend) {
@@ -1456,7 +1491,7 @@ async function runWorkspace(workspaceId) {
       const wantsResearch = Boolean(selection.site && !redo && recentFacts.length < 3 && !knowledgeEnough);
       const researchSkip = wantsResearch ? await researchSkipReason(workspaceId, idea.id, { root: join(agentHome, "brand-facts") }).catch(() => undefined) : undefined;
       if (researchSkip) operations.push({ step: "pesquisa na internet (imagem)", operation: "research", outcome: "skipped", detail: researchSkip });
-      const research = wantsResearch && !researchSkip ? await researchFacts({ brand: brand.name, site: selection.site }, idea, operations, { medium: "imagem", model: process.env.VORIX_RESEARCH_MODEL || "claude-sonnet-5-5" }).catch((error) => { operations.push({ step: "pesquisa na internet (imagem)", outcome: "failed", detail: String(error?.message ?? error).slice(0, 200) }); return []; }) : [];
+      const research = wantsResearch && !researchSkip ? await researchFacts({ brand: brand.name, site: selection.site }, idea, operations, { medium: "imagem", model: process.env.VORIX_RESEARCH_MODEL || "claude-sonnet-5-5", ...(relay?.server && relay.routedCall ? { ask: (args) => relay.routedCall({ step: "pesquisa", role: "routine", request: args }) } : {}) }).catch((error) => { operations.push({ step: "pesquisa na internet (imagem)", outcome: "failed", detail: String(error?.message ?? error).slice(0, 200) }); return []; }) : [];
       const researchFailure = operations.slice(opsBefore).find((op) => /^pesquisa/.test(op.step ?? "") && op.outcome === "failed");
       if (research.length && !homolog) await saveBrandFacts(workspaceId, research).catch(() => undefined);
       if (wantsResearch && !researchSkip && !homolog) await recordResearchAttempt(workspaceId, idea.id, { outcome: research.length ? "ok" : researchFailure ? "falha" : "vazio", facts: research.length, detail: researchFailure?.detail ?? "" }, { root: join(agentHome, "brand-facts") }).catch(() => undefined);
@@ -3616,7 +3651,8 @@ const QUOTA_FILE = join(agentHome, "codex-quota.json");
 const storedQuota = probeImage || API_MODE ? undefined : quotaBlocked(await readQuotaState(QUOTA_FILE));
 if (storedQuota && !relay) { codexQuota = storedQuota; console.error(JSON.stringify({ time: new Date().toISOString(), slot, quota: storedQuota })); }
 // Claude do servidor com a cota gravada ainda valendo: nenhuma chamada (pausa como cota; o executor devolve a refação à fila).
-const claudeStored = relay?.server && (!relay.resumed || resumeGenerate) && !probeImage ? quotaBlocked(await readQuotaState(CLAUDE_QUOTA_FILE)) : undefined;
+// Híbrido/API (10/12/2026): a cota da assinatura não para a execução — cada chamada decide a rota (ai-relay.mjs).
+const claudeStored = relay?.server && !CLAUDE_KEY_ACCESS && (!relay.resumed || resumeGenerate) && !probeImage ? quotaBlocked(await readQuotaState(CLAUDE_QUOTA_FILE)) : undefined;
 if (claudeStored) { codexQuota = `COTA_CLAUDE: ${claudeStored}`; console.error(JSON.stringify({ time: new Date().toISOString(), slot, quota: codexQuota })); }
 // FERRAMENTAS ESSENCIAIS (07/12/2026): ferramenta do servidor ausente é falha de PREPARAÇÃO com o nome dela — antes um
 // "spawn runuser ENOENT" (PATH sem /usr/sbin) virava o e-mail "O Codex precisa ser autorizado novamente".

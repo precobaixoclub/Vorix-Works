@@ -302,6 +302,8 @@ async function setupJob({ jobDir, brief, materials, ask, askPlan, familySheet, j
         return { audio: m.audio, seconds: m.seconds, words: m.words, coverage: m.coverage, engine: "voxcpm2", model };
       }
       const measured = [];
+      // Voz fixa configurada: confere ANTES de gravar e, se nenhuma tomada sair, não cai no Kokoro (seria outra voz).
+      const fixed = process.env.VORIX_VOICE_ENGINE === "voxcpm2" ? await voxcpmReference() : undefined;
       if (process.env.VORIX_VOICE_ENGINE === "voxcpm2") {
         const text = speechText(voices.join(" "));
         for (const seed of voxcpmSeeds()) {
@@ -315,8 +317,9 @@ async function setupJob({ jobDir, brief, materials, ask, askPlan, familySheet, j
       if (measured.length) {
         const best = bestTake(measured);
         ops.push({ step: "melhor tomada", outcome: `semente ${best.seed}`, detail: measured.map((m) => `${m.seed}: cobertura ${Math.round((m.coverage ?? 0) * 100)}%, ${m.extra ?? 0} palavra(s) a mais, ${Number(m.seconds).toFixed(1)}s`).join(" | ") });
-        return { audio: best.audio, seconds: best.seconds, words: best.words, coverage: best.coverage, ...VOXCPM_ENGINE };
+        return { audio: best.audio, seconds: best.seconds, words: best.words, coverage: best.coverage, ...voxcpmEngine(fixed) };
       }
+      if (fixed) throw new Error("locução VoxCPM2 com a voz fixa da empresa falhou (não troca para outra voz)");
       const k = await align("kokoro");
       if (k.error) throw new Error(`locução falhou: ${k.error}`);
       return k;
@@ -390,24 +393,36 @@ const VOXCPM_MODEL = "/opt/vorix-voz/modelo";
 export async function voxcpmTakes(dir, text, voice, ops = [], seeds = voxcpmSeeds()) {
   const work = join(dir, "voxcpm"); const out = join(work, "out");
   try {
+    const ref = await voxcpmReference();
     await mkdir(out, { recursive: true }); await own(out);
-    await writeFile(join(work, "in.json"), JSON.stringify({ text, voice: voice ?? "", seeds, steps: 12, dtype: "float32" }));
+    await writeFile(join(work, "in.json"), JSON.stringify({ text, voice: voice ?? "", seeds, steps: 12, dtype: "float32", ...(ref ? { reference: "/job/ref.wav" } : {}) }));
     const id = `vorix-sbx-voxcpm-${Date.now()}`;
     const t0 = Date.now();
     const r = await exec("timeout", ["2400", "docker", "run", "--rm", "--name", id, "--network", "none", "--read-only", "--tmpfs", "/tmp:rw,size=1g",
       "--cpus", "6", "--memory", "11g", "--memory-swap", "16g", "--pids-limit", "256", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-      "--user", `${UID}:${UID}`, "-e", "HOME=/tmp", "-e", "OMP_NUM_THREADS=6", "-e", "HF_HUB_OFFLINE=1", "-v", `${VOXCPM_MODEL}:/modelo:ro`, "-v", `${join(work, "in.json")}:/job/in.json:ro`, "-v", `${out}:/out:rw`,
+      "--user", `${UID}:${UID}`, "-e", "HOME=/tmp", "-e", "OMP_NUM_THREADS=6", "-e", "HF_HUB_OFFLINE=1", "-v", `${VOXCPM_MODEL}:/modelo:ro`, "-v", `${join(work, "in.json")}:/job/in.json:ro`, ...(ref ? ["-v", `${ref.path}:/job/ref.wav:ro`] : []), "-v", `${out}:/out:rw`,
       VOXCPM_IMAGE, "/job/in.json"], { timeoutMs: 2_460_000 });
     await exec("docker", ["rm", "-f", id], { timeoutMs: 30_000 });
     const result = lastJson(r.stdout);
     const takes = (result?.takes ?? []).map((t) => ({ ...t, path: join(out, t.file) })).filter((t) => existsSync(t.path));
-    ops.push({ step: "locução VoxCPM2", ms: Date.now() - t0, ok: takes.length > 0, ...(result?.ok ? { loadS: result.loadS, takes: takes.map((t) => `${t.seed}: ${t.seconds}s em ${t.genS}s`).join(", ") } : { detail: (result?.error ?? r.stderr.slice(-300)) }) });
+    ops.push({ step: "locução VoxCPM2", ms: Date.now() - t0, ok: takes.length > 0, ...(ref ? { reference: `voz fixa ${ref.sha.slice(0, 12)}` } : {}), ...(result?.ok ? { loadS: result.loadS, takes: takes.map((t) => `${t.seed}: ${t.seconds}s em ${t.genS}s`).join(", ") } : { detail: (result?.error ?? r.stderr.slice(-300)) }) });
     return takes;
   } catch (error) {
     ops.push({ step: "locução VoxCPM2", ok: false, detail: String(error?.message ?? error).slice(0, 300) });
     return [];
   }
 }
+/**
+ * VOZ FIXA DA EMPRESA (11/12/2026): VORIX_VOICE_REFERENCE = WAV da locução sintética aprovada da marca. O VoxCPM2 grava com
+ * esse timbre (o estilo segue guiando a interpretação). Configurada e ausente = erro (nunca outra voz em silêncio).
+ */
+export async function voxcpmReference(path = process.env.VORIX_VOICE_REFERENCE) {
+  if (!path) return undefined;
+  if (!existsSync(path)) throw new Error(`voz fixa da empresa não encontrada: ${path}`);
+  return { path, sha: createHash("sha256").update(await readFile(path)).digest("hex") };
+}
+/** Identidade do modelo de voz na versão: com voz fixa, entra o hash da referência (outra referência = outro áudio). */
+export const voxcpmEngine = (ref) => ref ? { ...VOXCPM_ENGINE, model: `${VOXCPM_ENGINE.model} + voz fixa ${ref.sha.slice(0, 12)}` } : VOXCPM_ENGINE;
 /** Tomadas por vídeo (padrão 2: em fp32 cabem no tempo que 1 tomada levava em bf16). VORIX_VOXCPM_TAKES=1..4. */
 export const voxcpmSeeds = (n = Number(process.env.VORIX_VOXCPM_TAKES ?? 2)) => [51, 13, 5, 29].slice(0, Math.max(1, Math.min(4, Number.isFinite(n) ? n : 2)));
 /** Tomada boa o bastante para não gravar outra: o roteiro ouvido quase inteiro e no máximo 1 palavra a mais. */

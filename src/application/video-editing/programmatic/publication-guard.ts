@@ -25,7 +25,7 @@ function canonical(v: unknown): string {
   if (typeof v === "object") return `{${Object.keys(v as object).sort().filter((k) => (v as Record<string, unknown>)[k] !== undefined).map((k) => `${JSON.stringify(k)}:${canonical((v as Record<string, unknown>)[k])}`).join(",")}}`;
   return JSON.stringify(v);
 }
-type AudioPart = { audio?: unknown; narration?: { script?: string; voice?: string; engine?: string; model?: string } | null };
+type AudioPart = { audio?: unknown; narration?: { script?: string; voice?: string; engine?: string; model?: string; /** locução retida (fora dos requisitos) */ hold?: string } | null };
 /** Áudio DECLARADO da versão: tudo o que o fechamento usa para gerar o som do MP4 final — inclusive o MOTOR e a VERSÃO
  * do modelo de voz (outro modelo com o mesmo texto é outro áudio). */
 export const audioSha = (p: AudioPart): string => sha(canonical({ audio: p.audio ?? null, narration: p.narration ? { script: p.narration.script ?? "", voice: p.narration.voice ?? "", engine: p.narration.engine ?? "", model: p.narration.model ?? "" } : null }));
@@ -41,6 +41,10 @@ const wantsAudio = (p: Programmatic) => { const a = p.audio as { narration?: boo
 
 /** Voz e mixagem são SUBJETIVAS: sem avaliador automático confiável, vídeo com áudio só segue com aprovação humana. */
 export function humanReviewRequired(programmatic: Programmatic | undefined | null): string | null {
+  // Locução RETIDA (12/12/2026): fora dos requisitos mínimos (palavra perdida, som a mais, naturalidade fora da referência
+  // da empresa) — o motivo medido vai para a pessoa; nunca segue sem avaliação humana.
+  const hold = programmatic?.narration?.hold;
+  if (hold) return `locução retida para avaliação humana: ${String(hold).slice(0, 200)}`;
   if (!programmatic || !wantsAudio(programmatic)) return null;
   return "naturalidade da voz e qualidade da mixagem exigem aprovação humana (sem avaliador automático confiável)";
 }

@@ -44,7 +44,21 @@ const FitApplier: React.FC<{ root: React.RefObject<HTMLDivElement | null> }> = (
         const el = n.parentElement, tx = normText(n.textContent ?? "");
         if (el && tx) { const list = byText.get(tx) ?? []; list.push(el); byText.set(tx, list); }
       }
+      const imgsNow = active.some((f) => f.imgs?.length) ? Array.from(host.querySelectorAll("img")) : [];
+      const srcOf = (img: Element) => (img.getAttribute("src") ?? "").split("/").pop()!.split("?")[0]!.slice(0, 60);
       for (const f of active) {
+        // Aparelho/imagem cortada (12/12/2026): ancorado pela IMAGEM; a moldura é o ancestral `up` níveis acima dela.
+        if (f.kind === "geometry" && f.imgs?.length) {
+          for (const img of imgsNow.filter((im) => f.imgs!.includes(srcOf(im)))) {
+            let target: Element | null = img;
+            for (let k = 0; k < (f.up ?? 0) && target; k += 1) target = target.parentElement === host ? null : target.parentElement;
+            if (!(target instanceof HTMLElement)) continue;
+            const s = f.scale ?? 1, cx = f.cx ?? 0, cy = f.cy ?? 0, dx = f.dx ?? 0, dy = f.dy ?? 0;
+            const prev = geo.get(target) ?? { S: 1, Tx: 0, Ty: 0 };
+            geo.set(target, { S: prev.S * s, Tx: s * prev.Tx + (1 - s) * cx + dx, Ty: s * prev.Ty + (1 - s) * cy + dy });
+          }
+          continue;
+        }
         const els = f.texts.flatMap((x) => byText.get(normText(x)) ?? []);
         if (!els.length) continue;
         if (f.kind === "contrast") { for (const el of els) colors.set(el, f.color ?? ""); continue; }
@@ -157,13 +171,29 @@ const LayoutProbe: React.FC<{ root: React.RefObject<HTMLDivElement | null>; step
       items.push({ text: text.slice(0, 80), p: pathOf(el, host), x: Math.round((r.left - box.left) * k), y: Math.round((r.top - box.top) * k), w: Math.round(r.width * k), h: Math.round(r.height * k), fs: Math.round(fs), color: getComputedStyle(el).color, o: Math.round(o * 100) / 100, vis: Math.round(vis * 100) / 100, ...(vis > 0 && vis < 0.999 ? { visible: { x: Math.round((c.l - box.left) * k), y: Math.round((c.t - box.top) * k), w: Math.round(Math.max(0, c.r - c.l) * k), h: Math.round(Math.max(0, c.b - c.t) * k) } } : {}) });
     }
     const px = (r: DOMRect) => ({ x: Math.round((r.left - box.left) * k), y: Math.round((r.top - box.top) * k), w: Math.round(r.width * k), h: Math.round(r.height * k) });
-    const imgs: { src: string; x: number; y: number; w: number; h: number; o: number; z: number; blur?: number; clip?: { x: number; y: number; w: number; h: number } }[] = [];
+    type B = { x: number; y: number; w: number; h: number };
+    const imgs: (B & { src: string; o: number; z: number; blur?: number; clip?: B; p: string; nw?: number; nh?: number; dev?: B & { up: number; p: string } })[] = [];
+    // MOLDURA do aparelho: maior ancestral que ainda "abraça" a imagem (área ≤ 1,8× a da imagem e contendo-a) — a tela
+    // do celular + o corpo dele; nunca a cena inteira. Caixa inteira (sem recorte): mede o quanto passa da borda.
+    const deviceOf = (img: HTMLImageElement, r: DOMRect) => {
+      let up = 0, el: Element = img, best: DOMRect | null = null, bestUp = 0, bestEl: Element = img;
+      for (let e = img.parentElement; e && e !== host; e = e.parentElement) {
+        up += 1;
+        const q = e.getBoundingClientRect();
+        const contains = q.left <= r.left + 2 && q.top <= r.top + 2 && q.right >= r.right - 2 && q.bottom >= r.bottom - 2;
+        if (!contains || q.width * q.height > 1.8 * r.width * r.height) break;
+        best = q; bestUp = up; bestEl = e; el = e;
+      }
+      return best && el ? { ...px(best), up: bestUp, p: pathOf(bestEl, host) } : undefined;
+    };
     for (const img of Array.from(host.querySelectorAll("img")).slice(0, 30)) {
       const r = img.getBoundingClientRect();
       const o = effectiveOpacity(img, host);
       if (r.width < 4 || r.height < 4 || o < 0.05 || r.right < box.left || r.left > box.right || r.bottom < box.top || r.top > box.bottom) continue;
       const c = clipRect(img, host, { l: Math.max(r.left, frameRect.l), t: Math.max(r.top, frameRect.t), r: Math.min(r.right, frameRect.r), b: Math.min(r.bottom, frameRect.b) });
-      imgs.push({ src: (img.getAttribute("src") ?? "").split("/").pop()!.split("?")[0]!.slice(0, 60), ...px(r), o: Math.round(o * 100) / 100, z: zOf.get(img) ?? 0, ...(blurOf(img, host) >= 12 ? { blur: Math.round(blurOf(img, host)) } : {}), clip: { x: Math.round((c.l - box.left) * k), y: Math.round((c.t - box.top) * k), w: Math.round(Math.max(0, c.r - c.l) * k), h: Math.round(Math.max(0, c.b - c.t) * k) } });
+      const dev = deviceOf(img, r);
+      imgs.push({ src: (img.getAttribute("src") ?? "").split("/").pop()!.split("?")[0]!.slice(0, 60), ...px(r), o: Math.round(o * 100) / 100, z: zOf.get(img) ?? 0, ...(blurOf(img, host) >= 12 ? { blur: Math.round(blurOf(img, host)) } : {}), clip: { x: Math.round((c.l - box.left) * k), y: Math.round((c.t - box.top) * k), w: Math.round(Math.max(0, c.r - c.l) * k), h: Math.round(Math.max(0, c.b - c.t) * k) },
+        p: pathOf(img, host), ...(img.naturalWidth ? { nw: img.naturalWidth, nh: img.naturalHeight } : {}), ...(dev ? { dev } : {}) });
     }
     // Blocos OPACOS (cor sólida) ≥ 1,5% do quadro: base para detectar região opaca indevida sobre o produto.
     // Degradês (background-image) e fundos translúcidos são sobreposições intencionais e não entram.

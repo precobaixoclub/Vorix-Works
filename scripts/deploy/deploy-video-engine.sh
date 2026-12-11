@@ -25,7 +25,7 @@ STAMP="$(date -u +%Y%m%d%H%M%S)"
 SRC="/var/tmp/vorix-video-src-$SHA-$STAMP"
 LOG="/var/log/vorix-video-deploy-$SHA-$STAMP-$MODE.log"
 # Arquivos do kit gerenciados por este deploy (o resto do kit fica como está; nada novo entra sem ser pedido).
-KIT_FILES="src/index.tsx src/lib/vorix/fit.ts"
+KIT_FILES="src/index.tsx src/lib/vorix/fit.ts check.mjs"
 exec >>"$LOG" 2>&1
 echo "VIDEO-ENGINE $MODE sha=$SHA stamp=$STAMP $(date -u +%FT%TZ)"
 fail() { echo "VIDEO_ENGINE_FAILED: $1"; rm -rf -- "$SRC"; echo VIDEO_ENGINE_DEPLOY_FAILED; exit 1; }

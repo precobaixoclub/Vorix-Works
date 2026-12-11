@@ -35,7 +35,9 @@ export const MIN_FONT_PX = { fail: 28, warn: 36 } as const;
 /** `visible`: parte do texto que NÃO está escondida por máscara/recorte (só quando parcial) — zona e área segura usam ela. */
 export type LayoutItem = { text: string; x: number; y: number; w: number; h: number; fs: number; o: number; vis?: number; z?: number; visible?: { x: number; y: number; w: number; h: number } };
 type Box = { x: number; y: number; w: number; h: number };
-export type LayoutImage = Box & { src: string; o: number; z?: number; clip?: Box; /** Desfoque (px): ≥ 12 = fundo fotográfico, não produto. */ blur?: number };
+export type LayoutImage = Box & { src: string; o: number; z?: number; clip?: Box; /** Desfoque (px): ≥ 12 = fundo fotográfico, não produto. */ blur?: number;
+  /** Caminho no DOM, tamanho natural do arquivo e o APARELHO/moldura que envolve a imagem (caixa inteira, sem recorte; `up` = níveis acima da imagem). */
+  p?: string; nw?: number; nh?: number; dev?: Box & { up: number; p?: string } };
 /** Bloco de cor SÓLIDA (≥ 1,5% do quadro) — base para detectar região opaca indevida sobre o produto. */
 export type LayoutBlock = Box & { o: number; z?: number; color?: string };
 export type LayoutSample = { t: number; items: LayoutItem[]; imgs?: LayoutImage[]; blocks?: LayoutBlock[] };

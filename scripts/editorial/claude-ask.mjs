@@ -72,6 +72,14 @@ export function claudeArgs({ schema, maxTurns = 12, model, webDomains = [], rese
     ...(EFFORTS.includes(effort) ? ["--effort", effort] : []), ...(model ? ["--model", String(model)] : [])];
 }
 
+/**
+ * POLÍTICA DE CACHE (12/12/2026): gravar no cache custa MAIS que a entrada comum e só compensa se o conteúdo for RELIDO
+ * em seguida. Medido nas refações v4–v6 da PBC-029: cada chamada de refação gravou 34–45 mil tokens que nunca foram
+ * relidos (um único pedido). Chamada de uso único (edição parcial) → `promptCache: false` (DISABLE_PROMPT_CACHING);
+ * sessões com vários turnos (estúdio, revisão com imagens) continuam com cache (87% de leitura no estúdio). Puro.
+ */
+export const cacheEnv = (promptCache = true) => (promptCache === false ? { DISABLE_PROMPT_CACHING: "1" } : {});
+
 /** Instrução final (pura, testada): imagens anexas viram arquivos que o Claude abre com a leitura. */
 export function claudePrompt(prompt, imageFiles = [], { inline = 0 } = {}) {
   const attached = inline ? `\n\nIMAGENS ANEXAS: ${inline} imagem(ns) nesta mensagem, logo abaixo, na ordem e com o nome de cada uma — já estão diante de você, não há arquivo a abrir para elas.` : "";
@@ -200,7 +208,7 @@ async function userIds() {
 /** Uma chamada isolada ao Claude. Pasta própria (apagada no fim), imagens copiadas para entrada/. */
 // `route` (10/12/2026, acesso híbrido — hybrid-access.mjs): "api" ou "subscription" decididos por CHAMADA pelo motor; sem
 // ele, a forma de acesso do ambiente (VORIX_CLAUDE_ACCESS), como antes. O resto da chamada é idêntico nas duas rotas.
-export async function claudeAsk({ prompt, schema, images = [], timeout = 600000, maxTurns, model = process.env.VORIX_CLAUDE_MODEL || undefined, webDomains = [], research = false, tag = "video", lean, inlineImages = false, effort, route }) {
+export async function claudeAsk({ prompt, schema, images = [], timeout = 600000, maxTurns, model = process.env.VORIX_CLAUDE_MODEL || undefined, webDomains = [], research = false, tag = "video", lean, inlineImages = false, effort, route, promptCache = true }) {
   const credential = await claudeCredential(route ? { env: { ...process.env, VORIX_CLAUDE_ACCESS: route === "api" ? "api" : "subscription" } } : undefined);
   const [uid, gid] = await userIds();
   await mkdir(join(CLAUDE.home, "jobs"), { recursive: true });
@@ -220,7 +228,7 @@ export async function claudeAsk({ prompt, schema, images = [], timeout = 600000,
     for (const p of [dir, join(dir, "entrada"), ...files.map((f) => join(dir, f))]) await chown(p, uid, gid);
     const env = { PATH: "/usr/local/bin:/usr/bin:/bin", HOME: CLAUDE.home, USER: "vorix-claude", LANG: "C.UTF-8", CLAUDE_CONFIG_DIR: join(CLAUDE.home, ".claude"),
       ...credential, DISABLE_AUTOUPDATER: "1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
-      CLAUDE_CODE_MAX_OUTPUT_TOKENS: process.env.VORIX_CLAUDE_MAX_OUTPUT || "64000" };
+      CLAUDE_CODE_MAX_OUTPUT_TOKENS: process.env.VORIX_CLAUDE_MAX_OUTPUT || "64000", ...cacheEnv(promptCache) };
     const web = research ? "" : webDomains.length
       ? `
 

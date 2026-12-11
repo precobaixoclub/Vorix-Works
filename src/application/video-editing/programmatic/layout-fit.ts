@@ -13,9 +13,13 @@
  * - contraste: cor do texto × bloco sólido logo abaixo dele (mesma sonda); troca para branco ou tinta da marca.
  * Sem solução geométrica = diagnóstico (nunca inventa; quem decide gastar IA é a pessoa).
  */
-import { MIN_FONT_PX, SAFE_AREA, type LayoutItem, type LayoutSample } from "./render-review.js";
+import { MIN_FONT_PX, SAFE_AREA, type LayoutImage, type LayoutItem, type LayoutSample } from "./render-review.js";
 
-export type GeometryFit = { kind: "geometry"; from: number; to: number; texts: string[]; depth: number; scale: number; cx: number; cy: number; dx: number; dy: number };
+export type GeometryFit = { kind: "geometry"; from: number; to: number; texts: string[]; depth: number; scale: number; cx: number; cy: number; dx: number; dy: number;
+  /** Ancoragem por IMAGEM (aparelho/mockup cortado): arquivos da imagem e quantos níveis acima dela está a moldura. */
+  imgs?: string[]; up?: number };
+/** O que o ajuste trata além do padrão (área segura, fonte, contraste). Só na REFAÇÃO pedida — nunca às cegas na produção. */
+export type FitOptions = { brandInk?: string; /** aparelho/imagem cortada pela borda do quadro */ media?: boolean; /** texto cortado pelo próprio contêiner */ clipText?: boolean };
 export type ContrastFit = { kind: "contrast"; from: number; to: number; texts: string[]; color: string };
 export type LayoutFit = GeometryFit | ContrastFit;
 export type FitPlan = { fits: LayoutFit[]; fixed: string[]; unresolved: string[] };
@@ -107,7 +111,7 @@ function backgroundOf(i: PathItem, s: LayoutSample): string | null {
  * Planeja o ajuste das cenas com defeito medido. `brandInk` = cor de texto escura da marca (contraste em fundo claro).
  * Devolve ajustes (somados aos anteriores) + o que foi corrigido + o que NÃO tem solução geométrica (diagnóstico).
  */
-export function planLayoutFit(layout: readonly LayoutSample[] | undefined, scenes: readonly Span[], previous: readonly LayoutFit[] = [], opts: { brandInk?: string } = {}): FitPlan {
+export function planLayoutFit(layout: readonly LayoutSample[] | undefined, scenes: readonly Span[], previous: readonly LayoutFit[] = [], opts: FitOptions = {}): FitPlan {
   const fits: LayoutFit[] = [...previous], fixed: string[] = [], unresolved: string[] = [];
   if (!layout?.length) return { fits, fixed, unresolved: ["layout não medido: sem ajuste geométrico"] };
   const windows = scenes.length ? scenes : [{ start: 0, end: Infinity }];
@@ -188,19 +192,122 @@ export function planLayoutFit(layout: readonly LayoutSample[] | undefined, scene
       fits.push({ kind: "contrast", from: +win.start.toFixed(2), to: Number.isFinite(win.end) ? +win.end.toFixed(2) : 9999, texts: [text], color: best.c });
       fixed.push(`${label}: "${text}" de ${r.color} para ${best.c} (contraste ${contrastRatio(r.color, r.bg)} → ${best.k}:1 sobre ${r.bg})`);
     }
+    if (opts.clipText) planClippedText(samples, win, label, fits, fixed, unresolved);
+    if (opts.media) planCutMedia(samples, win, label, fits, fixed, unresolved);
   });
   return { fits, fixed, unresolved };
 }
 
+const FRAME_MARGIN = 24;
+const area = (b: Box) => Math.max(0, b.w) * Math.max(0, b.h);
+const inFrameShare = (b: Box) => { const w = Math.min(W, b.x + b.w) - Math.max(0, b.x), h = Math.min(H, b.y + b.h) - Math.max(0, b.y); return area(b) > 0 ? Math.max(0, w) * Math.max(0, h) / area(b) : 1; };
+/** Imagem que é FUNDO (desfocada ou ocupando quase todo o quadro): nunca é "aparelho cortado". */
+const isBackdrop = (m: LayoutImage) => (m.blur ?? 0) >= 12 || area(m.dev ?? m) >= 0.6 * W * H;
+
+/**
+ * APARELHO/IMAGEM CORTADA PELA BORDA DO QUADRO (12/12/2026, PBC-029: "celular cortado no final"). Geometria medida: a
+ * moldura do aparelho (caixa inteira, sem recorte) passa da borda do quadro em ≥ 2 amostras com a peça PARADA (não é
+ * entrada/saída animada). Ajuste: a menor redução (≥ 0,6) e o menor deslocamento que põem a moldura inteira no quadro
+ * (margem 24 px) sem cobrir texto fora dela. Sem solução = diagnóstico.
+ */
+function planCutMedia(samples: readonly LayoutSample[], win: Span, label: string, fits: LayoutFit[], fixed: string[], unresolved: string[]) {
+  const bySrc = new Map<string, { boxes: Box[]; up: number; p?: string }>();
+  for (const s of samples) for (const m of s.imgs ?? []) {
+    if (m.o < 0.6 || isBackdrop(m)) continue;
+    const box = m.dev ?? m;
+    const share = inFrameShare(box);
+    if (share >= 0.97 || share < 0.35) continue;
+    const e = bySrc.get(m.src) ?? { boxes: [], up: m.dev?.up ?? 0, ...(m.dev?.p ?? m.p ? { p: m.dev?.p ?? m.p } : {}) };
+    e.boxes.push({ x: box.x, y: box.y, w: box.w, h: box.h }); bySrc.set(m.src, e);
+  }
+  for (const [src, e] of bySrc) {
+    if (e.boxes.length < 2) continue;
+    const moved = Math.max(...e.boxes.map((b) => Math.hypot(b.x - e.boxes[0]!.x, b.y - e.boxes[0]!.y)));
+    if (moved > 60) { unresolved.push(`${label}: "${src}" sai do quadro em movimento (entrada/saída animada) — sem ajuste geométrico`); continue; }
+    let U: Box | undefined; for (const b of e.boxes) U = union(U, b);
+    const share = Math.min(...e.boxes.map(inFrameShare));
+    const s = +Math.min(1, (W - 2 * FRAME_MARGIN) / U!.w, (H - 2 * FRAME_MARGIN) / U!.h).toFixed(3);
+    if (s < 0.6) { unresolved.push(`${label}: "${src}" (${Math.round(U!.w)}×${Math.round(U!.h)} px) só caberia no quadro reduzido abaixo de 60% — precisa mudar a composição`); continue; }
+    const w = U!.w * s, h = U!.h * s, cx = U!.x + U!.w / 2, cy = U!.y + U!.h / 2, x0 = cx - w / 2, y0 = cy - h / 2;
+    const clamp = (v0: number, size: number, max: number) => (v0 < FRAME_MARGIN ? FRAME_MARGIN - v0 : v0 + size > max - FRAME_MARGIN ? max - FRAME_MARGIN - (v0 + size) : 0);
+    const dx = Math.round(clamp(x0, w, W)), dy = Math.round(clamp(y0, h, H));
+    const moved2 = { x: x0 + dx, y: y0 + dy, w, h };
+    // Texto que NÃO é do aparelho e que a nova caixa passaria a cobrir = diagnóstico (nunca esconde texto).
+    const covered = samples.flatMap((sm) => (sm.items as PathItem[]).filter((i) => shown(i) && !(e.p && under(i.p, e.p)) && !intersects(i, U!, 0) && intersects(i, moved2, 0)).map((i) => i.text));
+    if (covered.length) { unresolved.push(`${label}: trazer "${src}" para dentro do quadro cobriria o texto "${covered[0]}" — precisa mudar a composição`); continue; }
+    fits.push({ kind: "geometry", from: +win.start.toFixed(2), to: Number.isFinite(win.end) ? +win.end.toFixed(2) : 9999, texts: [], imgs: [src], up: e.up, depth: 0, scale: s, cx: Math.round(cx), cy: Math.round(cy), dx, dy });
+    fixed.push(`${label}: aparelho/imagem "${src}" ${Math.round((1 - share) * 100)}% fora do quadro → ${s === 1 ? "" : `escala ${s} `}deslocado ${dx},${dy} px (inteiro no quadro)`);
+  }
+}
+
+/**
+ * TEXTO CORTADO PELO PRÓPRIO CONTÊINER (overflow/clip-path), parado ≥ 3 amostras (≥ 1 s — revelação por máscara é
+ * passageira). Ajuste: reduz o texto até caber na parte visível, sem passar do piso de 28 px. Letreiro gigante de fundo
+ * (> 160 px) é recurso gráfico e fica de fora.
+ */
+function planClippedText(samples: readonly LayoutSample[], win: Span, label: string, fits: LayoutFit[], fixed: string[], unresolved: string[]) {
+  const hits = new Map<string, { n: number; i: PathItem }>();
+  for (const s of samples) for (const i of (s.items as PathItem[]).filter(shown)) {
+    const v = i.vis ?? 1;
+    if (v >= 0.95 || v < 0.2 || !i.visible || i.fs > 160 || i.text.trim().length < 3 || zoneOfBox(i)) continue;
+    const k = norm(i.text); const h = hits.get(k) ?? { n: 0, i }; h.n += 1; hits.set(k, h);
+  }
+  for (const [text, { n, i }] of hits) {
+    if (n < 3) continue;
+    const v = i.visible!;
+    const s = +Math.min(1, v.w / Math.max(1, i.w), v.h / Math.max(1, i.h)).toFixed(3);
+    if (i.fs * s < MIN_FONT_PX.fail) { unresolved.push(`${label}: "${text}" cortado pelo contêiner; para caber ficaria com ${Math.round(i.fs * s)} px (< ${MIN_FONT_PX.fail}) — precisa mudar a composição`); continue; }
+    if (!i.p) { unresolved.push(`${label}: "${text}" cortado sem caminho no DOM — sem ajuste`); continue; }
+    const cx = i.x + i.w / 2, cy = i.y + i.h / 2;
+    fits.push({ kind: "geometry", from: +win.start.toFixed(2), to: Number.isFinite(win.end) ? +win.end.toFixed(2) : 9999, texts: [i.text], depth: i.p.split(".").length, scale: s, cx: Math.round(cx), cy: Math.round(cy), dx: Math.round(v.x + v.w / 2 - cx), dy: Math.round(v.y + v.h / 2 - cy) });
+    fixed.push(`${label}: "${text}" cortado pelo contêiner (${Math.round((i.vis ?? 1) * 100)}% visível) → escala ${s}`);
+  }
+}
+
+/**
+ * DIAGNÓSTICO MEDIDO (sem ajuste — mudança artística é da pessoa/IA): imagem ampliada além do arquivo (perde nitidez),
+ * fundo com desfoque, o mesmo material ou texto repetido em ≥ 3 cenas, e — quando o ajuste não trata — aparelho cortado
+ * e texto cortado pelo contêiner. Vai no pedido da edição (a IA não precisa procurar) e nas notas. Puro.
+ */
+export function layoutDiagnostics(layout: readonly LayoutSample[] | undefined, scenes: readonly Span[]): string[] {
+  if (!layout?.length) return [];
+  const out: string[] = [];
+  const windows = scenes.length ? scenes : [{ start: 0, end: Infinity }];
+  const srcScenes = new Map<string, Set<number>>(), textScenes = new Map<string, Set<number>>();
+  windows.forEach((win, si) => {
+    const samples = layout.filter((s) => s.t >= win.start && s.t < win.end);
+    const label = `cena ${si + 1}`;
+    const upscaled = new Map<string, number>(), blurred = new Map<string, number>();
+    for (const s of samples) {
+      for (const m of s.imgs ?? []) {
+        if (m.o < 0.6) continue;
+        if (area(m) >= 0.05 * W * H) { const set = srcScenes.get(m.src) ?? new Set(); set.add(si + 1); srcScenes.set(m.src, set); }
+        if ((m.blur ?? 0) >= 12 && area(m.clip ?? m) >= 0.5 * W * H) blurred.set(m.src, m.blur!);
+        if (!m.blur && m.nw && m.nh && area(m.clip ?? m) >= 0.2 * W * H) { const k = Math.max(m.w / m.nw, m.h / m.nh); if (k > 1.6) upscaled.set(m.src, Math.max(upscaled.get(m.src) ?? 0, k)); }
+      }
+      for (const i of (s.items as PathItem[]).filter(shown)) if (i.text.trim().length >= 4) { const k = norm(i.text); const set = textScenes.get(k) ?? new Set(); set.add(si + 1); textScenes.set(k, set); }
+    }
+    for (const [src, k] of upscaled) out.push(`${label}: "${src}" ampliada ${k.toFixed(1)}× o tamanho do arquivo (perde nitidez)`);
+    for (const [src, b] of blurred) out.push(`${label}: fundo "${src}" com desfoque de ${b} px (escolha da composição)`);
+    const cut: string[] = [], unresolvedCut: string[] = [];
+    planCutMedia(samples, win, label, [], cut, unresolvedCut);
+    planClippedText(samples, win, label, [], cut, unresolvedCut);
+    out.push(...cut.map((c) => c.replace(/ → .*$/, "")), ...unresolvedCut);
+  });
+  for (const [src, set] of srcScenes) if (set.size >= 3) out.push(`material "${src}" aparece em ${set.size} cenas (${[...set].join(", ")})`);
+  for (const [t, set] of textScenes) if (set.size >= 3) out.push(`texto "${t}" aparece em ${set.size} cenas (${[...set].join(", ")})`);
+  return out;
+}
+
 /** Os defeitos que o ajuste geométrico trata continuam no layout? (zonas, fora do quadro, fonte, contraste) */
-export function layoutDefects(layout: readonly LayoutSample[] | undefined, scenes: readonly Span[]): string[] {
-  const plan = planLayoutFit(layout, scenes, []);
+export function layoutDefects(layout: readonly LayoutSample[] | undefined, scenes: readonly Span[], opts: FitOptions = {}): string[] {
+  const plan = planLayoutFit(layout, scenes, [], { ...(opts.media ? { media: true } : {}), ...(opts.clipText ? { clipText: true } : {}) });
   return [...plan.fixed.map((f) => `pendente: ${f}`), ...plan.unresolved.filter((u) => !/layout não medido/.test(u))];
 }
 
 /** Módulo do kit com os ajustes (lib/vorix/fit.ts). Vazio = nenhum ajuste. */
 export function fitModule(fits: readonly LayoutFit[]): string {
-  return `// Gerado pelo sistema: ajustes geométricos e de contraste MEDIDOS (sem IA). Aplicados pela raiz do kit.\nexport type Fit = { kind: "geometry" | "contrast"; from: number; to: number; texts: string[]; depth?: number; scale?: number; cx?: number; cy?: number; dx?: number; dy?: number; color?: string };\nexport const FITS: readonly Fit[] = ${JSON.stringify(fits)};\n`;
+  return `// Gerado pelo sistema: ajustes geométricos e de contraste MEDIDOS (sem IA). Aplicados pela raiz do kit.\nexport type Fit = { kind: "geometry" | "contrast"; from: number; to: number; texts: string[]; depth?: number; scale?: number; cx?: number; cy?: number; dx?: number; dy?: number; color?: string; imgs?: string[]; up?: number };\nexport const FITS: readonly Fit[] = ${JSON.stringify(fits)};\n`;
 }
 
 /** Quadros da VERIFICAÇÃO antes do render completo: grade de 0,5 s (no máx. `max` quadros), em frames. */
@@ -216,15 +323,16 @@ export type FitPassResult<R> = { fits: LayoutFit[]; fixed: string[]; unresolved:
  * `measure(fits)` renderiza (prévia ou final) com os ajustes dados e devolve o layout medido. `first` = medição já feita.
  * No máximo 2 renders; nunca chama IA. O que não tem solução vira diagnóstico (`unresolved`).
  */
-export async function fitPass<R extends { layout?: readonly LayoutSample[] }>(o: { scenes: readonly Span[]; fits: readonly LayoutFit[]; brandInk?: string; measure: (fits: readonly LayoutFit[]) => Promise<R | null> }, first?: R): Promise<FitPassResult<R>> {
+export async function fitPass<R extends { layout?: readonly LayoutSample[] }>(o: { scenes: readonly Span[]; fits: readonly LayoutFit[]; brandInk?: string; media?: boolean; clipText?: boolean; measure: (fits: readonly LayoutFit[]) => Promise<R | null> }, first?: R): Promise<FitPassResult<R>> {
   let renders = 0;
   const r0 = first ?? (renders += 1, await o.measure(o.fits));
   const base = { fits: [...o.fits], fixed: [] as string[], renders, ...(r0 ? { result: r0 } : {}) };
   if (!r0?.layout?.length) return { ...base, unresolved: ["layout não medido: sem ajuste geométrico"], before: 0, after: 0, applied: false };
-  const pending = (l: readonly LayoutSample[] | undefined) => layoutDefects(l, o.scenes);
+  const extra = { ...(o.media ? { media: true } : {}), ...(o.clipText ? { clipText: true } : {}) };
+  const pending = (l: readonly LayoutSample[] | undefined) => layoutDefects(l, o.scenes, extra);
   const before = pending(r0.layout).length;
   if (!before) return { ...base, unresolved: [], before, after: 0, applied: false };
-  const plan = planLayoutFit(r0.layout, o.scenes, o.fits, o.brandInk ? { brandInk: o.brandInk } : {});
+  const plan = planLayoutFit(r0.layout, o.scenes, o.fits, { ...(o.brandInk ? { brandInk: o.brandInk } : {}), ...extra });
   if (plan.fits.length === o.fits.length) return { ...base, unresolved: plan.unresolved, before, after: before, applied: false };
   renders += 1;
   const r1 = await o.measure(plan.fits);

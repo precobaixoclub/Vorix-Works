@@ -349,6 +349,16 @@ const programmaticAsk = (jobDir, operations, schema) => async (stage, prompt, im
   return { output: r.output, usage: { inputTokens: r.usage?.inputTokens ?? 0, cachedInputTokens: r.usage?.cachedInputTokens ?? 0, outputTokens: r.usage?.outputTokens ?? 0 } };
 };
 
+/**
+ * EDIÇÃO PARCIAL da refação (12/12/2026): uma chamada SEM imagens que devolve um patch (schema partialEditSchema).
+ * Uso único → sem gravação de cache (política em claude-ask.mjs). Mesmo registro de consumo das demais chamadas.
+ */
+const programmaticEditAsk = (jobDir, operations, schema) => async (stage, prompt) => {
+  const r = await ai(jobDir, { prompt, schema, images: [], timeout: 600000, step: `programático: ${stage}`, promptCache: false });
+  operations.push({ step: `programático: ${stage}`, engine: ENGINE, durationMs: r.ms, tokens: r.usage ? { input: r.usage.inputTokens, cached: r.usage.cachedInputTokens, output: r.usage.outputTokens } : undefined, turns: r.detail?.turns ?? null });
+  return { output: r.output, usage: { inputTokens: r.usage?.inputTokens ?? 0, cachedInputTokens: r.usage?.cachedInputTokens ?? 0, outputTokens: r.usage?.outputTokens ?? 0, ...(r.detail?.turns ? { turns: r.detail.turns } : {}) } };
+};
+
 const nullable = (type) => ({ type: [type, "null"] });
 /** Decisão + receita de captura do site (schema estrito: todo campo presente, nulo quando não se aplica). */
 const captureSchema = {
@@ -811,6 +821,8 @@ async function redoProgrammatic({ job, jobDir, workspaceId, previous, operations
   if (!prev.code?.length || !prev.brief || !prev.sources) throw new Error("versão programática antiga sem o pacote de refação (código/briefing): refação manual");
   const host = await import(new URL("programmatic-video-host.mjs", basedir).href);
   const { programmaticSchema } = await import(new URL("lib/programmatic-brief.js", basedir).href);
+  // Lib antiga sem a edição parcial = a refação criativa sem estúdio para com o motivo (nunca volta à reescrita completa).
+  const { partialEditSchema } = await import(new URL("lib/programmatic-edit.js", basedir).href).catch(() => ({}));
   if (!previous.programmaticSource) throw new Error("render da versão anterior indisponível");
   const { local } = await fetchSources(jobDir, workspaceId, prev.sources);
   const mp4 = await callContainer({ workspaceId, action: "video_material_bytes", keys: [previous.programmaticSource] });
@@ -819,8 +831,11 @@ async function redoProgrammatic({ job, jobDir, workspaceId, previous, operations
   const work = join(jobDir, "programatico");
   // A refação usa a MESMA voz da empresa (registro por workspace) se precisar regravar a locução.
   const voiceProfile = prev.narration ? await loadBrandVoice(workspaceId) : undefined;
-  const result = await host.redoIdeaVideo({ jobDir: work, brief: prev.brief, materials: local, ask: programmaticAsk(jobDir, operations, programmaticSchema), previous: prev, previousMp4, reason: job.reason, ...(voiceProfile ? { voiceProfile } : {}), log: (m, d) => log({ workspace: workspaceId, step: `refação programática: ${m}`, detail: d ? JSON.stringify(d).slice(0, 300) : undefined }) });
+  const result = await host.redoIdeaVideo({ jobDir: work, brief: prev.brief, materials: local, ask: programmaticAsk(jobDir, operations, programmaticSchema), ...(partialEditSchema ? { askEdit: programmaticEditAsk(jobDir, operations, partialEditSchema) } : {}), previous: prev, previousMp4, reason: job.reason, ...(voiceProfile ? { voiceProfile } : {}), log: (m, d) => log({ workspace: workspaceId, step: `refação programática: ${m}`, detail: d ? JSON.stringify(d).slice(0, 300) : undefined }) });
   operations.push({ step: "refação programática", outcome: result.ok ? result.kind : "blocked", detail: (result.ok ? result.steps.join("; ") : `${result.blocked.stage}: ${result.blocked.reason}`).slice(0, 300) });
+  // REGISTRO DA EDIÇÃO (12/12/2026): modo, editor, motivo de encerramento, arquivos/linhas alterados, renders e o contexto
+  // enviado — junto do consumo por etapa (registro unificado) para comprovar a economia em refações comparáveis.
+  if (result.edit) operations.push({ step: "refação: edição", outcome: `${result.edit.mode} · ${result.edit.editor} · ${result.edit.stop}`, detail: host.editTrace(result.edit) });
   if (!result.ok) throw new Error(`refação programática bloqueada em ${result.blocked.stage}: ${result.blocked.reason}`);
   const packaged = await host.packageForQueue(work, result);
   const uploaded = await callContainer({ workspaceId, action: "video_upload_media", ideaId: job.idea.id, data: (await readFile(packaged)).toString("base64") });

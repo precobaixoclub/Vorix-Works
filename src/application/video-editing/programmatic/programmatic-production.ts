@@ -24,7 +24,10 @@ import { BRAND_DELAY_MAX, brandDelay, emptyBands, obstructionProblems, renderPro
 export type AskResult = { output: ProgrammaticOutput; usage: { inputTokens: number; cachedInputTokens: number; outputTokens: number } };
 export type RenderFailure = { ok: false; error: string; kind: "code" | "infra" };
 export type SceneTime = ReturnType<typeof sceneTimesFromSpeech>[number];
-export type Narration = { audio: string; seconds: number; words: { word: string; start: number; end: number }[]; coverage?: number; script: string; engine?: string; model?: string };
+export type Narration = { audio: string; seconds: number; words: { word: string; start: number; end: number }[]; coverage?: number; script: string; engine?: string; model?: string;
+  /** Medidas de naturalidade da tomada escolhida e, se ela ficou fora da referência da empresa, o motivo da RETENÇÃO
+   * (sem publicação automática até a avaliação humana). */
+  natural?: Record<string, unknown>; hold?: string };
 export type Timing = { times: readonly { start: number; end: number }[]; seconds: number; beats?: readonly number[] };
 export type ProgrammaticPorts = {
   ask(stage: string, prompt: string, images: readonly string[]): Promise<AskResult>;
@@ -35,7 +38,9 @@ export type ProgrammaticPorts = {
   renderPreview(files: readonly CompositionFile[], frames: readonly number[], name: string, timing?: Timing): Promise<{ ok: true; sheet: string; layout?: LayoutSample[] } | RenderFailure>;
   renderFinal(files: readonly CompositionFile[], plan: { seconds: number; sceneTimes?: SceneTime[]; beats?: readonly number[] }): Promise<FinalRender | RenderFailure>;
   /** ESTÚDIO (03/12/2026): o Claude edita, renderiza e olha a própria prévia num contêiner isolado; devolve a composição. */
-  studio?(input: { measured: readonly string[]; words: readonly { word: string; start: number; end: number }[]; seconds: number; redo?: string }): Promise<{ ok: boolean; files?: CompositionFile[]; summary?: string; reason?: string; renders?: number; usage?: StudioUsage }>;
+  studio?(input: StudioInput): Promise<StudioResult>;
+  /** EDIÇÃO PARCIAL (12/12/2026): uma chamada que devolve um PATCH (schema partialEditSchema), sem cache para uso único. */
+  askEdit?(stage: string, prompt: string): Promise<{ output: unknown; usage: AskResult["usage"] & { turns?: number } }>;
   narrate?(sceneVoices: readonly string[]): Promise<{ audio: string; seconds: number; words: { word: string; start: number; end: number }[]; coverage?: number; engine?: string; model?: string }>;
   materialThumbs?: readonly string[];
   /** Prancha do CATÁLOGO de receitas (anexa às chamadas criativas). */
@@ -55,6 +60,16 @@ export type ProgrammaticPorts = {
 
 /** Consumo de uma sessão do estúdio (entrada inclui a leitura do cache, como nas demais chamadas). */
 export type StudioUsage = { inputTokens: number; cachedInputTokens: number; outputTokens: number; ms?: number; turns?: number };
+/**
+ * Pedido ao estúdio. Na REFAÇÃO (12/12/2026) o estúdio é o ÚNICO editor criativo: recebe o contexto em camadas
+ * (`context`), as cenas do pedido e o que o sistema corrige sozinho (`technical`), com teto operacional próprio.
+ */
+export type StudioInput = { measured: readonly string[]; words: readonly { word: string; start: number; end: number }[]; seconds: number; redo?: string; context?: string; scenes?: readonly number[]; technical?: readonly string[];
+  /** Verificação objetiva do estúdio (check.mjs): tempos das cenas e defeitos medidos ANTES da edição (linha de base). */
+  times?: readonly { start: number; end: number }[]; baseline?: number };
+export type StudioResult = { ok: boolean; files?: CompositionFile[]; summary?: string; reason?: string; renders?: number; usage?: StudioUsage;
+  /** Só na refação: o pedido ficou resolvido? falas novas (cena 1-based), escopo/justificativa, diagnóstico e motivo de encerramento. */
+  resolved?: boolean; copy?: { scene: number; headline: string; voice: string }[]; scope?: "local" | "amplo"; justification?: string; diagnosis?: string; stop?: string };
 /** Sessões do estúdio entram no consumo registrado da versão (04/12/2026: não eram contadas — o maior gasto não aparecia). */
 export const studioCall = (stage: string, usage: StudioUsage | undefined, ms: number): CallUsage | undefined =>
   usage ? { stage, ms: usage.ms ?? ms, inputTokens: usage.inputTokens, cachedInputTokens: usage.cachedInputTokens, outputTokens: usage.outputTokens } : undefined;

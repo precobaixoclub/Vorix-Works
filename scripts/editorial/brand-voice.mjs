@@ -81,6 +81,23 @@ export function speechMeasures(words, heard, script) {
   };
 }
 
+/**
+ * META DE RITMO PARA ESTE TEXTO (12/12/2026): as metas da empresa são REFERÊNCIA, não limite. O ritmo (sílabas/s) é o da
+ * referência; a fração de pausas é limitada ao que o texto permite — cada fim de frase interno ≈ 0,4 s de respiro e cada
+ * vírgula ≈ 0,15 s. Um roteiro de duas frases não tem como ter as pausas de um de seis; nada é acelerado nem esticado.
+ * Puro (testado). Devolve a própria referência quando o texto comporta as pausas dela.
+ */
+export function paceFor(pace, script) {
+  if (!pace) return pace;
+  const text = String(script ?? "");
+  const breaks = (text.match(/[.!?;:]+\s+(?=\S)/g) ?? []).length, commas = (text.match(/,\s+(?=\S)/g) ?? []).length;
+  const pauseTime = breaks * 0.4 + commas * 0.15;
+  const talk = syllables(text) / pace.syllablesPerSecond;
+  const possible = pauseTime / Math.max(0.1, talk + pauseTime);
+  const pauseShare = +Math.min(pace.pauseShare, possible).toFixed(3);
+  return pauseShare >= pace.pauseShare ? pace : { ...pace, pauseShare, basis: `pausas ajustadas ao texto (${breaks} fim(ns) de frase, ${commas} vírgula(s))` };
+}
+
 /** Distância da naturalidade às metas da empresa (0 = dentro). Acima do ritmo e falta de pausa pesam; perguntas ajudam a desempatar. */
 export function naturalPenalty(m, pace) {
   if (!m || !pace) return 0;

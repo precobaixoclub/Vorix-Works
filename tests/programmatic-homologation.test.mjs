@@ -118,16 +118,18 @@ test("refação: tempos reajustados no código SEM IA (SCENE_TIMES)", async () =
   assert.equal(retimeCode([{ path: "src/video/Video.tsx", content: "export const Video = () => null;" }], [], 8), null);
 });
 
-test("refação ponta a ponta (portas falsas): música sem IA/render; voz reaproveita o render; texto = 1 chamada + render", async () => {
+test("refação ponta a ponta (portas falsas): música sem IA/render; voz reaproveita o render; texto = 1 edição parcial + render", async () => {
   const { redoProgrammaticVideo } = await import(`${P}/programmatic-redo.js`);
   const brief = { brand: { name: "X", tone: "t", palette: {} }, idea: { title: "a", message: "b", cta: "c" }, facts: ["Compare em 2 cliques"], materials: [], seconds: 10, narration: true };
   const code = `export const DURATION_IN_FRAMES = 300;\nexport const SCENE_TIMES = [{ start: 0, end: 4 }, { start: 4, end: 10 }];\nexport const Video = () => null;`;
   const copy = { audience: "a", pain: "p", benefit: "b", hook: "h", cta: "c", scenes: [{ headline: "Um", voice: "Compare preços" }, { headline: "Dois", voice: "Em dois cliques" }] };
   const narration = { audio: "voz.wav", seconds: 8, words: [{ word: "Compare", start: 0.1, end: 0.5 }, { word: "preços", start: 0.5, end: 1 }, { word: "Em", start: 4.1, end: 4.3 }, { word: "dois", start: 4.3, end: 4.6 }, { word: "cliques", start: 4.6, end: 5 }], script: "Compare preços Em dois cliques" };
   const prev = { files: [{ path: "src/video/Video.tsx", content: code }], copy, narration, sceneTimes: [{ scene: 0, start: 0, end: 3.95 }, { scene: 1, start: 3.95, end: 8 }], seconds: 8, video: "anterior.mp4", voice: "pf_dora" };
-  const log = { asks: 0, renders: 0, narr: [] };
+  const log = { asks: 0, edits: 0, renders: 0, narr: [] };
   const ports = (shift = 0) => ({
-    ask: async () => { log.asks += 1; return { output: { files: prev.files, rationale: "r", copy: { ...copy, scenes: [copy.scenes[0], { headline: "Dois", voice: "Em dois cliques só" }] } }, usage: { inputTokens: 20_000, cachedInputTokens: 0, outputTokens: 2000 } }; },
+    ask: async () => { log.asks += 1; throw new Error("a refação não reescreve o código inteiro"); },
+    // 12/12/2026: texto = EDIÇÃO PARCIAL (patch) — só o trecho e a fala da cena 2 mudam.
+    askEdit: async () => { log.edits += 1; return { output: { summary: "fala da cena 2", scope: "local", justification: "", edits: [{ path: "src/video/Video.tsx", find: "export const Video = () => null;", replace: "export const Video = () => null; // cena 2: em dois cliques só" }], rewrites: [], copy: [{ scene: 2, headline: "Dois", voice: "Em dois cliques só" }] }, usage: { inputTokens: 6_000, cachedInputTokens: 0, outputTokens: 300 } }; },
     renderPreview: async () => ({ ok: true, sheet: "s.jpg" }),
     renderFinal: async () => { log.renders += 1; return { ok: true, video: "novo.mp4", luma: { fps: 30, values: Array(300).fill(80), motion: [99, ...Array(299).fill(1)] } }; },
     narrateWith: async (voices, v) => { log.narr.push(v); return { audio: `voz-${v}.wav`, seconds: 8 + shift, words: narration.words.map((w) => ({ ...w, start: w.start + (w.start > 4 ? shift : 0), end: w.end + (w.start > 4 ? shift : 0) })) }; },
@@ -137,37 +139,52 @@ test("refação ponta a ponta (portas falsas): música sem IA/render; voz reapro
   const v = await redoProgrammaticVideo({ brief, reason: "quero voz masculina", prev }, ports(0));
   assert.equal(v.kind, "finish-only", "mesmos tempos: render reaproveitado"); assert.deepEqual(log.narr, ["pm_alex"]); assert.equal(v.narration.audio, "voz-pm_alex.wav"); assert.equal(log.renders, 0);
   const v2 = await redoProgrammaticVideo({ brief, reason: "quero voz masculina", prev }, ports(0.8));
-  assert.equal(v2.kind, "rerender"); assert.equal(log.asks, 0, "tempos reajustados sem IA"); assert.equal(log.renders, 1);
+  assert.equal(v2.kind, "rerender"); assert.equal(log.asks + log.edits, 0, "tempos reajustados sem IA"); assert.equal(log.renders, 1);
   assert.match(v2.code[0].content, /start: 4\.\d\d/);
   const t = await redoProgrammaticVideo({ brief, reason: "Na segunda cena troca o texto para 'em dois cliques só'", prev }, ports(0.3));
-  assert.equal(t.ok, true); assert.equal(t.kind, "rerender"); assert.equal(log.asks, 1, "texto: 1 chamada"); assert.equal(t.usage.calls, 1);
+  assert.equal(t.ok, true, JSON.stringify(t.blocked ?? "")); assert.equal(t.kind, "rerender"); assert.equal(log.edits, 1, "texto: 1 edição parcial"); assert.equal(log.asks, 0, "nenhuma reescrita completa"); assert.equal(t.usage.calls, 1);
+  assert.equal(t.edit.editor, "parcial"); assert.equal(t.edit.stats.files, 1); assert.match(t.edit.patch, /\+export const Video = \(\) => null; \/\/ cena 2/);
   assert.ok(t.steps.some((s) => /locução regravada/.test(s)));
 });
 
-test("refação com estúdio: mudança visual passa pelo Claude com o pedido do cliente; música não chama o estúdio", async () => {
+test("refação com estúdio: o estúdio é o EDITOR ÚNICO (nenhuma reescrita antes dele); falhou sem chamar o modelo = edição parcial; não resolveu = diagnóstico", async () => {
   const { redoProgrammaticVideo } = await import(`${P}/programmatic-redo.js`);
   const brief = { brand: { name: "X", tone: "t", palette: {} }, idea: { title: "a", message: "b", cta: "c" }, facts: [], materials: [], seconds: 10, narration: true };
   const code = `export const DURATION_IN_FRAMES = 300;\nexport const SCENE_TIMES = [{ start: 0, end: 4 }, { start: 4, end: 10 }];\nexport const Video = () => null;`;
   const copy = { audience: "a", pain: "p", benefit: "b", hook: "h", cta: "c", scenes: [{ headline: "Um", voice: "Compare" }, { headline: "Dois", voice: "Agora" }] };
   const prev = { files: [{ path: "src/video/Video.tsx", content: code }], copy, sceneTimes: [{ scene: 0, start: 0, end: 4 }, { scene: 1, start: 4, end: 8 }], seconds: 8, video: "anterior.mp4" };
-  const seen = { studio: [], previews: [], finals: [] };
+  const seen = { studio: [], previews: [], finals: [], asks: 0, edits: 0 };
   const studioFiles = [{ path: "src/video/Video.tsx", content: `${code}\n// ajustado no estúdio` }];
-  const ports = (studioOk = true) => ({
-    ask: async () => ({ output: { files: prev.files, rationale: "r", copy }, usage: { inputTokens: 1, cachedInputTokens: 0, outputTokens: 1 } }),
+  const usage = { inputTokens: 50_000, cachedInputTokens: 40_000, outputTokens: 900, turns: 5 };
+  const ports = (studio = "ok") => ({
+    ask: async () => { seen.asks += 1; throw new Error("sem reescrita completa"); },
+    askEdit: async () => { seen.edits += 1; return { output: { summary: "logo maior", scope: "local", justification: "", edits: [{ path: "src/video/Video.tsx", find: "export const Video = () => null;", replace: "export const Video = () => null; // logo maior" }], rewrites: [], copy: [] }, usage: { inputTokens: 5_000, cachedInputTokens: 0, outputTokens: 200 } }; },
     renderPreview: async (files, frames, name) => { seen.previews.push(name); return { ok: true, sheet: "s.jpg" }; },
     renderFinal: async (files) => { seen.finals.push(files[0].content); return { ok: true, video: "novo.mp4", luma: { fps: 30, values: Array(240).fill(80), motion: [99, ...Array(239).fill(1)] } }; },
-    studio: async (input) => { seen.studio.push(input); return studioOk ? { ok: true, files: studioFiles, summary: "logo maior", renders: 3 } : { ok: false, reason: "sem token" }; },
+    studio: async (input) => { seen.studio.push(input);
+      if (studio === "ok") return { ok: true, files: studioFiles, summary: "logo maior", renders: 2, resolved: true, copy: [], scope: "local", justification: "", stop: "resolvido", usage };
+      if (studio === "unresolved") return { ok: false, reason: "teto", resolved: false, diagnosis: "a logo só cresce se a chamada sair da cena", stop: "teto de turnos", usage };
+      return { ok: false, reason: "sem credencial do Claude" }; },
   });
   const r = await redoProgrammaticVideo({ brief, reason: "A logo está pequena na última cena", prev }, ports());
   assert.equal(r.ok, true); assert.equal(seen.studio.length, 1); assert.equal(seen.studio[0].redo, "A logo está pequena na última cena");
-  assert.deepEqual(seen.previews, ["refacao-base"], "o kit recebe a composição editada antes do estúdio");
+  assert.equal(seen.asks + seen.edits, 0, "estúdio habilitado: NENHUMA outra IA edita o código");
+  assert.match(seen.studio[0].context, /DECISÕES CRIATIVAS APROVADAS/); assert.doesNotMatch(seen.studio[0].context, /CÓDIGO (COMPLETO|RELEVANTE)/, "o estúdio lê o código do kit");
+  assert.deepEqual(seen.studio[0].scenes, [2]);
+  assert.equal(seen.previews[0], "refacao-base", "o kit recebe a composição ANTERIOR antes do estúdio");
   assert.match(seen.finals[0], /ajustado no estúdio/, "o render final usa a composição do estúdio");
-  assert.ok(r.steps.some((s) => /estúdio do Claude: 3 prévia/.test(s)));
-  const f = await redoProgrammaticVideo({ brief, reason: "A logo está pequena na última cena", prev }, ports(false));
-  assert.equal(f.ok, true); assert.doesNotMatch(seen.finals[1], /ajustado no estúdio/, "estúdio falhou: segue a edição da IA");
-  assert.ok(f.notes.some((n) => /estúdio sem resultado/.test(n)));
+  assert.equal(r.edit.editor, "estudio"); assert.equal(r.edit.stop, "resolvido"); assert.equal(r.edit.stats.added, 1);
+  assert.ok(r.steps.some((s) => /estúdio do Claude \(editor único\): 2 prévia/.test(s)));
+  // Estúdio sem chamar o modelo (sem credencial) → fluxo alternativo: edição parcial, com a justificativa registrada.
+  const f = await redoProgrammaticVideo({ brief, reason: "A logo está pequena na última cena", prev }, ports("down"));
+  assert.equal(f.ok, true); assert.equal(seen.edits, 1); assert.equal(f.edit.editor, "parcial"); assert.match(f.edit.why, /estúdio indisponível/);
+  assert.match(seen.finals[1], /logo maior/);
+  // Estúdio consumiu e não resolveu → DIAGNÓSTICO, nenhuma outra chamada de IA.
+  const u = await redoProgrammaticVideo({ brief, reason: "A logo está pequena na última cena", prev }, ports("unresolved"));
+  assert.equal(u.ok, false); assert.equal(u.blocked.stage, "estudio"); assert.match(u.blocked.reason, /a logo só cresce/); assert.match(u.blocked.reason, /teto de turnos/);
+  assert.equal(seen.edits, 1, "sem edição parcial depois do estúdio que não resolveu");
   const m = await redoProgrammaticVideo({ brief, reason: "abaixa a música", prev }, ports());
-  assert.equal(m.kind, "finish-only"); assert.equal(seen.studio.length, 2, "só fechamento de áudio: sem estúdio");
+  assert.equal(m.kind, "finish-only"); assert.equal(seen.studio.length, 3, "só fechamento de áudio: sem estúdio");
 });
 
 test("estúdio recebe o pedido da refação no prompt", async () => {

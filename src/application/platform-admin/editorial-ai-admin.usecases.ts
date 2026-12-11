@@ -1,5 +1,5 @@
 import type { SecretManagerPort } from "../ports/secret-manager.port.js";
-import { EDITORIAL_IMAGE_MODELS, EDITORIAL_IMAGE_QUALITIES, EDITORIAL_PROVIDER_IDS, type EditorialAiRepositoryPort, type EditorialAiSettings, type EditorialImageModel, type EditorialImageQuality, type EditorialKeyStatus, type EditorialProviderId, type EditorialSpendSummary, type EditorialUsageSummary } from "../ports/editorial-ai-repository.port.js";
+import { EDITORIAL_IMAGE_MODELS, EDITORIAL_IMAGE_QUALITIES, EDITORIAL_PROVIDER_IDS, type EditorialAiRepositoryPort, type EditorialAiSettings, type EditorialAuthEvent, type EditorialImageModel, type EditorialImageQuality, type EditorialKeyStatus, type EditorialProviderId, type EditorialSpendSummary, type EditorialUsageSummary } from "../ports/editorial-ai-repository.port.js";
 
 /**
  * Provedores de IA do MOTOR CRIATIVO (08/12/2026). A chave da API da OpenAI do motor fica SÓ no cofre cifrado
@@ -58,7 +58,7 @@ export async function recheckEditorialOpenAiKey(deps: EditorialAiAdminDeps, acto
   return deps.repository.getSettings();
 }
 
-export type EditorialSettingsPatch = { apiContingencyEnabled?: boolean; apiImagesEnabled?: boolean; imageModel?: string; imageQuality?: string; providerPriority?: string[]; limits?: { runUsd?: number; dayUsd?: number; monthUsd?: number } };
+export type EditorialSettingsPatch = { apiContingencyEnabled?: boolean; apiImagesEnabled?: boolean; imageModel?: string; imageQuality?: string; providerPriority?: string[]; limits?: { runUsd?: number; dayUsd?: number; monthUsd?: number; openaiMonthUsd?: number; anthropicMonthUsd?: number } };
 
 /** Contingência, prioridade e limites. Valida tudo antes de gravar; contingência só liga com chave ativa. */
 export async function updateEditorialAiSettings(deps: EditorialAiAdminDeps, patch: EditorialSettingsPatch, actor: string): Promise<EditorialAiSettings> {
@@ -73,6 +73,11 @@ export async function updateEditorialAiSettings(deps: EditorialAiAdminDeps, patc
   if (patch.limits) {
     const limits = { ...current.limits, ...patch.limits };
     for (const value of [limits.runUsd, limits.dayUsd, limits.monthUsd]) if (!Number.isFinite(value) || value < 0 || value > 10_000) throw new Error("EDITORIAL_AI_INVALID_LIMIT: limites entre US$ 0 e US$ 10.000.");
+    // ACESSO HÍBRIDO (10/12/2026, migração 0222): limite mensal por provedor (OpenAI e Anthropic), mesma faixa dos demais.
+    // Vale AO MESMO TEMPO que o teto global — não precisa caber nele (o piloto para no primeiro que estourar).
+    for (const value of [patch.limits.openaiMonthUsd, patch.limits.anthropicMonthUsd]) {
+      if (value !== undefined && (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 10_000)) throw new Error("EDITORIAL_AI_INVALID_LIMIT: limites entre US$ 0 e US$ 10.000.");
+    }
     if (limits.runUsd > limits.dayUsd || limits.dayUsd > limits.monthUsd) throw new Error("EDITORIAL_AI_INVALID_LIMIT: o limite por execução não passa do diário, e o diário não passa do mensal.");
     next.limits = limits;
   }
@@ -105,6 +110,11 @@ export async function getEditorialAiUsage(deps: EditorialAiAdminDeps, query: { s
   const workspaceId = query.workspaceId?.trim() || undefined;
   if (workspaceId && !/^[A-Za-z0-9_-]{1,120}$/.test(workspaceId)) throw new Error("EDITORIAL_AI_INVALID_WORKSPACE: empresa inválida.");
   return deps.repository.usageSummary({ start, end, workspaceId });
+}
+
+/** ALTERNÂNCIAS E BLOQUEIOS (10/12/2026, migração 0222): os 50 eventos mais recentes, de todas as empresas. */
+export async function getEditorialAuthEvents(deps: EditorialAiAdminDeps): Promise<EditorialAuthEvent[]> {
+  return deps.repository.listAuthEvents(50);
 }
 
 export async function getEditorialAiSpend(deps: EditorialAiAdminDeps, period: { start?: string; end?: string }): Promise<EditorialSpendSummary> {

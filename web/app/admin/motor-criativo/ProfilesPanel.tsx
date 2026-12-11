@@ -40,7 +40,15 @@ const STATUS: Record<ProductionProfileStatus, { label: string; chip: string }> =
   retired: { label: "Aposentado", chip: "border-border text-muted-foreground line-through" },
 };
 const PROVIDER: Record<string, string> = { claude: "Claude", codex: "Codex (GPT)" };
-const ACCESS: Record<string, string> = { subscription: "Assinatura", api: "Chave de API (cobrança por uso)" };
+const ACCESS: Record<string, string> = {
+  subscription: "Assinatura",
+  api: "Chave de API (cobrança por uso)",
+  hybrid: "Híbrido — assinatura primeiro, API quando a cota acabar",
+};
+// TERMOS DOS PROVEDORES (10/12/2026): aviso sempre que o Diretor ou a Revisão usar assinatura (pura ou no híbrido).
+const TERMS_NOTICE = "Termos dos provedores (verificado em 10/12/2026): Anthropic e OpenAI não permitem usar a assinatura para um serviço automatizado que produz para outras empresas — use assinatura/híbrido só para validação interna; produção comercial = API.";
+const usesSubscription = (config: Pick<ProductionProfileConfig, "director" | "review">) =>
+  [config.director.access, config.review.access].some((access) => access === "subscription" || access === "hybrid");
 const IMAGE_PROVIDER: Record<string, string> = { openai_images: "API de imagens da OpenAI", codex_native: "Ferramenta nativa do Codex", none: "Sem geração de imagem" };
 const QUALITY: Record<string, string> = { low: "Baixa (teste)", medium: "Média", high: "Alta", xhigh: "Muito alta", max: "Máxima" };
 const EFFORT: Record<string, string> = { default: "Padrão do provedor", low: "Baixo", medium: "Médio", high: "Alto" };
@@ -283,6 +291,10 @@ export function ProfilesPanel() {
   );
 }
 
+function TermsNotice() {
+  return <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">{TERMS_NOTICE}</p>;
+}
+
 function ProfileSummary({ profile }: { profile: ProductionProfile }) {
   const { config } = profile;
   const text = (step: ProfileTextStep) => `${PROVIDER[step.provider] ?? step.provider} · ${step.model} · ${ACCESS[step.access] ?? step.access}${step.effort ? ` · esforço ${EFFORT[step.effort]?.toLowerCase() ?? step.effort}` : ""}`;
@@ -311,6 +323,7 @@ function ProfileSummary({ profile }: { profile: ProductionProfile }) {
         ))}
       </dl>
       {profile.notes ? <p className="mt-1 text-xs text-muted-foreground">{profile.notes}</p> : null}
+      {usesSubscription(config) ? <div className="mt-2"><TermsNotice /></div> : null}
     </div>
   );
 }
@@ -377,6 +390,7 @@ function NewVersionModal({ workspace, base, onClose, onSaved }: { workspace: Wor
 
         <StepFields title="Diretor Criativo" step={config.director} onChange={(step) => set("director", step)} />
         <StepFields title="Revisão" step={config.review} onChange={(step) => set("review", step)} />
+        {usesSubscription(config) ? <TermsNotice /> : null}
 
         <Section title="Imagem">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">

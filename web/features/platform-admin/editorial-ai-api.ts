@@ -15,7 +15,8 @@ export type EditorialAiSettings = {
   imageModel: EditorialImageModel;
   imageQuality: EditorialImageQuality;
   providerPriority: EditorialProviderId[];
-  limits: { runUsd: number; dayUsd: number; monthUsd: number };
+  /** Teto da plataforma (execução, dia, mês) + limite mensal por provedor (acesso híbrido, 10/12/2026, migração 0222). */
+  limits: { runUsd: number; dayUsd: number; monthUsd: number; openaiMonthUsd: number; anthropicMonthUsd: number };
   key: { status: EditorialKeyStatus; masked?: string; updatedAt?: string; checkedAt?: string; checkMessage?: string };
   runtime: Record<string, unknown>;
   updatedAt?: string;
@@ -35,7 +36,28 @@ export type EditorialSpendSummary = {
   byAuthMode: EditorialSpendGroup[];
   today: { settledUsd: number; openReservedUsd: number };
   month: { settledUsd: number; openReservedUsd: number };
+  /** Gasto pago do mês por provedor, com a conta dos limites (reserva aberta = estimativa; acertada = custo). */
+  monthByProvider: { openaiUsd: number; anthropicUsd: number };
 };
+
+/** ALTERNÂNCIAS E BLOQUEIOS (10/12/2026, migração 0222): assinatura ↔ API do modo híbrido e chamadas pagas bloqueadas. */
+export type EditorialAuthEventKind = "alternancia" | "retorno" | "limite" | "saldo" | "modelo" | "erro";
+export type EditorialAuthEvent = {
+  id: string;
+  workspaceId?: string;
+  workspaceName?: string;
+  runId?: string;
+  provider: "anthropic" | "openai";
+  kind: EditorialAuthEventKind;
+  fromRoute?: string;
+  toRoute?: string;
+  reason: string;
+  createdAt: string;
+};
+
+export async function fetchEditorialAuthEvents(): Promise<EditorialAuthEvent[]> {
+  return (await apiClient.get<{ events: EditorialAuthEvent[] }>("/v1/admin/editorial-ai/auth-events")).events;
+}
 
 /**
  * Registro unificado de consumo (migração 0220): uma linha por chamada de IA do motor. Cobrado (dinheiro, chamadas por

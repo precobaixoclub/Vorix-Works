@@ -28,6 +28,7 @@ import {
   type EditorialSpendGroup,
   type EditorialSpendSummary,
 } from "@/features/platform-admin/editorial-ai-api";
+import { AuthEventsPanel } from "./AuthEventsPanel";
 import { ProfilesPanel } from "./ProfilesPanel";
 import { UsagePanel } from "./UsagePanel";
 
@@ -50,6 +51,10 @@ const usd = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "USD",
 const dateTime = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short" });
 const when = (value?: unknown) => (typeof value === "string" && !Number.isNaN(Date.parse(value)) ? dateTime.format(new Date(value)) : "—");
 const text = (value: unknown) => (typeof value === "string" && value ? value : "—");
+// Campo de dinheiro (MoneyInput mascara em pt-BR, "1.234,56"): número → texto do campo e texto do campo → número.
+const moneyText = (value: number) => (Number.isFinite(value) ? value.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "");
+const moneyValue = (value: string) => Number(value.replace(/\./g, "").replace(",", ".") || "0");
+type LimitField = keyof EditorialAiSettings["limits"];
 
 /**
  * Provedores do MOTOR CRIATIVO (`/admin/motor-criativo`, 08/12/2026): chave dedicada da API da OpenAI (só máscara),
@@ -66,7 +71,7 @@ export default function AdminCreativeEnginePage() {
   const [keyInput, setKeyInput] = useState("");
   const [confirmDisable, setConfirmDisable] = useState(false);
   const [priority, setPriority] = useState<EditorialProviderId[]>([]);
-  const [limits, setLimits] = useState({ runUsd: "", dayUsd: "", monthUsd: "" });
+  const [limits, setLimits] = useState<Record<LimitField, string>>({ runUsd: "", dayUsd: "", monthUsd: "", openaiMonthUsd: "", anthropicMonthUsd: "" });
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -76,7 +81,10 @@ export default function AdminCreativeEnginePage() {
       setSettings(loaded);
       setSpend(spent);
       setPriority(loaded.providerPriority);
-      setLimits({ runUsd: String(loaded.limits.runUsd), dayUsd: String(loaded.limits.dayUsd), monthUsd: String(loaded.limits.monthUsd) });
+      setLimits({
+        runUsd: moneyText(loaded.limits.runUsd), dayUsd: moneyText(loaded.limits.dayUsd), monthUsd: moneyText(loaded.limits.monthUsd),
+        openaiMonthUsd: moneyText(loaded.limits.openaiMonthUsd), anthropicMonthUsd: moneyText(loaded.limits.anthropicMonthUsd),
+      });
     } catch (e) {
       setError(e instanceof Error ? e.message : "Falha ao carregar os provedores do motor criativo.");
     } finally {
@@ -127,7 +135,10 @@ export default function AdminCreativeEnginePage() {
     next.splice(index + delta, 0, item);
     setPriority(next);
   };
-  const limitsValue = { runUsd: Number(limits.runUsd.replace(",", ".")), dayUsd: Number(limits.dayUsd.replace(",", ".")), monthUsd: Number(limits.monthUsd.replace(",", ".")) };
+  const limitsValue: EditorialAiSettings["limits"] = {
+    runUsd: moneyValue(limits.runUsd), dayUsd: moneyValue(limits.dayUsd), monthUsd: moneyValue(limits.monthUsd),
+    openaiMonthUsd: moneyValue(limits.openaiMonthUsd), anthropicMonthUsd: moneyValue(limits.anthropicMonthUsd),
+  };
 
   return (
     <div className="mx-auto max-w-6xl px-3 py-5 sm:px-6 sm:py-8">
@@ -263,7 +274,17 @@ export default function AdminCreativeEnginePage() {
                 </label>
               ))}
             </div>
+            {/* ACESSO HÍBRIDO (10/12/2026, migração 0222): limite mensal por provedor, com o gasto do mês ao lado. */}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              {([["openaiMonthUsd", "Mês — OpenAI", spend.monthByProvider.openaiUsd], ["anthropicMonthUsd", "Mês — Anthropic", spend.monthByProvider.anthropicUsd]] as const).map(([field, label, used]) => (
+                <label key={field} className="flex flex-col gap-1 text-xs text-muted-foreground">{label}
+                  <MoneyInput currencySymbol="US$" inputMode="decimal" value={limits[field]} onChange={(event) => setLimits({ ...limits, [field]: event.target.value })} />
+                  <span className="tabular-nums">usado no mês {usd.format(used)}</span>
+                </label>
+              ))}
+            </div>
             <p className="text-xs text-muted-foreground">Antes de cada chamada paga o motor reserva o pior caso da etapa; se não couber, a execução para antes de gastar.</p>
+            <p className="text-xs text-muted-foreground">Os limites valem ao mesmo tempo: execução, empresa (perfil), provedor e plataforma. Atingiu qualquer um, novas chamadas pagas param e o motivo aparece em Alternâncias e bloqueios.</p>
             <div><Button disabled={busy !== undefined || Object.values(limitsValue).some((value) => !Number.isFinite(value))} onClick={() => void run("limits", () => updateEditorialAiSettings({ limits: limitsValue }))}>Salvar limites</Button></div>
           </CardBody>
         </Card>
@@ -298,6 +319,8 @@ export default function AdminCreativeEnginePage() {
           )}
         </CardBody>
       </Card>
+
+      <AuthEventsPanel />
 
       <ProfilesPanel />
 

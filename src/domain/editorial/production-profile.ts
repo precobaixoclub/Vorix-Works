@@ -21,8 +21,14 @@ export type ProductionProfileStatus = (typeof PROFILE_STATUSES)[number];
 
 export const PROFILE_TEXT_PROVIDERS = ["claude", "codex"] as const;
 export type ProfileTextProvider = (typeof PROFILE_TEXT_PROVIDERS)[number];
-/** subscription = assinatura (validação interna); api = chave de API com cobrança por uso (uso comercial). */
-export const PROFILE_ACCESS = ["subscription", "api"] as const;
+/**
+ * subscription = assinatura; api = chave de API com cobrança por uso; hybrid (10/12/2026) = assinatura primeiro e, com a cota
+ * da assinatura esgotada (estado gravado), a MESMA chamada pela chave de API — mesmo modelo, esforço, contexto e ferramentas,
+ * dentro dos limites financeiros; volta para a assinatura quando a cota libera. Termos (diagnóstico de 10/12/2026): Anthropic e
+ * OpenAI não permitem a assinatura para um serviço automatizado que produz para terceiros — a assinatura (e o híbrido) é para
+ * validação interna; o uso comercial é por chave de API.
+ */
+export const PROFILE_ACCESS = ["subscription", "api", "hybrid"] as const;
 export type ProfileAccess = (typeof PROFILE_ACCESS)[number];
 export const PROFILE_IMAGE_PROVIDERS = ["openai_images", "codex_native", "none"] as const;
 export type ProfileImageProvider = (typeof PROFILE_IMAGE_PROVIDERS)[number];
@@ -110,7 +116,7 @@ export function validateProfileConfig(raw: unknown): ProfileValidation {
     if (!MODEL_RE.test(model)) errors.push(`${label}: modelo inválido`);
     else if (step.provider === "claude" && !model.startsWith("claude-") && !CLAUDE_ALIASES.includes(model)) errors.push(`${label}: modelo do Claude deve começar com "claude-" (ou opus/sonnet/haiku)`);
     else if (step.provider === "codex" && !model.startsWith("gpt-")) errors.push(`${label}: modelo do Codex deve começar com "gpt-"`);
-    if (!isOneOf(PROFILE_ACCESS, step.access)) errors.push(`${label}: forma de acesso inválida (subscription ou api)`);
+    if (!isOneOf(PROFILE_ACCESS, step.access)) errors.push(`${label}: forma de acesso inválida (subscription, api ou hybrid)`);
     const effort = step.effort === undefined || step.effort === null ? null : step.effort;
     if (effort !== null && !isOneOf(PROFILE_EFFORTS, effort)) errors.push(`${label}: esforço inválido`);
     return { provider: step.provider, model, access: step.access as ProfileAccess, effort: effort as ProfileTextStep["effort"] };
@@ -132,6 +138,8 @@ export function validateProfileConfig(raw: unknown): ProfileValidation {
     image = { provider: "openai_images", model: String(imageRaw.model), quality: String(imageRaw.quality), access: "api" };
   } else {
     if (imageRaw.provider === "codex_native" && director?.provider !== "codex") errors.push("Imagem: a ferramenta nativa só existe com o Codex como provedor");
+    // A ferramenta nativa de imagem do Codex não existe pela chave de API (08/12/2026, YJ6G): híbrido ou API = sem imagem.
+    if (imageRaw.provider === "codex_native" && director && director.access !== "subscription") errors.push("Imagem: a ferramenta nativa do Codex só existe na assinatura — com acesso api ou hybrid use a API direta de imagens");
     image = { provider: imageRaw.provider, model: null, quality: null, access: director?.access ?? "subscription" };
   }
 
@@ -181,7 +189,7 @@ export function validateProfileConfig(raw: unknown): ProfileValidation {
 
 /** O perfil depende de cobrança por uso? (API de imagens ou texto por chave) — ativar exige autorização explícita. */
 export function profileChargesUsage(config: ProductionProfileConfig): boolean {
-  return config.image.provider === "openai_images" || config.director.access === "api" || config.review.access === "api";
+  return config.image.provider === "openai_images" || config.director.access !== "subscription" || config.review.access !== "subscription";
 }
 
 /** Rótulo estável gravado em cada peça e no registro de consumo: `<chave>@v<versão>`. */

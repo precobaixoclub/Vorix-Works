@@ -18,7 +18,11 @@ export type EditorialAiSettings = {
   imageModel: EditorialImageModel;
   imageQuality: EditorialImageQuality;
   providerPriority: EditorialProviderId[];
-  limits: { runUsd: number; dayUsd: number; monthUsd: number };
+  /**
+   * Limites financeiros (US$). runUsd/dayUsd/monthUsd = teto da plataforma (soma de todos os provedores); ACESSO HÍBRIDO
+   * (10/12/2026, migração 0222): openaiMonthUsd (gasto 'codex' + 'openai_images') e anthropicMonthUsd ('anthropic') por mês.
+   */
+  limits: { runUsd: number; dayUsd: number; monthUsd: number; openaiMonthUsd: number; anthropicMonthUsd: number };
   key: { status: EditorialKeyStatus; masked?: string; updatedAt?: string; checkedAt?: string; checkMessage?: string };
   /** Estado reportado pelo piloto: provedor e modalidade em uso, cotas e renovação. */
   runtime: Record<string, unknown>;
@@ -40,6 +44,34 @@ export type EditorialSpendSummary = {
   byAuthMode: EditorialSpendGroup[];
   today: { settledUsd: number; openReservedUsd: number };
   month: { settledUsd: number; openReservedUsd: number };
+  /**
+   * ACESSO HÍBRIDO (10/12/2026): gasto pago do mês atual por provedor, com a MESMA conta das janelas do piloto (reserva
+   * aberta = estimativa; acertada = custo, ou a estimativa se o custo não veio) — é o que os limites por provedor comparam.
+   */
+  monthByProvider: { openaiUsd: number; anthropicUsd: number };
+};
+
+/** Provedores com limite mensal próprio e os valores de `provider` de editorial_ai_spend que cada um soma. */
+export const EDITORIAL_SPEND_PROVIDERS = { openai: ["codex", "openai_images"], anthropic: ["anthropic"] } as const;
+
+export const EDITORIAL_AUTH_EVENT_KINDS = ["alternancia", "retorno", "limite", "saldo", "modelo", "erro"] as const;
+export type EditorialAuthEventKind = (typeof EDITORIAL_AUTH_EVENT_KINDS)[number];
+
+/**
+ * ALTERNÂNCIAS E BLOQUEIOS (10/12/2026, migração 0222): troca assinatura ↔ API do modo híbrido e bloqueio de chamada paga
+ * (limite, saldo insuficiente, modelo indisponível, erro), gravados pelo piloto.
+ */
+export type EditorialAuthEvent = {
+  id: string;
+  workspaceId?: string;
+  workspaceName?: string;
+  runId?: string;
+  provider: "anthropic" | "openai";
+  kind: EditorialAuthEventKind;
+  fromRoute?: string;
+  toRoute?: string;
+  reason: string;
+  createdAt: string;
 };
 
 /**
@@ -96,4 +128,6 @@ export interface EditorialAiRepositoryPort {
   setKeyState(state: { status: EditorialKeyStatus; masked?: string | null; checkMessage?: string | null; touchUpdated?: boolean; touchChecked?: boolean }, actor: string): Promise<void>;
   spendSummary(period: { start: Date; end: Date }): Promise<EditorialSpendSummary>;
   usageSummary(period: { start: Date; end: Date; workspaceId?: string }): Promise<EditorialUsageSummary>;
+  /** Mais recentes primeiro. */
+  listAuthEvents(limit: number): Promise<EditorialAuthEvent[]>;
 }

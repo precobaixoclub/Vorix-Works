@@ -1,13 +1,22 @@
 import type { Pool } from "pg";
-import type { EditorialAiRepositoryPort, EditorialAiSettings, EditorialImageModel, EditorialImageQuality, EditorialKeyStatus, EditorialProviderId, EditorialSpendGroup, EditorialSpendSummary, EditorialUsageGroup, EditorialUsageRun, EditorialUsageSummary } from "../../../application/ports/editorial-ai-repository.port.js";
+import { EDITORIAL_SPEND_PROVIDERS, type EditorialAiRepositoryPort, type EditorialAiSettings, type EditorialAuthEvent, type EditorialAuthEventKind, type EditorialImageModel, type EditorialImageQuality, type EditorialKeyStatus, type EditorialProviderId, type EditorialSpendGroup, type EditorialSpendSummary, type EditorialUsageGroup, type EditorialUsageRun, type EditorialUsageSummary } from "../../../application/ports/editorial-ai-repository.port.js";
 
 type SettingsRow = {
   api_contingency_enabled: boolean; api_images_enabled: boolean | null; image_model: string | null; image_quality: string | null; provider_priority: string[]; limit_run_usd: string; limit_day_usd: string; limit_month_usd: string;
+  limit_month_openai_usd: string; limit_month_anthropic_usd: string;
   key_status: string; key_masked: string | null; key_updated_at: Date | null; key_checked_at: Date | null; key_check_message: string | null;
   runtime: Record<string, unknown> | null; updated_at: Date | null; updated_by: string | null;
 };
 
 const iso = (value: Date | null) => (value ? value.toISOString() : undefined);
+
+/**
+ * Valor que uma linha de editorial_ai_spend ocupa nos limites — a MESMA conta das janelas do piloto
+ * (scripts/editorial/codex-social-backend.mjs, aiWindows): reserva aberta = estimativa (pior caso); acertada = custo medido,
+ * ou a estimativa quando o custo não veio.
+ */
+const SPEND_WINDOW_VALUE = "(case when status='reserved' then estimate_usd else coalesce(cost_usd, estimate_usd) end)";
+const sqlList = (values: readonly string[]) => values.map((value) => `'${value}'`).join(", ");
 
 /** Configuração e consumo do motor criativo (migração 0217). A chave NÃO passa por aqui — só o estado e a máscara. */
 export class PostgresEditorialAiRepository implements EditorialAiRepositoryPort {
@@ -22,7 +31,10 @@ export class PostgresEditorialAiRepository implements EditorialAiRepositoryPort 
       imageModel: (row.image_model ?? "gpt-image-2.6-sunburst") as EditorialImageModel,
       imageQuality: (row.image_quality ?? "high") as EditorialImageQuality,
       providerPriority: row.provider_priority as EditorialProviderId[],
-      limits: { runUsd: Number(row.limit_run_usd), dayUsd: Number(row.limit_day_usd), monthUsd: Number(row.limit_month_usd) },
+      limits: {
+        runUsd: Number(row.limit_run_usd), dayUsd: Number(row.limit_day_usd), monthUsd: Number(row.limit_month_usd),
+        openaiMonthUsd: Number(row.limit_month_openai_usd), anthropicMonthUsd: Number(row.limit_month_anthropic_usd),
+      },
       key: { status: row.key_status as EditorialKeyStatus, masked: row.key_masked ?? undefined, updatedAt: iso(row.key_updated_at), checkedAt: iso(row.key_checked_at), checkMessage: row.key_check_message ?? undefined },
       runtime: row.runtime ?? {},
       updatedAt: iso(row.updated_at),
@@ -39,10 +51,11 @@ export class PostgresEditorialAiRepository implements EditorialAiRepositoryPort 
          limit_run_usd = coalesce($3, limit_run_usd), limit_day_usd = coalesce($4, limit_day_usd), limit_month_usd = coalesce($5, limit_month_usd),
          api_images_enabled = coalesce($7, api_images_enabled),
          image_model = coalesce($8, image_model), image_quality = coalesce($9, image_quality),
+         limit_month_openai_usd = coalesce($10, limit_month_openai_usd), limit_month_anthropic_usd = coalesce($11, limit_month_anthropic_usd),
          updated_at = now(), updated_by = $6
        where id='default'`,
       [patch.apiContingencyEnabled ?? null, patch.providerPriority ?? null, patch.limits?.runUsd ?? null, patch.limits?.dayUsd ?? null, patch.limits?.monthUsd ?? null, actor,
-        patch.apiImagesEnabled ?? null, patch.imageModel ?? null, patch.imageQuality ?? null],
+        patch.apiImagesEnabled ?? null, patch.imageModel ?? null, patch.imageQuality ?? null, patch.limits?.openaiMonthUsd ?? null, patch.limits?.anthropicMonthUsd ?? null],
     );
     return this.getSettings();
   }
@@ -101,6 +114,12 @@ export class PostgresEditorialAiRepository implements EditorialAiRepositoryPort 
       );
       return { settledUsd: row.settled, openReservedUsd: row.reserved };
     };
+    // ACESSO HÍBRIDO (10/12/2026): gasto do mês por provedor, com a conta dos limites (SPEND_WINDOW_VALUE).
+    const { rows: [byProvider] } = await this.pool.query(
+      `select coalesce(sum(${SPEND_WINDOW_VALUE}) filter (where provider in (${sqlList(EDITORIAL_SPEND_PROVIDERS.openai)})), 0)::float as openai,
+         coalesce(sum(${SPEND_WINDOW_VALUE}) filter (where provider in (${sqlList(EDITORIAL_SPEND_PROVIDERS.anthropic)})), 0)::float as anthropic
+       from editorial_ai_spend where created_at >= date_trunc('month', now())`,
+    );
     return {
       periodStart: period.start.toISOString(),
       periodEnd: period.end.toISOString(),
@@ -108,7 +127,30 @@ export class PostgresEditorialAiRepository implements EditorialAiRepositoryPort 
       byWorkspace, byFormat, byModel, byStep, byOutcome, byAuthMode,
       today: await windowSum("date_trunc('day', now())"),
       month: await windowSum("date_trunc('month', now())"),
+      monthByProvider: { openaiUsd: byProvider.openai, anthropicUsd: byProvider.anthropic },
     };
+  }
+
+  async listAuthEvents(limit: number): Promise<EditorialAuthEvent[]> {
+    // Alternâncias e bloqueios (migração 0222), mais recentes primeiro, com o nome da empresa quando ela existe.
+    const { rows } = await this.pool.query(
+      `select e.id, e.workspace_id, w.name as workspace_name, e.run_id, e.provider, e.kind, e.from_route, e.to_route, e.reason, e.created_at
+       from editorial_ai_auth_events e left join workspaces w on w.id = e.workspace_id
+       order by e.created_at desc, e.id desc limit $1`,
+      [limit],
+    );
+    return rows.map((row) => ({
+      id: String(row.id),
+      workspaceId: row.workspace_id ?? undefined,
+      workspaceName: row.workspace_name ?? undefined,
+      runId: row.run_id ?? undefined,
+      provider: row.provider as EditorialAuthEvent["provider"],
+      kind: row.kind as EditorialAuthEventKind,
+      fromRoute: row.from_route ?? undefined,
+      toRoute: row.to_route ?? undefined,
+      reason: String(row.reason),
+      createdAt: new Date(row.created_at).toISOString(),
+    }));
   }
 
   async usageSummary(query: { start: Date; end: Date; workspaceId?: string }): Promise<EditorialUsageSummary> {

@@ -10,7 +10,7 @@ import { apiClient } from "@/lib/api-client";
 export const PROFILE_STATUSES = ["draft", "shadow", "active", "retired"] as const;
 export type ProductionProfileStatus = (typeof PROFILE_STATUSES)[number];
 export const PROFILE_TEXT_PROVIDERS = ["claude", "codex"] as const;
-export const PROFILE_ACCESS = ["subscription", "api"] as const;
+export const PROFILE_ACCESS = ["subscription", "api", "hybrid"] as const;
 export const PROFILE_IMAGE_PROVIDERS = ["openai_images", "codex_native", "none"] as const;
 export const PROFILE_IMAGE_MODELS = ["gpt-image-2.6-sunburst", "gpt-image-2.6-flare", "gpt-image-2.5-sunburst", "gpt-image-2.5-flare", "gpt-image-2"] as const;
 export const PROFILE_IMAGE_QUALITIES = ["low", "medium", "high", "xhigh", "max"] as const;
@@ -73,9 +73,12 @@ export type WorkspaceProfiles = {
   events: ProfileEvent[];
 };
 
-/** Espelho de `profileChargesUsage` (domínio): ativar exige confirmação explícita da cobrança por uso. */
+/**
+ * Espelho de `profileChargesUsage` (domínio): ativar exige confirmação explícita da cobrança por uso. HÍBRIDO (10/12/2026)
+ * também cobra — a API entra quando a cota da assinatura acaba.
+ */
 export const profileChargesUsage = (config: ProductionProfileConfig) =>
-  config.image.provider === "openai_images" || config.director.access === "api" || config.review.access === "api";
+  config.image.provider === "openai_images" || config.director.access !== "subscription" || config.review.access !== "subscription";
 
 /** Espelho de `profileLabel` (domínio): `<chave>@v<versão>`. */
 export const profileLabel = (profile: Pick<ProductionProfile, "profileKey" | "version">) => `${profile.profileKey}@v${profile.version}`;

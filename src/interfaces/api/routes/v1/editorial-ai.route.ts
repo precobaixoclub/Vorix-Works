@@ -3,6 +3,7 @@ import {
   getEditorialAiOverview,
   getEditorialAiSpend,
   getEditorialAiUsage,
+  getEditorialAuthEvents,
   recheckEditorialOpenAiKey,
   setEditorialOpenAiKey,
   updateEditorialAiSettings,
@@ -26,7 +27,11 @@ const SETTINGS_BODY_SCHEMA = {
     limits: {
       type: "object",
       additionalProperties: false,
-      properties: { runUsd: { type: "number", minimum: 0, maximum: 10000 }, dayUsd: { type: "number", minimum: 0, maximum: 10000 }, monthUsd: { type: "number", minimum: 0, maximum: 10000 } },
+      properties: {
+        runUsd: { type: "number", minimum: 0, maximum: 10000 }, dayUsd: { type: "number", minimum: 0, maximum: 10000 }, monthUsd: { type: "number", minimum: 0, maximum: 10000 },
+        // Acesso híbrido (10/12/2026, migração 0222): limite mensal por provedor.
+        openaiMonthUsd: { type: "number", minimum: 0, maximum: 10000 }, anthropicMonthUsd: { type: "number", minimum: 0, maximum: 10000 },
+      },
     },
   },
 } as const;
@@ -59,7 +64,7 @@ export async function registerEditorialAiRoutes(app: FastifyInstance, deps: Edit
     return successEnvelope({ settings: await recheckEditorialOpenAiKey(deps, principal.userId) }, request.id);
   });
 
-  app.patch<{ Body: { apiContingencyEnabled?: boolean; apiImagesEnabled?: boolean; imageModel?: string; imageQuality?: string; providerPriority?: string[]; limits?: { runUsd?: number; dayUsd?: number; monthUsd?: number } } }>(
+  app.patch<{ Body: { apiContingencyEnabled?: boolean; apiImagesEnabled?: boolean; imageModel?: string; imageQuality?: string; providerPriority?: string[]; limits?: { runUsd?: number; dayUsd?: number; monthUsd?: number; openaiMonthUsd?: number; anthropicMonthUsd?: number } } }>(
     "/admin/editorial-ai/settings",
     { schema: { body: SETTINGS_BODY_SCHEMA } },
     async (request) => {
@@ -80,5 +85,11 @@ export async function registerEditorialAiRoutes(app: FastifyInstance, deps: Edit
     requirePlatformAdmin(request);
     const usage = await getEditorialAiUsage(deps, { start: request.query.periodStart, end: request.query.periodEnd, workspaceId: request.query.workspaceId }).catch(translate);
     return successEnvelope({ usage }, request.id);
+  });
+
+  // Alternâncias e bloqueios (10/12/2026, migração 0222): assinatura ↔ API do modo híbrido e chamadas pagas bloqueadas.
+  app.get("/admin/editorial-ai/auth-events", async (request) => {
+    requirePlatformAdmin(request);
+    return successEnvelope({ events: await getEditorialAuthEvents(deps) }, request.id);
   });
 }

@@ -17,6 +17,7 @@ import { isLocalTtsConfigured, synthesizeLocal } from "../../infrastructure/vide
 import { WhisperVideoTranscriber } from "../../infrastructure/video-editing/whisper-video-transcriber.js";
 import { transcriptWords } from "../../application/video-editing/transcript-tools.js";
 import { alignScriptToAsr } from "../../application/video-editing/word-alignment.js";
+import { parseSilenceDetect, snapPlacementsToSilence } from "../../application/video-editing/voice-placement.js";
 
 /** `group`: fotos da MESMA estampa (variações de cor) — a estampa é medida em consenso e recortada uma vez por grupo. */
 export type PrepareInput = { materials: { id: string; file: string; kind: "image" | "product" | "logo" | "screen_recording"; label: string; width?: number; height?: number; capture?: Capture; group?: string; region?: { x: number; y: number; w: number; h: number } }[]; excludePrices?: boolean; maxCaptureAgeHours?: number };
@@ -155,16 +156,21 @@ export async function respaceVoice(input: { voice: string; placements: { from: n
   const { runFfmpegCapture } = await import("../../infrastructure/video-editing/ffmpeg-media-analysis.js");
   const src = resolve(inDir, input.voice);
   if (!src.startsWith(resolve(inDir))) throw new Error("locução fora da pasta do job");
-  const p = input.placements.filter((x) => x.to > x.from && x.at >= 0).slice(0, 12);
-  if (!p.length || !(input.total > 0) || input.total > 60) throw new Error("reposição de locução inválida");
+  const asked = input.placements.filter((x) => x.to > x.from && x.at >= 0).slice(0, 12);
+  if (!asked.length || !(input.total > 0) || input.total > 60) throw new Error("reposição de locução inválida");
+  // Bordas no silêncio real (o fim de palavra do Whisper vem cedo e decepava o fim das frases): mesma posição da fala.
+  const probe = await runFfmpegCapture(["-i", src, "-vn", "-af", "silencedetect=n=-45dB:d=0.06", "-f", "null", "-"], { timeoutMs: 60_000 });
+  const dur = /Duration: (\d+):(\d+):([\d.]+)/.exec(probe.stderr);
+  const audioSeconds = dur ? Number(dur[1]) * 3600 + Number(dur[2]) * 60 + Number(dur[3]) : Math.max(...asked.map((x) => x.to));
+  const p = probe.exitCode === 0 ? snapPlacementsToSilence(asked, parseSilenceDetect(probe.stderr, audioSeconds), audioSeconds, input.total) : asked;
   const n = p.length;
-  const parts = p.map((x, i) => `[s${i}]atrim=start=${x.from.toFixed(3)}:end=${x.to.toFixed(3)},asetpts=PTS-STARTPTS,afade=t=in:d=0.02,afade=t=out:st=${Math.max(0, x.to - x.from - 0.03).toFixed(3)}:d=0.03,adelay=${Math.round(x.at * 1000)}|${Math.round(x.at * 1000)}[a${i}]`);
+  const parts = p.map((x, i) => `[s${i}]atrim=start=${x.from.toFixed(3)}:end=${x.to.toFixed(3)},asetpts=PTS-STARTPTS,afade=t=in:d=0.02,afade=t=out:st=${Math.max(0, x.to - x.from - 0.05).toFixed(3)}:d=0.05,adelay=${Math.round(x.at * 1000)}|${Math.round(x.at * 1000)}[a${i}]`);
   const filter = `[0:a]asplit=${n}${p.map((_, i) => `[s${i}]`).join("")};${parts.join(";")};${p.map((_, i) => `[a${i}]`).join("")}amix=inputs=${n}:normalize=0:dropout_transition=0,apad=whole_dur=${input.total.toFixed(3)},atrim=0:${input.total.toFixed(3)}[out]`;
   await mkdir(outDir, { recursive: true });
   const out = join(outDir, "voice.wav");
   const r = await runFfmpegCapture(["-y", "-i", src, "-filter_complex", filter, "-map", "[out]", "-ac", "1", "-ar", "48000", "-c:a", "pcm_s16le", out], { timeoutMs: 120_000 });
   if (r.exitCode !== 0) throw new Error(`reposição da locução falhou: ${r.stderr.split(/\r?\n/).filter(Boolean).slice(-2).join(" | ")}`);
-  const result = { ok: true, total: input.total, lines: n };
+  const result = { ok: true, total: input.total, lines: n, placements: p };
   await writeFile(join(outDir, "respace.json"), JSON.stringify(result));
   return result;
 }

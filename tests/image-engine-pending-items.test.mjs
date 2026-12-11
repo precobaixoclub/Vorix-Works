@@ -145,4 +145,7 @@ test("informações obrigatórias da pauta em camadas entram na fonte da legenda
   const backend = await read("scripts/editorial/codex-social-backend.mjs");
   assert.match(backend, /briefExpired\(/);
   assert.match(backend, /PAUTA_VENCIDA/);
+  // A regressão não depende do estado do dia da conta social (só na seleção; publicar continua exigindo conta disponível).
+  assert.match(backend, /const regressionSelect = mode === "select" && request\.regression === true;\s+requireCondition\(regressionSelect \|\| selected\.every\(account => account\?\.publishable\), "Conta social da marca indisponível"\);/);
+  assert.match(backend, /requireCondition\(selected\.every\(\(account\) => account\?\.publishable\), "Conta social da marca indisponível"\);/, "vídeo continua exigindo conta disponível");
 });

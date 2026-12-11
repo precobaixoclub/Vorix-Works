@@ -2006,7 +2006,10 @@ async function run() {
   const actor = await actorForPublish();
   const options = await c.social.posts.composerOptions(scope);
   const selected = accounts.map(id => options.find(account => account.accountId === id));
-  requireCondition(selected.every(account => account?.publishable), "Conta social da marca indisponível");
+  // REGRESSÃO DETERMINÍSTICA (10/12/2026, deploy 1ec73a8a revertido): a bateria reproduz respostas gravadas e nunca
+  // publica — o estado DO DIA da conta social (ex.: Instagram em "reconectar") não pode decidir o veredito de um caso.
+  const regressionSelect = mode === "select" && request.regression === true;
+  requireCondition(regressionSelect || selected.every(account => account?.publishable), "Conta social da marca indisponível");
 
   if (mode === "select") {
     const allIdeas = await c.editorialIdeaRepository.listByWorkspace(workspaceId);

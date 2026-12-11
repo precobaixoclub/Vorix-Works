@@ -288,6 +288,19 @@ async function setupJob({ jobDir, brief, materials, ask, askPlan, familySheet, j
       };
       // TOMADAS ADAPTATIVAS (03/12/2026, otimização com a mesma qualidade): grava UMA tomada e mede; a próxima só é gravada
       // se a medida não for boa o bastante (palavra do roteiro perdida ou som a mais). Antes: sempre 2 (~35 min no servidor).
+      // TOMADA ESCOLHIDA (11/12/2026, PBC-029 reprovado pela narração): a tomada única sorteada saiu robotizada. Com
+      // VORIX_VOICE_TAKE_FILE, usa uma tomada VoxCPM2 já gravada e escolhida por medição (entonação, pergunta, pronúncia)
+      // entre várias sementes. Passa pelo MESMO alinhamento e pela MESMA régua de cobertura; nunca é troca silenciosa.
+      const provided = process.env.VORIX_VOICE_TAKE_FILE;
+      if (provided) {
+        if (!existsSync(provided)) throw new Error(`tomada escolhida não encontrada: ${provided}`);
+        const m = await align("tomada-escolhida", provided);
+        if (m.error) throw new Error(`tomada escolhida não alinhou: ${m.error}`);
+        if (!goodTake(m)) throw new Error(`tomada escolhida reprovada na cobertura (${Math.round((m.coverage ?? 0) * 100)}%, ${m.extra ?? 0} palavra(s) a mais)`);
+        const model = process.env.VORIX_VOICE_TAKE_MODEL || "openbmb/VoxCPM2 (tomada escolhida)";
+        ops.push({ step: "tomada escolhida", outcome: model, detail: `cobertura ${Math.round((m.coverage ?? 0) * 100)}%, ${Number(m.seconds).toFixed(1)}s` });
+        return { audio: m.audio, seconds: m.seconds, words: m.words, coverage: m.coverage, engine: "voxcpm2", model };
+      }
       const measured = [];
       if (process.env.VORIX_VOICE_ENGINE === "voxcpm2") {
         const text = speechText(voices.join(" "));

@@ -10,6 +10,8 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { CLAUDE } from "./claude-ask.mjs";
 
+/** Sessões do estúdio desta execução (medição; lida pelo piloto de vídeo no fim da peça). */
+export const STUDIO_CALLS = [];
 export const STUDIO = { network: "vorix-estudio", proxy: "http://vorix-estudio-proxy:3128", tools: "/opt/vorix-claude/tools", minutes: 30, maxTurns: 50, uid: 1000 };
 const SCHEMA = { type: "object", additionalProperties: false, required: ["summary", "renders", "done"], properties: { summary: { type: "string" }, renders: { type: "integer" }, done: { type: "boolean" } } };
 
@@ -83,6 +85,11 @@ export async function studioSession({ jobDir, kitDir, brief, measured, words, se
   const u = res?.usage;
   // Mesmo formato do claudeUsage (claude-ask.mjs): entrada INCLUI a leitura do cache; "cached" = leitura do cache.
   const usage = u ? { inputTokens: (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0), cachedInputTokens: u.cache_read_input_tokens ?? 0, outputTokens: u.output_tokens ?? 0, ms: Date.now() - t0, turns: res?.num_turns ?? 0, model: Object.keys(res?.modelUsage ?? {})[0] ?? process.env.VORIX_CLAUDE_MODEL ?? "claude" } : undefined;
+  // MEDIÇÃO (11/12/2026, registro unificado de consumo): a sessão do estúdio entra no registro com os tokens por tipo e o
+  // custo de TABELA que o próprio CLI informa (na assinatura não é cobrado — é o equivalente pela API). Só leitura do resultado.
+  if (u) STUDIO_CALLS.push({ step: redo ? "estúdio do Claude (refação)" : "estúdio do Claude", model: usage.model, input: usage.inputTokens, cached: usage.cachedInputTokens,
+    cacheWrite: u.cache_creation_input_tokens ?? 0, newInput: u.input_tokens ?? 0, output: usage.outputTokens, thinking: u.output_tokens_details?.thinking_tokens ?? null, turns: usage.turns, ms: usage.ms,
+    costUSD: Number.isFinite(Number(res?.total_cost_usd)) ? Number(res.total_cost_usd) : null });
   const ok = Boolean(output?.done) && files.length > 0;
   const detail = String(output?.summary ?? res?.result ?? r.stderr.slice(-300)).slice(0, 400);
   ops.push({ step: redo ? "estúdio do Claude (refação)" : "estúdio do Claude", ms: Date.now() - t0, ok, renders: output?.renders, turns: res?.num_turns, ...(usage ? { tokens: { input: usage.inputTokens, cached: usage.cachedInputTokens, output: usage.outputTokens } } : {}), detail });

@@ -130,3 +130,39 @@ export function engineProfileOf(env = process.env, { provider, imageRoute, shado
   ].filter(Boolean);
   return parts.join(" · ").slice(0, 300);
 }
+
+/**
+ * VÍDEO (11/12/2026, homologação do motor de vídeo): as chamadas de IA de UMA peça de vídeo (Claude pelo `claudeAsk`, Codex,
+ * sessões do estúdio) no formato de consumo por etapa que `usageRows` registra — sem estrutura financeira paralela.
+ * `calls`: [{ step, engine: "claude"|"codex", model, usage, detail }] (resultado das chamadas) + sessões do estúdio já
+ * normalizadas ({ step, model, input, cached, cacheWrite, newInput, output, thinking, turns, ms, costUSD }). Puro, testado.
+ */
+export function videoUsageFrom(calls = [], studio = []) {
+  const usage = {};
+  const add = (step, claude, model, call, aux = []) => {
+    const row = usage[step] ??= { calls: 0, model: model ?? null, ...(claude ? { effort: "relay" } : {}), perCall: [], auxiliary: {} };
+    row.calls += 1;
+    row.perCall.push(call);
+    for (const item of aux) {
+      const slot = row.auxiliary[item.model] ??= { calls: 0, inputTokens: 0, outputTokens: 0 };
+      slot.calls += 1; slot.inputTokens += Number(item.inputTokens ?? 0); slot.outputTokens += Number(item.outputTokens ?? 0);
+    }
+  };
+  for (const c of calls) {
+    if (!c || typeof c !== "object") continue;
+    const u = c.usage ?? {};
+    const d = c.detail ?? {};
+    const claude = c.engine === "claude";
+    add(String(c.step ?? "vídeo").slice(0, 110), claude, d.model ?? u.model, {
+      input: u.inputTokens, cached: d.cacheReadTokens ?? u.cachedInputTokens, cacheWrite: d.cacheWriteTokens, newInput: d.newInputTokens,
+      output: d.outputTokens ?? u.outputTokens, thinking: d.thinkingTokens ?? u.reasoningTokens ?? u.reasoningOutputTokens, turns: d.turns, ms: u.ms ?? c.ms,
+      costUSD: claude ? d.costUSD ?? null : null,
+    }, claude ? d.auxiliary ?? [] : []);
+  }
+  for (const s of studio) {
+    if (!s || typeof s !== "object") continue;
+    add(String(s.step ?? "estúdio do Claude").slice(0, 110), true, s.model, { input: s.input, cached: s.cached, cacheWrite: s.cacheWrite, newInput: s.newInput, output: s.output,
+      thinking: s.thinking, turns: s.turns, ms: s.ms, costUSD: s.costUSD ?? null });
+  }
+  return usage;
+}

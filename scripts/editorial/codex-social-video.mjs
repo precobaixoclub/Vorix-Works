@@ -5,6 +5,8 @@ import { addToReviewQueue, reviewSkipIds } from "./creative-pipeline.mjs";
 import { parseCodexEvents } from "./codex-events.mjs";
 import { claudeAsk } from "./claude-ask.mjs";
 import { photoStores, researchFacts as researchFactsShared } from "./editorial-research.mjs";
+import { STUDIO_CALLS } from "./programmatic-studio.mjs";
+import { runKindOf, usageRows, videoUsageFrom } from "./usage-registry.mjs";
 import { PROCESS_SCENES, wantsProcessScenes, categoryReviewOutcome, categoryReviewPrompt, conceptImagePrompt, conceptImageSchema, directorPrompt, directorSchema, avoidRepeatedTemplates, directorSchemaWith, dropInventedFigures, ensureClosingCta, tameScreenRegions, fidelityReviewOutcome, fidelityReviewPrompt, fidelityReviewSchema, redoPrompt, redoSchema, redoSchemaFor, reviewCategory, reviewSchemaFor, scopedReason, targetSecondsFor, toDraft } from "./video-director.mjs";
 
 /**
@@ -90,9 +92,35 @@ const ENGINE = process.env.VORIX_VIDEO_ENGINE === "claude" ? "claude" : "codex";
 const LIGHT_MODEL = process.env.VORIX_RESEARCH_MODEL || "claude-sonnet-5-5";
 // Domínio do site da marca da pauta em produção: o Claude pode ler o site AO VIVO (layout atual, produtos, preços).
 let brandDomains = [];
+// MEDIÇÃO (11/12/2026): toda chamada de IA da peça fica anotada (etapa, motor, tokens por tipo, custo de tabela informado
+// pelo CLI) e vai para o REGISTRO UNIFICADO DE CONSUMO no fim da peça. Não muda a chamada nem o resultado.
+const AI_CALLS = [];
 async function ai(jobDir, options) {
-  if (ENGINE === "claude" && !options.generate) return claudeAsk({ ...options, webDomains: brandDomains });
-  return codex(jobDir, options);
+  const claude = ENGINE === "claude" && !options.generate;
+  const r = claude ? await claudeAsk({ ...options, webDomains: brandDomains }) : await codex(jobDir, options);
+  AI_CALLS.push({ step: options.step ?? (options.generate ? "imagem (Codex)" : "vídeo"), engine: claude ? "claude" : "codex", usage: r?.usage, detail: r?.detail, ms: r?.ms });
+  return r;
+}
+
+/**
+ * REGISTRO UNIFICADO DE CONSUMO do vídeo (11/12/2026): uma linha por chamada de IA da peça (Claude, Codex, estúdio), no fim
+ * dela — enviada, retida ou interrompida. Mesma tabela e mesma ação das imagens (`ai_usage_record`); assinatura = sem valor
+ * cobrado, equivalente = custo de tabela informado pelo CLI. Falha do registro nunca derruba a peça (fica no log).
+ */
+const ENGINE_VERSION = await readFile(new URL("DEPLOYED_SHA", basedir), "utf8").then((value) => value.trim().slice(0, 40) || "manual").catch(() => "manual");
+async function recordVideoUsage({ workspaceId, idea, runId, runKind, outcome, publicationId }) {
+  const calls = AI_CALLS.splice(0), studio = STUDIO_CALLS.splice(0);
+  try {
+    const usage = videoUsageFrom(calls, studio);
+    const rows = usageRows(usage, { workspaceId, runId, ideaId: idea?.id ?? null, ideaExternalId: idea?.externalId ?? null, runKind,
+      engineProfile: `vídeo · motor:${ENGINE}${process.env.VORIX_VIDEO_STUDIO === "on" ? " · estúdio" : ""} · modelo:${process.env.VORIX_CLAUDE_MODEL ?? "padrão"} · voz:${process.env.VORIX_VOICE_ENGINE ?? "padrão"}`,
+      engineVersion: ENGINE_VERSION, provider: "claude", outcome: outcome ? String(outcome).slice(0, 160) : null, publicationId: publicationId ?? null });
+    if (!rows.length) return;
+    const saved = await callContainer({ workspaceId, action: "ai_usage_record", rows });
+    log({ usageRecord: { runId, rows: rows.length, inserted: saved?.inserted ?? null } });
+  } catch (error) {
+    log({ usageRecordFailed: { runId, error: String(error?.message ?? error).slice(0, 200) } });
+  }
 }
 
 /** Soma o consumo das chamadas do Codex de uma peça (vai no rascunho → `usage` da versão). */
@@ -315,7 +343,7 @@ async function storeResearchPhotos(workspaceId, ideaId, webPhotos, operations) {
 }
 
 const programmaticAsk = (jobDir, operations, schema) => async (stage, prompt, images) => {
-  const r = await ai(jobDir, { prompt, schema, images, timeout: 900000 });
+  const r = await ai(jobDir, { prompt, schema, images, timeout: 900000, step: `programático: ${stage}` });
   operations.push({ step: `programático: ${stage}`, engine: ENGINE, durationMs: r.ms, tokens: r.usage ? { input: r.usage.inputTokens, cached: r.usage.cachedInputTokens, output: r.usage.outputTokens } : undefined });
   return { output: r.output, usage: { inputTokens: r.usage?.inputTokens ?? 0, cachedInputTokens: r.usage?.cachedInputTokens ?? 0, outputTokens: r.usage?.outputTokens ?? 0 } };
 };
@@ -423,7 +451,7 @@ async function runProgrammatic({ jobDir, workspaceId, selection, idea, materials
   // traz a fonte; só esses fatos (e os da pauta) podem virar número no vídeo — a trava de números continua valendo.
   // Pesquisa e decisão de captura são tarefas de levantamento (sem criação): modelo leve, como na imagem (04/12/2026:
   // "tá gastando muito token… mantendo a qualidade"). A criação (conceito, direção, estúdio) segue no modelo principal.
-  const research = ENGINE === "claude" ? await researchFactsShared(selection, idea, operations, { medium: "vídeo", model: LIGHT_MODEL }) : [];
+  const research = ENGINE === "claude" ? await researchFactsShared(selection, idea, operations, { medium: "vídeo", model: LIGHT_MODEL, ask: async (args) => { const r = await claudeAsk(args); AI_CALLS.push({ step: "pesquisa", engine: "claude", usage: r?.usage, detail: r?.detail, ms: r?.ms }); return r; } }) : [];
   // 1) DIRETOR CRIATIVO: 3 conceitos, escolha conferida pelo backend (anti-repetição, viabilidade, linguagem pedida).
   let concept, conceptRecord;
   // Comparação controlada (ex.: nível de raciocínio): VORIX_CONCEPT_FILE fixa o MESMO conceito entre as rodadas.
@@ -431,7 +459,7 @@ async function runProgrammatic({ jobDir, workspaceId, selection, idea, materials
   if (conceptFile) { try { ({ concept, conceptRecord } = JSON.parse(await readFile(conceptFile, "utf8"))); operations.push({ step: "programático: conceito (reaproveitado da comparação)", outcome: concept?.name }); } catch { /* ainda não existe: gera e grava */ } }
   if (!concept && selection.creativeBrief?.prompt && selection.creativeBrief?.schema) {
     try {
-      const { output, ms, usage } = await ai(jobDir, { prompt: `${selection.creativeBrief.prompt}\nO vídeo será composto por código (Remotion) com fotos/capturas reais, câmera, tipografia cinética, enquadramentos e transições por movimento — sem filmagem nova.${research.length ? `\nFATOS REAIS PESQUISADOS AGORA (com fonte; use os que fortalecem a ideia — dado real surpreende mais que adjetivo): ${research.map((f) => `${f.fact} [${f.source}]`).join(" | ")}` : ""}${materials.some((m) => m.role === "product_photo") ? `\nFOTOS DE PRODUTO = as fotos oficiais do catálogo EXATAMENTE como estão (em geral um modelo vestindo a peça, com o fundo da foto). O sistema NÃO recorta a peça do modelo, não a pendura, não a faz flutuar nem dobrar. O conceito precisa funcionar com a foto inteira: quadro/cartão de foto, zoom e câmera sobre o detalhe da estampa, cortes no ritmo, tipografia e cor da marca. Proibido conceito que dependa de cabide, manequim, arara, peça solta/flutuando/dobrada ou fundo trocado atrás da peça.` : ""}${referenceImages.length ? `\nREFERÊNCIAS VISUAIS ANEXAS (abra e olhe cada uma; inspiram a linguagem, não copie): ${referenceImages.map((r) => r.label).join(" | ")}` : ""}`, schema: selection.creativeBrief.schema, images: referenceImages.map((r) => r.path), timeout: 600000 });
+      const { output, ms, usage } = await ai(jobDir, { prompt: `${selection.creativeBrief.prompt}\nO vídeo será composto por código (Remotion) com fotos/capturas reais, câmera, tipografia cinética, enquadramentos e transições por movimento — sem filmagem nova.${research.length ? `\nFATOS REAIS PESQUISADOS AGORA (com fonte; use os que fortalecem a ideia — dado real surpreende mais que adjetivo): ${research.map((f) => `${f.fact} [${f.source}]`).join(" | ")}` : ""}${materials.some((m) => m.role === "product_photo") ? `\nFOTOS DE PRODUTO = as fotos oficiais do catálogo EXATAMENTE como estão (em geral um modelo vestindo a peça, com o fundo da foto). O sistema NÃO recorta a peça do modelo, não a pendura, não a faz flutuar nem dobrar. O conceito precisa funcionar com a foto inteira: quadro/cartão de foto, zoom e câmera sobre o detalhe da estampa, cortes no ritmo, tipografia e cor da marca. Proibido conceito que dependa de cabide, manequim, arara, peça solta/flutuando/dobrada ou fundo trocado atrás da peça.` : ""}${referenceImages.length ? `\nREFERÊNCIAS VISUAIS ANEXAS (abra e olhe cada uma; inspiram a linguagem, não copie): ${referenceImages.map((r) => r.label).join(" | ")}` : ""}`, schema: selection.creativeBrief.schema, images: referenceImages.map((r) => r.path), timeout: 600000, step: "conceito (Diretor Criativo)" });
       operations.push({ step: "programático: conceito (Diretor Criativo)", engine: ENGINE, durationMs: ms, tokens: usage ? { input: usage.inputTokens, cached: usage.cachedInputTokens, output: usage.outputTokens } : undefined });
       const checked = await callContainer({ workspaceId, action: "creative_direction", raw: output, footage: false, recentConcepts: selection.creativeBrief.recentConcepts, requestedLanguages: selection.creativeBrief.requestedLanguages }).catch(() => undefined);
       if (checked?.direction) {
@@ -553,6 +581,9 @@ async function runWorkspace(workspaceId) {
   let programmatic;
   const jobDir = await jobDirectory("video");
   const started = Date.now();
+  const usageRunId = `video-${String(idea.externalId ?? idea.id).toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 30)}-${started.toString(36)}`;
+  let usageOutcome = "interrompida";
+  let usagePublication = null;
   try {
     let status;
     let materials = selection.materials ?? [];
@@ -714,14 +745,18 @@ async function runWorkspace(workspaceId) {
     const result = await callContainer({ workspaceId, action: mode === "validate" ? "video_validate" : "video_schedule", ideaId: idea.id, updatedAt: idea.updatedAt, versionId: status.versionId, sha256: status.output.sha256, slot,
       ...(mode === "approval" ? { approvalOnly: true, concept: [direction ? `${direction.record.name} — ${direction.record.idea}` : programmatic?.concept ? `${programmatic.concept.name} — ${programmatic.concept.idea}` : "", assistedNote ?? ""].filter(Boolean).join(" · ").slice(0, 400) } : {}),
       review: { verdict: review.verdict, findings: review.findings, ...(review.originalityScore !== undefined ? { originalityScore: review.originalityScore } : {}) }, ...(direction ? { direction: direction.record } : {}), trace: { operations, totalMs: Date.now() - started } });
+    usageOutcome = `${mode === "approval" ? "enviada para aprovação" : mode === "validate" ? "validada" : "agendada"} · versão ${status.versionId}`;
+    usagePublication = (result?.awaitingApproval ?? result?.scheduled ?? result?.submitted ?? result?.existing)?.id ?? null;
     return { brand: selection.brand, idea: idea.externalId, versionId: status.versionId, ...(direction ? { direction: direction.record } : {}), durationSeconds: status.plan?.durationSeconds, strategy: status.plan?.strategy, sha256: status.output.sha256, review: review.verdict, operations, totalMs: Date.now() - started, ...result };
   } catch (error) {
     log({ workspace: workspaceId, idea: idea.externalId, step: "etapas até a parada", operations: operations.map((item) => ({ step: item.step, outcome: item.outcome, detail: item.detail })) });
     const reason = error.message.replace(/^QUALITY_GATE:\s*/, "").slice(0, 600);
+    usageOutcome = `retida: ${reason}`;
     await sendToReview(workspaceId, { ideaId: idea.id, idea: idea.externalId, reason: `vídeo: ${reason}` });
     error.message = `${error.message} [${idea.externalId}]`;
     throw error;
   } finally {
+    await recordVideoUsage({ workspaceId, idea, runId: usageRunId, runKind: runKindOf({ mode: mode === "validate" ? "validate" : "publish" }), outcome: usageOutcome, publicationId: usagePublication });
     await rm(jobDir, { recursive: true, force: true });
   }
 }
@@ -797,10 +832,12 @@ async function redoWorkspace(workspaceId) {
   if (!job.video?.versionId) throw new Error("Refação sem a versão do vídeo reprovado");
   const jobDir = await jobDirectory("video-redo");
   const operations = [];
+  const usageRunId = `video-refacao-${String(job.id ?? job.video.versionId).toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 40)}-${Date.now().toString(36)}`;
+  let usageOutcome = "interrompida";
   try {
     const previous = await callContainer({ workspaceId, action: "video_status", versionId: job.video.versionId, withMedia: true });
     if (job.video.sha256 && previous.output?.sha256 && previous.output.sha256 !== job.video.sha256) throw new Error("A versão reprovada não confere com a enviada ao cliente");
-    if (previous.draft?.programmatic) return await redoProgrammatic({ job, jobDir, workspaceId, previous, operations });
+    if (previous.draft?.programmatic) { const done = await redoProgrammatic({ job, jobDir, workspaceId, previous, operations }); usageOutcome = "refação enviada"; return done; }
     // Somente aprovação só refaz pelo fluxo programático (o caminho antigo agendaria a publicação).
     if (job.approvalOnly) throw new Error("Refação de pedido somente-aprovação exige versão programática");
     const sheet = await sheetFile(jobDir, previous, "reprovado.jpg");
@@ -831,10 +868,16 @@ async function redoWorkspace(workspaceId) {
     if (ideaState.status !== "available") throw new Error("A pauta não está mais disponível no Bolsão");
     const guard = await publishGuard(status, "redo");
     if (guard.action === "block") throw new Error(`QUALITY_GATE: ${guard.why}`);
-    return callContainer({ workspaceId, action: "video_schedule", ideaId: job.idea.id, updatedAt: ideaState.updatedAt, versionId: status.versionId, sha256: status.output.sha256,
+    const done = await callContainer({ workspaceId, action: "video_schedule", ideaId: job.idea.id, updatedAt: ideaState.updatedAt, versionId: status.versionId, sha256: status.output.sha256,
       slot: scheduleAt ?? `${now.slice(0, 10)}T${VIDEO_HOUR}:00`, publishNow: !scheduleAt, redoJobId: job.id, changeSummary: String(output.changeSummary ?? "").slice(0, 240),
       review: { verdict: review.verdict, findings: review.findings }, trace: { operations } });
+    usageOutcome = "refação enviada";
+    return done;
+  } catch (error) {
+    usageOutcome = `refação parada: ${String(error?.message ?? error).slice(0, 140)}`;
+    throw error;
   } finally {
+    await recordVideoUsage({ workspaceId, idea: job.idea, runId: usageRunId, runKind: "refacao", outcome: usageOutcome });
     await rm(jobDir, { recursive: true, force: true });
   }
 }

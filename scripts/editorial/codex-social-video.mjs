@@ -4,11 +4,12 @@ import { isAbsolute, join, relative, sep } from "node:path";
 import { addToReviewQueue, reviewSkipIds } from "./creative-pipeline.mjs";
 import { parseCodexEvents } from "./codex-events.mjs";
 import { claudeAsk } from "./claude-ask.mjs";
+import { withCommercialRights } from "./commercial-rights.mjs";
 import { loadBrandVoice } from "./brand-voice.mjs";
 import { photoStores, researchFacts as researchFactsShared } from "./editorial-research.mjs";
 import { STUDIO_CALLS } from "./programmatic-studio.mjs";
 import { runKindOf, usageRows, videoUsageFrom } from "./usage-registry.mjs";
-import { PROCESS_SCENES, wantsProcessScenes, categoryReviewOutcome, categoryReviewPrompt, conceptImagePrompt, conceptImageSchema, directorPrompt, directorSchema, avoidRepeatedTemplates, directorSchemaWith, dropInventedFigures, ensureClosingCta, tameScreenRegions, fidelityReviewOutcome, fidelityReviewPrompt, fidelityReviewSchema, redoPrompt, redoSchema, redoSchemaFor, reviewCategory, reviewSchemaFor, scopedReason, targetSecondsFor, toDraft } from "./video-director.mjs";
+import { conceptResourceLines, hasProcessFootage, siteProbeSummary, wantsProcessScenes, categoryReviewOutcome, categoryReviewPrompt, conceptImagePrompt, conceptImageSchema, directorPrompt, directorSchema, avoidRepeatedTemplates, directorSchemaWith, dropInventedFigures, ensureClosingCta, tameScreenRegions, fidelityReviewOutcome, fidelityReviewPrompt, fidelityReviewSchema, redoPrompt, redoSchema, redoSchemaFor, reviewCategory, reviewSchemaFor, scopedReason, targetSecondsFor, toDraft } from "./video-director.mjs";
 
 /**
  * Piloto automático — RAMO DE VÍDEO (Reels) a partir das pautas "video" do Bolsão. Não é um segundo piloto:
@@ -62,7 +63,8 @@ function processOutput(program, args, stdin, timeout) {
 }
 
 async function callContainer(request) {
-  const response = await processOutput("docker", ["exec", "-i", container, "node", "--input-type=module"], `const request = ${JSON.stringify(request)};\n${backend}`, 240000);
+  // Autorização comercial da empresa (registro no servidor) vai junto: o backend decide o catálogo elegível com ela.
+  const response = await processOutput("docker", ["exec", "-i", container, "node", "--input-type=module"], `const request = ${JSON.stringify(await withCommercialRights(request))};\n${backend}`, 240000);
   return JSON.parse(response.split("\n").at(-1));
 }
 
@@ -376,7 +378,7 @@ function capturePrompt({ selection, idea, concept, probe, materials }) {
     `Você dirige um anúncio em vídeo vertical de ${selection.brand}. Decida se ESTE filme precisa de uma GRAVAÇÃO NOVA da interface real do site da marca (${selection.site}), feita agora por um gravador automático num celular (432×936 @2,5 = 1080×2340).`,
     `IDEIA: ${idea.title}. MENSAGEM: ${idea.keyMessage ?? ""}. CHAMADA: ${idea.cta ?? ""}.${concept ? ` CONCEITO ESCOLHIDO: "${concept.name}" — ${concept.idea}${concept.visualDevice ? ` | recurso visual: ${concept.visualDevice}` : ""}.` : ""}`,
     `MATERIAIS QUE JÁ EXISTEM: ${materials.map((m) => `${m.kind}: ${m.label}`).join(" | ") || "nenhum"}.`,
-    `SONDAGEM DA PÁGINA INICIAL: título "${probe.title ?? ""}"; campos ${JSON.stringify((probe.inputs ?? []).slice(0, 8))}; botões ${JSON.stringify((probe.buttons ?? []).slice(0, 25))}; títulos ${JSON.stringify((probe.headings ?? []).slice(0, 15))}; texto: ${String(probe.text ?? "").slice(0, 900)}`,
+    `SONDAGEM DA PÁGINA INICIAL: título "${probe.title ?? ""}"; campos ${JSON.stringify((probe.inputs ?? []).slice(0, 8))}; botões ${JSON.stringify((probe.buttons ?? []).slice(0, 25))}; títulos ${JSON.stringify((probe.headings ?? []).slice(0, 15))}; links do próprio site (catálogo, categorias, produtos — dá para abrir) ${JSON.stringify((probe.links ?? []).slice(0, 25).map((l) => `${l.text} → ${l.href}`))}; texto: ${String(probe.text ?? "").slice(0, 900)}`,
     `Peça a gravação ("capture": true) só se o filme precisar MOSTRAR o site/produto funcionando (busca, resultado, comparação, cadastro, vitrine…) e os materiais existentes não bastarem. Se pedir, escreva a receita em "steps" (até 16 passos, ~10–25 s no total): goto (url, só deste site), wait (ms), type (selector de um campo da sondagem + text), press (key "Enter", selector do campo), click (text visível ou selector), scrollTo (text ou selector), scrollBy (px), mark (label + elements: [{name, text}] para MEDIR os elementos que o filme vai destacar). Comece com um wait de ~1500 ms e marque cada momento-chave. Campos não usados = null; elements = [] quando não for mark. "label": o que a gravação mostra, em poucas palavras. Não invente dados pessoais nem faça compras/cadastros.`,
   ].join("\n");
 }
@@ -467,6 +469,15 @@ async function runProgrammatic({ jobDir, workspaceId, selection, idea, materials
   // Pesquisa e decisão de captura são tarefas de levantamento (sem criação): modelo leve, como na imagem (04/12/2026:
   // "tá gastando muito token… mantendo a qualidade"). A criação (conceito, direção, estúdio) segue no modelo principal.
   const research = ENGINE === "claude" ? await researchFactsShared(selection, idea, operations, { medium: "vídeo", model: LIGHT_MODEL, ask: async (args) => { const r = await claudeAsk(args); AI_CALLS.push({ step: "pesquisa", engine: "claude", usage: r?.usage, detail: r?.detail, ms: r?.ms }); return r; } }) : [];
+  // SITE AO VIVO ANTES DO CONCEITO (12/12/2026): a sondagem (sem IA) vai para o Diretor junto com a capacidade de gravar a
+  // navegação real — antes ela só acontecia depois do conceito e o Diretor nunca concebia com a loja/site em mente.
+  let siteProbe;
+  if (selection.site) {
+    try {
+      siteProbe = await host.probeSite(join(jobDir, "sondagem"), selection.site);
+      operations.push({ step: "programático: sondagem do site", outcome: "ok", detail: siteProbeSummary(siteProbe).slice(0, 300) });
+    } catch (error) { operations.push({ step: "programático: sondagem do site", outcome: "failed", detail: String(error.message).slice(0, 200) }); }
+  }
   // 1) DIRETOR CRIATIVO: 3 conceitos, escolha conferida pelo backend (anti-repetição, viabilidade, linguagem pedida).
   let concept, conceptRecord;
   // Comparação controlada (ex.: nível de raciocínio): VORIX_CONCEPT_FILE fixa o MESMO conceito entre as rodadas.
@@ -474,7 +485,7 @@ async function runProgrammatic({ jobDir, workspaceId, selection, idea, materials
   if (conceptFile) { try { ({ concept, conceptRecord } = JSON.parse(await readFile(conceptFile, "utf8"))); operations.push({ step: "programático: conceito (reaproveitado da comparação)", outcome: concept?.name }); } catch { /* ainda não existe: gera e grava */ } }
   if (!concept && selection.creativeBrief?.prompt && selection.creativeBrief?.schema) {
     try {
-      const { output, ms, usage } = await ai(jobDir, { prompt: `${selection.creativeBrief.prompt}\nO vídeo será composto por código (Remotion) com fotos/capturas reais, câmera, tipografia cinética, enquadramentos e transições por movimento — sem filmagem nova.${research.length ? `\nFATOS REAIS PESQUISADOS AGORA (com fonte; use os que fortalecem a ideia — dado real surpreende mais que adjetivo): ${research.map((f) => `${f.fact} [${f.source}]`).join(" | ")}` : ""}${materials.some((m) => m.role === "product_photo") ? `\nFOTOS DE PRODUTO = as fotos oficiais do catálogo EXATAMENTE como estão (em geral um modelo vestindo a peça, com o fundo da foto). O sistema NÃO recorta a peça do modelo, não a pendura, não a faz flutuar nem dobrar. O conceito precisa funcionar com a foto inteira: quadro/cartão de foto, zoom e câmera sobre o detalhe da estampa, cortes no ritmo, tipografia e cor da marca. Proibido conceito que dependa de cabide, manequim, arara, peça solta/flutuando/dobrada ou fundo trocado atrás da peça.` : ""}${referenceImages.length ? `\nREFERÊNCIAS VISUAIS ANEXAS (abra e olhe cada uma; inspiram a linguagem, não copie): ${referenceImages.map((r) => r.label).join(" | ")}` : ""}`, schema: selection.creativeBrief.schema, images: referenceImages.map((r) => r.path), timeout: 600000, step: "conceito (Diretor Criativo)" });
+      const { output, ms, usage } = await ai(jobDir, { prompt: `${selection.creativeBrief.prompt}\nO vídeo será composto por código (Remotion) com fotos, telas e gravações reais da empresa, câmera, tipografia cinética, enquadramentos e transições por movimento — sem filmagem nova.\n${conceptResourceLines({ site: selection.site, probe: siteProbe, productPhotos: materials.some((m) => m.role === "product_photo"), processWithoutFootage: selection.processWithoutFootage === true }).join("\n")}${research.length ? `\nFATOS REAIS PESQUISADOS AGORA (com fonte; use os que fortalecem a ideia — dado real surpreende mais que adjetivo): ${research.map((f) => `${f.fact} [${f.source}]`).join(" | ")}` : ""}${referenceImages.length ? `\nREFERÊNCIAS VISUAIS ANEXAS (abra e olhe cada uma; inspiram a linguagem, não copie): ${referenceImages.map((r) => r.label).join(" | ")}` : ""}`, schema: selection.creativeBrief.schema, images: referenceImages.map((r) => r.path), timeout: 600000, step: "conceito (Diretor Criativo)" });
       operations.push({ step: "programático: conceito (Diretor Criativo)", engine: ENGINE, durationMs: ms, tokens: usage ? { input: usage.inputTokens, cached: usage.cachedInputTokens, output: usage.outputTokens } : undefined });
       const checked = await callContainer({ workspaceId, action: "creative_direction", raw: output, footage: false, recentConcepts: selection.creativeBrief.recentConcepts, requestedLanguages: selection.creativeBrief.requestedLanguages }).catch(() => undefined);
       if (checked?.direction) {
@@ -506,9 +517,9 @@ async function runProgrammatic({ jobDir, workspaceId, selection, idea, materials
   // CAPTURA SOB DEMANDA: com o site da marca cadastrado, a IA decide se ESTE filme precisa de uma gravação nova da
   // interface real (e escreve a receita a partir da sondagem). O gravador roda isolado, só no domínio da marca; a
   // gravação vira material (e fica no storage da empresa, para a refação). Qualquer falha: segue com o que já existe.
-  if (selection.site) {
+  if (selection.site && siteProbe) {
     try {
-      const probe = await host.probeSite(join(jobDir, "sondagem"), selection.site);
+      const probe = siteProbe;
       const { output: plan, ms } = await ai(jobDir, { prompt: capturePrompt({ selection, idea, concept, probe, materials: local }), schema: captureSchema, timeout: 300000, model: LIGHT_MODEL });
       operations.push({ step: "programático: captura (decisão)", engine: ENGINE, durationMs: ms, outcome: plan.capture ? "gravar" : "não precisa", detail: String(plan.reason ?? "").slice(0, 200) });
       if (plan.capture && plan.steps?.length) {
@@ -608,10 +619,11 @@ async function runWorkspace(workspaceId) {
     }
     if (!selection.resume || status.stage === "awaiting_draft") {
       if (!materials.length) materials = await conceptImages(jobDir, workspaceId, selection, operations);
-      // Pauta de PROCESSO (fabricar, estampar, produzir): cenas ilustrativas geradas ao lado das fotos reais.
-      else if (wantsProcessScenes(idea)) {
-        const extra = await conceptImages(jobDir, workspaceId, selection, operations, { scenes: PROCESS_SCENES, offset: materials.length }).catch((error) => { operations.push({ step: "cenas do processo", outcome: "failed", detail: String(error.message).slice(0, 160) }); return []; });
-        materials = [...materials, ...extra];
+      // Pauta de PROCESSO (fabricar, estampar, produzir) sem gravação real do cliente: NENHUMA cena de processo gerada por
+      // IA (12/12/2026 — processo físico só com material autêntico). O Diretor é avisado e escolhe outro caminho real.
+      else if (wantsProcessScenes(idea) && !hasProcessFootage(materials)) {
+        selection.processWithoutFootage = true;
+        operations.push({ step: "cenas do processo", outcome: "não geradas", detail: "processo físico só com material real do cliente; o Diretor segue com o que é real" });
       }
       const speech = materials.some((material) => material.kind === "video" && material.role === "footage");
       // Sem gravação com fala, a voz conta a história: o diretor escreve a locução e o worker grava (voz local).

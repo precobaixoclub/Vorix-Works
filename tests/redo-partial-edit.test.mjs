@@ -269,7 +269,7 @@ test("kit: o aplicador ancora o ajuste pela IMAGEM e a sonda mede a moldura, o c
   for (const v of ["RESOLVIDO-TÉCNICO", "SEM REGRESSÃO", "SEM PROGRESSO", "SEM MUDANÇA", "NÃO COMPILA"]) assert.ok(check.includes(v), v);
   assert.match(check, /\/app\/dist\/application\/video-editing\/programmatic\/layout-fit\.js/);
   const deploy = readFileSync(new URL("../scripts/deploy/deploy-video-engine.sh", import.meta.url), "utf8");
-  assert.match(deploy, /KIT_FILES="src\/index\.tsx src\/lib\/vorix\/fit\.ts check\.mjs"/);
+  assert.match(deploy, /KIT_FILES="src\/index\.tsx src\/lib\/vorix\/fit\.ts check\.mjs capture\.mjs"/);
   const smoke = readFileSync(new URL("../scripts/deploy/video-engine-smoke.mjs", import.meta.url), "utf8");
   assert.match(smoke, /media: true, measure/); assert.match(smoke, /SEM MUDANÇA/);
 });

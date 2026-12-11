@@ -6,6 +6,7 @@ import { claudeFallbackEnv } from "./ai-providers.mjs";
 import { existsSync } from "node:fs";
 import { gateRequeue, materialGate, relevanceSchema } from "./redo-feasibility.mjs";
 import { appendAuxUsage, auxUsageEntry } from "./run-ledger.mjs";
+import { withCommercialRights } from "./commercial-rights.mjs";
 
 /**
  * Refação depois da reprovação no WhatsApp (timer a cada 2 min, mesma trava do piloto).
@@ -38,6 +39,8 @@ function run(program, args, { stdin = "", timeout, env } = {}) {
 }
 
 async function callContainer(request) {
+  // Autorização comercial da empresa (registro no servidor) vai junto: o backend decide o catálogo elegível com ela.
+  request = await withCommercialRights(request);
   const result = await run("docker", ["exec", "-i", container, "node", "--input-type=module"], { stdin: `const request = ${JSON.stringify(request)};\n${backend}`, timeout: 180000 });
   if (result.code !== 0) throw new Error(result.stderr.trim().split("\n").slice(-3).join(" ") || `código ${result.code}`);
   return JSON.parse(result.stdout.trim().split("\n").at(-1));

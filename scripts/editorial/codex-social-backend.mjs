@@ -21,6 +21,7 @@ import { screenUsageFrom, briefFromIdea, directionImageLines, directionRecord, d
 import { catalogPhotoSignals } from "./dist/infrastructure/media/creative/catalog-photo-signals.js";
 import { briefExpired, briefSummary, colorGuidance, forbidsUrl, resolveIdeaBrief, stripCaptionUrls } from "./dist/domain/editorial/idea-brief.js";
 import { versionPublishBlock, humanReviewRequired } from "./dist/application/video-editing/programmatic/publication-guard.js";
+import { CATALOG_CLAIMS_RULE, catalogEligibility, parseCommercialRights } from "./dist/application/creative-engine/commercial-rights.js";
 import { mergeBrandText } from "./dist/application/knowledge/brand-intelligence.js";
 import { dHash, dominantColors, rgbHex, sha256Prefix, siteCaptureScore, textureStats } from "./dist/infrastructure/media/creative/image-analysis.js";
 import { assessCaptureQuality } from "./dist/infrastructure/media/creative/capture-quality.js";
@@ -30,8 +31,10 @@ import { claimArtException, consumedArtExceptionMatches, linkArtExceptionPublica
 const tenantId = "tenant-vorix";
 const cmkvWorkspaceId = "workspace-cee-prelaunch-mv47cmfh";
 // Estampas da CMKV — conferidas uma a uma nas fotos do catálogo em 26/11/2026 (o catálogo só diz "Camisa").
-// Do que cada estampa fala: o planejador escolhe a peça que combina com o assunto da pauta. Temas de
-// ocasião (fitness, praia, western, natal…) fazem a peça sair só em pauta daquela ocasião.
+// SÓ ORIENTAÇÃO DE ASSUNTO (12/12/2026): do que cada estampa fala, para o planejador ordenar a peça que combina com a
+// pauta; peça de ocasião (fitness, praia, western, natal…) sai em pauta daquela ocasião. NÃO decide o que pode ser
+// divulgado: a elegibilidade do catálogo vem da AUTORIZAÇÃO COMERCIAL da empresa (catalogScope) — produto sem tema
+// também entra no rodízio, inclusive estampas de marcas conhecidas.
 const cmkvProductThemes = {
   "000028": ["western", "country", "rodeio*", "fazenda", "rancho", "ranch", "boi", "longhorn"],
   "000032": ["girassol", "girassois", "mudanca", "mudar", "inspira*", "proposito", "change", "flor*"],
@@ -55,11 +58,6 @@ const cmkvProductThemes = {
   "000050": ["coracao", "coracoes", "amor", "carinho", "afeto"],
   "000057": ["pet", "pets", "cachorro*", "cao", "caes", "gato*", "pata", "patinha*", "bicho*", "adocao"],
 };
-// Liberadas para as pautas automáticas: todas as estampas próprias acima.
-const cmkvEditorialProducts = Object.keys(cmkvProductThemes);
-// Logo de outra marca (Levi's, Adidas, Nike, Hugo Boss, Calvin Klein, Lacoste, Puma…): ficam no site, mas
-// NUNCA aparecem em post — nem no rodízio, nem anexadas à pauta (risco de denúncia de marca e queda do post).
-const cmkvThirdPartyBrandProducts = ["000001", "000002", "000003", "000004", "000005", "000006", "000007", "000010", "000011", "000012", "000013", "000014", "000015", "000016", "000017", "000018", "000019", "000020", "000021", "000022", "000023", "000024", "000025", "000026", "000027", "000029", "000030", "000031", "000051", "000052", "000053", "000054", "000055", "000056"];
 // Funcionalidades da Vorix que as peças podem demonstrar (a captura real vem da Biblioteca da marca).
 const VORIX_FEATURES = [
   { key: "atendimento_whatsapp", label: "Atendimento pelo WhatsApp", keywords: ["whatsapp", "atendimento", "mensagens", "responder", "caixa de entrada"] },
@@ -94,7 +92,7 @@ const PRECO_BAIXO_CLUB_FEATURES = [
 ];
 // Por workspace: contas IG+FB e, opcionalmente, como aplicar a logo nesta marca.
 // creative.businessKind decide o modo das pautas (produto físico / software / conceitual); creative.products
-// são os produtos do catálogo liberados para pautas automáticas (rodízio); creative.features, o que o
+// (produto físico) é calculado a cada pedido pela AUTORIZAÇÃO COMERCIAL da empresa (catalogScope); creative.features, o que o
 // software demonstra. Marcas sem catálogo nem software seguem conceituais, como antes.
 // logo.placement: top_left|top_center|top_right|bottom_left|bottom_center|bottom_right (fixa a posição);
 // logo.treatment: auto|none|shadow|halo|plate (auto = sem caixa, sombra suave só se faltar contraste);
@@ -104,7 +102,7 @@ const brands = new Map([
   ["workspace-mwmumsxd-fmvh3h", { accounts: ["soc-mwmvbruu-sz6rkd12", "soc-mwmvbryk-dthxstki"], logo: {}, creative: { businessKind: "software", features: RUMO_AO_ALTAR_FEATURES, coreFeature: "site_capa", avoidArchetypes: ["concept_3d"] }, site: "https://rumoaoaltar.com.br" }],
   ["workspace-mscc9pi2-jkvwbo", { accounts: ["soc-mwk1mgoy-xhcr2duq", "soc-mwk1my6f-lbham9eo"], logo: { preserveWordmarkContrast: true }, creative: { businessKind: "software", features: VORIX_FEATURES }, site: "https://vorixworks.com" }],
   ["workspace-mwmu8kgf-uhe66l", { accounts: ["soc-mwmu9f8k-kj2covm2", "soc-mwmugp3j-hwva5nax"], logo: {}, creative: { businessKind: "software", features: PRECO_BAIXO_CLUB_FEATURES, coreFeature: "busca_ofertas" }, site: "https://precobaixoclub.com.br" }],
-  [cmkvWorkspaceId, { accounts: ["soc-mwkwg3lc-zj3g4xyk", "soc-mwmuj7ud-3py2gdyo"], logo: {}, creative: { businessKind: "physical_products", products: cmkvEditorialProducts, productThemes: cmkvProductThemes, blockedProducts: cmkvThirdPartyBrandProducts, presentation: "fashion_campaign" }, site: "https://vorixworks.com/s/cmkv-wears" }],
+  [cmkvWorkspaceId, { accounts: ["soc-mwkwg3lc-zj3g4xyk", "soc-mwmuj7ud-3py2gdyo"], logo: {}, creative: { businessKind: "physical_products", productThemes: cmkvProductThemes, presentation: "fashion_campaign" }, site: "https://vorixworks.com/s/cmkv-wears" }],
 ]);
 const timezone = "America/Sao_Paulo";
 const prefix = "codex-editorial-v1";
@@ -246,7 +244,7 @@ async function selectCmkvIdea({ slot, ideas, candidates, used, allowCreate }) {
   requireCondition(!current, "A pauta automática deste horário não tem fotos oficiais válidas");
   // Pauta automática de vitrine (comparação de cores): só estampas de uso geral — nunca peça de ocasião (Natal, academia…).
   const occasions = new Set(PRODUCT_THEME_DEMANDS.map(demand => demand.theme));
-  const products = new Map(cmkvEditorialProducts.filter(code => !cmkvProductThemes[code].some(theme => occasions.has(theme))).map(code => [code, []]));
+  const products = new Map((brands.get(workspaceId).creative.products ?? []).filter(code => !(cmkvProductThemes[code] ?? []).some(theme => occasions.has(theme))).map(code => [code, []]));
   for (const photo of photos) {
     const group = products.get(photo.code);
     if (group && !group.some(entry => entry.color === photo.color || entry.url === photo.url)) group.push(photo);
@@ -325,6 +323,20 @@ async function ownedBytes(url) {
   const response = await fetch(signForExternalPublication(url), { signal: AbortSignal.timeout(20000) });
   requireCondition(response.ok, `Imagem do workspace indisponível (${response.status})`);
   return Buffer.from(await response.arrayBuffer());
+}
+
+/**
+ * CATÁLOGO ELEGÍVEL (12/12/2026): produtos do catálogo ativo que a AUTORIZAÇÃO COMERCIAL da empresa cobre para divulgação
+ * ORGÂNICA nos perfis Instagram + Facebook dela (o que o piloto publica). Regra universal (dist: commercial-rights.js);
+ * o registro chega no pedido (piloto). Sem registro = padrão (catálogo próprio, orgânico). Registro inválido = erro —
+ * nunca vira autorização. Produtos novos entram sozinhos quando a autorização cobre todo o catálogo.
+ */
+async function catalogScope() {
+  const parsed = parseCommercialRights(request.commercialRights, workspaceId);
+  requireCondition(parsed.ok, `Autorização comercial inválida: ${parsed.ok ? "" : parsed.error}`);
+  const codes = [...new Set((await catalogPhotos()).map((photo) => String(photo.code)))].sort();
+  const result = catalogEligibility(parsed.rights, codes, { use: "organic", channels: ["instagram", "facebook"] });
+  return { products: result.eligible, blockedProducts: result.excluded.map((item) => item.code), catalogScope: result.scope, catalogExcluded: result.excluded.slice(0, 20) };
 }
 
 /** Fotos do catálogo físico do workspace (produto ativo, visível, com cor e foto). */
@@ -458,7 +470,8 @@ async function imageBrief(idea, planned, context, library, catalog = [], product
     idea: { title: idea.title, objective: idea.commercialObjective, concept: idea.concept, keyMessage: idea.keyMessage, cta: idea.cta, audience: idea.targetAudience, caption: idea.caption },
     instructions: [idea.creativePrompt, idea.visualDirection, idea.approach, idea.narrativeStructure],
     // Restrições comerciais da pauta: SEMPRE (não são preferência). Pauta em camadas: o Diretor recebe as camadas.
-    restrictions: (layersOf(idea)?.restrictions ?? []).map((item) => item.text),
+    // Produto do catálogo: fiel como é e sem alegar licenciamento/parceria (regra da autorização comercial).
+    restrictions: [...(layersOf(idea)?.restrictions ?? []).map((item) => item.text), ...(planned.plan.mode === "physical_product" ? [CATALOG_CLAIMS_RULE] : [])],
     ...(briefLayers && layersOf(idea) ? { layers: layersOf(idea) } : {}),
     inventory: materialInventory({ medium, productPhotos: refs.filter((ref) => ref.role === "product_photo" || ref.role === "product_variant").length, screens: refs.filter((ref) => ref.role === "software_capture").length, logo: true, references: library.references.length,
       // Provedor sem geração de imagem (declarado pelo piloto): o Diretor não recebe "O QUE O MOTOR DE IMAGEM GERA".
@@ -1024,7 +1037,7 @@ async function videoMaterials(idea, creative, modules) {
   }
   if (!materials.length && creative.businessKind === "physical_products" && creative.products?.length) {
     // Pauta que cita os modelos pelo código (ex.: quiz "000037 e 000043"): exatamente essas peças, até 3 fotos
-    // de cores diferentes de cada (nunca peça com logo de terceiros).
+    // de cores diferentes de cada (só produtos elegíveis pela autorização comercial da empresa).
     const cited = [...new Set(`${idea.title} ${idea.keyMessage ?? ""} ${idea.visualDirection ?? ""} ${idea.creativePrompt ?? ""}`.match(/\b0\d{5}\b/g) ?? [])]
       .filter((code) => creative.products.includes(code) && !creative.blockedProducts?.includes(code)).slice(0, 3);
     for (const code of cited) {
@@ -1061,12 +1074,16 @@ async function videoMaterials(idea, creative, modules) {
     const ideaWords = `${idea.title} ${idea.keyMessage ?? ""} ${idea.concept ?? ""}`.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
     const counted = ideaWords.match(/\b(duas|dois|tres|quatro|2|3|4)\s+estampas?\b/);
     const prints = counted ? ({ duas: 2, dois: 2, tres: 3, quatro: 4 }[counted[1]] ?? Number(counted[1])) : /\bestampas\s+(diferentes|prontas|da colecao)\b|\bvarias\s+estampas\b/.test(ideaWords) ? 3 : 1;
+    // VARIEDADE (12/12/2026): o Diretor escolhe entre peças reais elegíveis — a peça principal (até 2 cores) e outras
+    // estampas do catálogo autorizado (1 foto cada), até 4 fotos. Pauta de várias estampas: uma foto de cada.
+    const maxPhotos = 4;
     for (const { code } of ranked.length ? ranked : pool) {
       const seen = new Set();
+      const perProduct = !materials.length && prints === 1 ? 2 : 1;
       for (const photo of photos.filter((item) => item.code === code)) {
         const label = variantName(photo.color);
         const key = ownedKey(photo.url);
-        if (!key || seen.has(label) || materials.length >= 3 || (prints > 1 && seen.size >= 1)) continue;
+        if (!key || seen.has(label) || materials.length >= maxPhotos || seen.size >= perProduct) continue;
         const bytes = await ownedBytes(photo.url);
         const signals = await catalogPhotoSignals(bytes, label);
         if (signals.siteCaptureScore >= 0.62 || signals.variantColorCheck?.consistent === false) continue;
@@ -1074,7 +1091,18 @@ async function videoMaterials(idea, creative, modules) {
         const meta = await sharp(bytes).metadata();
         materials.push({ objectKey: key, kind: "image", role: "product_photo", label: `camiseta ${label.toLocaleLowerCase("pt-BR")} — estampa ${code}`, width: meta.width, height: meta.height, thumb: await thumbnail(bytes), productCode: code });
       }
-      if (materials.length >= Math.min(prints, 3)) break;
+      if (materials.length >= maxPhotos) break;
+    }
+  }
+  if (creative.businessKind === "physical_products" && libraryScreens.size) {
+    // Telas REAIS do site da empresa (Biblioteca, atualizadas pelo timer de capturas): a loja também é material do vídeo
+    // de produto físico (12/12/2026 — antes só software/plataforma recebia telas e a CMKV ficava só com fotos).
+    for (const [key, name] of [...libraryScreens].slice(0, 2)) {
+      if (materials.length >= VIDEO_MAX_MATERIALS || materials.some((item) => item.objectKey === key)) continue;
+      const bytes = await keyBytes(key).catch(() => undefined);
+      if (!bytes) continue;
+      const meta = await sharp(bytes).metadata();
+      materials.push({ objectKey: key, kind: "image", role: "screenshot", label: `captura real do site: ${name}`, width: meta.width, height: meta.height, thumb: await thumbnail(bytes) });
     }
   }
   if (!materials.length && creative.businessKind === "software") {
@@ -1156,6 +1184,7 @@ async function videoAction(workspace, brandConfig) {
       medium: "video", brand: { name: workspace.name, positioning: identity?.positioning, tone: identity?.toneOfVoice ?? identity?.tone, audience: identity?.targetAudience },
       idea: { title: idea.title, objective: fullIdea.commercialObjective, concept: fullIdea.concept, keyMessage: idea.keyMessage, cta: idea.cta, audience: fullIdea.targetAudience },
       instructions: [fullIdea.creativePrompt, fullIdea.visualDirection, fullIdea.approach, fullIdea.narrativeStructure],
+      ...(creative.businessKind === "physical_products" ? { restrictions: [CATALOG_CLAIMS_RULE] } : {}),
       inventory: materialInventory({ medium: "video", productPhotos: (materials ?? []).filter((m) => m.role === "product_photo").length, footage: (materials ?? []).filter((m) => m.kind === "video").length,
         screens: (materials ?? []).filter((m) => m.role === "screenshot" || m.role === "screen_recording").length, logo: true, references: library.references.length }),
       recentConcepts, lessons: memory ? modules.memory.memoryGuidance(memory, "video") : [], references: library.references,
@@ -1806,11 +1835,16 @@ async function aiAction() {
 async function run() {
   // Provedores do motor: não dependem de uma marca (a reserva registra a marca quando informada).
   if (typeof mode === "string" && mode.startsWith("ai_")) return aiAction();
+  // Capturas do site AO VIVO (12/12/2026): toda empresa da automação com site cadastrado (não depende de uma marca).
+  if (mode === "site_capture_targets") return { targets: [...brands].filter(([, item]) => item.site).map(([id, item]) => ({ workspaceId: id, site: item.site, businessKind: item.creative?.businessKind ?? "unknown" })) };
   const brandConfig = brands.get(workspaceId);
   requireCondition(brandConfig, "Workspace fora da automação editorial");
   const accounts = brandConfig.accounts;
   const workspace = await c.workspaceRepository.getById(workspaceId);
   requireCondition(workspace?.tenantId === tenantId && workspace.status === "active", "Workspace editorial indisponível");
+  // Produto físico: o catálogo elegível vem da autorização comercial da empresa (imagem, carrossel e vídeo).
+  if (brandConfig.creative?.businessKind === "physical_products") brandConfig.creative = { ...brandConfig.creative, ...(await catalogScope()) };
+  if (mode === "catalog_scope") return { brand: workspace.name, ...(brandConfig.creative?.businessKind === "physical_products" ? { products: brandConfig.creative.products, blocked: brandConfig.creative.blockedProducts, scope: brandConfig.creative.catalogScope, excluded: brandConfig.creative.catalogExcluded } : { products: [], scope: "sem catálogo físico" }) };
   if (mode === "screen_fit") {
     // TELA REAL NA PEÇA (09/12/2026, RA-NOVA-2026-040b): a MESMA conta (layout-spec.ts) para o Diretor (conteúdo de cada
     // tela), a pré-checagem antes do gasto (tela planejada) e a colagem (tela realmente desenhada). Sem IA, sem banco.

@@ -29,6 +29,7 @@ import { chooseProvider, classifyOpenAiError, redactKey, stepReserve } from "./o
 import { CLAUDE_QUOTA_FILE, claudeLimitState, createRelay, createServerClaude, NO_PHOTO_LINE, relayModelFor, relayUsageRow } from "./ai-relay.mjs";
 import { capabilitiesForBrief, claudeFallbackEnv, describeProvider, directorSchemaFor } from "./ai-providers.mjs";
 import { saveVersion } from "./version-store.mjs";
+import { withCommercialRights } from "./commercial-rights.mjs";
 import { conceptIntegrity, integrityError, requestIntegrity, strategyIntegrity } from "./creative-integrity.mjs";
 import { approvalDimensions, artImprovement, artOnlyRetention, assetCapacityLines, availableStrategies, fullAdExclusive, commercialProblems, conceptProblems, kitAssetGaps, ownKitStrategiesOn, pickStrategy, STRATEGIES, strategyBriefLines, usesOwnProduction, versionChoice, withStrategy } from "./creative-strategies.mjs";
 import { applyImageRoute } from "./ai-providers.mjs";
@@ -673,7 +674,8 @@ async function measureCaptureLayouts(items, dir) {
 }
 
 async function callContainer(code, request) {
-  const body = `const request = ${JSON.stringify(request)};\n${code}`;
+  // Autorização comercial da empresa (registro no servidor) vai junto: o backend decide o catálogo elegível com ela.
+  const body = `const request = ${JSON.stringify(await withCommercialRights(request))};\n${code}`;
   // VORIX_CONTAINER_WORKDIR: homologação isolada (outra cópia do dist dentro do contêiner); sem ele, o padrão de produção.
   const workdir = process.env.VORIX_CONTAINER_WORKDIR ? ["-w", process.env.VORIX_CONTAINER_WORKDIR] : [];
   const response = await processOutput("docker", ["exec", "-i", ...workdir, container, "node", "--input-type=module"], body, 180000);

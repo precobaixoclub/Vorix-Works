@@ -406,6 +406,46 @@ export const PROCESS_SCENES = [
 ];
 export const wantsProcessScenes = (idea) => /\b(fabric\w*|fabrica\w*|costur\w*|estampa(?:r|mos|ria|gem|ndo|do|da)\b|produ[cç]\w*|encomenda\w*|lote\w*|confec\w*|bastidor\w*|processo\w*|feito a m[aã]o|artesana\w*|manufatur\w*|atacado|grandes? (?:quantidade|pedido)s?)/i.test(`${idea?.title ?? ""} ${idea?.keyMessage ?? ""} ${idea?.concept ?? ""} ${idea?.commercialObjective ?? ""}`);
 
+/**
+ * PROCESSO FÍSICO SÓ COM MATERIAL AUTÊNTICO (12/12/2026): cenas de fábrica, pessoas, instalações ou processos reais
+ * exigem gravação/foto real do cliente. Sem ela, a pauta de processo NÃO ganha cenas geradas por IA (PROCESS_SCENES
+ * fica só para quando houver material real) — o Diretor escolhe outro caminho com o que é real.
+ */
+export const hasProcessFootage = (materials = []) => materials.some((m) => m.kind === "video" && m.role === "footage");
+
+/** Resumo da sondagem do site (puro): o que a página tem AGORA, para o Diretor planejar a navegação. */
+export function siteProbeSummary(probe) {
+  if (!probe) return "";
+  const list = (items, n, w = 60) => (items ?? []).map((x) => String(x ?? "").replace(/\s+/g, " ").trim().slice(0, w)).filter(Boolean).slice(0, n);
+  const inputs = (probe.inputs ?? []).map((i) => i.placeholder || i.aria || i.name).filter(Boolean).slice(0, 4);
+  const links = (probe.links ?? []).map((l) => `${String(l.text ?? "").replace(/\s+/g, " ").trim().slice(0, 40)} → ${String(l.href ?? "").slice(0, 90)}`).filter((x) => !x.startsWith(" →")).slice(0, 14);
+  return [
+    probe.title ? `título "${String(probe.title).slice(0, 80)}"` : "",
+    inputs.length ? `campos: ${inputs.join(" | ")}` : "",
+    list(probe.headings, 8).length ? `seções: ${list(probe.headings, 8).join(" | ")}` : "",
+    list(probe.buttons, 12, 40).length ? `botões: ${list(probe.buttons, 12, 40).join(" | ")}` : "",
+    links.length ? `páginas: ${links.join(" | ")}` : "",
+  ].filter(Boolean).join("; ");
+}
+
+/**
+ * RECURSOS DO DIRETOR ANTES DO CONCEITO (12/12/2026, diagnóstico PBC × CMKV): a gravação do site ao vivo existia, mas só
+ * era decidida DEPOIS do conceito, e o pedido de conceito de produto físico prescrevia "cartão de foto + zoom" — a CMKV
+ * saía como apresentação de slides. Agora todo Diretor sabe, ao conceber, o que a Vorix executa. Nada é obrigatório.
+ */
+export function conceptResourceLines({ site, probe, productPhotos = false, processWithoutFootage = false } = {}) {
+  const lines = ["RECURSOS QUE A VORIX EXECUTA PARA O SEU ROTEIRO (use os que o conceito pedir — nenhum é obrigatório):"];
+  if (site) {
+    lines.push(`- GRAVAÇÃO REAL DO SITE AO VIVO (${site}), feita agora por um gravador automático num celular (1080×2340, ~10–25 s): abrir páginas, rolar, digitar na busca, abrir categoria e produto, tocar em cor/tamanho/opção, demonstrar uma funcionalidade; os elementos-chave saem medidos para destaque e recorte. É captura da interface real — NÃO conta como filmagem (usesRealisticFootage = false).`);
+    const seen = siteProbeSummary(probe);
+    if (seen) lines.push(`  O que o site tem agora: ${seen}.`);
+  }
+  lines.push("- Fotos e gravações reais listadas nos materiais; close de detalhe; câmera simulada (zoom, pan, macro → inteiro, paralaxe); celular com a tela, toque e cursor; foco e destaque de região; revelação, comparação, números animados; tipografia cinética; transições por movimento ligadas ao conteúdo; storytelling com começo, virada e chamada.");
+  if (productPhotos) lines.push("FOTOS DE PRODUTO = as fotos oficiais do catálogo EXATAMENTE como estão (em geral um modelo vestindo a peça, com o fundo da foto): o sistema não recorta a peça, não a pendura, não a faz flutuar nem dobrar e não troca o fundo — conceito que dependa disso é inviável. Dentro disso o repertório é livre: a loja real navegada no celular, a página do produto e a troca de cor no site, o detalhe da estampa em close, a variedade de modelos e cores, câmera, ritmo e storytelling. Evite a sequência de fotos com texto entrando e saindo (cara de apresentação de slides).");
+  if (processWithoutFootage) lines.push("PROCESSO FÍSICO (fábrica, máquinas, pessoas, instalações): não existe gravação real do cliente para isso — não construa o conceito sobre cenas de processo e não invente bastidor. Mostre a vantagem com o que é real: a loja, os produtos, os detalhes e os fatos.");
+  return lines;
+}
+
 export function conceptImagePrompt({ selection, index, total, scene }) {
   const idea = selection.idea;
   return [
@@ -455,11 +495,14 @@ export const CATEGORY_CHECKS = {
 
 const AI_MOTION_CHECK = "generatedMotionFaithful";
 
-/** Tipo de peça para a revisão: fala > software > produto físico > geral. */
+/**
+ * Tipo de peça para a revisão: fala > produto físico > software > geral. 12/12/2026: a gravação do SITE (screen_recording)
+ * não é fala, e a tela do site numa peça de produto físico não a transforma em "software" — a loja é cenário do produto.
+ */
 export function reviewCategory({ businessKind, materials = [], sentences = [] }) {
-  if (sentences.length || materials.some((m) => m.kind === "video" && m.role !== "generated_motion")) return "speech";
+  if (sentences.length || materials.some((m) => m.kind === "video" && !["generated_motion", "screen_recording"].includes(m.role))) return "speech";
+  if (businessKind === "physical_products" || (businessKind !== "software" && materials.some((m) => m.role === "product_photo"))) return "apparel";
   if (businessKind === "software" || materials.some((m) => m.role === "screenshot" || m.role === "screen_recording")) return "software";
-  if (businessKind === "physical_products" || materials.some((m) => m.role === "product_photo")) return "apparel";
   return "generic";
 }
 

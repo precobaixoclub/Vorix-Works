@@ -88,6 +88,8 @@ try {
       inputs: [...document.querySelectorAll("input,textarea")].map((e) => ({ tag: e.tagName, type: e.type, name: e.name, id: e.id, placeholder: e.placeholder, aria: e.getAttribute("aria-label") })),
       buttons: [...document.querySelectorAll("button,a[role=button],[type=submit]")].slice(0, 40).map((e) => (e.getAttribute("aria-label") || e.textContent || "").trim().slice(0, 50)).filter(Boolean),
       headings: [...document.querySelectorAll("h1,h2,h3")].slice(0, 30).map((e) => e.textContent.trim().slice(0, 80)),
+      // Links do mesmo site (catálogo, categorias, páginas de produto): o Diretor sabe o que dá para abrir na gravação.
+      links: (() => { const seen = new Set(); return [...document.querySelectorAll("a[href]")].map((a) => ({ href: a.href, text: (a.textContent || a.getAttribute("aria-label") || "").trim().replace(/\s+/g, " ").slice(0, 60) })).filter((l) => { try { const u = new URL(l.href); if (u.origin !== location.origin || !l.text || seen.has(u.pathname + u.search)) return false; seen.add(u.pathname + u.search); return true; } catch { return false; } }).slice(0, 25); })(),
       text: document.body.innerText.slice(0, 1500),
     }));
     console.log(JSON.stringify({ ok: true, ...info }));

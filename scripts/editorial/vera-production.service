@@ -1,0 +1,13 @@
+[Unit]
+Description=Produção sob demanda pedida pela Vera no WhatsApp (fila production_requests)
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/vorix-editorial
+# Mesma trava do piloto e da refação: nunca produz junto com eles (trava ocupada = sai com 75, sem erro).
+ExecStart=/usr/bin/flock --nonblock --conflict-exit-code 75 /run/vorix-editorial.lock /usr/bin/node /opt/vorix-editorial/vera-production.mjs
+SuccessExitStatus=75
+TimeoutStartSec=60min
+InaccessiblePaths=/opt/zuno /root /var/lib/docker

@@ -40,7 +40,11 @@ export type VeraMarketingDeps = {
   /** Marcação gravada na origem da publicação (ex.: "somente aprovação", ideia do Bolsão). */
   publicationOrigin?: (input: { tenantId: string; workspaceId: string; postId: string }) => Promise<{ approvalOnly: boolean; ideaId?: string } | undefined>;
   approvals?: Pick<WhatsappApprovalRepositoryPort, "listRecent" | "decideRequest">;
-  production: { workspaces: "all" | readonly string[]; maxPerDay: number };
+  /**
+   * Produção sob demanda (12/12/2026): o pedido vai para a fila production_requests, consumida no servidor pelo piloto
+   * oficial (scripts/editorial/vera-production.mjs). `video: false` = vídeo sob demanda pausado (investigação do motor).
+   */
+  production: { workspaces: "all" | readonly string[]; maxPerDay: number; video?: boolean };
   idGenerator: () => string;
   defaultTimezone: string;
   /**
@@ -706,44 +710,71 @@ const listProducts: Tool = {
 
 // ------------------------------------------------------------------------------------------------ produção
 
+/** Encerra a tarefa de "só avisar" que acompanha o mesmo pedido/peça (substituída por um encadeamento novo). */
+async function replaceNotifyTasks(deps: VeraMarketingDeps, turn: VeraTurnState, match: (task: VeraTask) => boolean) {
+  for (const task of await deps.repository.listTasks(turn.userId, "waiting")) {
+    if (task.action.type === "notify" && match(task)) await deps.repository.updateTask(task.id, { status: "cancelled", completedAt: turn.now.toISOString(), result: { motivo: "substituída por um encadeamento novo" } }, turn.now.toISOString());
+  }
+}
+
+const PRODUCIBLE_FORMATS = ["single_image", "carousel", "video"] as const;
+
 const requestProduction: Tool = {
   name: "pedir_producao", scope: "workspace", permission: "publication:create", mutates: true, claims: "production",
   description: [
-    "Pede ao Diretor Criativo (motor oficial da Vorix) a produção de uma ideia do Bolsão: imagem (single_image), carrossel ou vídeo.",
-    "Não produz nada aqui: registra o pedido na fila oficial. A peça passa pelos Quality Gates e chega para aprovação pelo fluxo normal.",
-    "Pedido repetido da mesma ideia e formato não duplica. Informe ao usuário que o pedido foi registrado (não que a peça está pronta).",
+    "Pede a produção de uma ideia DISPONÍVEL do Bolsão pelo motor oficial da Vorix (o mesmo piloto diário: Diretor Criativo, Quality Gates, aprovação pelo WhatsApp).",
+    "Formato = o formato da ideia (imagem ou carrossel); para outro formato, atualize a ideia antes. Ajustes de conteúdo também entram na ideia ANTES do pedido (atualizar_ideia).",
+    "A peça fica pronta em geral em 15 a 45 minutos e chega ao WhatsApp como pedido de aprovação com código; nada é publicado sem a aprovação explícita do cliente.",
+    "publicarEm (opcional): quando o cliente quer publicar SE aprovar — a Vera acompanha e agenda nesse horário depois da aprovação. Sem publicarEm, a peça usa o horário editorial reservado (12h ou 19h) e o cliente pode reagendar.",
+    "O pedido já fica acompanhado: o cliente é avisado quando a peça ficar pronta ou se a produção falhar. Pedido repetido da mesma ideia e formato não duplica.",
   ].join(" "),
   schema: z.object({
     ideia: z.string().min(1).max(120),
-    formato: z.enum(["single_image", "carousel", "video"]).optional().describe("Padrão: o formato da ideia."),
-    quantidade: z.number().int().min(1).max(3).optional().describe("Variações diferentes (até 3)."),
-    observacoes: z.string().max(1200).optional(),
-    somenteAprovacao: z.boolean().optional().describe("true: a peça vem só para aprovação, sem agendar publicação."),
+    formato: z.enum(PRODUCIBLE_FORMATS).optional().describe("Padrão: o formato da ideia."),
+    publicarEm: LOCAL_DATETIME.optional().describe("Se aprovar, publicar neste dia/horário (local da empresa, até 7 dias)."),
   }),
   async run({ turn, deps, args, scope: maybe }) {
     const scope = requireScope(maybe);
     const allowed = deps.production.workspaces === "all" || deps.production.workspaces.includes(scope.workspaceId);
     if (!allowed) return { ok: false, code: "production_unavailable", message: `A produção sob demanda ainda não está liberada para ${scope.access.workspaceName}.` };
     const idea = await findIdea(deps, scope, String(args.ideia));
-    if (idea.status === "archived" || idea.status === "published") throw new VeraToolError("idea_not_producible", `A ideia está "${EDITORIAL_IDEA_STATUS_LABEL[idea.status]}".`);
-    const format = (args.formato as "single_image" | "carousel" | "video" | undefined) ?? idea.format;
+    const format = (args.formato as (typeof PRODUCIBLE_FORMATS)[number] | undefined) ?? (idea.format as (typeof PRODUCIBLE_FORMATS)[number]);
+    if (format === "video" && !deps.production.video) {
+      return { ok: false, code: "capability_unavailable", message: "A produção de vídeo sob demanda está pausada enquanto o motor de vídeo passa pela investigação criativa. Imagem e carrossel estão liberados; a ideia pode ficar pronta no Bolsão para o vídeo depois." };
+    }
+    if (!PRODUCIBLE_FORMATS.includes(format)) throw new VeraToolError("format_not_producible", `Formato "${idea.format}" não tem produção sob demanda.`);
+    if (format !== idea.format) throw new VeraToolError("format_mismatch", `A ideia está como ${idea.format}. Para produzir em ${format}, atualize o formato da ideia primeiro (e as telas, se for carrossel).`);
+    if (idea.status !== "available") throw new VeraToolError("idea_not_available", `A ideia está "${EDITORIAL_IDEA_STATUS_LABEL[idea.status]}": só ideias disponíveis entram em produção${idea.status === "in_production" || idea.status === "produced" ? " (ela já está em produção ou aguardando aprovação; veja o andamento ou as aprovações pendentes)" : ""}.`);
     if (format === "carousel" && !idea.carouselScript?.length) throw new VeraToolError("carousel_without_slides", "Para carrossel, a ideia precisa das telas (atualize a ideia com as telas primeiro).");
-    const today = new Date(turn.now.getTime() - 86_400_000).toISOString();
-    const count = await deps.repository.countProductionRequestsSince(scope.workspaceId, today);
+    const tz = tzOf(scope, deps);
+    let targetLocal: string | undefined;
+    if (args.publicarEm) {
+      const target = Date.parse(futureUtc(String(args.publicarEm), tz, turn.now));
+      if (target - turn.now.getTime() > 7 * 86_400_000) throw new VeraToolError("target_too_far", "Para produção sob demanda, o horário de publicação pode ser de até 7 dias à frente.");
+      if (target - turn.now.getTime() < 90 * 60_000) throw new VeraToolError("target_too_soon", "A produção e a aprovação levam um tempo: escolha um horário pelo menos 1h30 à frente.");
+      targetLocal = String(args.publicarEm);
+    }
+    if (idea.scheduledDate && targetLocal && targetLocal.slice(0, 10) < idea.scheduledDate) throw new VeraToolError("before_idea_date", `A ideia está marcada para ${idea.scheduledDate}; escolha um horário a partir desse dia ou ajuste a data da ideia.`);
+    const since = new Date(turn.now.getTime() - 86_400_000).toISOString();
+    const count = await deps.repository.countProductionRequestsSince(scope.workspaceId, since);
     if (count >= deps.production.maxPerDay) return { ok: false, code: "production_daily_limit", message: `Limite diário de pedidos de produção da empresa atingido (${deps.production.maxPerDay} em 24 h).` };
     const { request, existing } = await deps.repository.createProductionRequest({
-      id: deps.idGenerator(), tenantId: scope.tenantId, workspaceId: scope.workspaceId, ideaId: idea.id, format, quantity: Number(args.quantidade ?? 1),
-      ...(args.observacoes ? { notes: String(args.observacoes) } : {}), requestedBy: turn.userId, source: "vera", approvalOnly: args.somenteAprovacao === true,
-      status: "pending", publicationIds: [], createdAt: turn.now.toISOString(),
+      id: deps.idGenerator(), tenantId: scope.tenantId, workspaceId: scope.workspaceId, ideaId: idea.id, format, quantity: 1,
+      requestedBy: turn.userId, source: "vera", approvalOnly: false, status: "pending", publicationIds: [], createdAt: turn.now.toISOString(),
+      ...(targetLocal ? { targetLocal } : {}),
     });
-    if (!existing) await rememberEntity(deps, turn, scope, `Produção pedida: ideia "${idea.title}" (${idea.externalId}) em ${format}, pedido ${request.id}.`, "production_request", request.id);
-    return { ok: true, data: { confirmado: true, jaExistia: existing, pedido: { id: request.id, status: request.status, formato: request.format, quantidade: request.quantity, ideia: idea.externalId }, observacao: "Pedido na fila do Diretor Criativo; a peça chega para aprovação quando ficar pronta." } };
+    if (!existing) {
+      await rememberEntity(deps, turn, scope, `Produção pedida: ideia "${idea.title}" (${idea.externalId}) em ${format}${targetLocal ? `, publicar em ${targetLocal} se aprovada` : ""}, pedido ${request.id}.`, "production_request", request.id);
+      const action: VeraTask["action"] = targetLocal ? { type: "schedule_publication", localDateTime: targetLocal, timezone: tz } : { type: "notify" };
+      await deps.repository.createTask({ id: deps.idGenerator(), conversationId: turn.conversation.id, userId: turn.userId, tenantId: scope.tenantId, workspaceId: scope.workspaceId, status: "waiting", description: `${targetLocal ? `produzir "${idea.title}" e, se aprovada, agendar para ${targetLocal}` : `avisar quando "${idea.title}" ficar pronta`}`, waitingFor: { type: "production", requestId: request.id }, action, attempts: 0, createdAt: turn.now.toISOString(), updatedAt: turn.now.toISOString() });
+    }
+    return { ok: true, data: { confirmado: true, jaExistia: existing, pedido: { id: request.id, status: request.status, formato: request.format, ideia: idea.externalId, ...(request.targetLocal ? { publicarSeAprovadaEm: request.targetLocal } : {}) }, observacao: existing ? "Já havia um pedido aberto para esta ideia e formato; sigo acompanhando o mesmo." : `Pedido na fila do motor oficial. Aviso quando a peça ficar pronta (ela chega aqui como pedido de aprovação com código)${targetLocal ? " e, se aprovada, agendo no horário combinado" : ""}.` } };
   },
 };
 
 const productionStatus: Tool = {
   name: "ver_andamento_da_producao", scope: "workspace", permission: "publication:read", mutates: false,
-  description: "Mostra o andamento REAL dos pedidos de produção da empresa (fila, em produção, pronto, falhou) e o estado das ideias.",
+  description: "Mostra o andamento REAL dos pedidos de produção da empresa: pending = na fila; claimed = em produção no motor; done = pronta e enviada para aprovação; failed = não concluída (com o motivo). Também o estado das ideias.",
   schema: z.object({ pedido: z.string().optional(), limite: z.number().int().min(1).max(20).optional() }),
   async run({ deps, args, scope: maybe }) {
     const scope = requireScope(maybe);
@@ -754,7 +785,7 @@ const productionStatus: Tool = {
     const rows = [];
     for (const request of requests) {
       const idea = await deps.ideas.get(scope.workspaceId, request.ideaId);
-      rows.push({ id: request.id, status: request.status, formato: request.format, pedidoEm: localLabel(request.createdAt, tz), ...(request.completedAt ? { concluidoEm: localLabel(request.completedAt, tz) } : {}), ...(request.error ? { erro: request.error } : {}), publicacoes: request.publicationIds, ideia: idea ? { codigo: idea.externalId, titulo: idea.title, status: EDITORIAL_IDEA_STATUS_LABEL[idea.status] } : null });
+      rows.push({ id: request.id, status: request.status, formato: request.format, pedidoEm: localLabel(request.createdAt, tz), ...(request.detail ? { andamento: request.detail } : {}), ...(request.plannedSlot ? { horarioReservado: request.plannedSlot } : {}), ...(request.targetLocal ? { publicarSeAprovadaEm: request.targetLocal } : {}), ...(request.completedAt ? { concluidoEm: localLabel(request.completedAt, tz) } : {}), ...(request.error ? { erro: request.error } : {}), publicacoes: request.publicationIds, ideia: idea ? { codigo: idea.externalId, titulo: idea.title, status: EDITORIAL_IDEA_STATUS_LABEL[idea.status] } : null });
     }
     return { ok: true, data: { pedidos: rows } };
   },
@@ -784,7 +815,7 @@ const listApprovals: Tool = {
 const decideApproval: Tool = {
   name: "decidir_aprovacao", scope: "workspace", permission: "publication:approve", mutates: true, claims: "approval",
   description: [
-    "Registra a decisão do usuário sobre uma peça aguardando aprovação, pelo MESMO fluxo oficial das respostas 1/2.",
+    "Registra a decisão do usuário sobre uma peça aguardando aprovação, pelo MESMO fluxo oficial das respostas 1/2. Pedido de refação/ajuste de uma peça pendente = reprovar com o motivo (o fluxo oficial refaz a mesma ideia).",
     "Aprovar exige a frase do usuário em 'autorizacao'. Reprovar exige 'motivoLiteral': as palavras EXATAS do usuário sobre o que mudar",
     "(nunca resuma nem reescreva; você pode acrescentar 'complemento' com o contexto que entendeu). O sistema aplica em segundos e",
     "envia a confirmação oficial. Atenção: em peça 'somente aprovação', aprovar NÃO publica.",
@@ -822,8 +853,11 @@ const decideApproval: Tool = {
     const decided = await deps.approvals.decideRequest(request.id, args.decisao === "aprovar" ? "approve" : "reject", reason, turn.now.toISOString());
     if (!decided) throw new VeraToolError("approval_closed", `O pedido ${request.code} já tinha sido decidido.`);
     const origin = deps.publicationOrigin ? await deps.publicationOrigin({ tenantId: scope.tenantId, workspaceId: scope.workspaceId, postId: request.publicationId }).catch(() => undefined) : undefined;
+    const isVideo = args.decisao === "reprovar" && deps.posts
+      ? await deps.posts.get({ tenantId: scope.tenantId, workspaceId: scope.workspaceId, postId: request.publicationId }).then((post) => post.destinations.some((destination) => destination.media?.some((media) => media.kind === "video"))).catch(() => false)
+      : false;
     await rememberEntity(deps, turn, scope, `Peça ${request.code} (publicação ${request.publicationId}) ${args.decisao === "aprovar" ? "aprovada" : `reprovada: ${reason ?? "sem motivo"}`} pelo usuário.`, "publication", request.publicationId);
-    return { ok: true, data: { confirmado: true, decisaoRegistrada: args.decisao, codigo: request.code, publicacao: request.publicationId, somenteAprovacao: origin?.approvalOnly ?? false, observacao: "Decisão registrada no fluxo oficial; o sistema aplica em até ~10 s e envia a confirmação oficial ao aprovador." } };
+    return { ok: true, data: { confirmado: true, decisaoRegistrada: args.decisao, codigo: request.code, publicacao: request.publicationId, somenteAprovacao: origin?.approvalOnly ?? false, observacao: "Decisão registrada no fluxo oficial; o sistema aplica em até ~10 s e envia a confirmação oficial ao aprovador. Reprovação com motivo = pedido de refação pelo fluxo oficial da marca.", ...(isVideo && !deps.production.video ? { refacaoDeVideo: "A refação automática de vídeo está pausada durante a investigação do motor: o pedido fica registrado com o motivo e retido, sem rodar sozinho." } : {}) } };
   },
 };
 
@@ -1009,6 +1043,7 @@ const planAfter: Tool = {
     }
     const action: VeraTask["action"] = args.acao === "agendar" ? { type: "schedule_publication", localDateTime: String(args.dataHoraLocal), timezone: tz } : args.acao === "publicar_agora" ? { type: "publish_now" } : { type: "notify" };
     const task: VeraTask = { id: deps.idGenerator(), conversationId: turn.conversation.id, userId: turn.userId, tenantId: scope.tenantId, workspaceId: scope.workspaceId, status: "waiting", description: `${args.acao === "agendar" ? `agendar para ${args.dataHoraLocal}` : args.acao === "publicar_agora" ? "publicar" : "avisar"} após ${args.aguardar}`, waitingFor, action, ...(args.autorizacao ? { authorizationQuote: String(args.autorizacao) } : {}), attempts: 0, createdAt: turn.now.toISOString(), updatedAt: turn.now.toISOString() };
+    await replaceNotifyTasks(deps, turn, (other) => other.workspaceId === scope.workspaceId && JSON.stringify(other.waitingFor) === JSON.stringify(waitingFor));
     await deps.repository.createTask(task);
     return { ok: true, data: { confirmado: true, tarefa: { id: task.id, descricao: task.description, aguardando: waitingFor } } };
   },

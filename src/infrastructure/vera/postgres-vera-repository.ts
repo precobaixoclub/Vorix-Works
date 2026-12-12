@@ -43,7 +43,7 @@ function task(row: Row): VeraTask {
 }
 
 function production(row: Row): VeraProductionRequest {
-  return def({ id: String(row.id), tenantId: String(row.tenant_id), workspaceId: String(row.workspace_id), ideaId: String(row.idea_id), format: row.format as VeraProductionRequest["format"], quantity: Number(row.quantity), notes: str(row.notes), requestedBy: String(row.requested_by), source: String(row.source), approvalOnly: Boolean(row.approval_only), status: row.status as VeraProductionRequest["status"], publicationIds: (row.publication_ids as string[]) ?? [], error: str(row.error), createdAt: iso(row.created_at)!, claimedAt: iso(row.claimed_at), completedAt: iso(row.completed_at) });
+  return def({ id: String(row.id), tenantId: String(row.tenant_id), workspaceId: String(row.workspace_id), ideaId: String(row.idea_id), format: row.format as VeraProductionRequest["format"], quantity: Number(row.quantity), notes: str(row.notes), requestedBy: String(row.requested_by), source: String(row.source), approvalOnly: Boolean(row.approval_only), status: row.status as VeraProductionRequest["status"], publicationIds: (row.publication_ids as string[]) ?? [], error: str(row.error), createdAt: iso(row.created_at)!, claimedAt: iso(row.claimed_at), completedAt: iso(row.completed_at), targetLocal: str(row.target_local), plannedSlot: str(row.planned_slot), detail: str(row.detail) });
 }
 
 function action(row: Row): VeraActionRecord {
@@ -335,9 +335,9 @@ export class PostgresVeraRepository implements VeraRepositoryPort {
 
   // ------------------------------------------------------------------------------------------ produção
   async createProductionRequest(input: VeraProductionRequest) {
-    const { rows } = await this.pool.query(`insert into production_requests (id, tenant_id, workspace_id, idea_id, format, quantity, notes, requested_by, source, approval_only, status, created_at)
-      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'pending',$11) on conflict (workspace_id, idea_id, format) where status in ('pending','claimed') do nothing returning *`,
-    [input.id, input.tenantId, input.workspaceId, input.ideaId, input.format, input.quantity, input.notes ?? null, input.requestedBy, input.source, input.approvalOnly, input.createdAt]);
+    const { rows } = await this.pool.query(`insert into production_requests (id, tenant_id, workspace_id, idea_id, format, quantity, notes, requested_by, source, approval_only, status, created_at, target_local)
+      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'pending',$11,$12) on conflict (workspace_id, idea_id, format) where status in ('pending','claimed') do nothing returning *`,
+    [input.id, input.tenantId, input.workspaceId, input.ideaId, input.format, input.quantity, input.notes ?? null, input.requestedBy, input.source, input.approvalOnly, input.createdAt, input.targetLocal ?? null]);
     if (rows[0]) return { request: production(rows[0]), existing: false };
     const { rows: open } = await this.pool.query(`select * from production_requests where workspace_id=$1 and idea_id=$2 and format=$3 and status in ('pending','claimed') limit 1`, [input.workspaceId, input.ideaId, input.format]);
     return { request: production(open[0]), existing: true };

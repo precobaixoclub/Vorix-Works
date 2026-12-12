@@ -10,6 +10,7 @@
  *   VERA_TRANSCRIPTION_MODEL=whisper-1
  *   VERA_OPENAI_API_KEY / VERA_ANTHROPIC_API_KEY (padrão: a chave oficial da Vorix no cofre — editorial:openai-api)
  *   VERA_PRODUCTION_WORKSPACES=<ids>|*      (pedidos de produção sob demanda; vazio = nenhum)
+ *   VERA_PRODUCTION_VIDEO=true                (vídeo sob demanda; padrão DESLIGADO — investigação do motor de vídeo)
  *   VERA_MAX_PRODUCTION_PER_DAY=6, VERA_MAX_TURNS_PER_HOUR=40, VERA_MATERIAL_RETENTION_DAYS=90
  *
  * HOMOLOGAÇÃO (12/12/2026):
@@ -32,6 +33,8 @@ export type VeraRuntimeConfig = {
   anthropicApiKey?: string;
   openaiBaseUrl?: string;
   productionWorkspaces: "all" | string[];
+  /** Vídeo sob demanda (padrão false: pausado durante a investigação do motor de vídeo). */
+  productionVideo: boolean;
   maxProductionPerDay: number;
   mode: "homologation" | "validation" | "operation";
   /** Telefones (só dígitos, com DDI) atendidos. Vazio = qualquer telefone vinculado (só fora da homologação). */
@@ -71,6 +74,7 @@ export function loadVeraConfig(env: NodeJS.ProcessEnv = process.env): VeraRuntim
     ...(env.VERA_ANTHROPIC_API_KEY?.trim() ? { anthropicApiKey: env.VERA_ANTHROPIC_API_KEY.trim() } : {}),
     ...(env.OPENAI_API_BASE_URL?.trim() ? { openaiBaseUrl: env.OPENAI_API_BASE_URL.trim() } : {}),
     productionWorkspaces: production.includes("*") ? "all" : production,
+    productionVideo: env.VERA_PRODUCTION_VIDEO?.trim() === "true",
     maxProductionPerDay: positive(env.VERA_MAX_PRODUCTION_PER_DAY, 6),
     mode: env.VERA_MODE?.trim() === "operation" ? "operation" : env.VERA_MODE?.trim() === "validation" ? "validation" : "homologation",
     allowedPhones: list(env.VERA_ALLOWED_PHONES).map((phone) => phone.replace(/\D/g, "")).filter((phone) => phone.length >= 10),

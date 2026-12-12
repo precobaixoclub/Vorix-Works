@@ -175,7 +175,7 @@ async function makeEnv(name, options = {}) {
       brand: { async get() { return { posicionamento: "Cafeteria de bairro" }; }, async addPermanent(input) { brandNotes.push(input); } },
       products: { async list() { return [{ id: "p1", name: "Cappuccino", priceCents: 1290, active: true }]; } },
       publicationOrigin: async ({ postId }) => origins.get(postId),
-      production: { workspaces: options.productionWorkspaces ?? "all", maxPerDay: 6 },
+      production: { workspaces: options.productionWorkspaces ?? "all", maxPerDay: 6, video: options.productionVideo ?? false },
     },
     config: { connectionIds: [CONNECTION], debounceMs: 4_000, mediaWaitMs: 20_000, priceTable: { "scripted-test": [8, 0.4, 40] }, ...(options.config ?? {}), ...extraConfig },
     idGenerator: ids, now: env.clock, log: () => undefined, instanceId: `${prefix}-instance`,
@@ -609,7 +609,7 @@ describe("cenários obrigatórios (estruturais, motor roteirizado)", () => {
     assert.deepEqual(await blocked.identity.listAccess(blocked.user.id), [], "sem a solução Marketing, nenhuma empresa");
   });
 
-  test("12 pedidos de imagem, carrossel e vídeo vão para a fila oficial do Diretor Criativo", async () => {
+  test("12 pedidos de imagem e carrossel vão para a fila oficial; vídeo sob demanda pausado; formato segue a ideia", async () => {
     const env = await makeEnv("s12");
     const image = await seedIdea(env, { title: "Croissant de manteiga", format: "single_image" });
     const carousel = await seedIdea(env, { title: "Cardápio de inverno", format: "carousel", carouselScript: [{ headline: "Inverno", body: "Chegou" }, { headline: "Chocolate", body: "Quente" }] });
@@ -619,17 +619,31 @@ describe("cenários obrigatórios (estruturais, motor roteirizado)", () => {
       { tools: [
         { name: "pedir_producao", arguments: { empresa: "Café Aurora", ideia: image.externalId } },
         { name: "pedir_producao", arguments: { empresa: "Café Aurora", ideia: carousel.externalId, formato: "carousel" } },
-        { name: "pedir_producao", arguments: { empresa: "Café Aurora", ideia: video.externalId, formato: "video", somenteAprovacao: true } },
+        { name: "pedir_producao", arguments: { empresa: "Café Aurora", ideia: video.externalId, formato: "video" } },
         { name: "pedir_producao", arguments: { empresa: "Café Aurora", ideia: image.externalId, formato: "carousel" } },
       ] },
       (req) => {
-        assert.equal(toolOutputs(req, "pedir_producao")[3].code, "carousel_without_slides");
-        return { text: "Pedi a produção das três; o croissant em carrossel precisa das telas antes." };
+        const outputs = toolOutputs(req, "pedir_producao");
+        assert.equal(outputs[2].code, "capability_unavailable");
+        assert.match(outputs[2].message, /vídeo sob demanda está pausada/);
+        assert.equal(outputs[3].code, "format_mismatch");
+        return { text: "Pedi o croissant e o cardápio; o vídeo sob demanda está pausado e o croissant em carrossel precisa mudar o formato da ideia." };
       },
     );
     await env.turn();
-    const { rows } = await db.pool.query("select format, status, approval_only from production_requests where workspace_id=$1 order by format", [env.ws1.id]);
-    assert.deepEqual(rows.map((row) => [row.format, row.status, row.approval_only]), [["carousel", "pending", false], ["single_image", "pending", false], ["video", "pending", true]]);
+    const { rows } = await db.pool.query("select format, status, approval_only, quantity from production_requests where workspace_id=$1 order by format", [env.ws1.id]);
+    assert.deepEqual(rows.map((row) => [row.format, row.status, row.approval_only, row.quantity]), [["carousel", "pending", false, 1], ["single_image", "pending", false, 1]]);
+    const tasks = (await db.pool.query("select description, action->>'type' as action, waiting_for->>'type' as waiting from vera_tasks where user_id=$1 order by created_at", [env.user.id])).rows;
+    assert.equal(tasks.length, 2, "cada pedido já nasce acompanhado (aviso quando ficar pronto)");
+    assert.ok(tasks.every((task) => task.action === "notify" && task.waiting === "production"));
+
+    // Vídeo liberado por configuração (quando a investigação terminar): entra na fila normalmente.
+    const withVideo = await makeEnv("s12v", { productionVideo: true });
+    const clip = await seedIdea(withVideo, { title: "Bastidores", format: "video" });
+    await withVideo.say("produz o vídeo dos bastidores");
+    withVideo.script({ tools: [{ name: "pedir_producao", arguments: { empresa: "Café Aurora", ideia: clip.externalId } }] }, (req) => { assert.equal(lastTool(req).ok, true); return { text: "Pedido feito." }; });
+    await withVideo.turn();
+    assert.equal((await db.pool.query("select count(*)::int as n from production_requests where workspace_id=$1 and format='video'", [withVideo.ws1.id])).rows[0].n, 1);
 
     const closed = await makeEnv("s12b", { productionWorkspaces: ["nenhuma"] });
     const idea = await seedIdea(closed, { title: "Teste", format: "single_image" });
@@ -659,8 +673,59 @@ describe("cenários obrigatórios (estruturais, motor roteirizado)", () => {
     assert.equal(await env.service.runTasks(), 1);
     assert.deepEqual(env.posts.calls.find((call) => call[0] === "reschedule"), ["reschedule", "post-fuba", when]);
     assert.match(env.lastReply(), /Peça aprovada e agendada para .* às 18:00/);
-    const task = (await db.pool.query("select status from vera_tasks where user_id=$1", [env.user.id])).rows[0];
-    assert.equal(task.status, "done");
+    const statuses = (await db.pool.query("select status, action->>'type' as action from vera_tasks where user_id=$1 order by created_at", [env.user.id])).rows;
+    assert.deepEqual(statuses.map((row) => [row.action, row.status]), [["notify", "cancelled"], ["schedule_publication", "done"]], "o aviso simples foi substituído pelo encadeamento (sem mensagens duplicadas)");
+    assert.equal(env.sent.filter((message) => /ficou pronta/.test(message.body)).length, 1);
+  });
+
+  test("13b produção encadeada num pedido só (publicarEm), aviso de pronta, aprovação oficial e falha avisada", async () => {
+    const env = await makeEnv("s13b");
+    const idea = await seedIdea(env, { title: "Pão de queijo", format: "single_image" });
+    const when = localDate(1, "18:00");
+    await env.say("faz uma imagem do pão de queijo e, se eu aprovar, publica amanhã às 18h");
+    env.script(
+      { tools: [{ name: "pedir_producao", arguments: { empresa: "Café Aurora", ideia: idea.externalId, publicarEm: when } }] },
+      (req) => { assert.equal(lastTool(req).data.pedido.publicarSeAprovadaEm, when); return { text: "Pedi a imagem; se você aprovar, agendo para amanhã às 18h." }; },
+    );
+    await env.turn();
+    const request = (await db.pool.query("select * from production_requests where idea_id=$1", [idea.id])).rows[0];
+    assert.equal(request.target_local, when);
+    // Pedido repetido: não duplica pedido nem acompanhamento.
+    await env.say("pede de novo a do pão de queijo");
+    env.script({ tools: [{ name: "pedir_producao", arguments: { empresa: "Café Aurora", ideia: idea.externalId, publicarEm: when } }] }, (req) => { assert.equal(lastTool(req).data.jaExistia, true); return { text: "Já está na fila." }; });
+    await env.turn();
+    assert.equal((await db.pool.query("select count(*)::int as n from vera_tasks where user_id=$1", [env.user.id])).rows[0].n, 1);
+    // Consumidor (servidor) concluiu: peça aguardando aprovação.
+    env.posts.add({ id: "post-pao", state: "AWAITING_APPROVAL", requiresApproval: true });
+    await db.pool.query("update production_requests set status='done', publication_ids=array['post-pao'], completed_at=now() where id=$1", [request.id]);
+    assert.equal(await env.service.runTasks(), 1);
+    assert.match(env.lastReply(), /ficou pronta e foi para aprovação.*eu agendo para \d{2}\/\d{2} às 18:00/);
+    env.posts.setState("post-pao", "SCHEDULED");
+    assert.equal(await env.service.runTasks(), 1);
+    assert.deepEqual(env.posts.calls.find((call) => call[0] === "reschedule"), ["reschedule", "post-pao", when]);
+
+    // Produção que falhou no motor: o cliente é avisado com o motivo, e nada é agendado.
+    const other = await seedIdea(env, { title: "Torta de limão", format: "single_image" });
+    await env.say("produz a torta de limão");
+    env.script({ tools: [{ name: "pedir_producao", arguments: { empresa: "Café Aurora", ideia: other.externalId } }] }, { text: "Pedido feito; te aviso quando ficar pronta." });
+    await env.turn();
+    await db.pool.query("update production_requests set status='failed', error='a ideia passou da validade', completed_at=now() where idea_id=$1", [other.id]);
+    assert.equal(await env.service.runTasks(), 1);
+    assert.match(env.lastReply(), /não foi concluída \(a ideia passou da validade\)/);
+
+    // Ideia indisponível, horário fora da janela: recusados antes de enfileirar.
+    await db.pool.query("update editorial_ideas set status='produced' where id=$1", [other.id]);
+    await env.say("produz a torta de novo e publica daqui a 10 dias");
+    env.script({ tools: [
+      { name: "pedir_producao", arguments: { empresa: "Café Aurora", ideia: other.externalId } },
+      { name: "pedir_producao", arguments: { empresa: "Café Aurora", ideia: idea.externalId, publicarEm: localDate(10, "18:00") } },
+    ] }, (req) => {
+      const outputs = toolOutputs(req, "pedir_producao");
+      assert.equal(outputs[0].code, "idea_not_available");
+      assert.equal(outputs[1].code, "target_too_far");
+      return { text: "A torta já está aguardando aprovação; e o horário precisa ser em até 7 dias." };
+    });
+    await env.turn();
   });
 
   test("14 aprovação por linguagem natural, pelo fluxo oficial (e somente-aprovação não publica)", async () => {

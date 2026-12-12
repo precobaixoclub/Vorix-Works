@@ -53,7 +53,12 @@ test("bateria: sonda do banco ANTES da primeira fotografia; sem prova, a bateria
   assert.match(runner, /"exec", "-i", "-e", READ_ONLY_DB, "zuno-zuno-api-1"/);
   assert.match(runner, /isolamento: isolationVerdict\(touched, \{ dbReadOnly \}\)/);
   const backend = await read("scripts/editorial/codex-social-backend.mjs");
-  assert.match(backend, /if \(mode === "db_session"\) \{\n[^\n]*\n    const \{ rows: \[row\] \} = await db\.query\("show transaction_read_only"\);/);
+  // A ação precisa ser alcançável SEM marca: só as "ai_*" vão para aiAction() antes da exigência do workspace (a 1ª versão,
+  // "db_session", caía em "Workspace fora da automação editorial" e a sonda reprovou no servidor — corrigido 12/12).
+  assert.match(backend, /if \(typeof mode === "string" && mode\.startsWith\("ai_"\)\) return aiAction\(\);/);
+  assert.ok(backend.indexOf('mode.startsWith("ai_")) return aiAction()') < backend.indexOf('requireCondition(brandConfig, "Workspace fora da automação editorial")'));
+  assert.match(runner, /action: "ai_db_session"/);
+  assert.match(backend, /if \(mode === "ai_db_session"\) \{\n[^\n]*\n    const \{ rows: \[row\] \} = await db\.query\("show transaction_read_only"\);/);
 });
 
 test("deploy da API: trava do piloto do começo ao fim, com espera limitada, herdada pelo deploy do piloto", async () => {

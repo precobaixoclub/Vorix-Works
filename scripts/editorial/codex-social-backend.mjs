@@ -1692,7 +1692,7 @@ async function aiAction() {
     const libraryChangedAt = library?.changed_at ? new Date(library.changed_at).toISOString() : null;
     return { facts: Object.fromEntries(ideas.map((row) => [row.id, { ideaUpdatedAt: row.updated_at ? new Date(row.updated_at).toISOString() : null, libraryChangedAt, status: row.status }])) };
   }
-  if (mode === "db_session") {
+  if (mode === "ai_db_session") {
     // Sonda da regressão (12/12/2026): a sessão deste backend está somente leitura? (PGOPTIONS do docker exec)
     const { rows: [row] } = await db.query("show transaction_read_only");
     return { readOnly: row?.transaction_read_only === "on" };

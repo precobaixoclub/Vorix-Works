@@ -133,7 +133,7 @@ export function isolationVerdict(touched, { dbReadOnly }) {
 /** Sonda: o backend aberto do mesmo jeito que os casos (docker exec com READ_ONLY_DB) está com a sessão somente leitura? */
 async function dbReadOnlyProbe(dir) {
   const backend = await readFile(join(dir, "codex-social-backend.mjs"), "utf8");
-  const result = await run("docker", ["exec", "-i", "-e", READ_ONLY_DB, "zuno-zuno-api-1", "node", "--input-type=module"], { stdin: `const request = ${JSON.stringify({ action: "db_session" })};\n${backend}` });
+  const result = await run("docker", ["exec", "-i", "-e", READ_ONLY_DB, "zuno-zuno-api-1", "node", "--input-type=module"], { stdin: `const request = ${JSON.stringify({ action: "ai_db_session" })};\n${backend}` });
   try { return JSON.parse(result.stdout.trim().split("\n").at(-1)).readOnly === true; } catch { return false; }
 }
 

@@ -17,6 +17,7 @@ import type {
 } from "./vera-ports.js";
 import { VERA_HOMOLOGATION_BLOCKED, VERA_HOMOLOGATION_NOTE, VERA_VALIDATION_NOTE, VERA_SUMMARY_PROMPT, VERA_SYSTEM_PROMPT, VERA_VISION_PROMPT } from "./vera-prompt.js";
 import { executeVeraTool, toolOutputText, VeraToolRegistry, type VeraToolDefinition, type VeraTurnState } from "./vera-tools.js";
+import { explainProductionFailure } from "./production-failure.js";
 
 export type VeraConfig = {
   /** Conexões WhatsApp (MessagingConnection.id) atendidas pela Vera — o número central. Vazio = Vera não atende nada. */
@@ -590,7 +591,7 @@ export class VeraService {
       `Empresas que ele opera: ${turn.access.length ? turn.access.map((item) => `${item.workspaceName}${item.permissions.includes("publication:publish") ? "" : " (sem permissão de publicar)"}`).join("; ") : "nenhuma ativa"}`,
       `Empresa em contexto: ${active ? active.workspaceName : turn.access.length > 1 ? "nenhuma definida (pergunte se a ação depender disso)" : "—"}`,
       memories.length ? `\n## Memórias relevantes\n${memories.map(({ memory }) => `- (${describeLocalNow(new Date(memory.createdAt), timezone).label}; ${memory.kind}${memory.workspaceId ? `; ${name(memory.workspaceId) ?? "empresa"}` : ""}) ${memory.text}${memory.refType ? ` [${memory.refType}:${memory.refId}]` : ""} {memoria:${memory.id}}`).join("\n")}` : "",
-      production.length ? `\n## Pedidos de produção recentes (${active?.workspaceName})\n${production.map((request) => `- ${request.id}: ${PRODUCTION_STATUS_LABEL[request.status] ?? request.status}, ${request.format}, pedido ${describeLocalNow(new Date(request.createdAt), timezone).label}${request.plannedSlot ? `, horário reservado ${request.plannedSlot.replace("T", " ")}` : ""}${request.publicationIds?.length ? `, publicação ${request.publicationIds.join(", ")}` : ""}${request.error ? ` — ${request.error.slice(0, 160)}` : ""}`).join("\n")}\n(Status atual, lido agora do sistema; use ver_andamento_da_producao só para detalhes que não estão aqui.)` : "",
+      production.length ? `\n## Pedidos de produção recentes (${active?.workspaceName})\n${production.map((request) => `- ${request.id}: ${PRODUCTION_STATUS_LABEL[request.status] ?? request.status}, ${request.format}, pedido ${describeLocalNow(new Date(request.createdAt), timezone).label}${request.plannedSlot ? `, horário reservado ${request.plannedSlot.replace("T", " ")}` : ""}${request.publicationIds?.length ? `, publicação ${request.publicationIds.join(", ")}` : ""}${request.status === "failed" || request.status === "cancelled" ? ` — motivo: ${(() => { const failure = explainProductionFailure(request.error); return `${failure.explanation} Caminho: ${failure.suggestion}`; })()}` : ""}`).join("\n")}\n(Status atual, lido agora do sistema; use ver_andamento_da_producao só para detalhes que não estão aqui.)` : "",
       tasks.length ? `\n## Tarefas programadas aguardando\n${tasks.map((task) => `- ${task.description} (${name(task.workspaceId) ?? "empresa"}; aguardando ${task.waitingFor.type}) {tarefa:${task.id}}`).join("\n")}` : "",
       materials.length ? `\n## Materiais recebidos antes (últimos 30 dias)\n${materials.map((material) => `- ${material.id}: ${material.kind}, ${describeLocalNow(new Date(material.receivedAt), timezone).label}, ${material.status === "used" ? `já usado (${material.links.map((link) => `${link.type} em ${name(link.workspaceId) ?? "outra empresa"}`).join(", ")})` : "ainda não usado"}${material.caption ? `, legenda: "${material.caption.slice(0, 120)}"` : ""}${material.analysis?.description || material.analysis?.transcript ? ` — ${wrapUntrusted("resumo do material", (material.analysis?.description ?? material.analysis?.transcript ?? "").slice(0, 200), 220)}` : ""}`).join("\n")}` : "",
       otherCompanies > 0 ? `(Há ${otherCompanies} material(is) recente(s) de outras empresas — não use aqui sem o cliente pedir.)` : "",
@@ -755,7 +756,11 @@ export class VeraService {
     if (task.waitingFor.type === "production") {
       const request = await repo.getProductionRequest(task.tenantId, task.workspaceId, task.waitingFor.requestId);
       if (!request) return finish("failed", "Não encontrei mais o pedido de produção que eu estava acompanhando. Quer que eu peça de novo?", { erro: "pedido não encontrado" });
-      if (request.status === "failed" || request.status === "cancelled") return finish("failed", `A produção da ${access.workspaceName} não foi concluída${request.error ? ` (${request.error})` : ""}. Nada foi agendado. Quer que eu tente outra abordagem?`, { pedido: request.id, status: request.status });
+      if (request.status === "failed" || request.status === "cancelled") {
+        // Cliente recebe a explicação em linguagem natural; o motivo técnico fica no pedido e no resultado da tarefa (auditoria).
+        const failure = explainProductionFailure(request.error);
+        return finish("failed", `A produção da ${access.workspaceName} não foi concluída. ${failure.explanation} ${failure.suggestion} Nada foi agendado, e nenhuma nova produção é pedida sem o seu OK.`, { pedido: request.id, status: request.status, categoria: failure.category, motivoTecnico: request.error ?? null });
+      }
       if (request.status !== "done" || !request.publicationIds.length) return false;
       const publicationId = request.publicationIds[0]!;
       await repo.updateTask(task.id, { waitingFor: { type: "approval", publicationId } }, nowIso);

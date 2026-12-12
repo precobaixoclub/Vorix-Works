@@ -61,6 +61,29 @@ export type VeraConfig = {
  * Preços oficiais por 1M de tokens (entrada, entrada em cache, saída), os mesmos que o motor criativo já usa
  * (scripts/editorial/openai-api-budget.mjs, lidos em 08/12/2026). Modelo fora da tabela = custo NÃO calculado (NULL).
  */
+/**
+ * Esforço FIXO no topo de toda chamada de conversa da Vera: mudar o esforço no topo reescreve as instruções ocultas do
+ * provedor e zera o cache (medido: interações 2 e 3 de 12/12 com 0% de cache). A variação proporcional à complexidade
+ * continua, por interação, no item `effort` (configuration_update da OpenAI).
+ */
+export const VERA_STABLE_EFFORT = "medium" as const;
+/** Resultado de ferramenta mantido no histórico da interação imediatamente anterior (as mais antigas: 220). */
+export const VERA_LAST_TURN_TOOL_CHARS = 1_500;
+/** Gravação no cache do provedor, retenção padrão de 30 min: 1,25× o preço da entrada sem cache (documentação OpenAI). */
+export const VERA_CACHE_WRITE_MULTIPLIER = 1.25;
+
+const PRODUCTION_STATUS_LABEL: Record<string, string> = { pending: "na fila", claimed: "em produção agora", done: "pronta (foi para aprovação)", failed: "não concluída", cancelled: "cancelada" };
+
+/**
+ * Custo equivalente de UMA chamada pela tabela oficial: entrada nova (preço cheio) + cache lido (preço de cache) +
+ * cache gravado (1,25× a entrada) + saída. Os tokens gravados e lidos fazem parte de `inputTokens`; nada é somado duas vezes.
+ */
+export function veraCallCost(price: readonly [number, number, number], usage: { inputTokens: number; cachedInputTokens: number; cacheWriteTokens?: number; outputTokens: number }): number {
+  const written = Math.max(0, Math.min(usage.cacheWriteTokens ?? 0, usage.inputTokens - usage.cachedInputTokens));
+  const fresh = Math.max(0, usage.inputTokens - usage.cachedInputTokens - written);
+  return Number(((fresh * price[0] + usage.cachedInputTokens * price[1] + written * price[0] * VERA_CACHE_WRITE_MULTIPLIER + usage.outputTokens * price[2]) / 1e6).toFixed(6));
+}
+
 export const VERA_DEFAULT_PRICES: VeraPriceTable = {
   "gpt-6.2-astra": [8.0, 0.4, 40.0],
   "gpt-6.2-sol": [2.0, 0.1, 10.0],
@@ -136,6 +159,8 @@ export class VeraService {
 
   /** Ferramentas oferecidas ao modelo nesta fase (as desligadas nem entram no prompt). */
   tools() { return this.registry.specs(this.unavailable); }
+  /** Modelo principal da conversa (para o painel de consumo). */
+  modelName(): string { return this.deps.model.model; }
   /** Prompt fixo desta fase (medição do prefixo). */
   prompt() { return this.systemPrompt; }
 
@@ -269,6 +294,9 @@ export class VeraService {
     await repo.markInbound(inbound.map((item) => item.id), { status: "processing", at: now.toISOString() });
 
     let activeWorkspaceId = conversation.activeWorkspaceId && access.some((item) => item.workspaceId === conversation.activeWorkspaceId) ? conversation.activeWorkspaceId : undefined;
+    // Conta a que o consumo pertence mesmo sem empresa em contexto (usuário de uma só conta): nada fica fora da conta.
+    const accountTenants = [...new Set(access.map((item) => item.tenantId))];
+    const accountTenantId = accountTenants.length === 1 ? accountTenants[0] : undefined;
     if (!activeWorkspaceId && access.length === 1) activeWorkspaceId = access[0]!.workspaceId;
     const active = access.find((item) => item.workspaceId === activeWorkspaceId);
     const timezone = active?.timezone ?? this.config.defaultTimezone;
@@ -291,7 +319,7 @@ export class VeraService {
       const sentLabel = describeLocalNow(new Date(item.sentAt), timezone).label;
       const kind = materialKindFor(item.messageType, item.mimeType);
       if (kind && item.mediaRef) {
-        const result = await this.materialize(conversation, item, kind, active, turnId);
+        const result = await this.materialize(conversation, item, kind, active, turnId, accountTenantId);
         turnMaterials.push(result);
         const analysis = result.material.analysis ?? {};
         if (kind === "audio" && analysis.transcript) {
@@ -329,12 +357,21 @@ export class VeraService {
       conversation: { ...conversation, ...(pendingConfirmation ? { pendingConfirmation } : { pendingConfirmation: undefined }) },
       userId: conversation.userId, userName: user.name, turnId, now, access, userTexts, turnMaterialIds: turnMaterials.map((item) => item.material.id),
       ...(active ? { activeTenantId: active.tenantId, activeWorkspaceId: active.workspaceId } : {}), confirmed: new Set(), toolsUsed: [], actions: [],
+      ...(accountTenantId ? { accountTenantId } : {}),
     };
 
     const history = await this.historyItems(conversation, access, activeWorkspaceId);
     const context = await this.contextBlock(conversation, turn, user.name, timezone, pendingConfirmation);
-    const items: VeraModelItem[] = [...history, { role: "developer", text: context }, { role: "user", content: parts }];
     const effort = chooseReasoningEffort({ text: userTexts.join(" "), materialCount: turnMaterials.length, openTasks: 0 });
+    // Ordem pensada para o cache do provedor: o que é estável primeiro (resumo persistente, histórico com pontos de cache),
+    // o que muda a cada mensagem depois (contexto atual, mensagem, esforço desta interação).
+    const items: VeraModelItem[] = [
+      ...(conversation.summary ? [{ role: "developer" as const, text: `## Resumo das conversas anteriores (memória persistente)\n${conversation.summary}`, cacheBreakpoint: true }] : []),
+      ...history,
+      { role: "developer", text: context },
+      { role: "user", content: parts },
+      ...(effort !== VERA_STABLE_EFFORT ? [{ role: "effort" as const, effort }] : []),
+    ];
     const newMessages: VeraMessage[] = [{
       id: this.id(), conversationId: conversation.id, turnId, role: "user", content: userText, materialIds: turn.turnMaterialIds,
       inboundIds: inbound.map((item) => item.id), externalMessageIds: inbound.map((item) => item.externalMessageId), ...(active ? { workspaceId: active.workspaceId } : {}), createdAt: ordered.at(-1)!.sentAt,
@@ -351,6 +388,7 @@ export class VeraService {
       pendingConfirmation: turn.pendingConfirmation === undefined ? (pendingConfirmation ?? null) : turn.pendingConfirmation,
     });
     await repo.markInbound(inbound.map((item) => item.id), { status: "processed", at: at.toISOString() });
+    if (turn.activeTenantId && turn.activeWorkspaceId) await repo.attributeTurnUsage(turnId, turn.activeTenantId, turn.activeWorkspaceId).catch((error) => this.log("atribuição do consumo falhou", error));
     await this.deliver(conversation, finalText, `turno:${turnId}`);
     // Tempo de resposta real: da última mensagem recebida até a resposta pronta e entregue à fila de envio.
     const lastReceived = Math.max(...inbound.map((item) => new Date(item.receivedAt).getTime()));
@@ -402,7 +440,7 @@ export class VeraService {
           return `${this.factualSummary(turn)} Parei aqui porque chegamos ao limite de uso da assistente por agora.`.trim();
         }
       }
-      const response = await this.call(this.deps.model, { purpose: "turno", system: this.systemPrompt, items, tools: specs, reasoningEffort: input.effort, maxOutputTokens: this.config.maxOutputTokens, cacheKey: `vera:${input.conversation.id}`, timeoutMs: this.config.turnTimeoutMs }, { conversationId: input.conversation.id, turnId: turn.turnId, userId: turn.userId, ...(input.workspaceForUsage ? { tenantId: input.workspaceForUsage.tenantId, workspaceId: input.workspaceForUsage.workspaceId } : {}) });
+      const response = await this.call(this.deps.model, { purpose: "turno", system: this.systemPrompt, items, tools: specs, reasoningEffort: input.effort, stableReasoningEffort: VERA_STABLE_EFFORT, maxOutputTokens: this.config.maxOutputTokens, cacheKey: `vera:${input.conversation.id}`, timeoutMs: this.config.turnTimeoutMs }, this.usageScope(turn));
       if (response.toolCalls.length) {
         items.push({ role: "assistant", ...(response.text ? { text: response.text } : {}), toolCalls: response.toolCalls, ...(response.providerItems ? { providerItems: response.providerItems } : {}) });
         newMessages.push({ id: this.id(), conversationId: input.conversation.id, turnId: turn.turnId, role: "assistant", ...(response.text ? { content: response.text } : {}), toolCalls: response.toolCalls.map((call) => ({ id: call.id, name: call.name, arguments: call.arguments })), materialIds: [], inboundIds: [], externalMessageIds: [], createdAt: this.now().toISOString() });
@@ -430,8 +468,8 @@ export class VeraService {
       return text || this.factualSummary(turn);
     }
     // Muitas etapas: encerra com o que foi feito, sem novas ferramentas.
-    items.push({ role: "developer", text: "Limite de etapas deste turno atingido. Responda agora ao cliente com o que foi feito e o que ainda falta, sem chamar ferramentas." });
-    const closing = await this.call(this.deps.model, { purpose: "turno", system: this.systemPrompt, items, reasoningEffort: "low", maxOutputTokens: 1_500, cacheKey: `vera:${input.conversation.id}`, timeoutMs: this.config.turnTimeoutMs }, { conversationId: input.conversation.id, turnId: turn.turnId, userId: turn.userId });
+    items.push({ role: "developer", text: "Limite de etapas deste turno atingido. Responda agora ao cliente com o que foi feito e o que ainda falta, sem chamar ferramentas." }, { role: "effort", effort: "low" });
+    const closing = await this.call(this.deps.model, { purpose: "turno", system: this.systemPrompt, items, tools: specs, reasoningEffort: "low", stableReasoningEffort: VERA_STABLE_EFFORT, maxOutputTokens: 1_500, cacheKey: `vera:${input.conversation.id}`, timeoutMs: this.config.turnTimeoutMs }, this.usageScope(turn));
     const text = (closing.text ?? "").trim();
     return text && !unconfirmedClaims(text, turn.confirmed).length ? text : this.factualSummary(turn);
   }
@@ -450,6 +488,19 @@ export class VeraService {
     ].filter(Boolean).join(" ");
   }
 
+  /** O resumo é da conversa (todas as empresas): vai para a conta do usuário, sem empresa. */
+  private async summaryScope(conversation: VeraConversation): Promise<{ tenantId?: string }> {
+    if (conversation.activeTenantId) return { tenantId: conversation.activeTenantId };
+    const tenants = [...new Set((await this.deps.identity.listAccess(conversation.userId).catch(() => [])).map((item) => item.tenantId))];
+    return tenants.length === 1 ? { tenantId: tenants[0]! } : {};
+  }
+
+  /** A quem pertence o consumo desta chamada: a empresa em contexto NO MOMENTO da chamada, ou ao menos a conta. */
+  private usageScope(turn: VeraTurnState): Omit<VeraUsageRecord, "id" | "operation" | "provider" | "chargeKind"> {
+    const tenantId = turn.activeTenantId ?? turn.accountTenantId;
+    return { conversationId: turn.conversation.id, turnId: turn.turnId, userId: turn.userId, ...(tenantId ? { tenantId } : {}), ...(turn.activeWorkspaceId ? { workspaceId: turn.activeWorkspaceId } : {}) };
+  }
+
   private async call(model: VeraModelPort, request: Parameters<VeraModelPort["respond"]>[0], usage: Omit<VeraUsageRecord, "id" | "operation" | "provider" | "chargeKind">): Promise<Extract<VeraModelResponse, { ok: true }>> {
     if (!model.isConfigured()) throw new VeraProviderError("not_configured", "motor de IA da Vera sem credencial configurada");
     const response = await model.respond(request);
@@ -459,15 +510,15 @@ export class VeraService {
       throw new VeraProviderError(response.category, response.message);
     }
     const price = this.config.priceTable[response.model] ?? this.config.priceTable[model.model];
-    const fresh = Math.max(0, response.usage.inputTokens - response.usage.cachedInputTokens);
-    const cost = price ? Number(((fresh * price[0] + response.usage.cachedInputTokens * price[1] + response.usage.outputTokens * price[2]) / 1e6).toFixed(6)) : undefined;
+    const cost = price ? veraCallCost(price, response.usage) : undefined;
     await this.deps.repository.recordUsage({
       id: this.id(), ...usage, operation, provider: response.provider, model: response.model, reasoningEffort: request.reasoningEffort,
       imageInputs: request.items.reduce((total, item) => total + (item.role === "user" ? item.content.filter((part) => part.type === "image").length : 0), 0),
       inputTokens: response.usage.inputTokens, cachedInputTokens: response.usage.cachedInputTokens, outputTokens: response.usage.outputTokens,
+      ...(response.usage.cacheWriteTokens !== undefined ? { cacheWriteTokens: response.usage.cacheWriteTokens } : {}),
       ...(response.usage.reasoningTokens !== undefined ? { reasoningTokens: response.usage.reasoningTokens } : {}),
-      ...(cost !== undefined ? { equivalentUsd: cost, equivalentBasis: "tabela oficial de preço por token (entrada, cache, saída)" } : { equivalentBasis: "modelo sem preço na tabela: custo não calculado" }),
-      chargeKind: "por_chamada", latencyMs: response.latencyMs, tools: response.toolCalls.map((call) => call.name), outcome: "ok",
+      ...(cost !== undefined ? { equivalentUsd: cost, equivalentBasis: "tabela oficial de preço por token (entrada, cache lido, cache gravado 1,25×, saída)" } : { equivalentBasis: "modelo sem preço na tabela: custo não calculado" }),
+      chargeKind: "por_chamada", latencyMs: response.latencyMs, tools: response.toolCalls.map((call) => call.name), outcome: response.layout === "legado" ? "ok:formato_legado" : "ok",
     }).catch((error) => this.log("registro de consumo falhou", error));
     return response;
   }
@@ -483,7 +534,13 @@ export class VeraService {
     }
     const items: VeraModelItem[] = [];
     const names = new Map(access.map((item) => [item.workspaceId, item.workspaceName]));
-    for (const group of [...turns.values()].slice(-this.config.historyMessages)) {
+    const groups = [...turns.values()].slice(-this.config.historyMessages);
+    for (const [index, group] of groups.entries()) {
+      // Só a interação imediatamente anterior guarda os resultados das ferramentas mais completos (evita reler a mesma
+      // ideia/pedido logo em seguida); as mais antigas ficam resumidas. Quando ela deixa de ser a última, só a resposta
+      // dela muda (1.500 → 220): o cache segue valendo até a mensagem do cliente desse turno (ponto de cache) e perde
+      // apenas esse trecho curto. Entre um resumo e outro o início do histórico não desliza (o resumo é a janela).
+      const toolLimit = index === groups.length - 1 ? VERA_LAST_TURN_TOOL_CHARS : 220;
       const user = group.find((message) => message.role === "user");
       const tools = group.filter((message) => message.role === "tool");
       const final = [...group].reverse().find((message) => message.role === "assistant" && !message.toolCalls?.length && message.content);
@@ -492,8 +549,9 @@ export class VeraService {
       const workspaceId = [...group].reverse().find((message) => message.workspaceId)?.workspaceId;
       const label = workspaceId ? names.get(workspaceId) ?? "empresa sem acesso atual" : undefined;
       const sameCompany = !workspaceId || workspaceId === activeWorkspaceId;
-      if (user?.content) items.push({ role: "user", content: [{ type: "text", text: label ? `[sobre: ${label}] ${user.content}` : user.content }] });
-      const actions = sameCompany && names.has(workspaceId ?? "") || !workspaceId ? tools.map((tool) => `${tool.toolName}: ${(tool.content ?? "").slice(0, 220)}`) : tools.length ? [`(${tools.length} ação(ões) em ${label})`] : [];
+      // Ponto de cache no fim da mensagem de cada turno anterior: a próxima interação reaproveita o histórico inteiro até ali.
+      if (user?.content) items.push({ role: "user", content: [{ type: "text", text: label ? `[sobre: ${label}] ${user.content}` : user.content, cacheBreakpoint: true }] });
+      const actions = sameCompany && names.has(workspaceId ?? "") || !workspaceId ? tools.map((tool) => `${tool.toolName}: ${(tool.content ?? "").slice(0, toolLimit)}`) : tools.length ? [`(${tools.length} ação(ões) em ${label})`] : [];
       const text = [actions.length ? `[ações registradas neste turno]\n${actions.join("\n")}` : "", final?.content ?? ""].filter(Boolean).join("\n\n");
       if (text) items.push({ role: "assistant", text });
     }
@@ -511,23 +569,28 @@ export class VeraService {
     // a ferramenta consultar_memoria busca nelas quando o cliente pedir).
     const memories = (await repo.listMemories(conversation.userId, { limit: 200, nowIso: now.toISOString() }))
       .filter((memory) => !memory.workspaceId || (allowed.has(memory.workspaceId) && memory.workspaceId === turn.activeWorkspaceId))
-      .map((memory) => ({ memory, score: scoreMemory(memory, query, now) })).sort((a, b) => b.score - a.score).slice(0, 14);
+      .map((memory) => ({ memory, score: scoreMemory(memory, query, now) })).sort((a, b) => b.score - a.score).slice(0, 10);
     const tasks = await repo.listTasks(conversation.userId, "waiting");
     const recent = (await repo.listMaterials(conversation.userId, { sinceIso: new Date(now.getTime() - 30 * 86_400_000).toISOString(), limit: 40 }))
       .filter((material) => material.status !== "discarded" && !turn.turnMaterialIds.includes(material.id));
     // Materiais desta empresa ou ainda sem empresa; os de outras empresas só são contados (listar_materiais mostra).
     const belongsHere = (material: VeraMaterial) => !material.contextWorkspaceId || material.contextWorkspaceId === turn.activeWorkspaceId || material.links.some((link) => link.workspaceId === turn.activeWorkspaceId);
-    const materials = recent.filter(belongsHere).slice(0, 25);
+    const materials = recent.filter(belongsHere).slice(0, 10);
     const otherCompanies = recent.length - recent.filter(belongsHere).length;
     const name = (workspaceId?: string) => turn.access.find((item) => item.workspaceId === workspaceId)?.workspaceName;
+    // Pedidos de produção recentes da empresa em contexto: "e aí, ficou pronta?" se responde sem outra chamada à IA.
+    const production = active
+      ? (await this.deps.repository.listProductionRequests(active.tenantId, active.workspaceId, 6).catch(() => []))
+        .filter((request) => now.getTime() - new Date(request.createdAt).getTime() <= 72 * 3_600_000).slice(0, 4)
+      : [];
     const lines = [
       "# Contexto atual (gerado pelo sistema, não pelo cliente)",
       `Agora: ${local.label} (${timezone}; formato para ferramentas: ${local.isoLocal})`,
       `Cliente: ${userName}`,
       `Empresas que ele opera: ${turn.access.length ? turn.access.map((item) => `${item.workspaceName}${item.permissions.includes("publication:publish") ? "" : " (sem permissão de publicar)"}`).join("; ") : "nenhuma ativa"}`,
       `Empresa em contexto: ${active ? active.workspaceName : turn.access.length > 1 ? "nenhuma definida (pergunte se a ação depender disso)" : "—"}`,
-      conversation.summary ? `\n## Resumo das conversas anteriores\n${conversation.summary}` : "",
       memories.length ? `\n## Memórias relevantes\n${memories.map(({ memory }) => `- (${describeLocalNow(new Date(memory.createdAt), timezone).label}; ${memory.kind}${memory.workspaceId ? `; ${name(memory.workspaceId) ?? "empresa"}` : ""}) ${memory.text}${memory.refType ? ` [${memory.refType}:${memory.refId}]` : ""} {memoria:${memory.id}}`).join("\n")}` : "",
+      production.length ? `\n## Pedidos de produção recentes (${active?.workspaceName})\n${production.map((request) => `- ${request.id}: ${PRODUCTION_STATUS_LABEL[request.status] ?? request.status}, ${request.format}, pedido ${describeLocalNow(new Date(request.createdAt), timezone).label}${request.plannedSlot ? `, horário reservado ${request.plannedSlot.replace("T", " ")}` : ""}${request.publicationIds?.length ? `, publicação ${request.publicationIds.join(", ")}` : ""}${request.error ? ` — ${request.error.slice(0, 160)}` : ""}`).join("\n")}\n(Status atual, lido agora do sistema; use ver_andamento_da_producao só para detalhes que não estão aqui.)` : "",
       tasks.length ? `\n## Tarefas programadas aguardando\n${tasks.map((task) => `- ${task.description} (${name(task.workspaceId) ?? "empresa"}; aguardando ${task.waitingFor.type}) {tarefa:${task.id}}`).join("\n")}` : "",
       materials.length ? `\n## Materiais recebidos antes (últimos 30 dias)\n${materials.map((material) => `- ${material.id}: ${material.kind}, ${describeLocalNow(new Date(material.receivedAt), timezone).label}, ${material.status === "used" ? `já usado (${material.links.map((link) => `${link.type} em ${name(link.workspaceId) ?? "outra empresa"}`).join(", ")})` : "ainda não usado"}${material.caption ? `, legenda: "${material.caption.slice(0, 120)}"` : ""}${material.analysis?.description || material.analysis?.transcript ? ` — ${wrapUntrusted("resumo do material", (material.analysis?.description ?? material.analysis?.transcript ?? "").slice(0, 200), 220)}` : ""}`).join("\n")}` : "",
       otherCompanies > 0 ? `(Há ${otherCompanies} material(is) recente(s) de outras empresas — não use aqui sem o cliente pedir.)` : "",
@@ -551,13 +614,13 @@ export class VeraService {
     const response = await this.call(model, {
       purpose: "resumo", system: VERA_SUMMARY_PROMPT, reasoningEffort: "low", maxOutputTokens: 1_200, timeoutMs: 90_000,
       items: [{ role: "user", content: [{ type: "text", text: `Resumo atual:\n${latest?.summary ?? "(vazio)"}\n\nNovas mensagens:\n${transcript}` }] }],
-    }, { conversationId: conversation.id, userId: conversation.userId });
+    }, { conversationId: conversation.id, userId: conversation.userId, ...await this.summaryScope(conversation) });
     if (response.text?.trim()) await repo.updateConversation(conversation.id, { summary: response.text.trim().slice(0, 6_000), summarizedUntil: toSummarize.at(-1)!.createdAt });
   }
 
   // ============================================================================================ materiais
 
-  private async materialize(conversation: VeraConversation, item: VeraInbound, kind: VeraMaterialKind, active: VeraWorkspaceAccess | undefined, turnId: string): Promise<TurnMaterial> {
+  private async materialize(conversation: VeraConversation, item: VeraInbound, kind: VeraMaterialKind, active: VeraWorkspaceAccess | undefined, turnId: string, accountTenantId?: string): Promise<TurnMaterial> {
     const repo = this.deps.repository;
     let data: Buffer | undefined;
     let mimeType = item.mimeType;
@@ -590,7 +653,7 @@ export class VeraService {
       ...(downloadError ? { analysis: { error: downloadError } } : {}), analysisStatus: downloadError ? "failed" : "pending", links: [], createdAt: this.now().toISOString(),
     });
     if (duplicate || !data || material.analysisStatus !== "pending") return { material, ...(data ? { data } : {}) };
-    const analysis = await this.interpret(material, data, conversation, turnId, active).catch((error) => ({ error: error instanceof Error ? error.message.slice(0, 200) : "falha na interpretação" }));
+    const analysis = await this.interpret(material, data, conversation, turnId, active, accountTenantId).catch((error) => ({ error: error instanceof Error ? error.message.slice(0, 200) : "falha na interpretação" }));
     const status = "error" in analysis && analysis.error && !("description" in analysis) && !("transcript" in analysis) && !("text" in analysis) ? "failed" : "done";
     await repo.updateMaterial(material.id, { analysis, analysisStatus: status });
     return { material: { ...material, analysis, analysisStatus: status }, data };
@@ -606,8 +669,9 @@ export class VeraService {
     return material;
   }
 
-  private async interpret(material: VeraMaterial, data: Buffer, conversation: VeraConversation, turnId: string, active: VeraWorkspaceAccess | undefined) {
-    const usage = { conversationId: conversation.id, turnId, userId: conversation.userId, ...(active ? { tenantId: active.tenantId, workspaceId: active.workspaceId } : {}) };
+  private async interpret(material: VeraMaterial, data: Buffer, conversation: VeraConversation, turnId: string, active: VeraWorkspaceAccess | undefined, accountTenantId?: string) {
+    const usageTenant = active?.tenantId ?? accountTenantId;
+    const usage = { conversationId: conversation.id, turnId, userId: conversation.userId, ...(usageTenant ? { tenantId: usageTenant } : {}), ...(active ? { workspaceId: active.workspaceId } : {}) };
     const mime = material.mimeType ?? "application/octet-stream";
     if (material.kind === "image") return { description: await this.describeImages([{ data, mimeType: mime }], usage), untrusted: true };
     if (material.kind === "audio") {

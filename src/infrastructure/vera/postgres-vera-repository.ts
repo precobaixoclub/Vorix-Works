@@ -319,9 +319,13 @@ export class PostgresVeraRepository implements VeraRepositoryPort {
 
   // ------------------------------------------------------------------------------------------ consumo
   async recordUsage(input: VeraUsageRecord) {
-    await this.pool.query(`insert into vera_usage (id, conversation_id, turn_id, user_id, tenant_id, workspace_id, operation, provider, model, input_tokens, cached_input_tokens, output_tokens, reasoning_tokens, audio_seconds, equivalent_usd, equivalent_basis, charged_usd, charge_kind, latency_ms, tools, outcome, reasoning_effort, image_inputs)
-      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)`,
-    [input.id, input.conversationId ?? null, input.turnId ?? null, input.userId ?? null, input.tenantId ?? null, input.workspaceId ?? null, input.operation, input.provider, input.model ?? null, input.inputTokens ?? null, input.cachedInputTokens ?? null, input.outputTokens ?? null, input.reasoningTokens ?? null, input.audioSeconds ?? null, input.equivalentUsd ?? null, input.equivalentBasis ?? null, input.chargedUsd ?? null, input.chargeKind, input.latencyMs ?? null, input.tools ?? [], input.outcome ?? null, input.reasoningEffort ?? null, input.imageInputs ?? null]);
+    await this.pool.query(`insert into vera_usage (id, conversation_id, turn_id, user_id, tenant_id, workspace_id, operation, provider, model, input_tokens, cached_input_tokens, output_tokens, reasoning_tokens, audio_seconds, equivalent_usd, equivalent_basis, charged_usd, charge_kind, latency_ms, tools, outcome, reasoning_effort, image_inputs, cache_write_tokens)
+      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)`,
+    [input.id, input.conversationId ?? null, input.turnId ?? null, input.userId ?? null, input.tenantId ?? null, input.workspaceId ?? null, input.operation, input.provider, input.model ?? null, input.inputTokens ?? null, input.cachedInputTokens ?? null, input.outputTokens ?? null, input.reasoningTokens ?? null, input.audioSeconds ?? null, input.equivalentUsd ?? null, input.equivalentBasis ?? null, input.chargedUsd ?? null, input.chargeKind, input.latencyMs ?? null, input.tools ?? [], input.outcome ?? null, input.reasoningEffort ?? null, input.imageInputs ?? null, input.cacheWriteTokens ?? null]);
+  }
+  /** Fim da interação: o que ela gastou antes de a empresa ser definida (transcrição, 1ª chamada) passa a ser dessa empresa. */
+  async attributeTurnUsage(turnId: string, tenantId: string, workspaceId: string) {
+    await this.pool.query(`update vera_usage set workspace_id=$3, tenant_id=coalesce(tenant_id,$2) where turn_id=$1 and workspace_id is null`, [turnId, tenantId, workspaceId]);
   }
   async spentSince(filter: { tenantId?: string; userId?: string; workspaceId?: string; sinceIso: string }) {
     const { rows } = await this.pool.query(`select coalesce(sum(equivalent_usd),0)::float as usd, count(distinct turn_id) filter (where operation='turno')::int as turns from vera_usage where created_at >= $1 and ($2::text is null or tenant_id=$2) and ($3::text is null or user_id=$3) and ($4::text is null or workspace_id=$4)`, [filter.sinceIso, filter.tenantId ?? null, filter.userId ?? null, filter.workspaceId ?? null]);

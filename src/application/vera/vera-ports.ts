@@ -10,7 +10,7 @@ export type VeraUsageRecord = {
   id: string; conversationId?: string; turnId?: string; userId?: string; tenantId?: string; workspaceId?: string;
   operation: "turno" | "resumo" | "visao" | "transcricao" | "video";
   provider: string; model?: string; reasoningEffort?: string; imageInputs?: number;
-  inputTokens?: number; cachedInputTokens?: number; outputTokens?: number; reasoningTokens?: number; audioSeconds?: number;
+  inputTokens?: number; cachedInputTokens?: number; cacheWriteTokens?: number; outputTokens?: number; reasoningTokens?: number; audioSeconds?: number;
   equivalentUsd?: number; equivalentBasis?: string; chargedUsd?: number; chargeKind: "por_chamada" | "assinatura" | "sem_custo";
   latencyMs?: number; tools?: string[]; outcome?: string;
 };
@@ -97,6 +97,8 @@ export interface VeraRepositoryPort {
 
   // consumo
   recordUsage(usage: VeraUsageRecord): Promise<void>;
+  /** Atribui à empresa tratada na interação o consumo dela que ficou sem empresa (nunca cria nem duplica linhas). */
+  attributeTurnUsage(turnId: string, tenantId: string, workspaceId: string): Promise<void>;
   spentSince(filter: { tenantId?: string; userId?: string; workspaceId?: string; sinceIso: string }): Promise<{ equivalentUsd: number; turns: number }>;
   usageSummary(filter: { sinceIso: string; untilIso: string; tenantId?: string }): Promise<VeraUsageSummaryRow[]>;
 
@@ -109,14 +111,18 @@ export interface VeraRepositoryPort {
 
 // ------------------------------------------------------------------------------------------------ motor de IA
 
-export type VeraContentPart = { type: "text"; text: string } | { type: "image"; mimeType: string; dataBase64: string };
+/** `cacheBreakpoint`: fim de um trecho estável e reaproveitável (cache do provedor) — o histórico de cada turno anterior. */
+export type VeraContentPart = { type: "text"; text: string; cacheBreakpoint?: boolean } | { type: "image"; mimeType: string; dataBase64: string };
 
 export type VeraModelToolCall = { id: string; name: string; arguments: Record<string, unknown>; rawArguments?: string };
 
 export type VeraModelItem =
   /** Contexto do sistema montado a cada turno (data, empresas, memória) — nunca texto do usuário. */
-  | { role: "developer"; text: string }
+  | { role: "developer"; text: string; cacheBreakpoint?: boolean }
   | { role: "user"; content: VeraContentPart[] }
+  /** Esforço de raciocínio DESTA interação, logo depois da mensagem do cliente: trocar o esforço no topo do pedido apaga o
+   *  cache do provedor; como item da conversa, o prefixo anterior continua reaproveitável. */
+  | { role: "effort"; effort: "low" | "medium" | "high" }
   | { role: "assistant"; text?: string; toolCalls?: VeraModelToolCall[]; providerItems?: unknown[] }
   | { role: "tool"; callId: string; name: string; output: string };
 
@@ -128,16 +134,20 @@ export type VeraModelRequest = {
   items: VeraModelItem[];
   tools?: VeraToolSpec[];
   reasoningEffort: "low" | "medium" | "high";
+  /** Esforço FIXO no topo do pedido (o mesmo em todas as chamadas da Vera, para não invalidar o cache); a variação por
+   *  interação vai no item `effort`. Ausente = `reasoningEffort` no topo. */
+  stableReasoningEffort?: "low" | "medium" | "high";
   maxOutputTokens: number;
   /** Chave estável de cache do prefixo (mesmo usuário/conversa). */
   cacheKey?: string;
   timeoutMs: number;
 };
 
-export type VeraModelUsage = { inputTokens: number; cachedInputTokens: number; outputTokens: number; reasoningTokens?: number };
+/** `cacheWriteTokens`: tokens gravados no cache nesta chamada (cobrados acima do preço normal de entrada), quando informado. */
+export type VeraModelUsage = { inputTokens: number; cachedInputTokens: number; cacheWriteTokens?: number; outputTokens: number; reasoningTokens?: number };
 
 export type VeraModelResponse =
-  | { ok: true; text?: string; toolCalls: VeraModelToolCall[]; usage: VeraModelUsage; model: string; provider: string; latencyMs: number; providerItems?: unknown[] }
+  | { ok: true; text?: string; toolCalls: VeraModelToolCall[]; usage: VeraModelUsage; model: string; provider: string; latencyMs: number; providerItems?: unknown[]; layout?: "cache" | "legado" }
   | { ok: false; category: "not_configured" | "timeout" | "rate_limited" | "provider_unavailable" | "invalid_request" | "authentication_failed" | "internal_error"; message: string; latencyMs: number; provider: string; model: string };
 
 export interface VeraModelPort {

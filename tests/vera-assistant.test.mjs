@@ -1,6 +1,7 @@
 import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
+import { readFileSync } from "node:fs";
 
 import { applyMigrations } from "../dist/infrastructure/storage/postgres/migration-runner.js";
 import { PostgresUserRepository } from "../dist/infrastructure/storage/postgres/postgres-user-repository.js";
@@ -17,7 +18,7 @@ import { OpenAiResponsesVeraModel } from "../dist/infrastructure/vera/openai-res
 import { VeraService } from "../dist/application/vera/vera-service.js";
 import { buildVeraIdentity } from "../dist/application/vera/vera-identity.js";
 import { isExplicitApprovalReply, isReplyToVera, veraOwnsAmbiguousReply } from "../dist/application/vera/vera-inbound-gate.js";
-import { isUncertainSendError } from "../dist/application/vera/vera-service.js";
+import { isUncertainSendError, veraCallCost } from "../dist/application/vera/vera-service.js";
 import { checkGlobalOpenAiBudget } from "../dist/infrastructure/vera/build-vera.js";
 import { resolveCompany } from "../dist/application/vera/vera-tools.js";
 import { loadVeraConfig, isVeraActive } from "../dist/interfaces/api/config/vera-config.js";
@@ -1076,7 +1077,11 @@ describe("garantias adicionais", () => {
     assert.equal(sentBody.prompt_cache_key, "vera:1");
     // O turno seguinte devolve os itens do provedor (inclusive o raciocínio cifrado) antes da saída da ferramenta.
     await model.respond({ purpose: "turno", system: "s", items: [{ role: "assistant", toolCalls: response.toolCalls, providerItems: response.providerItems }, { role: "tool", callId: "c1", name: "buscar_ideias", output: "{}" }], reasoningEffort: "low", maxOutputTokens: 100, timeoutMs: 5_000 });
-    assert.deepEqual(bodies[1].body.input.map((item) => item.type ?? item.role), ["reasoning", "function_call", "function_call_output"]);
+    // As instruções vão como 1ª mensagem de sistema (cacheável), nunca no campo `instructions` (fora do cache no GPT-6.2+).
+    assert.deepEqual(bodies[1].body.input.map((item) => item.type ?? item.role), ["developer", "reasoning", "function_call", "function_call_output"]);
+    assert.equal(sentBody.instructions, undefined);
+    assert.deepEqual(sentBody.input[0], { role: "developer", content: [{ type: "input_text", text: "s", prompt_cache_breakpoint: { mode: "explicit" } }] });
+    assert.equal(response.layout, "cache");
 
     const failing = (status) => new OpenAiResponsesVeraModel({ model: "gpt-6.2-astra", getApiKey: async () => "sk-test", fetchImpl: async () => new Response(JSON.stringify({ error: { message: "x" } }), { status }) });
     assert.equal((await failing(404).respond({ purpose: "turno", system: "s", items: [], reasoningEffort: "low", maxOutputTokens: 10, timeoutMs: 1_000 })).category, "invalid_request");
@@ -1084,6 +1089,66 @@ describe("garantias adicionais", () => {
     assert.equal((await failing(401).respond({ purpose: "turno", system: "s", items: [], reasoningEffort: "low", maxOutputTokens: 10, timeoutMs: 1_000 })).category, "authentication_failed");
     const noKey = new OpenAiResponsesVeraModel({ model: "gpt-6.2-astra", getApiKey: async () => undefined, fetchImpl });
     assert.equal((await noKey.respond({ purpose: "turno", system: "s", items: [], reasoningEffort: "low", maxOutputTokens: 10, timeoutMs: 1_000 })).category, "not_configured");
+  });
+
+  test("adaptador da OpenAI: cache entre interações, esforço sem invalidar o cache, gravação no cache e recuo seguro", async () => {
+    const bodies = [];
+    let reject = undefined;
+    const fetchImpl = async (_url, init) => {
+      const body = JSON.parse(init.body);
+      bodies.push(body);
+      if (reject && reject(body)) return new Response(JSON.stringify({ error: { message: reject.message } }), { status: 400 });
+      return new Response(JSON.stringify({ model: "gpt-6.2-astra", status: "completed", output: [{ type: "message", content: [{ type: "output_text", text: "ok" }] }],
+        usage: { input_tokens: 9000, output_tokens: 50, input_tokens_details: { cached_tokens: 7000, cache_write_tokens: 1500 } } }), { status: 200 });
+    };
+    const model = new OpenAiResponsesVeraModel({ model: "gpt-6.2-astra", getApiKey: async () => "sk-test", fetchImpl });
+    const request = {
+      purpose: "turno", system: "instruções fixas", reasoningEffort: "high", stableReasoningEffort: "medium", maxOutputTokens: 100, cacheKey: "vera:c1", timeoutMs: 5_000,
+      items: [
+        { role: "developer", text: "## Resumo", cacheBreakpoint: true },
+        { role: "user", content: [{ type: "text", text: "turno anterior", cacheBreakpoint: true }] },
+        { role: "assistant", text: "resposta anterior" },
+        { role: "developer", text: "# Contexto atual" },
+        { role: "user", content: [{ type: "text", text: "pedido novo" }] },
+        { role: "effort", effort: "high" },
+      ],
+    };
+    const response = await model.respond(request);
+    assert.equal(response.ok, true);
+    assert.deepEqual(response.usage, { inputTokens: 9000, cachedInputTokens: 7000, cacheWriteTokens: 1500, outputTokens: 50 });
+    const body = bodies[0];
+    assert.deepEqual(body.reasoning, { effort: "medium" }, "o topo fica fixo: trocar o esforço no topo zera o cache");
+    assert.deepEqual(body.input.at(-1), { type: "configuration_update", reasoning: { effort: "high" } }, "o esforço desta interação vai como item");
+    const breakpoints = body.input.filter((item) => item.content?.some((part) => part.prompt_cache_breakpoint)).map((item) => item.content[0].text);
+    assert.deepEqual(breakpoints, ["instruções fixas", "## Resumo", "turno anterior"], "pontos de cache: instruções, resumo e fim de cada turno anterior");
+    assert.equal(body.input.find((item) => item.content?.[0]?.text === "# Contexto atual").content[0].prompt_cache_breakpoint, undefined, "o contexto que muda a cada mensagem não é ponto de cache");
+
+    // Erro de CONTEÚDO não desliga a otimização (não repete no formato anterior).
+    reject = Object.assign((b) => b.input.length > 0, { message: "Invalid image format" });
+    assert.equal((await model.respond(request)).ok, false);
+    assert.equal(bodies.length, 2, "uma única tentativa: não era recusa do formato");
+    // Recusa do FORMATO: repete UMA vez como antes (instructions no topo, esforço efetivo no topo, sem itens novos) e segue assim.
+    reject = Object.assign((b) => JSON.stringify(b).includes("prompt_cache_breakpoint"), { message: "Unknown parameter: input[0].content[0].prompt_cache_breakpoint" });
+    const fallback = await model.respond(request);
+    assert.equal(fallback.ok, true);
+    assert.equal(fallback.layout, "legado");
+    const legacy = bodies.at(-1);
+    assert.equal(legacy.instructions, "instruções fixas");
+    assert.deepEqual(legacy.reasoning, { effort: "high" });
+    assert.equal(JSON.stringify(legacy).includes("configuration_update"), false);
+    const before = bodies.length;
+    assert.equal((await model.respond(request)).layout, "legado");
+    assert.equal(bodies.length, before + 1, "depois da recusa, vai direto no formato anterior (sem chamada desperdiçada)");
+  });
+
+  test("custo equivalente: entrada nova, cache lido, cache gravado (1,25×) e saída — sem somar nada duas vezes", () => {
+    const price = [8, 0.4, 40];
+    // 10.000 de entrada = 6.000 lidos do cache + 1.000 gravados + 3.000 novos; 100 de saída.
+    assert.equal(veraCallCost(price, { inputTokens: 10_000, cachedInputTokens: 6_000, cacheWriteTokens: 1_000, outputTokens: 100 }), Number(((3_000 * 8 + 6_000 * 0.4 + 1_000 * 8 * 1.25 + 100 * 40) / 1e6).toFixed(6)));
+    // Sem informação de gravação: como antes (todo o não lido a preço cheio).
+    assert.equal(veraCallCost(price, { inputTokens: 7_527, cachedInputTokens: 0, outputTokens: 22 }), 0.061096, "bate com o registro real da 1ª interação de 12/12");
+    // Gravação informada maior que o possível nunca vira custo negativo nem dobra.
+    assert.equal(veraCallCost(price, { inputTokens: 1_000, cachedInputTokens: 900, cacheWriteTokens: 5_000, outputTokens: 0 }), Number(((900 * 0.4 + 100 * 8 * 1.25) / 1e6).toFixed(6)));
   });
 
   test("retenção: materiais vencidos saem do banco e do armazenamento", async () => {
@@ -1463,5 +1528,127 @@ describe("homologação da Vera (12/12/2026)", () => {
     const after = await settings();
     assert.deepEqual([after.limit_day_usd, after.limit_month_usd], [before.limit_day_usd, before.limit_month_usd], "tetos intactos");
     await db.pool.query("update editorial_ai_settings set key_status=$1 where id='default'", [before.key_status]);
+  });
+});
+
+// ================================================================================================ consumo e cache (12/12/2026)
+
+describe("consumo e cache da Vera", () => {
+  test("pedido ao modelo: estável primeiro (resumo, histórico com pontos de cache), esforço fixo no topo e variação por item", async () => {
+    const env = await makeEnv("cache-layout");
+    await env.repository.updateConversation(env.conversationId, { summary: "Cliente prefere posts às 19h." });
+    await env.say("oi");
+    env.script({ text: "Oi!" });
+    await env.turn();
+    await env.say("Cria uma ideia de post do bolo de cenoura e agenda para amanhã às 9h se eu aprovar");
+    env.script({ text: "Combinado." });
+    await env.turn();
+    const [first, second] = env.model.requests.filter((req) => req.purpose === "turno").slice(-2);
+    for (const req of [first, second]) {
+      assert.equal(req.stableReasoningEffort, "medium", "topo do pedido sempre igual: não invalida o cache");
+      assert.equal(req.items[0].role, "developer");
+      assert.match(req.items[0].text, /Resumo das conversas anteriores[\s\S]*19h/);
+      assert.equal(req.items[0].cacheBreakpoint, true);
+    }
+    assert.equal(first.reasoningEffort, "low");
+    assert.deepEqual(first.items.at(-1), { role: "effort", effort: "low" }, "interação simples: esforço baixo como item, depois da mensagem");
+    assert.equal(second.reasoningEffort, "high");
+    assert.deepEqual(second.items.at(-1), { role: "effort", effort: "high" });
+    const history = second.items.filter((item) => item.role === "user").slice(0, -1);
+    assert.equal(history.length, 1);
+    assert.equal(history[0].content[0].cacheBreakpoint, true, "fim de cada turno anterior = ponto de cache");
+    const context = second.items.find((item) => item.role === "developer" && /Contexto atual/.test(item.text));
+    assert.equal(context.cacheBreakpoint, undefined, "o contexto que muda a cada mensagem fica depois do histórico e sem ponto");
+    assert.doesNotMatch(context.text, /Resumo das conversas anteriores/, "o resumo não é repetido no contexto variável");
+    assert.ok(second.items.indexOf(context) > second.items.indexOf(history[0]));
+  });
+
+  test("todo consumo fica na conta e na empresa tratada na interação — sem lacuna e sem duplicar", async () => {
+    const env = await makeEnv("attrib");
+    env.transcripts.set("audio-pedido", "quero falar da Café Aurora");
+    await env.file("audio", "audio-pedido");
+    env.script({ tools: [{ name: "definir_empresa_em_contexto", arguments: { empresa: "Café Aurora" } }] }, { text: "Certo, Café Aurora." });
+    await env.turn();
+    const rows = (await db.pool.query("select operation, tenant_id, workspace_id from vera_usage where user_id=$1 order by created_at", [env.user.id])).rows;
+    assert.deepEqual(rows.map((row) => row.operation), ["transcricao", "turno", "turno"], "uma linha por chamada (nada duplicado)");
+    assert.ok(rows.every((row) => row.tenant_id === env.tenantId), "nenhuma chamada fora da conta");
+    assert.ok(rows.every((row) => row.workspace_id === env.ws1.id), "a transcrição e a 1ª chamada (antes de definir a empresa) ficam com a empresa da interação");
+    // Conversa geral, sem empresa: fica na conta, como "geral".
+    const general = await makeEnv("attrib-general");
+    await general.say("bom dia");
+    general.script({ text: "Bom dia!" });
+    await general.turn();
+    const [row] = (await db.pool.query("select tenant_id, workspace_id from vera_usage where user_id=$1", [general.user.id])).rows;
+    assert.deepEqual([row.tenant_id, row.workspace_id], [general.tenantId, null]);
+  });
+
+  test("contexto traz o andamento real dos pedidos de produção (\"ficou pronta?\" sem outra chamada)", async () => {
+    const env = await makeEnv("ctx-production");
+    await env.repository.updateConversation(env.conversationId, { activeWorkspaceId: env.ws1.id, activeTenantId: env.tenantId });
+    await env.repository.createProductionRequest({ id: `${env.prefix}-pr-1`, tenantId: env.tenantId, workspaceId: env.ws1.id, ideaId: "idea-x", format: "single_image", quantity: 1, requestedBy: env.user.id, source: "vera", approvalOnly: false, status: "pending", publicationIds: [], createdAt: new Date().toISOString() });
+    await env.say("e aí, ficou pronta?");
+    env.script((req) => {
+      assert.match(contextText(req), new RegExp(`Pedidos de produção recentes \\(Café Aurora\\)\\n- ${env.prefix}-pr-1: na fila, single_image`));
+      return { text: "Ainda está na fila." };
+    });
+    assert.equal(await env.turn(), "processed");
+  });
+
+  test("migração 0226 atribui retroativamente o consumo que ficou sem conta/empresa, sem criar linhas", async () => {
+    const env = await makeEnv("backfill");
+    const insert = (id, turn, tenant, workspace) => db.pool.query("insert into vera_usage (id, turn_id, user_id, tenant_id, workspace_id, operation, provider, charge_kind, equivalent_usd) values ($1,$2,$3,$4,$5,'turno','openai','por_chamada',0.01)", [id, turn, env.user.id, tenant, workspace]);
+    await insert(`${env.prefix}-u1`, `${env.prefix}-t1`, null, null); // transcrição antes da empresa
+    await insert(`${env.prefix}-u2`, `${env.prefix}-t1`, env.tenantId, env.ws1.id);
+    await insert(`${env.prefix}-u3`, `${env.prefix}-t2`, null, null); // conversa geral
+    const before = (await db.pool.query("select count(*)::int as n, sum(equivalent_usd)::float as usd from vera_usage")).rows[0];
+    await db.pool.query(readFileSync(join(MIGRATIONS_DIR, "0226_vera_usage_accounting.sql"), "utf8"));
+    const after = (await db.pool.query("select count(*)::int as n, sum(equivalent_usd)::float as usd from vera_usage")).rows[0];
+    assert.deepEqual(after, before, "nenhuma linha criada ou apagada; total igual");
+    const rows = Object.fromEntries((await db.pool.query("select id, tenant_id, workspace_id from vera_usage where user_id=$1", [env.user.id])).rows.map((row) => [row.id, [row.tenant_id, row.workspace_id]]));
+    assert.deepEqual(rows[`${env.prefix}-u1`], [env.tenantId, env.ws1.id]);
+    assert.deepEqual(rows[`${env.prefix}-u3`], [env.tenantId, null]);
+  });
+});
+
+describe("painel de consumo da Vera", () => {
+  test("relatório: total = soma das chamadas (sem lacuna nem duplicidade), por empresa com 'geral', sem conteúdo de conversa; só administrador", async () => {
+    const env = await makeEnv("report");
+    env.transcripts.set("audio-relatorio", "fala da Café Aurora");
+    await env.file("audio", "audio-relatorio");
+    env.script({ tools: [{ name: "definir_empresa_em_contexto", arguments: { empresa: "Café Aurora" } }] }, { text: "Certo, Café Aurora." });
+    await env.turn();
+    await env.repository.updateConversation(env.conversationId, { activeWorkspaceId: null, activeTenantId: null });
+    await env.say("segredo: a senha do cofre é 1234");
+    env.script({ text: "Anotado." });
+    await env.turn();
+
+    const { default: Fastify } = await import("fastify");
+    const { registerVeraRoutes } = await import("../dist/interfaces/api/routes/v1/vera.route.js");
+    const principal = { current: { tenantId: env.tenantId, userId: env.user.id, role: "owner", isPlatformAdmin: true } };
+    const app = Fastify();
+    app.addHook("onRequest", async (req) => { req.zunoContext = { principal: principal.current }; });
+    app.setErrorHandler((error, _req, reply) => reply.code(error.statusCode ?? 500).send({ code: error.code, message: error.message }));
+    await registerVeraRoutes(app, { service: env.service, pool: db.pool });
+
+    const response = await app.inject({ method: "GET", url: `/admin/vera/usage?tenantId=${encodeURIComponent(env.tenantId)}` });
+    assert.equal(response.statusCode, 200);
+    const report = response.json().data.report;
+    const raw = (await db.pool.query("select count(*)::int as n, sum(equivalent_usd)::float as usd from vera_usage where tenant_id=$1", [env.tenantId])).rows[0];
+    assert.equal(report.totals.calls, raw.n, "toda chamada da conta entra no painel");
+    assert.ok(Math.abs(report.totals.usd - raw.usd) < 1e-9);
+    assert.equal(report.totals.interactions, 2);
+    assert.ok(Math.abs(report.interactions.reduce((sum, item) => sum + item.usd, 0) - raw.usd) < 1e-9, "a soma por interação fecha com o total");
+    assert.ok(Math.abs(report.companies.reduce((sum, item) => sum + item.usd, 0) - raw.usd) < 1e-9, "a soma por empresa fecha com o total");
+    assert.deepEqual(report.companies.map((item) => item.workspaceName).sort(), ["Café Aurora", "Geral (sem empresa em contexto)"]);
+    assert.equal(report.media.audio.calls, 1);
+    assert.equal(report.interactions.find((item) => item.company === "Café Aurora").aiCalls, 2);
+    assert.deepEqual(report.interactions.find((item) => item.company === "Café Aurora").tools, ["definir_empresa_em_contexto"]);
+    assert.equal(report.totals.chargedUsd, null, "cobrado não é inventado");
+    assert.doesNotMatch(JSON.stringify(report), /1234|cofre|fala da Café/, "nenhum conteúdo de conversa no painel");
+    assert.equal(report.limits.model, "scripted-test");
+
+    principal.current = { ...principal.current, isPlatformAdmin: false };
+    assert.equal((await app.inject({ method: "GET", url: "/admin/vera/usage" })).statusCode, 403, "só administrador da plataforma");
+    await app.close();
   });
 });

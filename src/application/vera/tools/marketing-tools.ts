@@ -121,6 +121,20 @@ function ideaSummary(idea: EditorialIdea, timezone: string) {
   };
 }
 
+/**
+ * Item de LISTA (busca no Bolsão): só o que serve para escolher — sem o id interno quando há código (as ferramentas aceitam
+ * os dois), sem o status repetido em duas formas e sem a data de atualização. ver_ideia traz a ficha completa.
+ */
+function ideaListItem(idea: EditorialIdea, timezone: string) {
+  return {
+    ...(idea.externalId ? { codigo: idea.externalId } : { id: idea.id }), titulo: idea.title, status: idea.status, formato: idea.format,
+    ...(idea.category ? { categoria: idea.category } : {}), criadaEm: localLabel(idea.createdAt, timezone),
+    ...(idea.suggestedDate ? { dataSugerida: idea.suggestedDate } : {}),
+    ...(idea.referenceImages?.length ? { imagensDeReferencia: idea.referenceImages.length } : {}),
+    ...(idea.referenceVideos?.length ? { videosDeReferencia: idea.referenceVideos.length } : {}),
+  };
+}
+
 function ideaDetail(idea: EditorialIdea, timezone: string) {
   return {
     ...ideaSummary(idea, timezone),
@@ -451,7 +465,7 @@ const searchIdeas: Tool = {
       .filter((item) => item.score > 0)
       .sort((a, b) => b.score - a.score || b.idea.createdAt.localeCompare(a.idea.createdAt))
       .slice(0, Number(args.limite ?? 12));
-    return { ok: true, data: { empresa: scope.access.workspaceName, total: ideas.length, ideias: ideas.map((item) => ideaSummary(item.idea, tzOf(scope, deps))) } };
+    return { ok: true, data: { empresa: scope.access.workspaceName, total: ideas.length, ideias: ideas.map((item) => ideaListItem(item.idea, tzOf(scope, deps))) } };
   },
 };
 

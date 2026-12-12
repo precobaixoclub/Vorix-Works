@@ -36,6 +36,8 @@ export type VeraTurnState = {
   turnMaterialIds: string[];
   activeTenantId?: string;
   activeWorkspaceId?: string;
+  /** Conta do usuário quando ele pertence a uma só: o consumo sem empresa em contexto continua dentro da conta. */
+  accountTenantId?: string;
   pendingConfirmation?: VeraPendingConfirmation | null;
   confirmed: Set<VeraClaimCategory>;
   toolsUsed: string[];

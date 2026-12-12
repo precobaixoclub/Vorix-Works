@@ -3,7 +3,8 @@
 // protegidas (positivas e negativas) pelo motor ATUAL em modo regressão (regression-mode.mjs) e compara o veredito com o
 // esperado de cada caso (regression/casos.json). Sem IA, sem imagem paga, sem escrita na produção — e isso é CONFERIDO:
 // cada caso roda sem acesso às credenciais de IA (systemd InaccessiblePaths) e o estado da produção (banco e arquivos do
-// piloto) é fotografado antes e depois; qualquer diferença reprova a bateria.
+// piloto) é fotografado antes e depois; qualquer diferença reprova a bateria. Desde 12/12/2026 o banco é aberto SOMENTE
+// LEITURA para os casos (sonda antes do 1º caso): diferença no banco vira atividade concorrente registrada; arquivo, não.
 //
 // Classificação de cada caso:
 //   PASSOU                 — o veredito bate com o esperado;
@@ -29,6 +30,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { profileEnv } from "./production-profile.mjs";
+import { READ_ONLY_DB } from "./regression-mode.mjs";
 
 const args = process.argv.slice(2);
 const opt = (name, fallback) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : fallback; };
@@ -113,6 +115,27 @@ function diffSnapshots(before, after) {
   for (const [table, count] of Object.entries(after.writes ?? {})) if (Number(count) !== Number(before.writes?.[table] ?? 0)) out.push(`escrita:${table}`);
   return out;
 }
+/**
+ * Isolamento (12/12/2026). Com o banco SOMENTE LEITURA comprovado pela sonda, a bateria não tem como escrever no banco:
+ * diferença no banco é atividade legítima de outros (clientes usando a Vera, aprovações no WhatsApp) e fica registrada
+ * como "concorrente", sem reprovar. Arquivos do piloto continuam bloqueando. Sem a prova, tudo bloqueia (como antes).
+ */
+export function isolationVerdict(touched, { dbReadOnly }) {
+  const concurrent = dbReadOnly ? touched.filter((item) => /^(banco|escrita):/.test(item)) : [];
+  const blocking = touched.filter((item) => !concurrent.includes(item));
+  return {
+    ok: blocking.length === 0,
+    ...(blocking.length ? { alterado: blocking } : {}),
+    bancoSomenteLeitura: dbReadOnly === true,
+    ...(concurrent.length ? { concorrente: concurrent } : {}),
+  };
+}
+/** Sonda: o backend aberto do mesmo jeito que os casos (docker exec com READ_ONLY_DB) está com a sessão somente leitura? */
+async function dbReadOnlyProbe(dir) {
+  const backend = await readFile(join(dir, "codex-social-backend.mjs"), "utf8");
+  const result = await run("docker", ["exec", "-i", "-e", READ_ONLY_DB, "zuno-zuno-api-1", "node", "--input-type=module"], { stdin: `const request = ${JSON.stringify({ action: "db_session" })};\n${backend}` });
+  try { return JSON.parse(result.stdout.trim().split("\n").at(-1)).readOnly === true; } catch { return false; }
+}
 
 /** Veredito da reprodução: aprovada (homologação gravada) ou bloqueada (código do erro + códigos de falha citados). */
 export function signatureOf({ stdout, stderr, code, signal }) {
@@ -160,6 +183,9 @@ async function main() {
   const officialProfile = doc.perfil ? JSON.parse(await readFile(resolve(dirname(CASES_FILE), doc.perfil), "utf8")) : undefined;
   const baseEnv = officialProfile ? { ...profileEnv(officialProfile), VORIX_PROFILE_APPLIED: "1", VORIX_PROFILE_SOURCE: "regressao" } : (doc.ambientePadrao ?? {});
   await mkdir(OUT, { recursive: true });
+  // Sem a prova do banco somente leitura a bateria não roda: os casos escreveriam sem trava.
+  const dbReadOnly = await dbReadOnlyProbe(DIR);
+  if (!dbReadOnly) throw new Error("isolamento do banco não comprovado: a sonda não confirmou a sessão somente leitura do backend");
   const before = await productionSnapshot();
   const results = [];
   const started = Date.now();
@@ -201,7 +227,7 @@ async function main() {
   const summary = {
     em: new Date().toISOString(), scripts: DIR, casos: CASES_FILE, saida: OUT, duracaoMs: Date.now() - started,
     codigo: { schedule: sha256(await readFile(join(DIR, "codex-social-schedule.mjs"))).slice(0, 16), backend: sha256(await readFile(join(DIR, "codex-social-backend.mjs"))).slice(0, 16) },
-    isolamento: touched.length ? { ok: false, alterado: touched } : { ok: true },
+    isolamento: isolationVerdict(touched, { dbReadOnly }),
     contagem: results.reduce((acc, item) => ({ ...acc, [item.verdict]: (acc[item.verdict] ?? 0) + 1 }), {}),
     resultados: results,
   };

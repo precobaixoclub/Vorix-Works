@@ -71,7 +71,19 @@ echo "PROVA $SMOKE"
 echo "$SMOKE" | grep -q '"ok":true' || { docker rmi "$WORKER:candidate-$SHA" "$VOZ:candidate-$SHA" >/dev/null 2>&1 || true; fail "prova real reprovou: nada foi trocado"; }
 if [ "$MODE" = check ]; then docker rmi "$WORKER:candidate-$SHA" "$VOZ:candidate-$SHA" >/dev/null 2>&1 || true; rm -rf -- "$SRC"; echo VIDEO_ENGINE_CHECK_DONE; exit 0; fi
 
-# 5) backup (lib + arquivos do kit gerenciados) e etiquetas de rollback
+# 5) trava do piloto (12/12/2026): a imagem do worker e o lib/ só trocam sem produção de imagem/Vera em andamento; os pedidos
+#    que chegarem ficam pendentes e retomam quando a trava sair (o kernel solta a trava mesmo se este processo cair).
+exec 7>/run/vorix-editorial.lock
+flock -w 900 7 || { docker rmi "$WORKER:candidate-$SHA" "$VOZ:candidate-$SHA" >/dev/null 2>&1 || true; fail "trava do piloto ocupada há 15 min (produção em andamento): nada foi trocado"; }
+echo "EDITORIAL_LOCK_OK"
+release_editorial_lock() {
+  exec 7>&-
+  if flock -n /run/vorix-editorial.lock true; then echo "LOCK_LIVRE"
+  else echo "LOCK_AINDA_OCUPADA: $(lslocks -n -o PID,COMMAND,PATH 2>/dev/null | grep vorix-editorial.lock | tr '\n' ' ')"; fi
+}
+trap release_editorial_lock EXIT
+
+# 5b) backup (lib + arquivos do kit gerenciados) e etiquetas de rollback
 BACKUP="/var/backups/vorix-video-pre-$SHA-$STAMP.tgz"
 KIT_BK=""; for f in $KIT_FILES; do [ -f "$PILOT/video-kit/$f" ] && KIT_BK="$KIT_BK video-kit/$f"; done
 tar -czf "$BACKUP" -C "$PILOT" lib $KIT_BK || fail "backup"

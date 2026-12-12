@@ -41,6 +41,12 @@ cleanup_run_files() {
   case "$TARBALL" in /tmp/zuno-*.tgz|/var/tmp/zuno-*.tgz) rm -f "$TARBALL" ;; esac
   case "$0" in /tmp/vorix-deploy-run-*) rm -f "$0" ;; esac
   if [ -n "${PILOT_SRC:-}" ]; then rm -rf -- "$PILOT_SRC"; fi
+  # Trava compartilhada (12/12/2026): solta e confere — um filho vivo com o fd 8 herdado a seguraria depois do deploy.
+  if [ -n "${VORIX_EDITORIAL_LOCK_FD:-}" ]; then
+    exec 8>&-
+    if flock -n /run/vorix-editorial.lock true; then echo "LOCK_LIVRE"
+    else echo "LOCK_AINDA_OCUPADA: $(lslocks -n -o PID,COMMAND,PATH 2>/dev/null | grep vorix-editorial.lock | tr '\n' ' ')"; fi
+  fi
 }
 trap cleanup_run_files EXIT
 ROOT=/opt/zuno
@@ -86,6 +92,27 @@ if [ "$PILOT_MANAGED" = 1 ] && [ "${VORIX_PILOT_SKIP:-0}" != 1 ]; then
     pilot_log; cleanup_pilot_src; echo "PILOT_PREFLIGHT_FAILED: nada foi tocado"; echo DEPLOY_FAILED; exit 1
   fi
   pilot_log
+fi
+# TRAVA COMPARTILHADA DO DEPLOY (12/12/2026). Todo deploy que troca a API ou o piloto segura a trava do piloto
+# (/run/vorix-editorial.lock — a mesma das units codex-social, refação, capturas e da fila de produção da Vera) do começo
+# ao fim, inclusive no rollback. Enquanto isso o WhatsApp continua sendo recebido e gravado pela API, os pedidos de
+# produção ficam PENDENTES no banco e nenhuma produção começa no meio da troca; ao terminar (sucesso, falha, rollback ou
+# queda do processo — o kernel solta a trava), os timers retomam sozinhos, cada pedido reivindicado uma única vez.
+# Uma produção em andamento não é interrompida: o deploy espera até VORIX_DEPLOY_LOCK_WAIT segundos (padrão 900) e,
+# se ela não terminar, desiste sem tocar em nada. O deploy-pilot.sh herda a mesma trava (VORIX_EDITORIAL_LOCK_FD=8).
+if [ "$TARGET" = pilot ] || echo "$SERVICES" | grep -q zuno-api; then
+  if [ "$PILOT_MANAGED" = 1 ] && [ "${VORIX_PILOT_SKIP:-0}" = 1 ]; then
+    # Sem o preflight do piloto: ao menos a janela (a trava seguraria a produção das 12h/19h durante o deploy).
+    if ! VORIX_PILOT_WINDOW_MIN="${VORIX_PILOT_WINDOW_MIN:-45}" VORIX_DEPLOY_STAMP="$STAMP" sh "$PILOT_TOOL" "$PILOT_SRC/scripts/editorial" "$SHA" janela; then
+      pilot_log; cleanup_pilot_src; echo "PILOT_JANELA_FAILED: nada foi tocado"; echo DEPLOY_FAILED; exit 1
+    fi
+  fi
+  exec 8>/run/vorix-editorial.lock
+  if ! flock -w "${VORIX_DEPLOY_LOCK_WAIT:-900}" 8; then
+    cleanup_pilot_src; echo "EDITORIAL_LOCK_TIMEOUT: produção do piloto/Vera em andamento além da espera — nada foi tocado"; echo DEPLOY_FAILED; exit 1
+  fi
+  export VORIX_EDITORIAL_LOCK_FD=8
+  echo "EDITORIAL_LOCK_OK (pedidos de produção ficam pendentes até o fim do deploy)"
 fi
 if [ "$TARGET" = pilot ]; then
   if VORIX_DEPLOY_STAMP="$STAMP" sh "$PILOT_TOOL" "$PILOT_SRC/scripts/editorial" "$SHA" deploy; then

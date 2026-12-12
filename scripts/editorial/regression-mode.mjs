@@ -43,3 +43,17 @@ export function assertRegression(env, context) {
   if (problems.length) throw new Error(`REGRESSAO: execução recusada — ${problems.join("; ")}`);
   return env.VORIX_REGRESSION === "1";
 }
+
+/**
+ * BANCO SOMENTE LEITURA NA REGRESSÃO (12/12/2026). A bateria comparava o banco INTEIRO antes e depois: qualquer uso legítimo
+ * da plataforma durante o deploy (um cliente pedindo produção à Vera, uma aprovação no WhatsApp) reprovava a bateria e
+ * derrubava o deploy. Agora a prova de que a regressão não escreve vem do próprio PostgreSQL: toda chamada ao backend em
+ * modo regressão abre a sessão com default_transaction_read_only=on — uma escrita vira erro do caso, nunca alteração
+ * silenciosa — e a bateria confere isso (sonda) antes do primeiro caso. Mudanças no banco feitas por outros passam a ser
+ * registradas como atividade concorrente; os arquivos do piloto continuam conferidos com rigor.
+ */
+export const READ_ONLY_DB = "PGOPTIONS=-c default_transaction_read_only=on";
+/** Argumentos extras do `docker exec` no contêiner da API: banco somente leitura quando em modo regressão. */
+export function containerEnvArgs(env = process.env) {
+  return env.VORIX_REGRESSION === "1" ? ["-e", READ_ONLY_DB] : [];
+}

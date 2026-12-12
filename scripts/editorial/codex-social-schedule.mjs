@@ -38,7 +38,7 @@ import { captureLayout, essentialOnCapture, preflightScreen } from "./screen-fit
 import { boxesFromVariants, chooseLogoCorner, copyBoxes, edgeCrowding, mapToFrame, planFrame, sizeRefused } from "./framing.mjs";
 import { appendStrategyHistory, loadStrategyHistory, strategyEvidenceLines } from "./strategy-history.mjs";
 import { authorizedCaptionCleared, loadRecordedRun, parseTextAuthorization, recordedArtMatches, recordedImage, recordedProvider, withAuthorizedTexts } from "./resume-run.mjs";
-import { assertRegression, screenReplanModeFor } from "./regression-mode.mjs";
+import { assertRegression, containerEnvArgs, screenReplanModeFor } from "./regression-mode.mjs";
 import { engineProfileOf, runKindOf, shouldRecordUsage, usageRows } from "./usage-registry.mjs";
 import { commandOf, mergeProfileEnv, profileEnv, profileLabelOf, profilePlan, PROFILE_MODES } from "./production-profile.mjs";
 import { readRoute, ROUTE_FILES, routeTransition, writeRoute } from "./hybrid-access.mjs";
@@ -133,7 +133,7 @@ let PROFILE_FAILED = {};
 /** Resolução do perfil no backend (contêiner da API) — mesma ponte da política dos provedores. */
 async function readProfile(request) {
   const code = await readFile(new URL("codex-social-backend.mjs", import.meta.url), "utf8");
-  const response = await processOutput("docker", ["exec", "-i", "zuno-zuno-api-1", "node", "--input-type=module"], `const request = ${JSON.stringify(request)};\n${code}`, 60000);
+  const response = await processOutput("docker", ["exec", "-i", ...containerEnvArgs(), "zuno-zuno-api-1", "node", "--input-type=module"], `const request = ${JSON.stringify(request)};\n${code}`, 60000);
   return JSON.parse(response.split("\n").at(-1));
 }
 
@@ -472,7 +472,7 @@ const agent = ["-u", "vorix-codex", "--", "env", "-i", "PATH=/usr/local/bin:/usr
 /** Política dos provedores (painel, migração 0217) — lida só quando a assinatura está sem cota. */
 async function readAiPolicy() {
   const code = await readFile(new URL("codex-social-backend.mjs", import.meta.url), "utf8");
-  const response = await processOutput("docker", ["exec", "-i", "zuno-zuno-api-1", "node", "--input-type=module"], `const request = ${JSON.stringify({ action: "ai_provider_policy" })};\n${code}`, 60000);
+  const response = await processOutput("docker", ["exec", "-i", ...containerEnvArgs(), "zuno-zuno-api-1", "node", "--input-type=module"], `const request = ${JSON.stringify({ action: "ai_provider_policy" })};\n${code}`, 60000);
   return JSON.parse(response.split("\n").at(-1));
 }
 
@@ -678,7 +678,7 @@ async function callContainer(code, request) {
   const body = `const request = ${JSON.stringify(await withCommercialRights(request))};\n${code}`;
   // VORIX_CONTAINER_WORKDIR: homologação isolada (outra cópia do dist dentro do contêiner); sem ele, o padrão de produção.
   const workdir = process.env.VORIX_CONTAINER_WORKDIR ? ["-w", process.env.VORIX_CONTAINER_WORKDIR] : [];
-  const response = await processOutput("docker", ["exec", "-i", ...workdir, container, "node", "--input-type=module"], body, 180000);
+  const response = await processOutput("docker", ["exec", "-i", ...containerEnvArgs(), ...workdir, container, "node", "--input-type=module"], body, 180000);
   return JSON.parse(response.split("\n").at(-1));
 }
 

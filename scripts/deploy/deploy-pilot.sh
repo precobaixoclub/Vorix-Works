@@ -26,6 +26,10 @@
 #     Só a compatibilidade do piloto INSTALADO com a API no ar (usa o verificador da pasta indicada).
 #   sh deploy-pilot.sh <pasta-do-backup> <sha> rollback
 #     Restaura o piloto do backup indicado. É o que rollback-production.sh usa.
+#   sh deploy-pilot.sh <pasta-dos-scripts-novos> <sha> janela
+#     Só a janela de segurança (nenhum timer do piloto perto, nada rodando): o deploy da API com VORIX_PILOT_SKIP=1 usa.
+# Trava herdada (12/12/2026): o deploy da API segura /run/vorix-editorial.lock do começo ao fim no descritor 8 e exporta
+# VORIX_EDITORIAL_LOCK_FD=8; aqui a MESMA trava é reconhecida (reabrir o arquivo travaria contra o próprio deploy).
 # Variáveis:
 #   VORIX_PILOT_REGRESSION=rapida|completa|off  bateria antes da troca (padrão: rapida; off fica registrado no log);
 #   VORIX_PILOT_WINDOW_MIN=<minutos>            janela de segurança antes de um timer do piloto (padrão: 45);
@@ -99,6 +103,17 @@ busy_reason() {
   return 0
 }
 
+# Trava do piloto: a herdada do deploy da API (descritor 8 aberto) ou uma nova no descritor 9. $1 = espera em segundos.
+take_lock() {
+  if [ "${VORIX_EDITORIAL_LOCK_FD:-}" = 8 ] && { true >&8; } 2>/dev/null; then
+    flock -n 8 || return 1
+    echo "LOCK_HERDADA (trava do deploy da API)"
+    return 0
+  fi
+  exec 9>"$LOCK"
+  flock -w "$1" 9
+}
+
 # Arquivos do piloto alterados fora do deploy (deriva) desde o último deploy gerenciado.
 drift() {
   [ -f "$DEPLOY_DIR/MANIFEST.sha256" ] || return 0
@@ -140,8 +155,7 @@ restore_from() {
 
 # ---------------------------------------------------------------- rollback (pedido pelo rollback-production.sh)
 if [ "$MODE" = rollback ]; then
-  exec 9>"$LOCK"
-  flock -w 900 9 || fail "trava do piloto ocupada há 15 min — rollback do piloto não feito"
+  take_lock 900 || fail "trava do piloto ocupada há 15 min — rollback do piloto não feito"
   why=$(busy_reason | grep -v 'dispara em' || true)
   [ -z "$why" ] || fail "rollback recusado: $why"
   restore_from "$SRC" || fail "rollback do piloto falhou — conferir $PILOT contra $SRC"
@@ -154,6 +168,14 @@ fi
 if [ "$MODE" = compat ]; then
   compat "$PILOT" "$SRC/check-pilot-compat.mjs" || fail "COMPAT: o piloto instalado não é compatível com a API no ar"
   echo "PILOT_COMPAT_DONE"
+  exit 0
+fi
+
+# ---------------------------------------------------------------- janela (deploy da API que não troca o piloto)
+if [ "$MODE" = janela ]; then
+  why=$(busy_reason)
+  [ -z "$why" ] || fail "JANELA: $why — deploy recusado (nenhum arquivo foi tocado)"
+  echo "PILOT_JANELA_OK"
   exit 0
 fi
 
@@ -179,8 +201,7 @@ echo "PREFLIGHT_OK"
 [ "$MODE" = preflight ] && { echo "PILOT_PREFLIGHT_DONE"; exit 0; }
 
 # ---------------------------------------------------------------- 2. trava do piloto (até o fim)
-exec 9>"$LOCK"
-flock -w 120 9 || fail "trava do piloto ocupada (produção em andamento)"
+take_lock 120 || fail "trava do piloto ocupada (produção em andamento)"
 why=$(busy_reason)
 [ -z "$why" ] || fail "JANELA: $why"
 echo "LOCK_OK"

@@ -72,8 +72,14 @@ export const VERA_HOMOLOGATION_NOTE = `
 - AINDA NÃO ESTÃO DISPONÍVEIS por você: pedir produção de peças, aprovar ou reprovar peças, criar, agendar, reagendar, cancelar ou publicar publicações, e gravar no Perfil da Marca. Se o cliente pedir, diga com clareza que essa capacidade ainda não está liberada nesta fase e ofereça o que dá para fazer (ex.: deixar a ideia pronta no Bolsão, anotar o horário desejado na memória). Aprovações continuam pelo fluxo de sempre (1/2 com o código).
 - Ideias e materiais da Biblioteca que você cria agora ficam marcados [HOMOLOGAÇÃO] e arquivados: não entram no rodízio de produção. Diga isso só quando for relevante (ex.: se ele perguntar se vai ser produzido). Ideias reais do Bolsão você só consulta.`;
 
-/** Capacidades desligadas na homologação (o executor recusa mesmo se a IA chamar). */
+export const VERA_VALIDATION_NOTE = `
+
+# Fase atual: validação com as empresas da própria Vorix
+- Tudo o que você registra é real: ideias entram no Bolsão como disponíveis (podem ser escolhidas pelo piloto nos horários normais, e toda peça continua indo para aprovação do cliente pelo WhatsApp antes de publicar), materiais entram ativos na Biblioteca e informações permanentes vão para o perfil da empresa. Por isso, confira empresa e conteúdo antes de gravar.
+- AINDA NÃO ESTÃO DISPONÍVEIS por você: pedir produção de peças, aprovar ou reprovar peças, criar, agendar, reagendar, cancelar ou publicar publicações. Se o cliente pedir, diga com clareza que essa capacidade ainda não está liberada por aqui e ofereça o que dá para fazer (ex.: deixar a ideia pronta no Bolsão, anotar o horário desejado na memória). Aprovações continuam pelo fluxo de sempre (1/2 com o código).`;
+
+/** Capacidades desligadas na homologação e na validação (o executor recusa mesmo se a IA chamar). */
 export const VERA_HOMOLOGATION_BLOCKED: ReadonlyMap<string, string> = new Map(
   ["pedir_producao", "ver_andamento_da_producao", "decidir_aprovacao", "criar_publicacao", "reagendar_publicacao", "cancelar_publicacao", "publicar_agora", "programar_apos_aprovacao"]
-    .map((name) => [name, "Capacidade ainda não liberada nesta fase de homologação da Vera. Diga ao cliente, com clareza, que isso ainda não está disponível por aqui e ofereça o que é possível agora."]),
+    .map((name) => [name, "Capacidade ainda não liberada nesta fase da Vera. Diga ao cliente, com clareza, que isso ainda não está disponível por aqui e ofereça o que é possível agora."]),
 );

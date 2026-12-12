@@ -15,7 +15,7 @@ import type {
   VeraContentPart, VeraIdentityPort, VeraMediaToolsPort, VeraMediaType, VeraMessagingPort, VeraModelItem, VeraModelPort, VeraModelResponse,
   VeraOutboxItem, VeraPriceTable, VeraRepositoryPort, VeraUsageRecord, VeraWorkspaceAccess,
 } from "./vera-ports.js";
-import { VERA_HOMOLOGATION_BLOCKED, VERA_HOMOLOGATION_NOTE, VERA_SUMMARY_PROMPT, VERA_SYSTEM_PROMPT, VERA_VISION_PROMPT } from "./vera-prompt.js";
+import { VERA_HOMOLOGATION_BLOCKED, VERA_HOMOLOGATION_NOTE, VERA_VALIDATION_NOTE, VERA_SUMMARY_PROMPT, VERA_SYSTEM_PROMPT, VERA_VISION_PROMPT } from "./vera-prompt.js";
 import { executeVeraTool, toolOutputText, VeraToolRegistry, type VeraToolDefinition, type VeraTurnState } from "./vera-tools.js";
 
 export type VeraConfig = {
@@ -29,8 +29,12 @@ export type VeraConfig = {
   /** Só arquivos sem instrução: espera um pouco mais pela explicação do cliente. */
   mediaWaitMs: number;
   maxTurnsPerHour: number;
-  /** "homologation": sem produção/aprovação/publicação/agenda/perfil; ideias e materiais nascem fora da seleção dos motores. */
-  mode: "homologation" | "operation";
+  /**
+   * "homologation": sem produção/aprovação/publicação/agenda/perfil; ideias e materiais nascem fora da seleção dos motores.
+   * "validation" (12/12/2026): uso real com as empresas da própria Vorix — ideias, materiais e perfil são de verdade; produção,
+   * aprovação, publicação e agenda continuam indisponíveis até a integração com os motores ficar pronta.
+   */
+  mode: "homologation" | "validation" | "operation";
   /** Telefones atendidos (dígitos com DDI). Vazio = todos os vinculados. */
   allowedPhones: readonly string[];
   /** Usuários atendidos (ids). Vazio = qualquer usuário vinculado. */
@@ -121,8 +125,9 @@ export class VeraService {
     const homologation = this.config.mode === "homologation";
     this.marketingDeps = { ...deps.marketing, repository: deps.repository, storage: deps.storage, idGenerator: this.id, defaultTimezone: this.config.defaultTimezone, ...(homologation ? { homologation: true } : {}) };
     // Prompt fixo por fase (estático entre turnos: o cache de prefixo do provedor continua valendo).
-    this.systemPrompt = homologation ? `${VERA_SYSTEM_PROMPT}${VERA_HOMOLOGATION_NOTE}` : VERA_SYSTEM_PROMPT;
-    if (homologation) this.unavailable = VERA_HOMOLOGATION_BLOCKED;
+    const validation = this.config.mode === "validation";
+    this.systemPrompt = homologation ? `${VERA_SYSTEM_PROMPT}${VERA_HOMOLOGATION_NOTE}` : validation ? `${VERA_SYSTEM_PROMPT}${VERA_VALIDATION_NOTE}` : VERA_SYSTEM_PROMPT;
+    if (homologation || validation) this.unavailable = VERA_HOMOLOGATION_BLOCKED;
   }
 
   isUserAllowed(userId: string): boolean {

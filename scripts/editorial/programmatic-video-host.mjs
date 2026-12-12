@@ -13,7 +13,7 @@ import { existsSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { studioSession } from "./programmatic-studio.mjs";
-import { bestNaturalTake, describeNatural, naturalOk, paceFor, speechMeasures } from "./brand-voice.mjs";
+import { bestNaturalTake, breakWeight, describeNatural, fluentTake, naturalOk, paceFor, parseSilences, phraseBreaks, speechMeasures } from "./brand-voice.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const lib = (name) => import(new URL(`lib/${name}`, import.meta.url).href).catch(() => import(new URL(`../../dist/application/video-editing/programmatic/${name}`, import.meta.url).href));
@@ -300,7 +300,10 @@ export async function setupJob({ jobDir, brief, materials, ask, askEdit, askPlan
         ops.push({ step: `locução ${tag}`, ms: r.ms, ok: r.result?.ok === true });
         if (r.result?.ok !== true) return { error: r.result?.error ?? r.stderr.slice(-300) };
         const speech = JSON.parse(await readFile(join(out, "speech.json"), "utf8"));
-        return { audio: join(out, "voice.wav"), seconds: speech.seconds, words: speech.words, coverage: speech.coverage, heard: speech.heard, extra: extraWords(speech.heard, voices) };
+        // Quebras dentro da frase MEDIDAS no áudio (silêncio fora da pontuação): a cobertura do Whisper não as vê.
+        const silences = await measureSilences(join(out, "voice.wav"));
+        const breaks = silences ? phraseBreaks(speech.words, silences) : undefined;
+        return { audio: join(out, "voice.wav"), seconds: speech.seconds, words: speech.words, coverage: speech.coverage, heard: speech.heard, extra: extraWords(speech.heard, voices), ...(breaks ? { breaks } : {}) };
       };
       // TOMADAS ADAPTATIVAS: grava UMA tomada e mede; a próxima só é gravada se a medida não for boa o bastante (palavra do
       // roteiro perdida, som a mais e — com voz da empresa — ritmo/pausas fora da referência dela). Nada acelera a fala.
@@ -312,20 +315,21 @@ export async function setupJob({ jobDir, brief, materials, ask, askEdit, askPlan
       const profile = loaded ? { ...loaded, pace: paceFor(loaded.pace, text) } : undefined;
       if (profile || process.env.VORIX_VOICE_ENGINE === "voxcpm2") {
         const best = () => (profile ? bestNaturalTake(measured, profile.pace) : bestTake(measured));
-        for (const seed of voxcpmSeeds(profile?.maxTakes)) {
+        // Sem voz da empresa (sem referência de timbre) a prosódia do VoxCPM2 varia mais entre sementes: até 3 tomadas.
+        for (const seed of voxcpmSeeds(profile?.maxTakes ?? Math.max(3, Number(process.env.VORIX_VOXCPM_TAKES ?? 2)))) {
           const [take] = await voxcpmTakes(dirs.speak, text, chosen, ops, [seed], profile);
           if (!take) continue;
           const m = await align(`tomada-${measured.length + 1}`, take.path);
           if (!m.error) measured.push({ ...m, seed: take.seed, natural: speechMeasures(m.words, m.heard, text) });
-          if (measured.length && goodTake(best()) && (!profile || naturalOk(best().natural, profile.pace))) break;
+          if (measured.length && goodTake(best()) && (!best().breaks || fluentTake(best().breaks)) && (!profile || naturalOk(best().natural, profile.pace))) break;
         }
       }
       if (measured.length) {
         const pick = profile ? bestNaturalTake(measured, profile.pace) : bestTake(measured);
-        ops.push({ step: "melhor tomada", outcome: `semente ${pick.seed}`, detail: measured.map((m) => `${m.seed}: cobertura ${Math.round((m.coverage ?? 0) * 100)}%, ${m.extra ?? 0} palavra(s) a mais, ${Number(m.seconds).toFixed(1)}s, ${describeNatural(m.natural)}`).join(" | ") });
+        ops.push({ step: "melhor tomada", outcome: `semente ${pick.seed}`, detail: measured.map((m) => `${m.seed}: cobertura ${Math.round((m.coverage ?? 0) * 100)}%, ${m.extra ?? 0} palavra(s) a mais, ${Number(m.seconds).toFixed(1)}s, ${describeNatural(m.natural)}, ${describeBreaks(m.breaks)}`).join(" | ") });
         const hold = narrationHold(pick, profile);
         if (hold) ops.push({ step: "naturalidade", outcome: "RETIDA para avaliação humana", detail: hold });
-        return { audio: pick.audio, seconds: pick.seconds, words: pick.words, coverage: pick.coverage, ...voxcpmEngine(profile?.ref, profile?.style), ...(pick.natural ? { natural: pick.natural } : {}), ...(hold ? { hold } : {}) };
+        return { audio: pick.audio, seconds: pick.seconds, words: pick.words, coverage: pick.coverage, ...voxcpmEngine(profile?.ref, profile?.style), ...(pick.natural ? { natural: pick.natural } : {}), ...(hold ? { hold } : {}), ...(pick.breaks ? { breaks: pick.breaks } : {}), takes: measured.length };
       }
       if (profile) throw new Error("locução VoxCPM2 com a voz da empresa falhou (não troca para outra voz)");
       const k = await align("kokoro");
@@ -418,6 +422,7 @@ export function narrationHold(pick, profile) {
   const why = [];
   if (Number.isFinite(pick?.coverage) && pick.coverage < 0.97) why.push(`cobertura do roteiro ${Math.round(pick.coverage * 100)}%`);
   if ((pick?.extra ?? 0) > 0) why.push(`${pick.extra} palavra(s) a mais`);
+  if (pick?.breaks && !fluentTake(pick.breaks)) why.push(`voz cortando dentro da frase: ${describeBreaks(pick.breaks)}`);
   if (profile?.pace && pick?.natural && !naturalOk(pick.natural, profile.pace)) why.push(`naturalidade fora da referência da empresa: ${describeNatural(pick.natural)} × meta ${profile.pace.syllablesPerSecond} síl/s, pausas ${Math.round(profile.pace.pauseShare * 100)}%`);
   return why.length ? `${why.join("; ")} (nada foi acelerado; aguarda avaliação humana)` : null;
 }
@@ -483,7 +488,14 @@ export const voxcpmSeeds = (n = Number(process.env.VORIX_VOXCPM_TAKES ?? 2)) => 
 /** Tomada boa o bastante para não gravar outra: o roteiro ouvido quase inteiro e no máximo 1 palavra a mais. */
 export const goodTake = (take) => Boolean(take) && (take.coverage ?? 0) >= 0.97 && (take.extra ?? 0) <= 1;
 /** Melhor tomada pela MEDIÇÃO (Whisper): mais palavras do roteiro ouvidas certas; empate = menos som a mais, depois a mais curta. */
-export const bestTake = (measured) => [...measured].sort((a, b) => (b.coverage ?? 0) - (a.coverage ?? 0) || (a.extra ?? 0) - (b.extra ?? 0) || a.seconds - b.seconds)[0];
+export const bestTake = (measured) => [...measured].sort((a, b) => (b.coverage ?? 0) - (a.coverage ?? 0) || (a.extra ?? 0) - (b.extra ?? 0) || breakWeight(a.breaks) - breakWeight(b.breaks) || a.seconds - b.seconds)[0];
+/** Quebras dentro da frase de uma tomada, para o registro. */
+export const describeBreaks = (breaks) => (!breaks ? "quebras não medidas" : breaks.length ? `${breaks.length} quebra(s) na frase (${breaks.map((b) => `"${b.between}" ${b.seconds}s`).join(", ")})` : "sem quebras na frase");
+/** Silêncios medidos no WAV (ffmpeg da imagem do worker, contêiner sem rede). undefined = não medido. */
+export async function measureSilences(path) {
+  const r = await exec("docker", ["run", "--rm", "--network", "none", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--memory", "512m", "-v", `${path}:/a.wav:ro`, "--entrypoint", "/opt/vorix/ffmpeg/ffmpeg", IMAGE, "-hide_banner", "-nostdin", "-i", "/a.wav", "-af", "silencedetect=n=-45dB:d=0.06", "-f", "null", "-"], { timeoutMs: 120_000 });
+  return r.code === 0 ? parseSilences(r.stderr) : undefined;
+}
 /**
  * Som a MAIS na tomada (03/12/2026): o VoxCPM2 às vezes solta um resíduo entre frases (no comercial do terminal foi
  * removido à mão em 3,04–3,42 s). O Whisper o escreve como palavras que o roteiro não tem: quanto mais, pior a tomada.
@@ -570,7 +582,7 @@ export function programmaticDraft(result, { audio, voice, redo, extra, sourceSha
   return {
     schemaVersion: 1, strategy: "programmatic", rationale: String(result.copy?.benefit ?? "composição programática").slice(0, 900), scenes: [], captions: false,
     music: audio.music.mode === "none" ? "none" : "present", logo: "none", warnings: (result.notes ?? []).map((n) => String(n).slice(0, 240)).slice(0, 10),
-    usage: { calls: result.usage.calls, inputTokens: result.usage.inputTokens, cachedInputTokens: result.usage.cachedInputTokens, outputTokens: result.usage.outputTokens, aiMs: result.usage.aiMs, model: AI_MODEL },
+    usage: { calls: result.usage.calls, inputTokens: result.usage.inputTokens, cachedInputTokens: result.usage.cachedInputTokens, outputTokens: result.usage.outputTokens, aiMs: result.usage.aiMs, model: result.usage.model ?? AI_MODEL },
     programmatic: {
       v: 1, seconds: result.seconds, audio: { narration: Boolean(result.narration), voice, music: audio.music, ...(audio.musicGainDb !== undefined ? { musicGainDb: audio.musicGainDb } : {}), ...(audio.sfx?.length ? { sfx: audio.sfx } : {}) },
       ...(result.narration ? { narration: { script: result.narration.script, seconds: result.narration.seconds, words: result.narration.words, coverage: result.narration.coverage ?? 0, voice, engine: result.narration.engine ?? NARRATION_ENGINE.engine, model: result.narration.model ?? NARRATION_ENGINE.model, ...(result.narration.natural ? { natural: result.narration.natural } : {}), ...(result.narration.hold ? { hold: result.narration.hold } : {}) } } : {}),

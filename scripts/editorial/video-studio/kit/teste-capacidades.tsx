@@ -1,4 +1,4 @@
-// PROVA DAS CAPACIDADES da imagem experimental (12/12/2026): só passa se cada pacote liberado RENDERIZA de verdade no
+// PROVA DAS CAPACIDADES da imagem do worker de vídeo (12/12/2026): só passa se cada pacote liberado RENDERIZA de verdade no
 // contêiner isolado (swangle, sem GPU, sem rede). Usado pelo teste de homologação da imagem — não vai para o agente.
 import React from "react";
 import { AbsoluteFill, Img, interpolate, staticFile, useCurrentFrame, useVideoConfig } from "remotion";

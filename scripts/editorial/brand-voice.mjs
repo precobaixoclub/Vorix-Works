@@ -111,6 +111,47 @@ export function naturalPenalty(m, pace) {
 export const naturalOk = (m, pace) => !pace || !m || naturalPenalty({ ...m, questionsScript: 0 }, pace) === 0;
 
 /** Melhor tomada: palavras certas primeiro (cobertura, som a mais), depois naturalidade, depois a mais curta. */
-export const bestNaturalTake = (measured, pace) => [...measured].sort((a, b) => (b.coverage ?? 0) - (a.coverage ?? 0) || (a.extra ?? 0) - (b.extra ?? 0) || naturalPenalty(a.natural, pace) - naturalPenalty(b.natural, pace) || a.seconds - b.seconds)[0];
+export const bestNaturalTake = (measured, pace) => [...measured].sort((a, b) => (b.coverage ?? 0) - (a.coverage ?? 0) || (a.extra ?? 0) - (b.extra ?? 0) || breakWeight(a.breaks) - breakWeight(b.breaks) || naturalPenalty(a.natural, pace) - naturalPenalty(b.natural, pace) || a.seconds - b.seconds)[0];
 
 export const describeNatural = (m) => (m ? `${m.syllablesPerSecond} síl/s, pausas ${Math.round(m.pauseShare * 100)}%, perguntas ${m.questionsHeard}/${m.questionsScript}` : "não medido");
+
+/** Silêncios do `silencedetect` do ffmpeg (stderr) → [{ start, end }]. Puro (testado). */
+export function parseSilences(stderr) {
+  const out = [];
+  let open;
+  for (const m of String(stderr ?? "").matchAll(/silence_(start|end): (-?[\d.]+)/g)) {
+    const t = Math.max(0, Number(m[2]));
+    if (m[1] === "start") open = t;
+    else if (open !== undefined) { out.push({ start: open, end: t }); open = undefined; }
+  }
+  return out;
+}
+
+const PUNCT_END = /[.,;:!?…][”"')\]]*$/;
+/**
+ * QUEBRAS NO MEIO DA FRASE (12/12/2026). Na "Gola primeiro" a voz cortou dentro de "o | preço", "Em | todas" e
+ * "a | preço": o VoxCPM2 (sem referência de timbre) soltou silêncios de 0,10–0,16 s entre palavras da mesma frase. A
+ * montagem não criou nada (a reposição corta só em silêncio real) e a cobertura do Whisper era 100% — por isso a tomada
+ * passava. Aqui o silêncio é MEDIDO no áudio e comparado com as fronteiras de palavras do alinhamento: silêncio que não
+ * fica perto de uma pontuação (vírgula, ponto, dois-pontos…) é quebra indevida. Puro (testado).
+ */
+export function phraseBreaks(words, silences, { minGap = 0.09, window = 0.2 } = {}) {
+  const w = (words ?? []).filter((x) => Number.isFinite(x?.start) && Number.isFinite(x?.end)).sort((a, b) => a.start - b.start);
+  if (w.length < 2) return [];
+  const bounds = w.slice(1).map((x, i) => ({ at: (w[i].end + x.start) / 2, between: `${w[i].word} ${x.word}`, punct: PUNCT_END.test(String(w[i].word)) }));
+  const out = [];
+  for (const s of silences ?? []) {
+    const len = s.end - s.start;
+    if (!(len >= minGap)) continue;
+    const mid = (s.start + s.end) / 2;
+    if (mid <= w[0].start + 0.05 || mid >= w.at(-1).end - 0.05) continue;
+    if (bounds.some((b) => b.punct && b.at >= s.start - window && b.at <= s.end + window)) continue;
+    const near = bounds.reduce((best, b) => (Math.abs(b.at - mid) < Math.abs(best.at - mid) ? b : best));
+    out.push({ at: +s.start.toFixed(2), seconds: +len.toFixed(2), between: near.between });
+  }
+  return out;
+}
+/** Tomada fluente: nenhuma quebra ≥ 0,12 s dentro de frase e no máximo 2 micro-quebras. */
+export const fluentTake = (breaks) => Array.isArray(breaks) && breaks.every((b) => b.seconds < 0.12) && breaks.length <= 2;
+/** Peso das quebras para escolher entre tomadas (soma dos segundos cortados; 0 = fluente). */
+export const breakWeight = (breaks) => +(breaks ?? []).reduce((a, b) => a + b.seconds, 0).toFixed(2);

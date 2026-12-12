@@ -141,6 +141,10 @@ Assim que chegar o material certo em *Marca › Materiais e referências*, a ref
   failed: (brand: string, detail: string) => `⚠️ Não consegui aplicar sua resposta na publicação de ${brand}: ${detail}`,
   approvedOnly: (brand: string, kind: "imagem" | "vídeo" = "vídeo") => `✅ Aprovado — ${brand}. Registrei sua aprovação ${kind === "imagem" ? "desta imagem" : "deste vídeo"}; nada foi agendado nem publicado.`,
   rejectedOnly: (brand: string, reason?: string, experimental = false) => `❌ Ajustes pedidos — ${brand}${reason ? ` (motivo: ${reason})` : ""}. ${experimental ? "Registrei o motivo; por ser teste, a refação só roda com autorização" : "Registrei o motivo para a refação direcionada"}; nada foi publicado.`,
+  // REFAÇÃO RETIDA (12/12/2026): com a refação automática de vídeo pausada (ou vídeo só com refação manual) a mensagem
+  // dizia "Vou refazer o vídeo…" e nada rodava. Agora: reprovação e motivo registrados, pedido guardado até a liberação.
+  redoHeldOnly: (brand: string, reason: string) => `❌ Ajustes pedidos — ${brand}${reason ? ` (motivo: ${reason})` : ""}. Registrei a reprovação e o motivo. A refação deste vídeo aguarda liberação: o pedido fica guardado e não roda sozinho; nada foi agendado nem publicado.`,
+  redoHeld: (brand: string, reason: string) => `❌ Reprovado — ${brand}${reason ? ` (motivo: ${reason})` : ""}. Registrei a reprovação e o motivo; a publicação foi cancelada. A refação deste vídeo aguarda liberação: o pedido fica guardado e não roda sozinho.`,
   redoQueuedOnly: (brand: string, reason: string, attempt: number, max: number) => `❌ Ajustes pedidos — ${brand} (motivo: ${reason}). Vou refazer o vídeo com base no seu motivo e te mando a nova versão só para aprovar; nada será agendado nem publicado (ajuste ${attempt} de ${max}).`,
   test: (brand: string) => `Teste de aprovação — ${brand}. Quando houver uma publicação para aprovar, ela chega aqui. Responda *1* para aprovar ou *2* para reprovar.`,
 };

@@ -59,7 +59,9 @@ test("piloto de vídeo: anota toda chamada e registra no fim da peça (enviada, 
   const source = await readFile(new URL("../scripts/editorial/codex-social-video.mjs", import.meta.url), "utf8");
   assert.match(source, /AI_CALLS\.push\(\{ step: options\.step/);
   assert.match(source, /action: "ai_usage_record", rows/);
-  assert.equal((source.match(/await recordVideoUsage\(/g) ?? []).length, 2, "peça e refação");
+  // Peça (caminho clássico), peça (arquitetura unificada, que retorna antes do finally clássico) e refação.
+  assert.equal((source.match(/await recordVideoUsage\(/g) ?? []).length, 3, "peça clássica, peça unificada e refação");
+  assert.match(source, /\} finally \{\n      await recordVideoUsage\(\{ workspaceId, idea, runId: usageRunId/, "a arquitetura unificada também registra o consumo");
   assert.match(source, /finally \{\n    await recordVideoUsage\(\{ workspaceId, idea, runId: usageRunId/);
   assert.match(source, /step: "pesquisa", engine: "claude"/);
   const studio = await readFile(new URL("../scripts/editorial/programmatic-studio.mjs", import.meta.url), "utf8");

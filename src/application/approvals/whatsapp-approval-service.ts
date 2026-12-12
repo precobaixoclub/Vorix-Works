@@ -95,7 +95,8 @@ export type WhatsappApprovalServiceDeps = {
    * Reprovada com motivo numa marca que refaz: agenda a refação (o piloto refaz e reenvia para aprovação).
    * Devolve `queued: false` quando o limite de refações da ideia foi atingido (a ideia volta ao Bolsão).
    */
-  onRejectedForRedo?: (input: { tenantId: string; workspaceId: string; publicationId: string; reason: string }) => Promise<{ queued: boolean; attempt?: number }>;
+  /** held = pedido registrado mas RETIDO (refação de vídeo pausada ou vídeo só com refação manual): nada roda sozinho. */
+  onRejectedForRedo?: (input: { tenantId: string; workspaceId: string; publicationId: string; reason: string }) => Promise<{ queued: boolean; attempt?: number; held?: boolean }>;
   /**
    * Publicação que foi ao ar em todas as redes: a ideia de origem fica "feita" (publicada) na hora — sem
    * esperar a conciliação do piloto (que só roda perto das 12h/19h). Devolve quantas ideias mudaram.
@@ -343,7 +344,7 @@ export class WhatsappApprovalService {
    * Sem motivo, marca que devolve, limite atingido ou falha ao agendar: a ideia volta ao Bolsão.
    * Devolve o resultado da tentativa de refação (undefined = nem tentou).
    */
-  private async redoOrReturn(request: ApprovalRequest): Promise<{ queued: boolean; attempt?: number; declined?: boolean } | undefined> {
+  private async redoOrReturn(request: ApprovalRequest): Promise<{ queued: boolean; attempt?: number; declined?: boolean; held?: boolean } | undefined> {
     const reason = request.reason?.trim();
     // "Não quero postar isso" não é pedido de ajuste: devolve ao Bolsão sem gastar uma refação.
     if (reason && interpretRejection(reason).noRedo) {
@@ -376,7 +377,7 @@ export class WhatsappApprovalService {
           await this.deps.onApprovalOnlyDecision?.({ ...key, publicationId: request.publicationId, decision, ...(request.reason ? { reason: request.reason } : {}), reviewerUserId: actor.userId });
           // Operação assistida: reprovada COM motivo vira refação direcionada, que volta de novo SÓ para aprovação
           // (o piloto lê a marcação do post de origem). Respeita a regra da marca ("devolver ao Bolsão" não refaz).
-          let redo: { queued: boolean; attempt?: number } | undefined;
+          let redo: { queued: boolean; attempt?: number; held?: boolean } | undefined;
           if (decision === "reject" && request.reason && post.approvalOnly.redo && this.deps.onRejectedForRedo) {
             const rule = await this.deps.repository.getRule(request.tenantId, request.workspaceId);
             if (rule && rule.onReject !== "return") {
@@ -387,6 +388,8 @@ export class WhatsappApprovalService {
           // O post era só o veículo do pedido: encerrado sem publicar (o arquivo aprovado fica na execução de origem).
           await this.deps.posts.cancel({ ...key, actor });
           const ack = decision === "approve" ? approvalAckText.approvedOnly(brand, post.approvalOnly.media === "image" ? "imagem" : "vídeo")
+            // Refação RETIDA (pausa de vídeo ou vídeo só com refação manual): registra, guarda e NÃO promete produção.
+            : redo?.queued && redo.held ? approvalAckText.redoHeldOnly(brand, request.reason ?? "")
             : redo?.queued ? approvalAckText.redoQueuedOnly(brand, request.reason ?? "", redo.attempt ?? 1, MAX_REDO_ATTEMPTS)
             : redo ? approvalAckText.redoLimit(brand, request.reason, MAX_REDO_ATTEMPTS) : approvalAckText.rejectedOnly(brand, request.reason, post.approvalOnly.experimental === true);
           await this.sendText(request.connectionId, request.approverPhone, ack).catch(() => undefined);
@@ -401,7 +404,8 @@ export class WhatsappApprovalService {
         } else {
           await this.deps.posts.cancel({ ...key, actor });
           const redo = await this.redoOrReturn(request);
-          const ack = redo?.queued ? approvalAckText.redoQueued(brand, request.reason ?? "", redo.attempt ?? 1, MAX_REDO_ATTEMPTS)
+          const ack = redo?.queued && redo.held ? approvalAckText.redoHeld(brand, request.reason ?? "")
+            : redo?.queued ? approvalAckText.redoQueued(brand, request.reason ?? "", redo.attempt ?? 1, MAX_REDO_ATTEMPTS)
             : redo?.declined ? approvalAckText.declined(brand, request.reason)
             : redo ? approvalAckText.redoLimit(brand, request.reason, MAX_REDO_ATTEMPTS) : approvalAckText.rejected(brand, request.reason);
           await this.sendText(request.connectionId, request.approverPhone, ack).catch(() => undefined);

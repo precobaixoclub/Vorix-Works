@@ -1748,7 +1748,16 @@ export function buildApiContainer(config?: ApiConfig): ApiContainer {
         // A pauta fica disponível para o piloto refazer (o rodízio normal não a escolhe enquanto a refação estiver aberta).
         await pool.query(`update editorial_ideas set status='available', status_changed_at=now(), updated_at=now()
           where id=$1 and tenant_id=$2 and workspace_id=$3 and status in ('approved','produced')`, [plan.idea_id, tenantId, workspaceId]);
-        return { queued: true, attempt };
+        // VÍDEO com refação RETIDA (12/12/2026): pausa espelhada pelo piloto (editorial_runtime_flags) ou vídeo que só tem
+        // refação manual (experimental / arquitetura unificada). O pedido fica registrado; a mensagem não promete produção.
+        const { rows: [hold] } = await pool.query(`select (p.source_artifacts->0->'payload' ? 'videoVersionId') and (
+            coalesce((select (value->>'active')::boolean from editorial_runtime_flags where key='video_redo_pause'), false)
+            or v.draft #>> '{programmatic,concept,experimental}' is not null or v.draft #>> '{programmatic,concept,redo}' = 'manual'
+            or p.source_artifacts->0->'payload'->>'experimental' = 'true') as held
+          from publication_plans p left join video_versions v on v.id = p.source_artifacts->0->'payload'->>'videoVersionId'
+          where p.id=$1 and p.tenant_id=$2 and p.workspace_id=$3`, [publicationId, tenantId, workspaceId])
+          .catch(() => ({ rows: [] as { held?: boolean }[] }));
+        return { queued: true, attempt, ...(hold?.held === true ? { held: true } : {}) };
       },
       // Publicada em todas as redes (nenhum destino pendente/falho): a ideia do Bolsão vira "publicada" na hora.
       completePublishedIdeas: async () => {

@@ -7,8 +7,8 @@ export type CompositionFile = { path: string; content: string };
 
 const ALLOWED_IMPORT = [/^react$/, /^remotion$/, /^\.\.?\//];
 /**
- * ARQUITETURA CRIATIVA UNIFICADA (experimental, 12/12/2026): pacotes OFICIAIS do Remotion na mesma versão do núcleo,
- * three.js/react-three-fiber (3D) — instalados SÓ na imagem experimental. A barreira real continua sendo o contêiner
+ * ARQUITETURA CRIATIVA UNIFICADA (oficial desde 12/12/2026): pacotes OFICIAIS do Remotion na mesma versão do núcleo,
+ * three.js/react-three-fiber (3D) — instalados na imagem do worker para o estúdio (arquitetura unificada). A barreira real continua sendo o contêiner
  * (sem rede, raiz só leitura); a lista é fechada: nada além destes nomes exatos.
  */
 export const EXPERIMENTAL_IMPORTS: readonly RegExp[] = [

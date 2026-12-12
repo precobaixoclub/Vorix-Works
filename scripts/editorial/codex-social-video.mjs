@@ -91,6 +91,9 @@ async function codex(jobDir, { prompt, schema, images = [], timeout = 240000, ge
  * Ausente = Codex em tudo (comportamento anterior).
  */
 const ENGINE = process.env.VORIX_VIDEO_ENGINE === "claude" ? "claude" : "codex";
+// ARQUITETURA UNIFICADA (oficial desde 12/12/2026): o vídeo programático é feito pelo agente único do estúdio e sempre
+// vai SOMENTE PARA APROVAÇÃO. VORIX_VIDEO_ARCH=classica volta ao caminho anterior (Diretor + estúdio) sem deploy.
+const UNIFIED = ENGINE === "claude" && process.env.VORIX_VIDEO_STUDIO === "on" && process.env.VORIX_VIDEO_ARCH !== "classica";
 /** Modelo das tarefas de levantamento (pesquisa, decisão de captura) — o mesmo padrão da pesquisa das imagens. */
 const LIGHT_MODEL = process.env.VORIX_RESEARCH_MODEL || "claude-sonnet-5-5";
 // Domínio do site da marca da pauta em produção: o Claude pode ler o site AO VIVO (layout atual, produtos, preços).
@@ -616,6 +619,24 @@ async function runWorkspace(workspaceId) {
   const usageRunId = `video-${String(idea.externalId ?? idea.id).toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 30)}-${started.toString(36)}`;
   let usageOutcome = "interrompida";
   let usagePublication = null;
+  const footage = (selection.materials ?? []).some((material) => material.kind === "video" && material.role === "footage");
+  if (UNIFIED && mode !== "validate" && !selection.resume && !footage && await programmaticEnabled(workspaceId)) {
+    // Agente único: explora caminhos, prepara materiais sob pedido, produz, revisa o nível e envia só para aprovação.
+    try {
+      const { runUnifiedVideo } = await import(new URL("./video-studio/unified-video.mjs", basedir).href);
+      const result = await runUnifiedVideo({ workspaceId, selection, callContainer, waitVersion, model: process.env.VORIX_CLAUDE_MODEL, image: process.env.VORIX_VIDEO_IMAGE || "zuno-video-worker:latest", slot: slotFor(), log, studioCalls: STUDIO_CALLS });
+      usageOutcome = result.delivered ? "enviada somente para aprovação (arquitetura unificada)" : `retida: ${String(result.reason ?? "").slice(0, 120)}`;
+      usagePublication = result.publicationId ?? null;
+      if (!result.delivered) throw new Error(`QUALITY_GATE: ${result.reason ?? "vídeo não entregue"}`);
+      return { brand: selection.brand, idea: idea.externalId, architecture: "unificada", delivered: true, versionId: result.versionId, run: result.report?.run };
+    } catch (error) {
+      if (usageOutcome === "interrompida") usageOutcome = `parada: ${String(error?.message ?? error).slice(0, 140)}`;
+      throw error;
+    } finally {
+      await recordVideoUsage({ workspaceId, idea, runId: usageRunId, runKind: runKindOf({ mode: mode === "validate" ? "validate" : "publish" }), outcome: usageOutcome, publicationId: usagePublication });
+      await rm(jobDir, { recursive: true, force: true });
+    }
+  }
   try {
     let status;
     let materials = selection.materials ?? [];

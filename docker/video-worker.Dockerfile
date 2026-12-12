@@ -59,6 +59,15 @@ COPY scripts/tts/tts_runner.py ./scripts/tts/tts_runner.py
 # acima disso exige Company License (ver docs/remotion-motion-design.md).
 COPY motion-graphics/package.json motion-graphics/package-lock.json ./motion-graphics/
 RUN cd motion-graphics && npm ci --omit=dev && npm cache clean --force
+# ESTÚDIO DE VÍDEO (12/12/2026; antes imagem experimental à parte): pacotes OFICIAIS do Remotion na MESMA versão do núcleo
+# (4.0.547) — transições, motion blur, 3D (three.js + react-three-fiber), trajetórias/formas vetoriais, ruído e utilitários
+# de áudio. Licença: transitions = licença do Remotion (a mesma do núcleo, ver docs/remotion-motion-design.md); os demais
+# MIT; three.js e react-three-fiber MIT. Só o caminho do estúdio libera esses imports (composition-check).
+RUN cd motion-graphics && npm install --omit=dev --no-save --no-audit --no-fund \
+      @remotion/transitions@4.0.547 @remotion/motion-blur@4.0.547 @remotion/three@4.0.547 \
+      @remotion/paths@4.0.547 @remotion/shapes@4.0.547 @remotion/noise@4.0.547 @remotion/media-utils@4.0.547 \
+      three@0.187.0 @react-three/fiber@9.8.2 \
+    && npm cache clean --force
 COPY motion-graphics/src ./motion-graphics/src
 COPY motion-graphics/render.mjs ./motion-graphics/render.mjs
 COPY src/infrastructure/rendering/assets ./src/infrastructure/rendering/assets
@@ -67,5 +76,16 @@ COPY assets/music-library ./assets/music-library
 RUN chown -R node:node /app/motion-graphics \
     && su node -s /bin/sh -c "cd /app/motion-graphics && node --input-type=module -e \"import('@remotion/renderer').then((m) => m.ensureBrowser())\""
 RUN mkdir -p /data/whisper-cache /data/video-work && chown -R node:node /data
+# PREPARO DE MATERIAIS do estúdio: recorte LOCAL (rembg 2.0.91, MIT; modelos isnet-general-use e u2net_cloth_seg, MIT)
+# embutido na imagem — o contêiner do recorte roda SEM rede. O original nunca muda: o recorte é um PNG novo com os MESMOS
+# pixels da foto. O cache do numba (pymatting) é compilado aqui: sem ele cada recorte gastava ~90 s só importando.
+ENV U2NET_HOME=/opt/vorix-seg/modelos
+RUN python3 -m venv /opt/vorix-seg && /opt/vorix-seg/bin/pip install --no-cache-dir "rembg[cpu]==2.0.91" \
+    && mkdir -p /opt/vorix-seg/modelos /opt/vorix-seg/numba \
+    && NUMBA_CACHE_DIR=/opt/vorix-seg/numba /opt/vorix-seg/bin/python -c "from rembg import new_session; [new_session(m) for m in ('u2net_cloth_seg', 'isnet-general-use')]" \
+    && chmod -R a+rX /opt/vorix-seg
+COPY docker/studio/recortar.py /opt/vorix-seg/recortar.py
+RUN printf '#!/bin/sh\n# cache do numba copiado para o /tmp do conteiner (a imagem roda so leitura)\nmkdir -p /tmp/numba && cp -r /opt/vorix-seg/numba/. /tmp/numba/ 2>/dev/null\nexport NUMBA_CACHE_DIR=/tmp/numba OMP_NUM_THREADS="${OMP_NUM_THREADS:-4}"\nexec /opt/vorix-seg/bin/python /opt/vorix-seg/recortar.py "$@"\n' > /usr/local/bin/recortar \
+    && chmod 755 /usr/local/bin/recortar
 USER node
 ENTRYPOINT ["/usr/bin/tini", "--", "node", "dist/interfaces/worker/video-worker.js"]

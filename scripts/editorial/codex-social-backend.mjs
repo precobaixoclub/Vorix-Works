@@ -797,18 +797,26 @@ function withTextOverride(idea) {
  * (nem depois que a pausa for desligada). Pedido pelo id (refação manual, reprovação pelo operador) não é retido.
  * Imagem e carrossel: nenhum efeito (só publicações com videoVersionId no payload).
  */
+// Vídeo que SÓ tem refação manual: experimental ou da arquitetura unificada (sem pacote de refação automática ainda).
+const MANUAL_ONLY_VIDEO = `(v.draft #>> '{programmatic,concept,experimental}' is not null or v.draft #>> '{programmatic,concept,redo}' = 'manual'
+  or p.source_artifacts->0->'payload'->>'experimental' = 'true')`;
 async function retainVideoRedos(videoPause) {
   const { rows } = await db.query(`update publication_redo_requests r set updated_at=now(), detail=left($4 || case
-      when v.draft #>> '{programmatic,concept,experimental}' is not null or p.source_artifacts->0->'payload'->>'experimental' = 'true'
-        then 'vídeo experimental — nunca refaz sozinho' else 'refação automática de vídeo pausada' end
+      when ${MANUAL_ONLY_VIDEO} then 'vídeo com refação só manual (experimental ou arquitetura unificada) — nunca refaz sozinho' else 'refação automática de vídeo pausada' end
       || '; refação só manual (codex-social-redo.mjs <marca> --pedido=' || r.id || ')'
       || case when coalesce(r.detail, '') <> '' then ' || antes: ' || r.detail else '' end, 600)
     from publication_plans p left join video_versions v on v.id = p.source_artifacts->0->'payload'->>'videoVersionId'
     where p.id=r.publication_id and r.tenant_id=$1 and r.workspace_id=$2 and r.status='pending'
       and coalesce(r.detail, '') not like ($4 || '%') and p.source_artifacts->0->'payload' ? 'videoVersionId'
-      and ($3::boolean or v.draft #>> '{programmatic,concept,experimental}' is not null or p.source_artifacts->0->'payload'->>'experimental' = 'true')
+      and ($3::boolean or ${MANUAL_ONLY_VIDEO})
     returning r.id, r.detail`, [tenantId, workspaceId, videoPause === true, "VIDEO_RETIDO: "]);
   return rows;
+}
+
+/** Espelha a pausa da refação de vídeo (arquivo no servidor do piloto) para a API ler ao responder no WhatsApp. */
+async function mirrorVideoRedoPause(active) {
+  await db.query(`insert into editorial_runtime_flags (key, value, updated_at) values ('video_redo_pause', $1::jsonb, now())
+    on conflict (key) do update set value=excluded.value, updated_at=now()`, [JSON.stringify({ active: active === true })]).catch(() => undefined);
 }
 
 async function claimRedo(onlyId, holdIds = [], { videoPause = false } = {}) {
@@ -1952,6 +1960,7 @@ async function run() {
   if (mode === "claim_redo") {
     // Refação manual de UM pedido (--pedido=<redo-id> no executor): pega só ele, mesmo retido pela pausa de vídeo.
     const manual = typeof request.redoId === "string" && /^redo-[a-z0-9-]{4,60}$/.test(request.redoId) ? request.redoId : undefined;
+    if (typeof request.videoPause === "boolean") await mirrorVideoRedoPause(request.videoPause);
     return claimRedo(manual, Array.isArray(request.holdIds) ? request.holdIds.map(String).slice(0, 50) : [], { videoPause: request.videoPause === true });
   }
   // AUTORIZAÇÃO ARTÍSTICA EXCEPCIONAL (10/12/2026, migração 0219): o piloto só REGISTRA o pedido (peça retida SÓ pela nota

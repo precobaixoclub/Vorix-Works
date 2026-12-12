@@ -1,4 +1,4 @@
-// INVENTÁRIO VISUAL NAVEGÁVEL (experimental, 12/12/2026) — roda num contêiner isolado (sem rede) com o sharp da imagem.
+// INVENTÁRIO VISUAL NAVEGÁVEL (estúdio oficial, 12/12/2026) — roda num contêiner isolado (sem rede) com o sharp da imagem.
 //   node /kit/inventario.mjs /job/itens.json /job/acervo /out
 // itens.json = [{ id, file, label, group }] (file relativo ao acervo). Gera páginas de miniaturas POR GRUPO
 // (inventario-<grupo>-N.jpg, 24 por página, com id + legenda + resolução REAL) e inventario.json com as dimensões medidas. O agente olha as páginas e abre o original

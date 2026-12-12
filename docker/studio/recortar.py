@@ -1,13 +1,15 @@
-"""Recorte LOCAL de produto/pessoa (experimental, 12/12/2026). Roda dentro do contêiner, sem rede.
+"""Recorte LOCAL de produto/pessoa (estúdio de vídeo, 12/12/2026). Roda num contêiner próprio, sem rede.
 
 Uso: recortar <foto-original> <saida.png> [peca|pessoa|peca-inteira]
-  pessoa        pessoa/objeto principal sem o fundo — birefnet-general-lite (borda precisa)
-  peca          só a peça de cima (camiseta)  — região da u2net_cloth_seg + borda da birefnet
+  pessoa        pessoa/objeto principal sem o fundo — isnet-general-use (borda precisa, ~1,5 GB de memória)
+  peca          só a peça de cima (camiseta)  — região da u2net_cloth_seg + borda da isnet
   peca-inteira  roupa inteira (cima + baixo)  — idem
 
 Fidelidade por construção: o recorte usa OS MESMOS pixels da foto original (nada é redesenhado); só ganha
 transparência fora da máscara e é cortado na caixa do que foi recortado. O original nunca é alterado.
 Termina com UMA linha JSON: { ok, ... }.
+Modelo (12/12/2026): o BiRefNet-lite passava de 6 GB e morria por falta de memória (dentro da sessão do agente e também
+num contêiner próprio de 6 GB); o ISNet recorta a mesma foto em ~3 s com pico de 1,5 GB.
 """
 import json
 import sys
@@ -16,7 +18,8 @@ import numpy as np
 from PIL import Image
 from rembg import new_session
 
-MODELS = {"peca": "u2net_cloth_seg+birefnet-general-lite", "peca-inteira": "u2net_cloth_seg+birefnet-general-lite", "pessoa": "birefnet-general-lite"}
+PERSON = "isnet-general-use"
+MODELS = {"peca": f"u2net_cloth_seg+{PERSON}", "peca-inteira": f"u2net_cloth_seg+{PERSON}", "pessoa": PERSON}
 
 
 def refine_region(mask, size):
@@ -55,12 +58,12 @@ def main():
     if not dst.endswith(".png"):
         done({"ok": False, "error": "a saída precisa ser .png (transparência)"}, 2)
     img = Image.open(src).convert("RGB")
-    person = np.array(new_session("birefnet-general-lite").predict(img)[0].convert("L").resize(img.size, Image.Resampling.LANCZOS))
+    person = np.array(new_session(PERSON).predict(img)[0].convert("L").resize(img.size, Image.Resampling.LANCZOS))
     if mode == "pessoa":
         m = person
     else:
         # A máscara de roupa (u2net_cloth_seg, 768 px, por classe) é grosseira: buracos e bordas serrilhadas. Ela só define
-        # a REGIÃO da peça (fechada, sem buracos, maior componente); a BORDA vem da máscara precisa da pessoa (BiRefNet).
+        # a REGIÃO da peça (fechada, sem buracos, maior componente); a BORDA vem da máscara precisa da pessoa (ISNet).
         cloth = np.array(new_session("u2net_cloth_seg").predict(img, cc="upper" if mode == "peca" else "full")[0].convert("L").resize(img.size, Image.Resampling.NEAREST))
         region = refine_region((cloth > 127).astype(np.uint8) * 255, img.size)
         m = np.minimum(person, region)

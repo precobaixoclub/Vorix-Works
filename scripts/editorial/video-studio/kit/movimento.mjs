@@ -1,10 +1,11 @@
-// ANÁLISE DO MOVIMENTO (experimental, 12/12/2026) — roda DENTRO do contêiner isolado (sem rede), com o Remotion da imagem.
+// ANÁLISE DO MOVIMENTO (estúdio, 12/12/2026) — roda DENTRO do contêiner isolado (sem rede), com o Remotion da imagem.
 //   node /kit/ferramentas/movimento.mjs [inicio-fim ...]     ex.: node /kit/ferramentas/movimento.mjs 0-6 6-12 12-20
 // Renderiza o vídeo INTEIRO em baixa resolução (1/3, mudo) — reaproveitado enquanto /kit/src e /kit/public não mudarem —
 // e devolve:
 //   /out/movimento/trecho-<a>-<b>.jpg  SEQUÊNCIA DENSA: 6 quadros por segundo, uma linha por segundo, tempo carimbado;
 //   /out/movimento/relatorio.json      FATOS medidos (sem IA): mudança visual por segundo, trechos parados, cortes,
-//                                      área lisa (fundo chapado) por segundo, legibilidade/zonas da interface do app.
+//                                      área lisa (fundo chapado) por segundo, visuais distintos e repetidos,
+//                                      legibilidade/zonas da interface do app.
 // LIMITE: é uma sequência de imagens — mostra evolução, ritmo e composição ao longo do tempo, mas não é assistir ao vídeo
 // (não há som, fluidez real nem motion blur percebido). Os números são fatos para orientar, não nota de qualidade.
 import { createHash } from "node:crypto";
@@ -47,6 +48,29 @@ export function flatShare(gray, w = 90, h = 160, block = 10) {
     total += 1; if (sd < 4) flat += 1;
   }
   return total ? +(flat / total).toFixed(2) : 0;
+}
+
+/**
+ * VISUAIS DISTINTOS (12/12/2026): um quadro por segundo (16×16 cinza) agrupado por semelhança — quantos "visuais"
+ * diferentes o filme mostra e quais segundos repetem um visual já visto antes (não contíguo). Fato, não nota.
+ */
+export function distinctLooks(raw, fps, { n = 256, threshold = 14 } = {}) {
+  const frames = Math.floor(raw.length / n);
+  const groups = [], bySecond = [];
+  for (let s = 0; Math.round(s * fps + fps / 2) < frames; s += 1) {
+    const f = Math.round(s * fps + fps / 2);
+    const sig = raw.subarray(f * n, (f + 1) * n);
+    let found = -1;
+    for (let g = 0; g < groups.length && found < 0; g += 1) {
+      let d = 0; for (let k = 0; k < n; k += 1) d += Math.abs(sig[k] - groups[g][k]);
+      if (d / n < threshold) found = g;
+    }
+    if (found < 0) { groups.push(sig); found = groups.length - 1; }
+    bySecond.push(found);
+  }
+  const returns = [];
+  for (let s = 1; s < bySecond.length; s += 1) if (bySecond[s] !== bySecond[s - 1] && bySecond.slice(0, s - 1).includes(bySecond[s])) returns.push(s);
+  return { distintos: groups.length, segundos: bySecond.length, porSegundo: bySecond, voltasAoMesmoVisual: returns };
 }
 
 /** Fatos por segundo + trechos parados + cortes (puros, testados). */
@@ -106,7 +130,7 @@ async function main() {
   const pf = probe(`fps=${SEQ_FPS},scale=90:160:flags=area,format=gray`);
   const flats = [];
   for (let i = 0; (i + 1) * 90 * 160 <= pf.stdout.length; i += 1) flats.push(flatShare(pf.stdout.subarray(i * 90 * 160, (i + 1) * 90 * 160)));
-  const facts = summarize({ motion, change1s, fps, flats });
+  const facts = { ...summarize({ motion, change1s, fps, flats }), visuais: distinctLooks(p16.stdout, fps) };
   // Texto e zonas da interface medidos no DOM renderizado (mesma régua do controle final; fatos, não layout imposto).
   let texto = { medido: false };
   try {
@@ -137,7 +161,7 @@ async function main() {
   }
   const report = { ok: true, ...facts, texto, pranchas: sheets, renderBaixaMs: renderMs, aviso: "sequência de imagens: mostra evolução e ritmo, não substitui assistir; números são fatos, não nota" };
   writeFileSync(join(OUT, "relatorio.json"), JSON.stringify(report, null, 1));
-  done({ ok: true, segundos: facts.segundos, pranchas: sheets, trechosParados: facts.trechosParados, cortes: facts.cortes.length, areaLisaMedia: facts.areaLisaMedia, texto: { naZonaDaInterface: texto.naZonaDaInterface?.length ?? null, cortadoNoQuadro: texto.cortadoNoQuadro?.length ?? null, menorFonte: texto.menorFonte?.px ?? null }, relatorio: join(OUT, "relatorio.json") });
+  done({ ok: true, segundos: facts.segundos, pranchas: sheets, trechosParados: facts.trechosParados, cortes: facts.cortes.length, areaLisaMedia: facts.areaLisaMedia, visuaisDistintos: facts.visuais.distintos, texto: { naZonaDaInterface: texto.naZonaDaInterface?.length ?? null, cortadoNoQuadro: texto.cortadoNoQuadro?.length ?? null, menorFonte: texto.menorFonte?.px ?? null }, relatorio: join(OUT, "relatorio.json") });
 }
 
 if (process.argv[1] && process.argv[1].endsWith("movimento.mjs")) main().catch((e) => done({ ok: false, error: String(e?.stack ?? e).slice(0, 1200) }, 1));

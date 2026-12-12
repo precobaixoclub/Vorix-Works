@@ -25,12 +25,13 @@ test("argumentos do executor: marca opcional; --pedido exige marca e id válido"
 
 test("backend: retenção só de VÍDEO, só no caminho automático, motivo intacto, status pendente", () => {
   const backend = read("../scripts/editorial/codex-social-backend.mjs");
-  const retain = backend.slice(backend.indexOf("async function retainVideoRedos"), backend.indexOf("async function claimRedo("));
+  const retain = backend.slice(backend.indexOf("const MANUAL_ONLY_VIDEO"), backend.indexOf("async function mirrorVideoRedoPause"));
   assert.match(retain, /set updated_at=now\(\), detail=/);
   assert.doesNotMatch(retain, /reason\s*=/, "o motivo da reprovação nunca é reescrito");
   assert.doesNotMatch(retain, /status\s*=\s*'(failed|done|running)'/, "o pedido continua pendente");
   assert.match(retain, /\? 'videoVersionId'/, "só publicações de vídeo");
   assert.match(retain, /\{programmatic,concept,experimental\}/, "vídeo experimental retido sempre");
+  assert.match(retain, /\{programmatic,concept,redo\}' = 'manual'/, "vídeo da arquitetura unificada (refação só manual) retido sempre");
   assert.match(retain, /\$3::boolean or/, "pausa ligada retém qualquer vídeo");
   assert.match(retain, /"VIDEO_RETIDO: "/);
   assert.equal(RETAINED_PREFIX, "VIDEO_RETIDO: ");

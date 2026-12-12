@@ -43,8 +43,8 @@ export class PostgresEditorialIdeaRepository implements EditorialIdeaRepositoryP
         const result = await client.query(
           `insert into editorial_ideas (id, tenant_id, workspace_id, external_id, title, category, commercial_objective, target_audience,
              concept, key_message, format, approach, visual_direction, narrative_structure, carousel_script, video_script, caption, cta,
-             priority, suggested_date, creative_prompt, reference_images, reference_videos, brief)
-           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::jsonb, $16::jsonb, $17, $18, $19, $20::date, $21, $22::jsonb, $23::jsonb, $24::jsonb)
+             priority, suggested_date, creative_prompt, reference_images, reference_videos, brief, status)
+           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::jsonb, $16::jsonb, $17, $18, $19, $20::date, $21, $22::jsonb, $23::jsonb, $24::jsonb, coalesce($25::text, 'available'))
            on conflict (workspace_id, external_id) do nothing`,
           [
             `edi-${randomUUID()}`, input.tenantId, input.workspaceId, idea.externalId, idea.title, idea.category, idea.commercialObjective,
@@ -52,6 +52,7 @@ export class PostgresEditorialIdeaRepository implements EditorialIdeaRepositoryP
             idea.carouselScript ? JSON.stringify(idea.carouselScript) : null, idea.videoScript ? JSON.stringify(idea.videoScript) : null,
             idea.caption, idea.cta, idea.priority, idea.suggestedDate ?? null, idea.creativePrompt ?? null,
             JSON.stringify(idea.referenceImages ?? []), JSON.stringify(idea.referenceVideos ?? []), idea.brief ? JSON.stringify(idea.brief) : null,
+            input.status ?? null,
           ],
         );
         created += result.rowCount ?? 0;

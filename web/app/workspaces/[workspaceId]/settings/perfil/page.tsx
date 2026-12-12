@@ -9,6 +9,7 @@ import { useCurrentWorkspace } from "@/contexts/workspace-context";
 import { useMyAccess } from "@/features/auth/access";
 import { ROLE_LABEL, ROLE_SUMMARY, TOOL_LABEL } from "@/features/settings/people";
 import { useSolutions } from "@/features/solutions/hooks";
+import { VeraPhoneCard } from "@/features/vera/VeraPhoneCard";
 
 /**
  * Minha conta (Fase 10): o que é da PESSOA, não da empresa — dados de acesso, papel nesta conta,
@@ -61,6 +62,8 @@ export default function MyProfilePage() {
             <ThemeToggle />
           </CardBody>
         </Card>
+
+        <VeraPhoneCard />
 
         <Card data-testid="profile-security">
           <CardHeader><p className="text-sm font-semibold text-foreground">Senha e notificações</p></CardHeader>

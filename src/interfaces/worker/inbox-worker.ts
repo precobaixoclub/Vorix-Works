@@ -97,7 +97,7 @@ import { PostgresPipelineRepository, PostgresPipelineStageRepository } from "../
 import { PostgresProductRepository } from "../../infrastructure/storage/postgres/postgres-product-repository.js";
 import { PostgresWhatsappApprovalRepository } from "../../infrastructure/storage/postgres/postgres-whatsapp-approval-repository.js";
 import { canonicalApprovalPhone, captureApprovalReply, deliverToApprover, isApprovalEcho } from "../../application/approvals/whatsapp-approval-service.js";
-import { isReplyToVera, routeInboundToVera, type VeraInboundEvent } from "../../application/vera/vera-inbound-gate.js";
+import { isReplyToVera, routeInboundToVera, veraOwnsAmbiguousReply, type VeraInboundEvent } from "../../application/vera/vera-inbound-gate.js";
 import { PostgresVeraRepository } from "../../infrastructure/vera/postgres-vera-repository.js";
 import { isVeraActive, loadVeraConfig } from "../api/config/vera-config.js";
 import { PostgresSalesCatalogRepository, PostgresDealItemRepository, PostgresSalesConfigRepository, PostgresCommercialApprovalRepository } from "../../infrastructure/storage/postgres/postgres-sales-engine-repositories.js";
@@ -511,7 +511,7 @@ async function main(): Promise<void> {
   const veraRepository = isVeraActive(veraConfig) && repositories.pool ? new PostgresVeraRepository(repositories.pool) : undefined;
   const veraEvent = (event: Extract<NormalizedInboxEvent, { type: "message.inbound" }>): VeraInboundEvent => ({
     connectionId: event.connectionId, externalMessageId: event.externalMessageId, chatId: event.chatId, isGroup: event.isGroup, fromMe: event.fromMe, messageType: event.messageType,
-    ...(event.chatPhoneE164 ? { chatPhoneE164: event.chatPhoneE164 } : {}), ...(event.chatPn ? { chatPn: event.chatPn } : {}),
+    ...(event.chatPhoneE164 ? { chatPhoneE164: event.chatPhoneE164 } : {}), ...(event.chatPn ? { chatPn: event.chatPn } : {}), ...(event.chatLid ? { chatLid: event.chatLid } : {}),
     ...(event.body ? { body: event.body } : {}), ...(event.caption ? { caption: event.caption } : {}), ...(event.fileName ? { fileName: event.fileName } : {}),
     ...(event.mimeType ? { mimeType: event.mimeType } : {}), ...(event.mediaUrl ? { mediaUrl: event.mediaUrl } : {}), ...(event.mediaDirectPath ? { mediaDirectPath: event.mediaDirectPath } : {}),
     ...(event.mediaKey ? { mediaKey: event.mediaKey } : {}), ...(event.fileSha256 ? { fileSha256: event.fileSha256 } : {}), ...(event.fileEncSha256 ? { fileEncSha256: event.fileEncSha256 } : {}),
@@ -520,7 +520,7 @@ async function main(): Promise<void> {
   });
   const routeToVera = async (event: Extract<NormalizedInboxEvent, { type: "message.inbound" }>): Promise<boolean> => {
     if (!veraRepository) return false;
-    const routed = await routeInboundToVera({ repository: veraRepository, connectionIds: veraConfig.connectionIds }, veraEvent(event))
+    const routed = await routeInboundToVera({ repository: veraRepository, connectionIds: veraConfig.connectionIds, allowedPhones: veraConfig.allowedPhones, allowedUsers: veraConfig.allowedUsers }, veraEvent(event))
       .catch((error) => { console.error("[inbox-worker] falha ao entregar mensagem à Vera:", error instanceof Error ? error.message : error); return { handled: false, reason: "error" }; });
     return routed.handled;
   };
@@ -880,7 +880,13 @@ async function main(): Promise<void> {
         .catch((error) => { console.error("[inbox-worker] falha ao checar eco de aprovação:", error instanceof Error ? error.message : error); return false; });
       if (echo) return;
     }
-    if (approvalRepository && !event.isGroup && !event.fromMe && event.body) {
+    // "sim", "ok", "pode seguir" de um usuário da Vera são ambíguos: ficam com a Vera e nunca aprovam outra peça. "1"/"2",
+    // código do pedido e "Responder" na mensagem do pedido continuam sendo aprovação, exatamente como antes.
+    const ambiguousForVera = Boolean(veraRepository && approvalRepository && event.body) && await veraOwnsAmbiguousReply({
+      repository: veraRepository!, connectionIds: veraConfig.connectionIds, allowedPhones: veraConfig.allowedPhones, allowedUsers: veraConfig.allowedUsers,
+      isApprovalQuote: async (connectionId, quoted) => Boolean(await approvalRepository!.requestForOutbound(connectionId, quoted)),
+    }, veraEvent(event)).catch(() => false);
+    if (approvalRepository && !event.isGroup && !event.fromMe && event.body && !ambiguousForVera) {
       const fromPhone = event.chatPhoneE164 ?? event.chatPn ?? event.chatId;
       const capture = await captureApprovalReply(approvalRepository, { connectionId: event.connectionId, fromPhone, text: event.body, isGroup: event.isGroup, fromMe: event.fromMe, ...(event.quotedExternalMessageId ? { quotedExternalMessageId: event.quotedExternalMessageId } : {}) })
         .catch((error) => { console.error("[inbox-worker] falha ao ler resposta de aprovação:", error instanceof Error ? error.message : error); return { handled: false as const, reply: undefined }; });

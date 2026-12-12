@@ -23,7 +23,7 @@ export class InMemoryEditorialIdeaRepository implements EditorialIdeaRepositoryP
     for (const content of input.ideas) {
       if (existing.has(content.externalId)) continue;
       const id = `edi-${randomUUID()}`;
-      this.ideas.set(id, { ...content, id, tenantId: input.tenantId, workspaceId: input.workspaceId, status: "available", statusChangedAt: timestamp, createdAt: timestamp, updatedAt: timestamp });
+      this.ideas.set(id, { ...content, id, tenantId: input.tenantId, workspaceId: input.workspaceId, status: input.status ?? "available", statusChangedAt: timestamp, createdAt: timestamp, updatedAt: timestamp });
       existing.add(content.externalId);
       created += 1;
     }

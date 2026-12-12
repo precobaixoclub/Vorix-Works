@@ -43,9 +43,30 @@ export type VeraMarketingDeps = {
   production: { workspaces: "all" | readonly string[]; maxPerDay: number };
   idGenerator: () => string;
   defaultTimezone: string;
+  /**
+   * HOMOLOGAÇÃO (12/12/2026): ideias e materiais da Biblioteca criados pela Vera nascem ARQUIVADOS e marcados — os motores
+   * só selecionam ideia "available" e material "active", então nunca entram numa produção. A Vera só altera registros da
+   * própria homologação e não grava no Perfil da Marca (que os motores leem).
+   */
+  homologation?: boolean;
 };
 
 type Tool = VeraToolDefinition<VeraMarketingDeps>;
+
+export const HOMOLOGATION_TITLE_PREFIX = "[HOMOLOGAÇÃO]";
+export const HOMOLOGATION_TAG = "homologacao-vera";
+
+function homologationTitle(deps: VeraMarketingDeps, title: string): string {
+  if (!deps.homologation || title.startsWith(HOMOLOGATION_TITLE_PREFIX)) return title;
+  return `${HOMOLOGATION_TITLE_PREFIX} ${title}`.slice(0, 160);
+}
+
+/** Na homologação, só registros criados nela podem ser alterados (os reais podem estar no rodízio do piloto). */
+function guardHomologationIdea(deps: VeraMarketingDeps, idea: EditorialIdea) {
+  if (deps.homologation && !idea.title.startsWith(HOMOLOGATION_TITLE_PREFIX)) {
+    throw new VeraToolError("capability_unavailable", `Nesta fase de homologação a Vera não altera ideias reais do Bolsão ("${idea.title}" pode estar no rodízio do piloto). Ela pode consultar esta ideia ou criar uma ideia de homologação complementar. Explique isso ao cliente.`);
+  }
+}
 
 // ------------------------------------------------------------------------------------------------ utilidades
 
@@ -217,10 +238,14 @@ async function registerLibraryAsset(deps: VeraMarketingDeps, scope: VeraToolScop
   if (!deps.assets) return undefined;
   const library = await ensureLibrary(deps, scope);
   const objectKey = new URL(url, "http://local").pathname.replace(/^\/+/, "").replace(/^uploads\//, "");
-  const existing = (await deps.assets.listAssets(library.id)).find((asset) => asset.status === "active" && (asset.tags.includes(`vera-material:${material.id}`)));
+  const existing = (await deps.assets.listAssets(library.id)).find((asset) => (asset.status === "active" || (deps.homologation && asset.tags.includes(HOMOLOGATION_TAG))) && (asset.tags.includes(`vera-material:${material.id}`)));
   if (existing) return existing;
   return deps.assets.registerAsset({
-    libraryId: library.id, kind: input.kind, name: input.name.slice(0, 200), tags: [...new Set([...input.tags, `vera-material:${material.id}`])],
+    libraryId: library.id, kind: input.kind,
+    name: (deps.homologation ? `${HOMOLOGATION_TITLE_PREFIX} ${input.name}` : input.name).slice(0, 200),
+    tags: [...new Set([...input.tags, `vera-material:${material.id}`, ...(deps.homologation ? [HOMOLOGATION_TAG] : [])])],
+    // Homologação: nasce arquivado — os motores só leem material "active" da Biblioteca.
+    ...(deps.homologation ? { status: "archived" as const } : {}),
     storageRef: { provider: "object_storage", objectKey: objectKey || `${scope.tenantId}/${scope.workspaceId}/vera/${material.id}`, metadata: { url, source: "vera-whatsapp", sha256: material.sha256 ?? "" } },
     ...(input.materialType ? { materialType: input.materialType } : {}),
     ...(input.aiInstructions ? { aiInstructions: input.aiInstructions.slice(0, 2_000) } : {}),
@@ -358,7 +383,8 @@ const createIdea: Tool = {
     const materials = args.materialIds ? await loadMaterials(deps, turn, args.materialIds as string[]) : [];
     assertSameCompany(materials, scope, args.usarEmOutraEmpresa as boolean | undefined);
     const externalId = nextManualExternalId(existing.map((idea) => idea.externalId).filter((id) => id.startsWith(`${MANUAL_EXTERNAL_ID_PREFIX}-`)));
-    const placed = await placeMaterialsInIdea(deps, turn, scope, { title: String(args.titulo), externalId }, materials, (args.usoDosVideos as "material_da_peca" | "referencia_de_estilo" | undefined) ?? "material_da_peca");
+    const title = homologationTitle(deps, String(args.titulo));
+    const placed = await placeMaterialsInIdea(deps, turn, scope, { title, externalId }, materials, (args.usoDosVideos as "material_da_peca" | "referencia_de_estilo" | undefined) ?? "material_da_peca");
     const transcripts = materials.filter((material) => material.kind === "audio" && material.analysis?.transcript).map((material) => material.analysis!.transcript!.slice(0, 600));
     const creativePrompt = [
       args.produtoOuServico ? `Produto/serviço em foco: ${args.produtoOuServico}.` : "",
@@ -379,7 +405,7 @@ const createIdea: Tool = {
     let content: EditorialIdeaContent;
     try {
       content = parseManualEditorialIdea({
-        title: args.titulo, format: args.formato, category: args.categoria, commercialObjective: args.objetivoComercial, targetAudience: args.publico,
+        title, format: args.formato, category: args.categoria, commercialObjective: args.objetivoComercial, targetAudience: args.publico,
         concept: args.contexto ?? args.mensagemPrincipal, keyMessage: args.mensagemPrincipal, approach: args.abordagem ?? "Ideia trazida pelo cliente (Vera, WhatsApp)",
         visualDirection: args.direcaoVisual, caption: args.legendaSugerida, cta: args.chamada, priority: args.prioridade ?? "normal",
         ...(args.telasCarrossel ? { carouselScript: args.telasCarrossel } : {}),
@@ -390,12 +416,12 @@ const createIdea: Tool = {
       throw new VeraToolError("invalid_idea", error instanceof Error ? error.message : String(error));
     }
     if (args.dataSugerida) content = { ...content, suggestedDate: String(args.dataSugerida) };
-    const { created } = await deps.ideas.importMany({ tenantId: scope.tenantId, workspaceId: scope.workspaceId, ideas: [content] });
+    const { created } = await deps.ideas.importMany({ tenantId: scope.tenantId, workspaceId: scope.workspaceId, ideas: [content], ...(deps.homologation ? { status: "archived" as const } : {}) });
     const idea = (await deps.ideas.listByWorkspace(scope.workspaceId)).find((item) => item.externalId === externalId);
     if (!created || !idea) throw new VeraToolError("idea_not_created", "O Bolsão não confirmou o cadastro.");
     await linkMaterials(deps, materials, scope, { type: "idea", id: idea.id, label: `${externalId} ${idea.title}` }, placed.urls, turn.now);
     await rememberEntity(deps, turn, scope, `Ideia "${idea.title}" (${externalId}) cadastrada no Bolsão da ${scope.access.workspaceName} em ${localLabel(turn.now.toISOString(), tzOf(scope, deps))}${materials.length ? ` com ${materials.length} material(is)` : ""}.`, "idea", idea.id);
-    return { ok: true, data: { confirmado: true, ideia: ideaSummary(idea, tzOf(scope, deps)), materiaisVinculados: materials.map((material) => material.id), videosNaBiblioteca: placed.libraryAssets, ...(placed.skipped.length ? { naoVinculados: placed.skipped } : {}) } };
+    return { ok: true, data: { confirmado: true, ideia: ideaSummary(idea, tzOf(scope, deps)), materiaisVinculados: materials.map((material) => material.id), videosNaBiblioteca: placed.libraryAssets, ...(placed.skipped.length ? { naoVinculados: placed.skipped } : {}), ...(deps.homologation ? { homologacao: "Registro de homologação: cadastrado ARQUIVADO e marcado [HOMOLOGAÇÃO]; não entra no rodízio de produção." } : {}) } };
   },
 };
 
@@ -457,12 +483,13 @@ const updateIdea: Tool = {
   async run({ turn, deps, args, scope: maybe }) {
     const scope = requireScope(maybe);
     const idea = await findIdea(deps, scope, String(args.ideia));
+    guardHomologationIdea(deps, idea);
     const brief: IdeaBrief = { version: 1, ...(idea.brief ?? {}) };
     if (args.fatosInformadosAdicionais) brief.mandatoryInfo = [...(brief.mandatoryInfo ?? []), ...(args.fatosInformadosAdicionais as string[])].slice(0, 20);
     if (args.restricoesAdicionais) brief.restrictions = [...(brief.restrictions ?? []), ...(args.restricoesAdicionais as string[])].slice(0, 20);
     const creativePrompt = [idea.creativePrompt ?? "", args.acrescentarAoContexto ? `Complemento do cliente (${localLabel(turn.now.toISOString(), tzOf(scope, deps))}): ${args.acrescentarAoContexto}` : ""].filter(Boolean).join("\n").slice(0, 3_500);
     const content = parseManualEditorialIdea({
-      title: args.titulo ?? idea.title, format: idea.format, category: idea.category, commercialObjective: args.objetivoComercial ?? idea.commercialObjective,
+      title: args.titulo ? homologationTitle(deps, String(args.titulo)) : idea.title, format: idea.format, category: idea.category, commercialObjective: args.objetivoComercial ?? idea.commercialObjective,
       targetAudience: args.publico ?? idea.targetAudience, concept: args.conceito ?? idea.concept, keyMessage: args.mensagemPrincipal ?? idea.keyMessage,
       approach: args.abordagem ?? idea.approach, visualDirection: args.direcaoVisual ?? idea.visualDirection, narrativeStructure: idea.narrativeStructure,
       caption: args.legenda ?? idea.caption, cta: args.chamada ?? idea.cta, priority: args.prioridade ?? idea.priority,
@@ -484,6 +511,7 @@ const attachMaterials: Tool = {
   async run({ turn, deps, args, scope: maybe }) {
     const scope = requireScope(maybe);
     const idea = await findIdea(deps, scope, String(args.ideia));
+    guardHomologationIdea(deps, idea);
     const materials = await loadMaterials(deps, turn, args.materialIds as string[]);
     assertSameCompany(materials, scope, args.usarEmOutraEmpresa as boolean | undefined);
     const placed = await placeMaterialsInIdea(deps, turn, scope, idea, materials, (args.usoDosVideos as "material_da_peca" | "referencia_de_estilo" | undefined) ?? "material_da_peca");
@@ -512,6 +540,7 @@ const archiveIdea: Tool = {
   async run({ turn, deps, args, scope: maybe }) {
     const scope = requireScope(maybe);
     const idea = await findIdea(deps, scope, String(args.ideia));
+    guardHomologationIdea(deps, idea);
     if (idea.status === "in_production") throw new VeraToolError("idea_in_production", "A ideia está em produção agora; não dá para arquivar.");
     const updated = await deps.ideas.update(scope.workspaceId, idea.id, { status: "archived" });
     if (!updated) throw new VeraToolError("idea_not_updated", "O Bolsão não confirmou o arquivamento.");
@@ -528,6 +557,7 @@ const deleteIdea: Tool = {
   async run({ turn, deps, args, scope: maybe }) {
     const scope = requireScope(maybe);
     const idea = await findIdea(deps, scope, String(args.ideia));
+    guardHomologationIdea(deps, idea);
     if (idea.status !== "available" && idea.status !== "archived") throw new VeraToolError("idea_has_history", `A ideia está "${EDITORIAL_IDEA_STATUS_LABEL[idea.status]}" e tem histórico de produção: arquive em vez de excluir.`);
     const deleted = await deps.ideas.delete(scope.workspaceId, idea.id);
     if (!deleted) throw new VeraToolError("idea_not_deleted", "O Bolsão não confirmou a exclusão.");
@@ -593,10 +623,10 @@ const searchLibrary: Tool = {
     const library = deps.assets ? await deps.assets.getLibraryByWorkspace(scope.workspaceId) : undefined;
     if (!library || !deps.assets) return { ok: true, data: { total: 0, materiais: [] } };
     const query = keywords(String(args.consulta ?? ""));
-    const assets = (await deps.assets.listAssets(library.id)).filter((asset) => asset.status === "active")
+    const assets = (await deps.assets.listAssets(library.id)).filter((asset) => asset.status === "active" || (deps.homologation && asset.tags.includes(HOMOLOGATION_TAG)))
       .filter((asset) => !query.length || query.some((word) => keywords(`${asset.name} ${asset.tags.join(" ")} ${asset.materialType ?? ""} ${asset.kind}`).includes(word)))
       .slice(0, Number(args.limite ?? 20));
-    return { ok: true, data: { total: assets.length, materiais: assets.map((asset) => ({ id: asset.id, nome: asset.name, tipo: asset.kind, tipoMaterial: asset.materialType, regraDeUso: asset.usageRule, prioridade: asset.usagePriority, tags: asset.tags })) } };
+    return { ok: true, data: { total: assets.length, materiais: assets.map((asset) => ({ id: asset.id, nome: asset.name, tipo: asset.kind, tipoMaterial: asset.materialType, regraDeUso: asset.usageRule, prioridade: asset.usagePriority, tags: asset.tags, ...(asset.tags.includes(HOMOLOGATION_TAG) ? { homologacao: true } : {}) })) } };
   },
 };
 
@@ -611,6 +641,7 @@ const updateLibraryAsset: Tool = {
     const library = await deps.assets.getLibraryByWorkspace(scope.workspaceId);
     const asset = await deps.assets.getAsset(String(args.assetId));
     if (!library || !asset || asset.libraryId !== library.id) throw new VeraToolError("asset_not_found", "Material não encontrado na Biblioteca desta empresa.");
+    if (deps.homologation && !asset.tags.includes(HOMOLOGATION_TAG)) throw new VeraToolError("capability_unavailable", "Nesta fase de homologação a Vera não altera materiais reais da Biblioteca (os motores usam esses materiais). Só os materiais guardados na homologação podem ser ajustados.");
     if (args.arquivar) {
       const archived = await deps.assets.archiveAsset(asset.id);
       return { ok: true, data: { confirmado: true, id: archived.id, status: archived.status } };
@@ -654,6 +685,7 @@ const addCompanyKnowledge: Tool = {
       await deps.repository.addMemory({ id: deps.idGenerator(), userId: turn.userId, tenantId: scope.tenantId, workspaceId: scope.workspaceId, kind: "note", text: `[${scope.access.workspaceName}, temporário até ${expiresAt.slice(0, 10)}] ${args.texto}`, importance: 2, expiresAt, createdAt: turn.now.toISOString() });
       return { ok: true, data: { confirmado: true, onde: "memória temporária da empresa (não altera o Perfil da Marca)", validoAte: expiresAt.slice(0, 10) } };
     }
+    if (deps.homologation) throw new VeraToolError("capability_unavailable", "Nesta fase de homologação a Vera não grava no Perfil da Marca (os motores criativos leem o perfil). Ofereça guardar como informação temporária (memória da empresa) e avise que o registro permanente fica para depois da homologação.");
     if (!deps.brand) throw new VeraToolError("brand_unavailable", "O Perfil da Marca não está disponível neste ambiente.");
     await deps.brand.addPermanent({ tenantId: scope.tenantId, workspaceId: scope.workspaceId, area: (args.area as "geral" | undefined) ?? "geral", text: String(args.texto), actorUserId: turn.userId });
     return { ok: true, data: { confirmado: true, onde: "Perfil da Marca", area: args.area ?? "geral" } };
@@ -774,9 +806,9 @@ const decideApproval: Tool = {
     let reason: string | undefined;
     if (args.decisao === "aprovar") {
       const { verifyAuthorizationQuote } = await import("../../../domain/vera/vera.model.js");
-      const verdict = verifyAuthorizationQuote({ action: "approve_publication", target: request.id, quote: args.autorizacao as string | undefined, userTexts: turn.userTexts, pendingConfirmation: turn.conversation.pendingConfirmation, now: turn.now });
+      const verdict = verifyAuthorizationQuote({ action: "approve_publication", target: request.id, quote: args.autorizacao as string | undefined, userTexts: turn.userTexts, pendingConfirmation: turn.conversation.pendingConfirmation, workspaceId: scope.workspaceId, now: turn.now });
       if (!verdict.ok) {
-        turn.pendingConfirmation = { action: "approve_publication", target: request.id, summary: `aprovar a peça ${request.code}`, askedAt: turn.now.toISOString() };
+        turn.pendingConfirmation = { action: "approve_publication", target: request.id, summary: `aprovar a peça ${request.code}`, askedAt: turn.now.toISOString(), workspaceId: scope.workspaceId };
         return { ok: false, code: "needs_confirmation", message: `Aprovação NÃO registrada (${verdict.reason}). Confirme com o usuário se ele aprova a peça ${request.code}.` };
       }
     } else {
@@ -904,7 +936,7 @@ const createPublication: Tool = {
       futureUtc(String(args.dataHoraLocal), tz, turn.now);
     } else {
       const { verifyAuthorizationQuote } = await import("../../../domain/vera/vera.model.js");
-      const verdict = verifyAuthorizationQuote({ action: "publish_now", target: `new:${[...(args.materialIds as string[])].sort().join(",")}`, quote: args.autorizacao as string | undefined, userTexts: turn.userTexts, pendingConfirmation: turn.conversation.pendingConfirmation, now: turn.now });
+      const verdict = verifyAuthorizationQuote({ action: "publish_now", target: `new:${[...(args.materialIds as string[])].sort().join(",")}`, quote: args.autorizacao as string | undefined, userTexts: turn.userTexts, pendingConfirmation: turn.conversation.pendingConfirmation, workspaceId: scope.workspaceId, now: turn.now });
       if (!verdict.ok) return { ok: false, code: "needs_confirmation", message: `Publicação imediata NÃO feita (${verdict.reason}). Confirme com o usuário que é para publicar agora.` };
     }
     const materials = await loadMaterials(deps, turn, args.materialIds as string[]);
@@ -1025,15 +1057,21 @@ const remember: Tool = {
 
 const recall: Tool = {
   name: "consultar_memoria", scope: "none", mutates: false,
-  description: "Procura na memória de longo prazo (ideias cadastradas, decisões, preferências, pendências, publicações mexidas), com datas.",
-  schema: z.object({ consulta: z.string().min(2).max(200), limite: z.number().int().min(1).max(30).optional() }),
+  description: "Procura na memória de longo prazo (ideias cadastradas, decisões, preferências, pendências, publicações mexidas), com datas. Por padrão só a empresa em contexto (mais as memórias gerais do cliente); empresa=\"todas\" só quando ele pedir uma visão geral.",
+  schema: z.object({ consulta: z.string().min(2).max(200), empresa: z.string().max(200).optional(), limite: z.number().int().min(1).max(30).optional() }),
   async run({ turn, deps, args }) {
     const query = keywords(String(args.consulta));
+    const everything = normalizeForMatch(String(args.empresa ?? "")) === "todas";
+    const resolved = args.empresa && !everything ? resolveCompany(turn.access, String(args.empresa), undefined) : undefined;
+    if (resolved && !resolved.ok) return { ok: false, code: resolved.code, message: resolved.message };
+    const target = resolved?.ok ? resolved.access.workspaceId : turn.activeWorkspaceId;
     const memories = await deps.repository.listMemories(turn.userId, { limit: 300, nowIso: turn.now.toISOString() });
     const allowed = new Set(turn.access.map((item) => item.workspaceId));
-    const ranked = memories.filter((memory) => !memory.workspaceId || allowed.has(memory.workspaceId))
+    const name = (workspaceId?: string) => turn.access.find((item) => item.workspaceId === workspaceId)?.workspaceName;
+    // Separação por empresa: memória de outra empresa não aparece numa conversa sobre esta.
+    const ranked = memories.filter((memory) => !memory.workspaceId || (everything ? allowed.has(memory.workspaceId) : memory.workspaceId === target))
       .map((memory) => ({ memory, score: scoreMemory(memory, query, turn.now) })).sort((a, b) => b.score - a.score).slice(0, Number(args.limite ?? 10));
-    return { ok: true, data: { memorias: ranked.map(({ memory }) => ({ id: memory.id, tipo: memory.kind, texto: memory.text, em: memory.createdAt, ...(memory.refType ? { registro: `${memory.refType}:${memory.refId}` } : {}) })) } };
+    return { ok: true, data: { empresa: everything ? "todas" : name(target) ?? "nenhuma em contexto (só memórias gerais)", memorias: ranked.map(({ memory }) => ({ id: memory.id, tipo: memory.kind, texto: memory.text, em: memory.createdAt, empresa: memory.workspaceId ? name(memory.workspaceId) ?? "outra" : "geral", ...(memory.refType ? { registro: `${memory.refType}:${memory.refId}` } : {}) })) } };
   },
 };
 

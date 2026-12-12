@@ -1,5 +1,5 @@
 import type { Pool } from "pg";
-import type { VeraActionRecord, VeraRepositoryPort, VeraUsageRecord, VeraUsageSummaryRow } from "../../application/vera/vera-ports.js";
+import type { VeraActionRecord, VeraOutboxItem, VeraRepositoryPort, VeraUsageRecord, VeraUsageSummaryRow } from "../../application/vera/vera-ports.js";
 import type {
   VeraConversation, VeraInbound, VeraMaterial, VeraMemory, VeraMessage, VeraPhoneLink, VeraProductionRequest, VeraTask,
 } from "../../domain/vera/vera.model.js";
@@ -11,7 +11,11 @@ const num = (value: unknown): number | undefined => (value === null || value ===
 const def = <T extends object>(value: T): T => Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined)) as T;
 
 function link(row: Row): VeraPhoneLink {
-  return def({ id: String(row.id), userId: String(row.user_id), phoneE164: String(row.phone_e164), phoneKey: String(row.phone_key), status: row.status as VeraPhoneLink["status"], codeHash: str(row.code_hash), codeExpiresAt: iso(row.code_expires_at), attempts: Number(row.attempts ?? 0), verifiedAt: iso(row.verified_at), revokedAt: iso(row.revoked_at), createdAt: iso(row.created_at)! });
+  return def({ id: String(row.id), userId: String(row.user_id), phoneE164: String(row.phone_e164), phoneKey: String(row.phone_key), status: row.status as VeraPhoneLink["status"], codeHash: str(row.code_hash), codeExpiresAt: iso(row.code_expires_at), attempts: Number(row.attempts ?? 0), verifiedAt: iso(row.verified_at), revokedAt: iso(row.revoked_at), lidKey: str(row.lid_key), createdAt: iso(row.created_at)! });
+}
+
+function outbox(row: Row): VeraOutboxItem {
+  return def({ id: String(row.id), conversationId: str(row.conversation_id), connectionId: String(row.connection_id), phoneKey: String(row.phone_key), dedupeKey: String(row.dedupe_key), body: String(row.body), status: row.status as VeraOutboxItem["status"], attempts: Number(row.attempts ?? 0), nextAttemptAt: iso(row.next_attempt_at)!, lastError: str(row.last_error), externalMessageId: str(row.external_message_id), createdAt: iso(row.created_at)! });
 }
 
 function conversation(row: Row): VeraConversation {
@@ -175,6 +179,41 @@ export class PostgresVeraRepository implements VeraRepositoryPort {
     return Number(rows[0]?.total ?? 0);
   }
 
+  async findVerifiedLinkByLid(lidKey: string) {
+    const { rows } = await this.pool.query(`select * from vera_phone_links where lid_key=$1 and status='verified' limit 1`, [lidKey]);
+    return rows[0] ? link(rows[0]) : undefined;
+  }
+  async attachLid(linkId: string, lidKey: string) {
+    // Um LID pertence a um único vínculo verificado: tira de qualquer outro antes (o WhatsApp pode reatribuir).
+    await this.pool.query(`update vera_phone_links set lid_key=null, updated_at=now() where lid_key=$1 and id<>$2`, [lidKey, linkId]);
+    await this.pool.query(`update vera_phone_links set lid_key=$2, updated_at=now() where id=$1 and status='verified' and lid_key is distinct from $2`, [linkId, lidKey]);
+  }
+
+  // ------------------------------------------------------------------------------------------ fila de envio
+  async enqueueOutbox(items: Parameters<VeraRepositoryPort["enqueueOutbox"]>[0]) {
+    for (const item of items) {
+      await this.pool.query(`insert into vera_outbox (id, conversation_id, connection_id, phone_key, dedupe_key, body) values ($1,$2,$3,$4,$5,$6) on conflict (dedupe_key) do nothing`,
+        [item.id, item.conversationId ?? null, item.connectionId, item.phoneKey, item.dedupeKey, item.body]);
+    }
+  }
+  async claimNextOutbox(nowIso: string) {
+    const { rows } = await this.pool.query(`update vera_outbox set status='sending', attempts=attempts+1, claimed_at=$1 where id = (
+        select o.id from vera_outbox o where o.status='pending' and o.next_attempt_at <= $1
+          and not exists (select 1 from vera_outbox p where p.connection_id=o.connection_id and p.phone_key=o.phone_key and p.status in ('pending','sending')
+            and (p.created_at < o.created_at or (p.created_at = o.created_at and p.dedupe_key < o.dedupe_key)))
+        order by o.created_at, o.dedupe_key limit 1 for update skip locked)
+      and status='pending' returning *`, [nowIso]);
+    return rows[0] ? outbox(rows[0]) : undefined;
+  }
+  async markOutbox(id: string, patch: Parameters<VeraRepositoryPort["markOutbox"]>[1]) {
+    await this.pool.query(`update vera_outbox set status=$2, last_error=coalesce($3, last_error), external_message_id=coalesce($4, external_message_id), next_attempt_at=coalesce($5::timestamptz, next_attempt_at), sent_at=case when $2='sent' then $6::timestamptz else sent_at end where id=$1`,
+      [id, patch.status, patch.error ?? null, patch.externalMessageId ?? null, patch.nextAttemptAt ?? null, patch.at]);
+  }
+  async expireStaleSending(beforeIso: string) {
+    const { rows } = await this.pool.query(`update vera_outbox set status='uncertain', last_error=coalesce(last_error, 'envio interrompido no meio: resultado desconhecido, não reenviado') where status='sending' and claimed_at < $1 returning *`, [beforeIso]);
+    return rows.map(outbox);
+  }
+
   // ------------------------------------------------------------------------------------------ ecos
   async recordOutbound(connectionId: string, externalMessageIds: readonly string[], conversationId: string) {
     for (const id of externalMessageIds) await this.pool.query(`insert into vera_outbound (connection_id, external_message_id, conversation_id) values ($1,$2,$3) on conflict do nothing`, [connectionId, id, conversationId]);
@@ -222,8 +261,14 @@ export class PostgresVeraRepository implements VeraRepositoryPort {
     return rows.map(material);
   }
   async deleteMaterialsBefore(beforeIso: string, limit: number) {
-    const { rows } = await this.pool.query(`update vera_materials set deleted_at=now() where id in (select id from vera_materials where deleted_at is null and status in ('pending','discarded') and received_at < $1 limit $2) returning id, storage_key`, [beforeIso, limit]);
-    return rows.map((row) => def({ id: String(row.id), storageKey: str(row.storage_key) }));
+    // Retenção: SÓ material temporário — nunca usado e sem vínculo (ideia, Biblioteca). O arquivo só é apagado se estiver na
+    // área temporária da Vera (vera-inbox/) e nenhum outro registro vivo apontar para ele. As cópias feitas para o Bolsão e a
+    // Biblioteca ficam em outra chave (<tenant>/<workspace>/vera/…) e nunca entram aqui.
+    const { rows } = await this.pool.query(`update vera_materials m set deleted_at=now() where m.id in (
+        select id from vera_materials where deleted_at is null and status in ('pending','discarded') and links = '[]'::jsonb and received_at < $1 limit $2)
+      returning m.id, m.storage_key,
+        (m.storage_key like 'vera-inbox/%' and not exists (select 1 from vera_materials o where o.storage_key=m.storage_key and o.id<>m.id and o.deleted_at is null)) as removable`, [beforeIso, limit]);
+    return rows.map((row) => def({ id: String(row.id), storageKey: row.removable === true ? str(row.storage_key) : undefined }));
   }
 
   // ------------------------------------------------------------------------------------------ memória
@@ -274,12 +319,12 @@ export class PostgresVeraRepository implements VeraRepositoryPort {
 
   // ------------------------------------------------------------------------------------------ consumo
   async recordUsage(input: VeraUsageRecord) {
-    await this.pool.query(`insert into vera_usage (id, conversation_id, turn_id, user_id, tenant_id, workspace_id, operation, provider, model, input_tokens, cached_input_tokens, output_tokens, reasoning_tokens, audio_seconds, equivalent_usd, equivalent_basis, charged_usd, charge_kind, latency_ms, tools, outcome)
-      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)`,
-    [input.id, input.conversationId ?? null, input.turnId ?? null, input.userId ?? null, input.tenantId ?? null, input.workspaceId ?? null, input.operation, input.provider, input.model ?? null, input.inputTokens ?? null, input.cachedInputTokens ?? null, input.outputTokens ?? null, input.reasoningTokens ?? null, input.audioSeconds ?? null, input.equivalentUsd ?? null, input.equivalentBasis ?? null, input.chargedUsd ?? null, input.chargeKind, input.latencyMs ?? null, input.tools ?? [], input.outcome ?? null]);
+    await this.pool.query(`insert into vera_usage (id, conversation_id, turn_id, user_id, tenant_id, workspace_id, operation, provider, model, input_tokens, cached_input_tokens, output_tokens, reasoning_tokens, audio_seconds, equivalent_usd, equivalent_basis, charged_usd, charge_kind, latency_ms, tools, outcome, reasoning_effort, image_inputs)
+      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)`,
+    [input.id, input.conversationId ?? null, input.turnId ?? null, input.userId ?? null, input.tenantId ?? null, input.workspaceId ?? null, input.operation, input.provider, input.model ?? null, input.inputTokens ?? null, input.cachedInputTokens ?? null, input.outputTokens ?? null, input.reasoningTokens ?? null, input.audioSeconds ?? null, input.equivalentUsd ?? null, input.equivalentBasis ?? null, input.chargedUsd ?? null, input.chargeKind, input.latencyMs ?? null, input.tools ?? [], input.outcome ?? null, input.reasoningEffort ?? null, input.imageInputs ?? null]);
   }
-  async spentSince(filter: { tenantId?: string; userId?: string; sinceIso: string }) {
-    const { rows } = await this.pool.query(`select coalesce(sum(equivalent_usd),0)::float as usd, count(distinct turn_id) filter (where operation='turno')::int as turns from vera_usage where created_at >= $1 and ($2::text is null or tenant_id=$2) and ($3::text is null or user_id=$3)`, [filter.sinceIso, filter.tenantId ?? null, filter.userId ?? null]);
+  async spentSince(filter: { tenantId?: string; userId?: string; workspaceId?: string; sinceIso: string }) {
+    const { rows } = await this.pool.query(`select coalesce(sum(equivalent_usd),0)::float as usd, count(distinct turn_id) filter (where operation='turno')::int as turns from vera_usage where created_at >= $1 and ($2::text is null or tenant_id=$2) and ($3::text is null or user_id=$3) and ($4::text is null or workspace_id=$4)`, [filter.sinceIso, filter.tenantId ?? null, filter.userId ?? null, filter.workspaceId ?? null]);
     return { equivalentUsd: Number(rows[0]?.usd ?? 0), turns: Number(rows[0]?.turns ?? 0) };
   }
   async usageSummary(filter: { sinceIso: string; untilIso: string; tenantId?: string }): Promise<VeraUsageSummaryRow[]> {

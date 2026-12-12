@@ -89,11 +89,41 @@ export function buildVeraService(input: {
     },
     config: {
       connectionIds: input.config.connectionIds,
+      mode: input.config.mode,
+      allowedPhones: input.config.allowedPhones,
+      allowedUsers: input.config.allowedUsers,
       dailyUsdPerUser: input.config.dailyUsdPerUser,
+      dailyUsdPerWorkspace: input.config.dailyUsdPerWorkspace,
+      dailyUsdPlatform: input.config.dailyUsdPlatform,
+      ...(input.config.totalUsd !== undefined ? { totalUsd: input.config.totalUsd } : {}),
       maxTurnsPerHour: input.config.maxTurnsPerHour,
       materialRetentionDays: input.config.materialRetentionDays,
       ...(input.defaultTimezone ? { defaultTimezone: input.defaultTimezone } : {}),
     },
+    globalBudget: (spent) => checkGlobalOpenAiBudget(pool, spent),
     ...(input.log ? { log: input.log } : {}),
   });
+}
+
+/**
+ * Limites financeiros GLOBAIS já existentes (painel do Motor Criativo, editorial_ai_settings): a chave oficial precisa
+ * estar ativa e o gasto dos motores (editorial_ai_spend, mesma conta das janelas do piloto) + o da Vera não pode passar
+ * dos tetos de dia, de mês e de mês da OpenAI. SÓ LEITURA: nada é lançado no orçamento dos motores.
+ */
+export async function checkGlobalOpenAiBudget(pool: Pick<Pool, "query">, spent: { veraUsdToday: number; veraUsdMonth: number }): Promise<{ ok: boolean; reason?: string }> {
+  const { rows: [settings] } = await pool.query(`select key_status, limit_day_usd, limit_month_usd, limit_month_openai_usd from editorial_ai_settings where id='default'`);
+  if (!settings) return { ok: false, reason: "configuração de limites da IA não encontrada" };
+  if (settings.key_status !== "active") return { ok: false, reason: `chave da OpenAI no painel com estado "${settings.key_status}"` };
+  const { rows: [engine] } = await pool.query(`select
+      coalesce(sum(case when created_at >= date_trunc('day', now()) then (case when status='reserved' then estimate_usd else coalesce(cost_usd, estimate_usd) end) end), 0)::float as day,
+      coalesce(sum(case when status='reserved' then estimate_usd else coalesce(cost_usd, estimate_usd) end), 0)::float as month,
+      coalesce(sum(case when provider in ('codex','openai_images') then (case when status='reserved' then estimate_usd else coalesce(cost_usd, estimate_usd) end) end), 0)::float as month_openai
+    from editorial_ai_spend where created_at >= date_trunc('month', now())`);
+  const day = Number(engine?.day ?? 0) + spent.veraUsdToday;
+  const month = Number(engine?.month ?? 0) + spent.veraUsdMonth;
+  const monthOpenai = Number(engine?.month_openai ?? 0) + spent.veraUsdMonth;
+  if (day >= Number(settings.limit_day_usd)) return { ok: false, reason: `teto diário global (US$ ${Number(settings.limit_day_usd).toFixed(2)}): motores + Vera = US$ ${day.toFixed(4)}` };
+  if (month >= Number(settings.limit_month_usd)) return { ok: false, reason: `teto mensal global (US$ ${Number(settings.limit_month_usd).toFixed(2)}): motores + Vera = US$ ${month.toFixed(4)}` };
+  if (settings.limit_month_openai_usd !== undefined && settings.limit_month_openai_usd !== null && monthOpenai >= Number(settings.limit_month_openai_usd)) return { ok: false, reason: `teto mensal da OpenAI (US$ ${Number(settings.limit_month_openai_usd).toFixed(2)}): motores + Vera = US$ ${monthOpenai.toFixed(4)}` };
+  return { ok: true };
 }

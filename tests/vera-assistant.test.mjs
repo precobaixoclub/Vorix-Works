@@ -16,7 +16,9 @@ import { ScriptedVeraModel } from "../dist/infrastructure/vera/scripted-vera-mod
 import { OpenAiResponsesVeraModel } from "../dist/infrastructure/vera/openai-responses-vera-model.js";
 import { VeraService } from "../dist/application/vera/vera-service.js";
 import { buildVeraIdentity } from "../dist/application/vera/vera-identity.js";
-import { isReplyToVera } from "../dist/application/vera/vera-inbound-gate.js";
+import { isExplicitApprovalReply, isReplyToVera, veraOwnsAmbiguousReply } from "../dist/application/vera/vera-inbound-gate.js";
+import { isUncertainSendError } from "../dist/application/vera/vera-service.js";
+import { checkGlobalOpenAiBudget } from "../dist/infrastructure/vera/build-vera.js";
 import { resolveCompany } from "../dist/application/vera/vera-tools.js";
 import { loadVeraConfig, isVeraActive } from "../dist/interfaces/api/config/vera-config.js";
 import {
@@ -134,8 +136,13 @@ async function makeEnv(name, options = {}) {
   const media = new Map();
   const transcripts = new Map();
   const sent = [];
+  const sendFailures = [];
   const messaging = {
-    async sendText({ to, body }) { const externalMessageId = `${prefix}-out-${++counter}`; sent.push({ to, body, externalMessageId }); return { externalMessageId }; },
+    async sendText({ to, body }) {
+      const failure = sendFailures.shift();
+      if (failure) throw new Error(failure);
+      const externalMessageId = `${prefix}-out-${++counter}`; sent.push({ to, body, externalMessageId }); return { externalMessageId };
+    },
     async downloadMedia({ ref }) { return media.get(ref.url); },
   };
   const mediaTools = {
@@ -149,7 +156,7 @@ async function makeEnv(name, options = {}) {
   });
 
   const env = {
-    prefix, tenantId, ws1, ws2, foreign, user, repository, ideas, assets, approvals, storage, posts, origins, brandNotes, media, transcripts, sent,
+    prefix, tenantId, ws1, ws2, foreign, user, repository, ideas, assets, approvals, storage, posts, origins, brandNotes, media, transcripts, sent, sendFailures,
     offsetMs: 0, steps: [], turnRequests: [], phone: `55119${String(seq).padStart(8, "0")}`, conversationId: undefined,
     clock: () => new Date(Date.now() + env.offsetMs),
   };
@@ -161,7 +168,7 @@ async function makeEnv(name, options = {}) {
     if (!step) return { text: "Certo." };
     return typeof step === "function" ? step(request) : step;
   });
-  env.makeService = (model = env.model) => new VeraService({
+  env.makeService = (model = env.model, extraConfig = {}) => new VeraService({
     repository, model, visionModel, media: mediaTools, messaging, identity: env.identity, storage,
     marketing: {
       ideas, assets, approvals, posts,
@@ -170,8 +177,9 @@ async function makeEnv(name, options = {}) {
       publicationOrigin: async ({ postId }) => origins.get(postId),
       production: { workspaces: options.productionWorkspaces ?? "all", maxPerDay: 6 },
     },
-    config: { connectionIds: [CONNECTION], debounceMs: 4_000, mediaWaitMs: 20_000, priceTable: { "scripted-test": [8, 0.4, 40] }, ...(options.config ?? {}) },
+    config: { connectionIds: [CONNECTION], debounceMs: 4_000, mediaWaitMs: 20_000, priceTable: { "scripted-test": [8, 0.4, 40] }, ...(options.config ?? {}), ...extraConfig },
     idGenerator: ids, now: env.clock, log: () => undefined, instanceId: `${prefix}-instance`,
+    ...(options.globalBudget ? { globalBudget: options.globalBudget } : {}),
   });
   env.service = env.makeService();
 
@@ -194,7 +202,8 @@ async function makeEnv(name, options = {}) {
   };
   env.lastReply = () => sent.at(-1)?.body;
   env.ideasOf = async (workspace = ws1) => (await ideas.listByWorkspace(workspace.id));
-  env.actions = async (tool) => (await db.pool.query("select * from vera_actions where user_id=$1 and ($2::text is null or tool=$2) order by created_at", [user.id, tool ?? null])).rows;
+  // "turno_concluido" é a métrica de tempo de cada turno (não é ação de ferramenta).
+  env.actions = async (tool) => (await db.pool.query("select * from vera_actions where user_id=$1 and ($2::text is null or tool=$2) and ($2::text is not null or tool <> 'turno_concluido') order by created_at", [user.id, tool ?? null])).rows;
 
   if (options.link !== false) {
     const { code } = await env.service.createPhoneLink({ userId: user.id, phone: `+${env.phone}` });
@@ -278,8 +287,16 @@ describe("regras puras da Vera", () => {
     const off = loadVeraConfig({});
     assert.equal(off.enabled, false);
     assert.equal(isVeraActive(off), false);
-    const on = loadVeraConfig({ VERA_ENABLED: "true", VERA_CONNECTION_IDS: "conn-1", VERA_MODEL: "gpt-6.2-astra" });
+    // Homologação é o padrão e exige a lista de telefones: sem ela, a Vera não atende ninguém.
+    assert.equal(loadVeraConfig({ VERA_ENABLED: "true", VERA_CONNECTION_IDS: "conn-1" }).mode, "homologation");
+    assert.equal(isVeraActive(loadVeraConfig({ VERA_ENABLED: "true", VERA_CONNECTION_IDS: "conn-1" })), false, "homologação sem telefone permitido = desligada");
+    const on = loadVeraConfig({ VERA_ENABLED: "true", VERA_CONNECTION_IDS: "conn-1", VERA_MODEL: "gpt-6.2-astra", VERA_ALLOWED_PHONES: "+55 (11) 99999-0000", VERA_TOTAL_USD: "1.95" });
     assert.equal(isVeraActive(on), true);
+    assert.deepEqual(on.allowedPhones, ["5511999990000"]);
+    assert.equal(on.totalUsd, 1.95);
+    assert.equal(on.openaiApiKey, undefined, "sem chave explícita da Vera: vale a chave oficial do cofre");
+    assert.equal(loadVeraConfig({ OPENAI_API_KEY: "sk-outra" }).openaiApiKey, undefined, "nunca pega uma chave genérica do ambiente");
+    assert.equal(isVeraActive(loadVeraConfig({ VERA_ENABLED: "true", VERA_CONNECTION_IDS: "conn-1", VERA_MODE: "operation" })), true);
     assert.equal(on.model, "gpt-6.2-astra");
     assert.equal(loadVeraConfig({ VERA_ENABLED: "true" }).connectionIds.length, 0);
     assert.equal(isVeraActive(loadVeraConfig({ VERA_ENABLED: "true" })), false, "sem número central = não atende nada");
@@ -986,5 +1003,328 @@ describe("garantias adicionais", () => {
     env.offsetMs = 3 * 86_400_000;
     assert.ok(await env.service.purgeExpiredMaterials() >= 1);
     assert.equal([...env.storage.objects.keys()].filter((key) => key.startsWith(`vera-inbox/${env.user.id}/`)).length, 0);
+  });
+});
+
+// ================================================================================================ homologação (12/12/2026)
+
+const PILOT_ASSETS_SQL = "select a.id from assets a join asset_libraries l on l.id=a.library_id where l.workspace_id=$1 and a.status='active'";
+const shaKey = async (userId, content) => `vera-inbox/${userId}/${(await import("node:crypto")).createHash("sha256").update(content).digest("hex").slice(0, 32)}.jpg`;
+
+describe("homologação da Vera (12/12/2026)", () => {
+  test("modo homologação: capacidades desligadas fora do prompt, recusadas se chamadas, e aviso no prompt fixo", async () => {
+    const env = await makeEnv("homolog-tools", { config: { mode: "homologation" } });
+    const names = env.service.tools().map((tool) => tool.name);
+    for (const blocked of ["pedir_producao", "ver_andamento_da_producao", "decidir_aprovacao", "criar_publicacao", "reagendar_publicacao", "cancelar_publicacao", "publicar_agora", "programar_apos_aprovacao"]) {
+      assert.equal(names.includes(blocked), false, `${blocked} não pode ser oferecida`);
+    }
+    for (const kept of ["cadastrar_ideia", "atualizar_ideia", "guardar_na_biblioteca", "ver_perfil_da_empresa", "listar_aprovacoes_pendentes", "lembrar"]) assert.ok(names.includes(kept), kept);
+    assert.match(env.service.prompt(), /Fase atual: homologação/);
+    const idea = await seedIdea(env, { title: "Promo de cappuccino", format: "single_image" });
+    await env.say("produz a ideia do cappuccino e publica amanhã às 9h");
+    env.script({ tools: [{ name: "pedir_producao", arguments: { empresa: "Café Aurora", ideia: idea.externalId } }] }, (req) => {
+      assert.equal(lastTool(req, "pedir_producao").code, "capability_unavailable");
+      return { text: "Pedir produção ainda não está liberado por aqui nesta fase. A ideia segue no Bolsão." };
+    });
+    assert.equal(await env.turn(), "processed");
+    assert.equal(env.turnRequests[0].tools.some((tool) => tool.name === "pedir_producao"), false);
+    assert.match(env.turnRequests[0].system, /AINDA NÃO ESTÃO DISPONÍVEIS/);
+    assert.equal((await db.pool.query("select count(*)::int as n from production_requests where workspace_id=$1", [env.ws1.id])).rows[0].n, 0);
+    assert.equal(env.posts.calls.length, 0, "nenhuma publicação tocada");
+    assert.equal((await env.actions("pedir_producao"))[0].status, "denied");
+  });
+
+  test("registros de homologação nascem arquivados e marcados; ideias e materiais reais não são alterados", async () => {
+    const env = await makeEnv("homolog-records", { config: { mode: "homologation" } });
+    await env.say("vamos falar do Café Aurora");
+    env.script({ tools: [{ name: "definir_empresa_em_contexto", arguments: { empresa: "Café Aurora" } }] }, { text: "Combinado." });
+    await env.turn();
+    await env.file("image", "foto-vitrine", { caption: "vitrine nova" });
+    await env.say("guarda essa foto na biblioteca como oficial e cria uma ideia de post da vitrine nova");
+    env.script(
+      (req) => ({ tools: [
+        { name: "guardar_na_biblioteca", arguments: { materialIds: turnMaterials(req), finalidade: "oficial" } },
+        { name: "cadastrar_ideia", arguments: { titulo: "Vitrine nova", formato: "single_image", objetivoComercial: "Trazer gente para a loja", materialIds: turnMaterials(req) } },
+      ] }),
+      (req) => { assert.equal(lastTool(req, "guardar_na_biblioteca").ok, true); assert.match(lastTool(req, "cadastrar_ideia").data.homologacao, /ARQUIVADO/); return { text: "Guardei a foto e cadastrei a ideia." }; },
+    );
+    await env.turn();
+    const created = (await env.ideasOf()).find((idea) => idea.title.includes("Vitrine nova"));
+    assert.equal(created.status, "archived");
+    assert.match(created.title, /^\[HOMOLOGAÇÃO\] Vitrine nova/);
+    assert.equal((await env.ideasOf()).filter((idea) => idea.status === "available").length, 0, "nada disponível para o rodízio do piloto");
+    const library = await env.assets.getLibraryByWorkspace(env.ws1.id);
+    const assets = await env.assets.listAssets(library.id);
+    assert.ok(assets.length >= 1);
+    for (const asset of assets) {
+      assert.equal(asset.status, "archived");
+      assert.ok(asset.tags.includes("homologacao-vera"));
+      assert.match(asset.name, /^\[HOMOLOGAÇÃO\]/);
+    }
+    assert.equal((await db.pool.query(PILOT_ASSETS_SQL, [env.ws1.id])).rows.length, 0, "a consulta da Biblioteca do piloto não vê nada");
+
+    // Ideia REAL do Bolsão: só consulta.
+    const real = await seedIdea(env, { title: "Pauta real do piloto", format: "single_image" });
+    await env.say("muda o título da pauta real para Pauta nova");
+    env.script({ tools: [{ name: "atualizar_ideia", arguments: { ideia: real.externalId, titulo: "Pauta nova" } }] }, (req) => {
+      assert.equal(lastTool(req, "atualizar_ideia").code, "capability_unavailable");
+      return { text: "Nesta fase eu só consulto as ideias reais do Bolsão." };
+    });
+    await env.turn();
+    const untouched = await env.ideas.get(env.ws1.id, real.id);
+    assert.equal(untouched.title, "Pauta real do piloto");
+    assert.equal(untouched.updatedAt, real.updatedAt);
+
+    // Ideia da homologação: complementa normalmente e continua marcada e arquivada.
+    await env.say("na ideia da vitrine, acrescenta que é só aos sábados");
+    env.script({ tools: [{ name: "atualizar_ideia", arguments: { ideia: created.externalId, titulo: "Vitrine nova de sábado", acrescentarAoContexto: "Vale só aos sábados" } }] }, { text: "Complementei a ideia." });
+    await env.turn();
+    const updated = await env.ideas.get(env.ws1.id, created.id);
+    assert.match(updated.title, /^\[HOMOLOGAÇÃO\] Vitrine nova de sábado$/);
+    assert.equal(updated.status, "archived");
+    assert.match(updated.creativePrompt, /Vale só aos sábados/);
+
+    // Perfil da Marca (lido pelos motores): não grava na homologação; temporária vai para a memória.
+    await env.say("registra no perfil que agora abrimos aos domingos");
+    env.script({ tools: [{ name: "registrar_informacao_da_empresa", arguments: { texto: "Agora abrimos aos domingos", tipo: "permanente" } }] }, (req) => {
+      assert.equal(lastTool(req).code, "capability_unavailable");
+      return { text: "Ainda não gravo no Perfil da Marca nesta fase." };
+    });
+    await env.turn();
+    assert.equal(env.brandNotes.length, 0);
+  });
+
+  test("homologação: só telefones permitidos falam com a Vera (vínculo e mensagens)", async () => {
+    const env = await makeEnv("homolog-phones");
+    const message = (id) => ({ connectionId: CONNECTION, externalMessageId: `${env.prefix}-${id}`, chatId: `${env.phone}@s.whatsapp.net`, chatPhoneE164: `+${env.phone}`, isGroup: false, fromMe: false, messageType: "text", body: "oi", occurredAt: new Date().toISOString() });
+    const restricted = env.makeService(env.model, { mode: "homologation", allowedPhones: ["5511900000000"] });
+    assert.deepEqual(await restricted.ingest(message("a")), { handled: false, reason: "not_allowed" }, "vinculado mas fora da lista: segue o fluxo normal");
+    await assert.rejects(restricted.createPhoneLink({ userId: env.user.id, phone: "+55 11 98888-7777" }), /VERA_PHONE_NOT_ALLOWED/);
+    const permitted = env.makeService(env.model, { mode: "homologation", allowedPhones: [`+${env.phone}`] });
+    assert.deepEqual(await permitted.ingest(message("b")), { handled: true, reason: "linked" });
+    // Segunda trava: usuário fora da lista não vincula nem é atendido, mesmo com o telefone liberado.
+    const otherUser = env.makeService(env.model, { mode: "homologation", allowedPhones: [`+${env.phone}`], allowedUsers: ["outro-usuario"] });
+    assert.deepEqual(await otherUser.ingest(message("c")), { handled: false, reason: "not_allowed" });
+    await assert.rejects(otherUser.createPhoneLink({ userId: env.user.id, phone: `+${env.phone}` }), /VERA_USER_NOT_ALLOWED/);
+    assert.equal(otherUser.isUserAllowed(env.user.id), false);
+    assert.equal(env.makeService(env.model, { allowedUsers: [env.user.id] }).isUserAllowed(env.user.id), true);
+  });
+
+  test("LID: só por associação verificada; o LID nunca é tratado como telefone", async () => {
+    const env = await makeEnv("lid");
+    const lid = "987654321012345";
+    const event = (id, fields) => ({ connectionId: CONNECTION, externalMessageId: `${env.prefix}-${id}`, isGroup: false, fromMe: false, messageType: "text", body: "oi", occurredAt: new Date().toISOString(), ...fields });
+    assert.deepEqual(await env.service.ingest(event("1", { chatId: `${lid}@lid`, chatLid: `${lid}@lid` })), { handled: false, reason: "no_phone" }, "LID desconhecido segue o fluxo normal");
+    assert.deepEqual(await env.service.ingest(event("2", { chatId: `+${env.phone}`, chatLid: `${env.phone}@lid` })), { handled: false, reason: "no_phone" }, "LID com dígitos iguais ao telefone continua não sendo telefone");
+    assert.deepEqual(await env.service.ingest(event("3", { chatId: `${lid}@lid`, chatPn: `+${env.phone}`, chatLid: `${lid}@lid` })), { handled: true, reason: "linked" });
+    assert.equal((await env.repository.findVerifiedLink(env.phone)).lidKey, lid, "telefone verificado + LID na mesma mensagem: associação gravada");
+    assert.deepEqual(await env.service.ingest(event("4", { chatId: `${lid}@lid`, chatLid: `${lid}@lid` })), { handled: true, reason: "linked" });
+    const [link] = await env.repository.listLinksByUser(env.user.id);
+    await env.repository.revokeLink({ id: link.id, userId: env.user.id, at: new Date().toISOString() });
+    assert.deepEqual(await env.service.ingest(event("5", { chatId: `${lid}@lid`, chatLid: `${lid}@lid` })), { handled: false, reason: "no_phone" }, "vínculo revogado: o LID deixa de valer");
+    // Código de vínculo só com LID (sem telefone confirmado) nunca vincula.
+    const other = await makeEnv("lid-code", { link: false });
+    const { code } = await other.service.createPhoneLink({ userId: other.user.id, phone: `+${other.phone}` });
+    assert.deepEqual(await other.service.ingest(event("6", { chatId: "111222333444555@lid", chatLid: "111222333444555@lid", body: code })), { handled: false, reason: "no_phone" });
+  });
+
+  test("aprovação: 'sim'/'pode seguir' de usuário da Vera ficam com ela; 1, 2, código e citação continuam aprovação", async () => {
+    const env = await makeEnv("ambiguous");
+    const request = await openApproval(env, { code: "K7QZ", postId: "post-k7qz" });
+    await env.approvals.recordOutbound(CONNECTION, [`${env.prefix}-pedido`], request.id);
+    const deps = { repository: env.repository, connectionIds: [CONNECTION], isApprovalQuote: async (connection, quoted) => Boolean(await env.approvals.requestForOutbound(connection, quoted)) };
+    const event = (body, extra = {}) => ({ connectionId: CONNECTION, chatPn: `+${env.phone}`, fromMe: false, isGroup: false, body, ...extra });
+    for (const body of ["sim", "Sim!", "ok", "pode seguir", "pode", "👍", "pode publicar", "não", "nao, espera"]) assert.equal(await veraOwnsAmbiguousReply(deps, event(body)), true, body);
+    for (const body of ["1", "2 cor errada", "1 K7QZ", "K7QZ 2 refaz o fundo", "2", "1."]) assert.equal(await veraOwnsAmbiguousReply(deps, event(body)), false, body);
+    assert.equal(await veraOwnsAmbiguousReply(deps, event("sim", { quotedExternalMessageId: `${env.prefix}-pedido` })), false, "citando a mensagem do pedido = aprovação explícita");
+    assert.equal(await veraOwnsAmbiguousReply(deps, event("oi, tudo bem?")), false, "não parece aprovação: a captura já ignora");
+    assert.equal(await veraOwnsAmbiguousReply(deps, event("sim", { chatPn: "+5511900001111" })), false, "telefone sem Vera: aprovação como sempre");
+    assert.equal(await veraOwnsAmbiguousReply({ ...deps, connectionIds: ["outra"] }, event("sim")), false);
+    assert.equal(await veraOwnsAmbiguousReply({ ...deps, allowedPhones: ["5511900000000"] }, event("sim")), false, "fora da lista da homologação: aprovação como sempre");
+    assert.equal(isExplicitApprovalReply("1 obrigado"), true);
+    assert.equal(isExplicitApprovalReply("sim"), false);
+    // O mecanismo explícito continua idêntico.
+    const decided = await captureApprovalReply(env.approvals, { connectionId: CONNECTION, fromPhone: `+${env.phone}`, text: "1 K7QZ", isGroup: false, fromMe: false });
+    assert.equal(decided.handled, true);
+    assert.equal((await env.approvals.listRecent(env.tenantId, 5)).find((item) => item.id === request.id).status, "decided");
+  });
+
+  test("envio: falha clara tenta de novo com espera, nunca duplica; incerto não reenvia; ordem por telefone", async () => {
+    const env = await makeEnv("outbox");
+    const rowsOf = async () => (await db.pool.query("select status, attempts, dedupe_key, body from vera_outbox where phone_key=$1 order by created_at, dedupe_key", [env.phone])).rows;
+    env.sendFailures.push("WUZAPI 500: sessão indisponível");
+    await env.say("oi");
+    env.script({ text: "Primeira resposta." });
+    await env.turn();
+    let row = (await rowsOf()).find((item) => item.dedupe_key.startsWith("turno:"));
+    assert.deepEqual([row.status, row.attempts], ["pending", 1]);
+    assert.equal(env.sent.length, 0);
+    assert.equal(await env.service.processOutbox(), 0, "antes da espera, não tenta de novo");
+    env.offsetMs += 20_000;
+    assert.equal(await env.service.processOutbox(), 1);
+    assert.equal(env.lastReply(), "Primeira resposta.");
+    assert.equal(await env.service.processOutbox(), 0, "enviada uma vez só");
+
+    env.sendFailures.push("The operation was aborted due to timeout");
+    await env.say("e aí?");
+    env.script({ text: "Segunda resposta." });
+    await env.turn();
+    row = (await rowsOf()).find((item) => item.body === "Segunda resposta.");
+    assert.equal(row.status, "uncertain");
+    env.offsetMs += 3_600_000;
+    assert.equal(await env.service.processOutbox(), 0, "resultado incerto não é reenviado sozinho");
+    assert.equal(env.sent.length, 1);
+    assert.equal((await db.pool.query("select count(*)::int as n from vera_actions where tool='envio_whatsapp' and conversation_id=$1", [env.conversationId])).rows[0].n, 1, "auditado");
+
+    // Mesma chave duas vezes = uma mensagem.
+    await env.repository.enqueueOutbox([
+      { id: `${env.prefix}-d1`, conversationId: env.conversationId, connectionId: CONNECTION, phoneKey: env.phone, dedupeKey: `${env.prefix}:dup:00`, body: "Só uma vez" },
+      { id: `${env.prefix}-d2`, conversationId: env.conversationId, connectionId: CONNECTION, phoneKey: env.phone, dedupeKey: `${env.prefix}:dup:00`, body: "Só uma vez" },
+    ]);
+    assert.equal(await env.service.processOutbox(), 1);
+    assert.equal(env.sent.filter((item) => item.body === "Só uma vez").length, 1);
+
+    // Ordem: a parte 2 espera a parte 1 (que falhou) sair primeiro.
+    env.sendFailures.push("WUZAPI 503");
+    await env.repository.enqueueOutbox([
+      { id: `${env.prefix}-o1`, conversationId: env.conversationId, connectionId: CONNECTION, phoneKey: env.phone, dedupeKey: `${env.prefix}:ordem:00`, body: "parte 1" },
+      { id: `${env.prefix}-o2`, conversationId: env.conversationId, connectionId: CONNECTION, phoneKey: env.phone, dedupeKey: `${env.prefix}:ordem:01`, body: "parte 2" },
+    ]);
+    assert.equal(await env.service.processOutbox(), 0);
+    env.offsetMs += 20_000;
+    assert.equal(await env.service.processOutbox(), 2);
+    assert.deepEqual(env.sent.slice(-2).map((item) => item.body), ["parte 1", "parte 2"]);
+    assert.equal(isUncertainSendError("socket hang up"), true);
+    assert.equal(isUncertainSendError("WUZAPI 400: número inválido"), false);
+  });
+
+  test("retenção: só material temporário sem vínculo; arquivos do Bolsão e da Biblioteca nunca são apagados", async () => {
+    const env = await makeEnv("retention2", { config: { materialRetentionDays: 1 } });
+    await env.file("image", "foto-usada");
+    await env.file("image", "foto-solta");
+    await env.say("guarda a primeira na biblioteca da Café Aurora");
+    env.script((req) => ({ tools: [{ name: "guardar_na_biblioteca", arguments: { empresa: "Café Aurora", materialIds: [turnMaterials(req)[0]], finalidade: "oficial" } }] }), { text: "Guardei." });
+    await env.turn();
+    const usedKey = await shaKey(env.user.id, "foto-usada");
+    const looseKey = await shaKey(env.user.id, "foto-solta");
+    const companyKeys = [...env.storage.objects.keys()].filter((key) => key.startsWith(`${env.tenantId}/`));
+    assert.equal(companyKeys.length, 1, "cópia na área da empresa");
+    env.offsetMs = 3 * 86_400_000;
+    assert.equal(await env.service.purgeExpiredMaterials(), 1);
+    assert.ok(env.storage.objects.has(usedKey), "original do material usado fica");
+    assert.equal(env.storage.objects.has(looseKey), false, "temporário sem uso sai");
+    for (const key of companyKeys) assert.ok(env.storage.objects.has(key), "cópia do Bolsão/Biblioteca nunca sai");
+    // Mesmo descartado depois de usado, o vínculo protege.
+    await db.pool.query("update vera_materials set status='discarded' where user_id=$1 and deleted_at is null", [env.user.id]);
+    assert.equal(await env.service.purgeExpiredMaterials(), 0);
+    assert.ok(env.storage.objects.has(usedKey));
+  });
+
+  test("troca de empresa: memória, materiais, histórico e autorizações não se misturam", async () => {
+    const env = await makeEnv("isolation");
+    await env.repository.addMemory({ id: `${env.prefix}-mem-geral`, userId: env.user.id, kind: "preference", text: "Prefere respostas curtas", importance: 2, createdAt: new Date().toISOString() });
+    await env.say("vamos falar do Café Aurora. lembra que lá a promoção é só no balcão");
+    env.script({ tools: [{ name: "definir_empresa_em_contexto", arguments: { empresa: "Café Aurora" } }, { name: "lembrar", arguments: { texto: "Promoção do café só no balcão", tipo: "decisao" } }] }, { text: "Anotado." });
+    await env.turn();
+    await env.file("image", "foto-do-cafe");
+    await env.say("essa é a vitrine do café");
+    env.script({ text: "Recebi a foto da vitrine." });
+    await env.turn();
+    await env.say("agora sobre a CMKV");
+    env.script((req) => {
+      assert.match(contextText(req), /balcão/, "ainda no Café Aurora neste turno");
+      return { tools: [{ name: "definir_empresa_em_contexto", arguments: { empresa: "CMKV" } }] };
+    }, { text: "Certo, CMKV." });
+    await env.turn();
+    await env.say("o que a gente tem combinado?");
+    env.script((req) => {
+      const context = contextText(req);
+      assert.doesNotMatch(context, /balcão/, "memória do Café Aurora fora do contexto da CMKV");
+      assert.match(context, /Prefere respostas curtas/, "memória geral do cliente continua");
+      assert.match(context, /de outras empresas/, "foto do café só é contada, não oferecida");
+      assert.doesNotMatch(context, /foto-do-cafe|vitrine do café/);
+      const history = req.items.filter((item) => item.role === "user").map(textOf).join("\n");
+      assert.match(history, /\[sobre: Café Aurora\] essa é a vitrine do café/);
+      return { tools: [{ name: "consultar_memoria", arguments: { consulta: "promoção balcão" } }] };
+    }, (req) => {
+      assert.equal(lastTool(req, "consultar_memoria").data.memorias.some((memory) => /balcão/.test(memory.texto)), false);
+      return { tools: [{ name: "consultar_memoria", arguments: { consulta: "promoção balcão", empresa: "todas" } }] };
+    }, (req) => {
+      const all = lastTool(req, "consultar_memoria").data.memorias;
+      assert.equal(all.find((memory) => /balcão/.test(memory.texto)).empresa, "Café Aurora");
+      return { text: "Na CMKV ainda não combinamos nada." };
+    });
+    await env.turn();
+    // Confirmação pedida numa empresa não autoriza a mesma ação em outra.
+    const now = new Date();
+    const pending = { action: "archive_record", target: "idea:IDEIA-001", summary: "arquivar", askedAt: now.toISOString(), workspaceId: env.ws1.id };
+    assert.equal(verifyAuthorizationQuote({ action: "archive_record", target: "idea:IDEIA-001", quote: "sim", userTexts: ["sim"], pendingConfirmation: pending, workspaceId: env.ws2.id, now }).ok, false);
+    assert.equal(verifyAuthorizationQuote({ action: "archive_record", target: "idea:IDEIA-001", quote: "sim", userTexts: ["sim"], pendingConfirmation: pending, workspaceId: env.ws1.id, now }).ok, true);
+  });
+
+  test("consumo: cada chamada registra modelo, esforço, imagens e tokens; o turno registra o tempo de resposta", async () => {
+    const env = await makeEnv("usage");
+    await env.file("image", "foto-consumo");
+    await env.say("o que acha dessa foto?");
+    env.script({ text: "Ficou boa." });
+    await env.turn();
+    const rows = (await db.pool.query("select operation, model, reasoning_effort, image_inputs, input_tokens, output_tokens, equivalent_usd, latency_ms from vera_usage where user_id=$1 order by created_at", [env.user.id])).rows;
+    const vision = rows.find((row) => row.operation === "visao");
+    const turn = rows.find((row) => row.operation === "turno");
+    assert.deepEqual([vision.reasoning_effort, vision.image_inputs], ["low", 1]);
+    assert.ok(["low", "medium", "high"].includes(turn.reasoning_effort));
+    assert.equal(turn.image_inputs, 1);
+    assert.ok(turn.latency_ms !== null);
+    const [timing] = (await db.pool.query("select args from vera_actions where user_id=$1 and tool='turno_concluido'", [env.user.id])).rows;
+    assert.equal(typeof timing.args.respostaDesdeUltimaMensagemMs, "number");
+    assert.equal(timing.args.materiais, 1);
+  });
+
+  test("limites acumulados: empresa, plataforma, teto total e limite global bloqueiam ANTES de gastar; e no meio do turno", async () => {
+    const env = await makeEnv("budget", { single: true, config: { dailyUsdPerWorkspace: 1, dailyUsdPerUser: 1000 } });
+    await db.pool.query("insert into vera_usage (id, user_id, workspace_id, operation, provider, equivalent_usd) values ($1, 'outro-usuario', $2, 'turno', 'openai', 1.5)", [`${env.prefix}-seed`, env.ws1.id]);
+    await env.say("oi");
+    env.script({ text: "não deveria responder" });
+    await env.turn();
+    assert.equal(env.turnRequests.length, 0, "nenhuma chamada ao modelo");
+    assert.match(env.lastReply(), /limite de uso/);
+    assert.match((await env.actions("limite_de_consumo"))[0].args.motivo, /^empresa/);
+
+    const platform = env.makeService(env.model, { dailyUsdPerWorkspace: 1000, dailyUsdPlatform: 1 });
+    await env.say("oi de novo");
+    await platform.processConversation(env.conversationId, { force: true });
+    assert.match((await env.actions("limite_de_consumo")).at(-1).args.motivo, /^plataforma/);
+
+    const total = env.makeService(env.model, { dailyUsdPerWorkspace: 1000, totalUsd: 1 });
+    await env.say("e agora?");
+    await total.processConversation(env.conversationId, { force: true });
+    assert.match((await env.actions("limite_de_consumo")).at(-1).args.motivo, /^teto acumulado/);
+    assert.equal(env.turnRequests.length, 0);
+
+    // Limite global (painel do Motor Criativo) no meio do turno: a 1ª chamada passa, a 2ª é barrada.
+    let checks = 0;
+    const mid = await makeEnv("budget-mid", { single: true, config: { dailyUsdPerWorkspace: 1000, dailyUsdPlatform: 1000 }, globalBudget: async () => (++checks <= 1 ? { ok: true } : { ok: false, reason: "teto mensal global" }) });
+    await mid.say("anota na memória que eu prefiro posts curtos");
+    mid.script({ tools: [{ name: "lembrar", arguments: { texto: "Prefere posts curtos", tipo: "preferencia" } }] }, { text: "não deveria chegar aqui" });
+    await mid.turn();
+    assert.equal(mid.turnRequests.length, 1);
+    assert.match(mid.lastReply(), /Confirmado pelo sistema: lembrar.*limite de uso/);
+  });
+
+  test("limites globais existentes (painel do Motor Criativo) são lidos, nunca alterados", async () => {
+    const settings = async () => (await db.pool.query("select key_status, limit_day_usd, limit_month_usd from editorial_ai_settings where id='default'")).rows[0];
+    const before = await settings();
+    await db.pool.query("update editorial_ai_settings set key_status='missing' where id='default'");
+    assert.match((await checkGlobalOpenAiBudget(db.pool, { veraUsdToday: 0, veraUsdMonth: 0 })).reason, /estado "missing"/);
+    await db.pool.query("update editorial_ai_settings set key_status='active' where id='default'");
+    assert.deepEqual(await checkGlobalOpenAiBudget(db.pool, { veraUsdToday: 0.1, veraUsdMonth: 0.1 }), { ok: true });
+    const day = Number((await settings()).limit_day_usd);
+    assert.match((await checkGlobalOpenAiBudget(db.pool, { veraUsdToday: day, veraUsdMonth: day })).reason, /teto diário global/);
+    await db.pool.query("insert into editorial_ai_spend (id, provider, auth_mode, status, estimate_usd, cost_usd) values ('vera-test-spend', 'openai_images', 'api', 'settled', 0, $1)", [day - 0.05]);
+    assert.match((await checkGlobalOpenAiBudget(db.pool, { veraUsdToday: 0.06, veraUsdMonth: 0.06 })).reason, /motores \+ Vera/);
+    await db.pool.query("delete from editorial_ai_spend where id='vera-test-spend'");
+    const after = await settings();
+    assert.deepEqual([after.limit_day_usd, after.limit_month_usd], [before.limit_day_usd, before.limit_month_usd], "tetos intactos");
+    await db.pool.query("update editorial_ai_settings set key_status=$1 where id='default'", [before.key_status]);
   });
 });

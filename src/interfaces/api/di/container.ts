@@ -235,6 +235,7 @@ import { MetaContentPostingProvider } from "../../../infrastructure/publication/
 import { FailClosedProductionSecretManager, InMemorySecretManager } from "../../../infrastructure/operations/secret-managers.js";
 import { PostgresSecretManager } from "../../../infrastructure/operations/postgres-secret-manager.js";
 import { buildVeraService } from "../../../infrastructure/vera/build-vera.js";
+import { EDITORIAL_OPENAI_SECRET } from "../../../application/platform-admin/editorial-ai-admin.usecases.js";
 import type { VeraService } from "../../../application/vera/vera-service.js";
 import { isVeraActive } from "../config/vera-config.js";
 import { resolveFfmpegBinaryPath } from "../../../infrastructure/video-rendering/ffmpeg-binary.js";
@@ -1802,7 +1803,8 @@ export function buildApiContainer(config?: ApiConfig): ApiContainer {
     ...(social ? { posts: social.posts } : {}),
     ...(whatsappApprovalRepository ? { approvals: whatsappApprovalRepository } : {}),
     keys: {
-      openai: async () => veraConfig.openaiApiKey ?? (await secretManager.get("ai-provider:openai").catch(() => undefined))?.value?.apiKey,
+      // Chave OFICIAL da Vorix (a mesma do Motor Criativo, com estado e tetos no painel) — validada com gpt-6.2-astra em 12/12.
+      openai: async () => veraConfig.openaiApiKey ?? (await secretManager.get(EDITORIAL_OPENAI_SECRET).catch(() => undefined))?.value?.apiKey,
       anthropic: async () => veraConfig.anthropicApiKey,
     },
     ffmpegPath: (() => { try { return resolveFfmpegBinaryPath(); } catch { return undefined; } })(),

@@ -16,9 +16,12 @@ export type VeraMemoryKind = (typeof VERA_MEMORY_KINDS)[number];
 export type VeraPhoneLink = {
   id: string; userId: string; phoneE164: string; phoneKey: string; status: "pending" | "verified" | "revoked" | "expired";
   codeHash?: string; codeExpiresAt?: string; attempts: number; verifiedAt?: string; revokedAt?: string; createdAt: string;
+  /** LID do WhatsApp associado a este telefone VERIFICADO (visto junto com o telefone na mesma mensagem). */
+  lidKey?: string;
 };
 
-export type VeraPendingConfirmation = { action: VeraSensitiveAction; target: string; summary: string; askedAt: string };
+/** `workspaceId`: a confirmação vale SÓ para a empresa em que foi pedida (trocar de empresa não reaproveita autorização). */
+export type VeraPendingConfirmation = { action: VeraSensitiveAction; target: string; summary: string; askedAt: string; workspaceId?: string };
 
 export type VeraConversation = {
   id: string; userId: string; connectionId: string; phoneKey: string;
@@ -141,6 +144,8 @@ export function verifyAuthorizationQuote(input: {
   /** Textos do PRÓPRIO usuário neste turno (mensagens e transcrições dos áudios dele). */
   userTexts: readonly string[];
   pendingConfirmation?: VeraPendingConfirmation;
+  /** Empresa da ação: uma confirmação pedida em outra empresa não vale. */
+  workspaceId?: string;
   now: Date;
 }): AuthorizationVerdict {
   const quote = normalizeForMatch(input.quote ?? "");
@@ -152,6 +157,7 @@ export function verifyAuthorizationQuote(input: {
   if (stems.some((stem) => ` ${quote}`.includes(` ${stem}`))) return { ok: true, basis: "explicit" };
   const pending = input.pendingConfirmation;
   const fresh = pending && pending.action === input.action && pending.target === input.target
+    && (pending.workspaceId ?? "") === (input.workspaceId ?? "")
     && input.now.getTime() - new Date(pending.askedAt).getTime() <= VERA_CONFIRMATION_TTL_MS;
   if (fresh && AFFIRMATIVES.some((word) => quote === word || quote.startsWith(`${word} `) || quote.endsWith(` ${word}`))) return { ok: true, basis: "confirmation" };
   return { ok: false, reason: fresh ? "a resposta não confirma a ação perguntada" : "o trecho não expressa essa ação" };

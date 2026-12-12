@@ -19,6 +19,17 @@ export async function registerVeraRoutes(app: FastifyInstance, deps: VeraRoutesD
     return deps.service;
   };
 
+  /** Para o painel: a Vera está ativa? Em que fase? Para qual número central o código deve ser enviado? */
+  app.get("/vera/availability", async (request) => {
+    const principal = requirePrincipal(request);
+    const vera = service();
+    // Homologação: quem não está liberado nem vê a Vera no painel.
+    if (!vera.isUserAllowed(principal.userId)) return successEnvelope({ active: false, mode: vera.config.mode, centralNumbers: [], restrictedToAllowedPhones: true });
+    const ids = [...vera.config.connectionIds];
+    const rows = deps.pool && ids.length ? (await deps.pool.query("select phone_number from messaging_connections where id = any($1) and phone_number is not null", [ids])).rows : [];
+    return successEnvelope({ active: true, mode: vera.config.mode, centralNumbers: rows.map((row) => String(row.phone_number)), restrictedToAllowedPhones: vera.config.allowedPhones.length > 0 });
+  });
+
   app.post("/vera/phone-links", { schema: { body: LINK_BODY } }, async (request, reply) => {
     const principal = requirePrincipal(request);
     const { phone } = request.body as { phone: string };

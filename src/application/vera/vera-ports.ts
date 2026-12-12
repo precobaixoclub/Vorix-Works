@@ -9,10 +9,15 @@ import type {
 export type VeraUsageRecord = {
   id: string; conversationId?: string; turnId?: string; userId?: string; tenantId?: string; workspaceId?: string;
   operation: "turno" | "resumo" | "visao" | "transcricao" | "video";
-  provider: string; model?: string;
+  provider: string; model?: string; reasoningEffort?: string; imageInputs?: number;
   inputTokens?: number; cachedInputTokens?: number; outputTokens?: number; reasoningTokens?: number; audioSeconds?: number;
   equivalentUsd?: number; equivalentBasis?: string; chargedUsd?: number; chargeKind: "por_chamada" | "assinatura" | "sem_custo";
   latencyMs?: number; tools?: string[]; outcome?: string;
+};
+
+export type VeraOutboxItem = {
+  id: string; conversationId?: string; connectionId: string; phoneKey: string; dedupeKey: string; body: string;
+  status: "pending" | "sending" | "sent" | "failed" | "uncertain"; attempts: number; nextAttemptAt: string; lastError?: string; externalMessageId?: string; createdAt: string;
 };
 
 export type VeraActionRecord = {
@@ -31,6 +36,9 @@ export interface VeraRepositoryPort {
   findPendingLinks(phoneKey: string): Promise<VeraPhoneLink[]>;
   markLinkAttempt(id: string): Promise<void>;
   verifyLink(input: { id: string; at: string }): Promise<boolean>;
+  /** Vínculo verificado pelo LID do WhatsApp (associação gravada só a partir de mensagem com telefone verificado + LID). */
+  findVerifiedLinkByLid(lidKey: string): Promise<VeraPhoneLink | undefined>;
+  attachLid(linkId: string, lidKey: string): Promise<void>;
 
   // conversa
   getOrCreateConversation(input: { id: string; userId: string; connectionId: string; phoneKey: string }): Promise<VeraConversation>;
@@ -55,6 +63,14 @@ export interface VeraRepositoryPort {
   // ecos das mensagens enviadas pela Vera
   recordOutbound(connectionId: string, externalMessageIds: readonly string[], conversationId: string): Promise<void>;
   isOutbound(connectionId: string, externalMessageId: string): Promise<boolean>;
+
+  // fila de envio (retentativa controlada, sem duplicar)
+  enqueueOutbox(items: ReadonlyArray<{ id: string; conversationId?: string; connectionId: string; phoneKey: string; dedupeKey: string; body: string }>): Promise<void>;
+  /** Próxima mensagem devida, respeitando a ordem por telefone (uma anterior não enviada segura as seguintes). Marca "sending". */
+  claimNextOutbox(nowIso: string): Promise<VeraOutboxItem | undefined>;
+  markOutbox(id: string, patch: { status: VeraOutboxItem["status"]; error?: string; externalMessageId?: string; nextAttemptAt?: string; at: string }): Promise<void>;
+  /** "sending" parado (processo caiu no meio do envio): vira "uncertain" e NÃO é reenviado sozinho. */
+  expireStaleSending(beforeIso: string): Promise<VeraOutboxItem[]>;
 
   // materiais
   insertMaterial(material: VeraMaterial): Promise<{ material: VeraMaterial; duplicate: boolean }>;
@@ -81,7 +97,7 @@ export interface VeraRepositoryPort {
 
   // consumo
   recordUsage(usage: VeraUsageRecord): Promise<void>;
-  spentSince(filter: { tenantId?: string; userId?: string; sinceIso: string }): Promise<{ equivalentUsd: number; turns: number }>;
+  spentSince(filter: { tenantId?: string; userId?: string; workspaceId?: string; sinceIso: string }): Promise<{ equivalentUsd: number; turns: number }>;
   usageSummary(filter: { sinceIso: string; untilIso: string; tenantId?: string }): Promise<VeraUsageSummaryRow[]>;
 
   // pedidos de produção

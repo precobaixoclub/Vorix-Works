@@ -83,8 +83,8 @@ export class VeraToolRegistry<Deps> {
   list(): VeraToolDefinition<Deps>[] { return [...this.tools.values()]; }
 
   /** Schema completo de cada ferramenta (com `empresa` e `autorizacao` quando se aplicam), no formato JSON Schema. */
-  specs(): VeraToolSpec[] {
-    return this.list().map((tool) => ({ name: tool.name, description: tool.description, parameters: toJsonSchema(fullSchema(tool)) }));
+  specs(exclude?: ReadonlySet<string> | ReadonlyMap<string, string>): VeraToolSpec[] {
+    return this.list().filter((tool) => !exclude?.has(tool.name)).map((tool) => ({ name: tool.name, description: tool.description, parameters: toJsonSchema(fullSchema(tool)) }));
   }
 }
 
@@ -150,12 +150,20 @@ export async function executeVeraTool<Deps>(input: {
   name: string;
   rawArgs: Record<string, unknown>;
   idGenerator: () => string;
+  /** Capacidades desligadas nesta fase (nome → explicação): nunca executam, mesmo que a IA chame. */
+  unavailable?: ReadonlyMap<string, string>;
 }): Promise<VeraToolExecution> {
   const { turn } = input;
   const tool = input.registry.get(input.name);
   const started = Date.now();
   if (!tool) return { result: { ok: false, code: "unknown_tool", message: `Ferramenta "${input.name}" não existe.` }, replayed: false };
   turn.toolsUsed.push(tool.name);
+  const blocked = input.unavailable?.get(tool.name);
+  if (blocked) {
+    turn.actions.push({ tool: tool.name, status: "denied" });
+    await input.repository.recordAction({ id: input.idGenerator(), idempotencyKey: `audit:${input.idGenerator()}`, conversationId: turn.conversation.id, turnId: turn.turnId, userId: turn.userId, tool: tool.name, args: redactArgs(input.rawArgs), status: "denied", error: `capability_unavailable: ${blocked}`.slice(0, 2_000), latencyMs: 0 }).catch(() => undefined);
+    return { result: { ok: false, code: "capability_unavailable", message: blocked }, replayed: false };
+  }
 
   const audit = async (status: "ok" | "error" | "denied" | "needs_confirmation" | "invalid", result: VeraToolResult, args: unknown, scope?: VeraToolScope, idempotencyKey?: string) => {
     // "pending": a chamada deu certo, mas a ação ainda não foi confirmada pelo sistema (ex.: publicação em andamento).
@@ -202,9 +210,10 @@ export async function executeVeraTool<Deps>(input: {
       action: tool.sensitive.action, target, quote: typeof args.autorizacao === "string" ? args.autorizacao : undefined,
       // Só vale a pergunta feita num turno ANTERIOR (o cliente viu e respondeu). A recusa deste mesmo turno nunca serve de base.
       userTexts: turn.userTexts, pendingConfirmation: turn.conversation.pendingConfirmation, now: turn.now,
+      ...(scope ? { workspaceId: scope.workspaceId } : {}),
     });
     if (!verdict.ok) {
-      turn.pendingConfirmation = { action: tool.sensitive.action, target, summary: tool.sensitive.summary(args), askedAt: turn.now.toISOString() };
+      turn.pendingConfirmation = { action: tool.sensitive.action, target, summary: tool.sensitive.summary(args), askedAt: turn.now.toISOString(), ...(scope ? { workspaceId: scope.workspaceId } : {}) };
       const result: VeraToolResult = { ok: false, code: "needs_confirmation", message: `Ação NÃO executada (${verdict.reason}). Peça ao usuário uma confirmação explícita e objetiva para: ${tool.sensitive.summary(args)}. Depois que ele confirmar, chame de novo citando a resposta dele em "autorizacao".` };
       await audit("needs_confirmation", result, args, scope);
       return { result, replayed: false };

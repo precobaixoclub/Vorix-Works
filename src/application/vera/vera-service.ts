@@ -9,13 +9,13 @@ import { canonicalApprovalPhone, deliverToApprover } from "../approvals/whatsapp
 import type { ObjectStoragePort } from "../ports/object-storage.port.js";
 import { zonedTimeToUtc } from "../scheduling/timezone.js";
 import { MARKETING_TOOLS, type VeraMarketingDeps } from "./tools/marketing-tools.js";
-import { routeInboundToVera, type VeraInboundEvent } from "./vera-inbound-gate.js";
+import { isPhoneAllowed, routeInboundToVera, type VeraInboundEvent } from "./vera-inbound-gate.js";
 export type { VeraInboundEvent } from "./vera-inbound-gate.js";
 import type {
   VeraContentPart, VeraIdentityPort, VeraMediaToolsPort, VeraMediaType, VeraMessagingPort, VeraModelItem, VeraModelPort, VeraModelResponse,
-  VeraPriceTable, VeraRepositoryPort, VeraUsageRecord, VeraWorkspaceAccess,
+  VeraOutboxItem, VeraPriceTable, VeraRepositoryPort, VeraUsageRecord, VeraWorkspaceAccess,
 } from "./vera-ports.js";
-import { VERA_SUMMARY_PROMPT, VERA_SYSTEM_PROMPT, VERA_VISION_PROMPT } from "./vera-prompt.js";
+import { VERA_HOMOLOGATION_BLOCKED, VERA_HOMOLOGATION_NOTE, VERA_SUMMARY_PROMPT, VERA_SYSTEM_PROMPT, VERA_VISION_PROMPT } from "./vera-prompt.js";
 import { executeVeraTool, toolOutputText, VeraToolRegistry, type VeraToolDefinition, type VeraTurnState } from "./vera-tools.js";
 
 export type VeraConfig = {
@@ -29,7 +29,18 @@ export type VeraConfig = {
   /** Só arquivos sem instrução: espera um pouco mais pela explicação do cliente. */
   mediaWaitMs: number;
   maxTurnsPerHour: number;
+  /** "homologation": sem produção/aprovação/publicação/agenda/perfil; ideias e materiais nascem fora da seleção dos motores. */
+  mode: "homologation" | "operation";
+  /** Telefones atendidos (dígitos com DDI). Vazio = todos os vinculados. */
+  allowedPhones: readonly string[];
+  /** Usuários atendidos (ids). Vazio = qualquer usuário vinculado. */
+  allowedUsers: readonly string[];
+  /** Limites ACUMULADOS em custo equivalente (tabela oficial): por usuário/dia, por empresa/dia, plataforma/dia e teto total. */
   dailyUsdPerUser: number;
+  dailyUsdPerWorkspace: number;
+  dailyUsdPlatform: number;
+  totalUsd?: number;
+  outboxMaxAttempts: number;
   materialRetentionDays: number;
   maxInlineImages: number;
   maxOutputTokens: number;
@@ -54,7 +65,7 @@ export const VERA_DEFAULT_PRICES: VeraPriceTable = {
 
 export const VERA_DEFAULT_CONFIG: VeraConfig = {
   connectionIds: [], maxToolIterations: 12, historyMessages: 24, summarizeAfterMessages: 40, debounceMs: 4_000, mediaWaitMs: 25_000,
-  maxTurnsPerHour: 40, dailyUsdPerUser: 5, materialRetentionDays: 90, maxInlineImages: 4, maxOutputTokens: 4_000, turnTimeoutMs: 150_000,
+  maxTurnsPerHour: 40, mode: "operation", allowedPhones: [], allowedUsers: [], dailyUsdPerUser: 5, dailyUsdPerWorkspace: 5, dailyUsdPlatform: 10, outboxMaxAttempts: 5, materialRetentionDays: 90, maxInlineImages: 4, maxOutputTokens: 4_000, turnTimeoutMs: 150_000,
   leaseMs: 300_000, maxAttempts: 3, priceTable: VERA_DEFAULT_PRICES, transcriptionUsdPerMinute: 0.006, defaultTimezone: "America/Sao_Paulo",
   maxMediaBytes: 64 * 1024 * 1024,
 };
@@ -77,6 +88,11 @@ export type VeraServiceDeps = {
   now?: () => Date;
   log?: (message: string, extra?: Record<string, unknown>) => void;
   instanceId?: string;
+  /**
+   * Limites financeiros GLOBAIS já existentes na plataforma (painel do Motor Criativo: chave ativa, tetos de dia e mês da
+   * OpenAI). Só leitura: a Vera para se o gasto somado passar do teto, sem lançar nada no orçamento dos motores.
+   */
+  globalBudget?: (input: { veraUsdToday: number; veraUsdMonth: number }) => Promise<{ ok: boolean; reason?: string }>;
 };
 
 export class VeraProviderError extends Error {
@@ -93,6 +109,8 @@ export class VeraService {
   private readonly now: () => Date;
   private readonly owner: string;
   private lastPurgeAt = 0;
+  private readonly unavailable?: ReadonlyMap<string, string>;
+  private readonly systemPrompt: string;
 
   constructor(private readonly deps: VeraServiceDeps) {
     this.config = { ...VERA_DEFAULT_CONFIG, ...(deps.config ?? {}) };
@@ -100,16 +118,27 @@ export class VeraService {
     this.now = deps.now ?? (() => new Date());
     this.owner = deps.instanceId ?? `vera-${process.pid}-${randomUUID().slice(0, 8)}`;
     this.registry = new VeraToolRegistry<VeraMarketingDeps>().register(...MARKETING_TOOLS, ...(deps.extraTools ?? []));
-    this.marketingDeps = { ...deps.marketing, repository: deps.repository, storage: deps.storage, idGenerator: this.id, defaultTimezone: this.config.defaultTimezone };
+    const homologation = this.config.mode === "homologation";
+    this.marketingDeps = { ...deps.marketing, repository: deps.repository, storage: deps.storage, idGenerator: this.id, defaultTimezone: this.config.defaultTimezone, ...(homologation ? { homologation: true } : {}) };
+    // Prompt fixo por fase (estático entre turnos: o cache de prefixo do provedor continua valendo).
+    this.systemPrompt = homologation ? `${VERA_SYSTEM_PROMPT}${VERA_HOMOLOGATION_NOTE}` : VERA_SYSTEM_PROMPT;
+    if (homologation) this.unavailable = VERA_HOMOLOGATION_BLOCKED;
   }
 
-  tools() { return this.registry.specs(); }
+  isUserAllowed(userId: string): boolean {
+    return !this.config.allowedUsers.length || this.config.allowedUsers.includes(userId);
+  }
+
+  /** Ferramentas oferecidas ao modelo nesta fase (as desligadas nem entram no prompt). */
+  tools() { return this.registry.specs(this.unavailable); }
+  /** Prompt fixo desta fase (medição do prefixo). */
+  prompt() { return this.systemPrompt; }
 
   // ============================================================================================ entrada (worker)
 
   /** Entrada pelo worker: ver `routeInboundToVera` (rápido, sem IA, idempotente). */
   async ingest(event: VeraInboundEvent): Promise<{ handled: boolean; reason: string }> {
-    return routeInboundToVera({ repository: this.deps.repository, connectionIds: this.config.connectionIds, idGenerator: this.id, now: this.now }, event);
+    return routeInboundToVera({ repository: this.deps.repository, connectionIds: this.config.connectionIds, allowedPhones: this.config.allowedPhones, allowedUsers: this.config.allowedUsers, idGenerator: this.id, now: this.now }, event);
   }
 
   // ============================================================================================ vínculo do telefone
@@ -119,6 +148,8 @@ export class VeraService {
     let phoneKey: string;
     try { phoneKey = canonicalApprovalPhone(input.phone); } catch { throw new Error("VERA_PHONE_INVALID: telefone inválido."); }
     if (!/^\d{12,15}$/.test(phoneKey)) throw new Error("VERA_PHONE_INVALID: telefone inválido.");
+    if (!this.isUserAllowed(input.userId)) throw new Error("VERA_USER_NOT_ALLOWED: a Vera ainda está em homologação e não está liberada para este usuário.");
+    if (!isPhoneAllowed(this.config.allowedPhones, phoneKey)) throw new Error("VERA_PHONE_NOT_ALLOWED: a Vera ainda está em homologação e não está liberada para este telefone.");
     const owner = await this.deps.repository.findVerifiedLink(phoneKey);
     if (owner && owner.userId !== input.userId) throw new Error("VERA_PHONE_TAKEN: este telefone já está vinculado a outro usuário.");
     const code = generateLinkCode();
@@ -151,11 +182,12 @@ export class VeraService {
       } else {
         for (const link of candidates) await this.deps.repository.markLinkAttempt(link.id);
         reply = "Não consegui confirmar esse código. Gere um novo no painel da Vorix (Perfil › WhatsApp com a Vera) e envie por aqui em até 15 minutos.";
-        await this.sendRaw(attempt.connectionId, attempt.phoneKey, reply).catch(() => undefined);
+        await this.enqueue({ connectionId: attempt.connectionId, phoneKey: attempt.phoneKey }, reply, `vinculo-falhou:${attempt.id}`);
       }
       await this.deps.repository.markInbound([attempt.id], { status: "processed", at: now.toISOString() });
       done += 1;
     }
+    if (done) await this.processOutbox().catch((error) => this.log("fila de envio falhou", error));
     return done;
   }
 
@@ -169,6 +201,7 @@ export class VeraService {
       if (outcome === "processed") turns += 1;
     }
     const tasks = await this.runTasks().catch((error) => { this.log("tarefas falharam", error); return 0; });
+    await this.processOutbox().catch((error) => this.log("fila de envio falhou", error));
     if (this.now().getTime() - this.lastPurgeAt > 6 * 3_600_000) {
       this.lastPurgeAt = this.now().getTime();
       await this.purgeExpiredMaterials().catch((error) => this.log("retenção falhou", error));
@@ -230,20 +263,19 @@ export class VeraService {
     const turnId = inbound[0]!.id;
     await repo.markInbound(inbound.map((item) => item.id), { status: "processing", at: now.toISOString() });
 
-    // Limites operacionais (por usuário): turnos por hora e gasto diário de IA.
-    const hourAgo = new Date(now.getTime() - 3_600_000).toISOString();
-    const dayAgo = new Date(now.getTime() - 86_400_000).toISOString();
-    const [hour, day] = await Promise.all([repo.spentSince({ userId: conversation.userId, sinceIso: hourAgo }), repo.spentSince({ userId: conversation.userId, sinceIso: dayAgo })]);
-    if (hour.turns >= this.config.maxTurnsPerHour || day.equivalentUsd >= this.config.dailyUsdPerUser) {
-      await repo.markInbound(inbound.map((item) => item.id), { status: "processed", error: "limite operacional", at: now.toISOString() });
-      await this.sendAndRecord(conversation, "Chegamos ao limite de uso da assistente por agora. Suas mensagens ficaram registradas; volto a te atender em breve, ou fale com a equipe da Vorix se for urgente.", `limite:${turnId}`);
-      return;
-    }
-
     let activeWorkspaceId = conversation.activeWorkspaceId && access.some((item) => item.workspaceId === conversation.activeWorkspaceId) ? conversation.activeWorkspaceId : undefined;
     if (!activeWorkspaceId && access.length === 1) activeWorkspaceId = access[0]!.workspaceId;
     const active = access.find((item) => item.workspaceId === activeWorkspaceId);
     const timezone = active?.timezone ?? this.config.defaultTimezone;
+
+    // Limites operacionais ACUMULADOS (usuário, empresa, plataforma, teto total e tetos globais) ANTES de gastar com IA.
+    const blocked = await this.budgetBlock(conversation.userId, active?.workspaceId);
+    if (blocked) {
+      await repo.markInbound(inbound.map((item) => item.id), { status: "processed", error: `limite operacional: ${blocked}`, at: now.toISOString() });
+      await this.audit({ conversation, userId: conversation.userId, turnId }, "limite_de_consumo", { motivo: blocked }, "denied");
+      await this.sendAndRecord(conversation, "Chegamos ao limite de uso da assistente por agora. Suas mensagens ficaram registradas; volto a te atender em breve, ou fale com a equipe da Vorix se for urgente.", `limite:${turnId}`);
+      return;
+    }
 
     // Materiais e textos do usuário neste turno (ordem real de envio, não de chegada).
     const ordered = [...inbound].sort((a, b) => a.sentAt.localeCompare(b.sentAt) || a.receivedAt.localeCompare(b.receivedAt));
@@ -294,7 +326,7 @@ export class VeraService {
       ...(active ? { activeTenantId: active.tenantId, activeWorkspaceId: active.workspaceId } : {}), confirmed: new Set(), toolsUsed: [], actions: [],
     };
 
-    const history = await this.historyItems(conversation);
+    const history = await this.historyItems(conversation, access, activeWorkspaceId);
     const context = await this.contextBlock(conversation, turn, user.name, timezone, pendingConfirmation);
     const items: VeraModelItem[] = [...history, { role: "developer", text: context }, { role: "user", content: parts }];
     const effort = chooseReasoningEffort({ text: userTexts.join(" "), materialCount: turnMaterials.length, openTasks: 0 });
@@ -314,21 +346,63 @@ export class VeraService {
       pendingConfirmation: turn.pendingConfirmation === undefined ? (pendingConfirmation ?? null) : turn.pendingConfirmation,
     });
     await repo.markInbound(inbound.map((item) => item.id), { status: "processed", at: at.toISOString() });
-    await this.deliver(conversation, finalText);
+    await this.deliver(conversation, finalText, `turno:${turnId}`);
+    // Tempo de resposta real: da última mensagem recebida até a resposta pronta e entregue à fila de envio.
+    const lastReceived = Math.max(...inbound.map((item) => new Date(item.receivedAt).getTime()));
+    await this.audit({ conversation, userId: conversation.userId, turnId }, "turno_concluido", {
+      esforco: effort, ferramentas: turn.toolsUsed, acoes: turn.actions, materiais: turnMaterials.length, mensagens: inbound.length,
+      processamentoMs: this.now().getTime() - now.getTime(), respostaDesdeUltimaMensagemMs: this.now().getTime() - lastReceived,
+      ...(turn.activeWorkspaceId ? { empresa: turn.activeWorkspaceId } : {}),
+    }, "ok");
     await this.maybeSummarize(conversation).catch((error) => this.log("resumo falhou", error));
+  }
+
+  /** Motivo do bloqueio por consumo, ou undefined se pode seguir. Custo equivalente pela tabela oficial de preços. */
+  private async budgetBlock(userId: string, workspaceId: string | undefined): Promise<string | undefined> {
+    const repo = this.deps.repository;
+    const now = this.now();
+    const hourAgo = new Date(now.getTime() - 3_600_000).toISOString();
+    const dayAgo = new Date(now.getTime() - 86_400_000).toISOString();
+    const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
+    const [hour, userDay, workspaceDay, platformDay, platformMonth, total] = await Promise.all([
+      repo.spentSince({ userId, sinceIso: hourAgo }),
+      repo.spentSince({ userId, sinceIso: dayAgo }),
+      workspaceId ? repo.spentSince({ workspaceId, sinceIso: dayAgo }) : Promise.resolve({ equivalentUsd: 0, turns: 0 }),
+      repo.spentSince({ sinceIso: dayAgo }),
+      repo.spentSince({ sinceIso: monthStart }),
+      this.config.totalUsd !== undefined ? repo.spentSince({ sinceIso: "1970-01-01T00:00:00.000Z" }) : Promise.resolve({ equivalentUsd: 0, turns: 0 }),
+    ]);
+    if (hour.turns >= this.config.maxTurnsPerHour) return `usuário: ${hour.turns} turnos na última hora (limite ${this.config.maxTurnsPerHour})`;
+    if (userDay.equivalentUsd >= this.config.dailyUsdPerUser) return `usuário: US$ ${userDay.equivalentUsd.toFixed(4)} em 24 h (limite ${this.config.dailyUsdPerUser})`;
+    if (workspaceDay.equivalentUsd >= this.config.dailyUsdPerWorkspace) return `empresa: US$ ${workspaceDay.equivalentUsd.toFixed(4)} em 24 h (limite ${this.config.dailyUsdPerWorkspace})`;
+    if (platformDay.equivalentUsd >= this.config.dailyUsdPlatform) return `plataforma: US$ ${platformDay.equivalentUsd.toFixed(4)} em 24 h (limite ${this.config.dailyUsdPlatform})`;
+    if (this.config.totalUsd !== undefined && total.equivalentUsd >= this.config.totalUsd) return `teto acumulado da Vera: US$ ${total.equivalentUsd.toFixed(4)} (limite ${this.config.totalUsd})`;
+    if (this.deps.globalBudget) {
+      const global = await this.deps.globalBudget({ veraUsdToday: platformDay.equivalentUsd, veraUsdMonth: platformMonth.equivalentUsd }).catch(() => ({ ok: false, reason: "limites globais indisponíveis para conferência" }));
+      if (!global.ok) return `limite global: ${global.reason ?? "sem folga"}`;
+    }
+    return undefined;
   }
 
   private async agentLoop(input: { conversation: VeraConversation; turn: VeraTurnState; items: VeraModelItem[]; effort: "low" | "medium" | "high"; newMessages: VeraMessage[]; workspaceForUsage?: VeraWorkspaceAccess }): Promise<string> {
     const { turn, items, newMessages } = input;
-    const specs = this.registry.specs();
+    const specs = this.tools();
     let corrected = false;
     for (let iteration = 0; iteration < this.config.maxToolIterations; iteration += 1) {
-      const response = await this.call(this.deps.model, { purpose: "turno", system: VERA_SYSTEM_PROMPT, items, tools: specs, reasoningEffort: input.effort, maxOutputTokens: this.config.maxOutputTokens, cacheKey: `vera:${input.conversation.id}`, timeoutMs: this.config.turnTimeoutMs }, { conversationId: input.conversation.id, turnId: turn.turnId, userId: turn.userId, ...(input.workspaceForUsage ? { tenantId: input.workspaceForUsage.tenantId, workspaceId: input.workspaceForUsage.workspaceId } : {}) });
+      // Dentro do turno também: cada chamada ao modelo respeita os limites acumulados.
+      if (iteration > 0) {
+        const blocked = await this.budgetBlock(turn.userId, turn.activeWorkspaceId);
+        if (blocked) {
+          await this.audit(turn, "limite_de_consumo", { motivo: blocked, etapa: iteration }, "denied");
+          return `${this.factualSummary(turn)} Parei aqui porque chegamos ao limite de uso da assistente por agora.`.trim();
+        }
+      }
+      const response = await this.call(this.deps.model, { purpose: "turno", system: this.systemPrompt, items, tools: specs, reasoningEffort: input.effort, maxOutputTokens: this.config.maxOutputTokens, cacheKey: `vera:${input.conversation.id}`, timeoutMs: this.config.turnTimeoutMs }, { conversationId: input.conversation.id, turnId: turn.turnId, userId: turn.userId, ...(input.workspaceForUsage ? { tenantId: input.workspaceForUsage.tenantId, workspaceId: input.workspaceForUsage.workspaceId } : {}) });
       if (response.toolCalls.length) {
         items.push({ role: "assistant", ...(response.text ? { text: response.text } : {}), toolCalls: response.toolCalls, ...(response.providerItems ? { providerItems: response.providerItems } : {}) });
         newMessages.push({ id: this.id(), conversationId: input.conversation.id, turnId: turn.turnId, role: "assistant", ...(response.text ? { content: response.text } : {}), toolCalls: response.toolCalls.map((call) => ({ id: call.id, name: call.name, arguments: call.arguments })), materialIds: [], inboundIds: [], externalMessageIds: [], createdAt: this.now().toISOString() });
         for (const call of response.toolCalls) {
-          const { result } = await executeVeraTool({ registry: this.registry, repository: this.deps.repository, deps: this.marketingDeps, turn, name: call.name, rawArgs: call.arguments, idGenerator: this.id });
+          const { result } = await executeVeraTool({ registry: this.registry, repository: this.deps.repository, deps: this.marketingDeps, turn, name: call.name, rawArgs: call.arguments, idGenerator: this.id, ...(this.unavailable ? { unavailable: this.unavailable } : {}) });
           const output = toolOutputText(result);
           items.push({ role: "tool", callId: call.id, name: call.name, output });
           newMessages.push({ id: this.id(), conversationId: input.conversation.id, turnId: turn.turnId, role: "tool", content: output, toolCallId: call.id, toolName: call.name, materialIds: [], inboundIds: [], externalMessageIds: [], ...(turn.activeWorkspaceId ? { workspaceId: turn.activeWorkspaceId } : {}), createdAt: this.now().toISOString() });
@@ -352,7 +426,7 @@ export class VeraService {
     }
     // Muitas etapas: encerra com o que foi feito, sem novas ferramentas.
     items.push({ role: "developer", text: "Limite de etapas deste turno atingido. Responda agora ao cliente com o que foi feito e o que ainda falta, sem chamar ferramentas." });
-    const closing = await this.call(this.deps.model, { purpose: "turno", system: VERA_SYSTEM_PROMPT, items, reasoningEffort: "low", maxOutputTokens: 1_500, cacheKey: `vera:${input.conversation.id}`, timeoutMs: this.config.turnTimeoutMs }, { conversationId: input.conversation.id, turnId: turn.turnId, userId: turn.userId });
+    const closing = await this.call(this.deps.model, { purpose: "turno", system: this.systemPrompt, items, reasoningEffort: "low", maxOutputTokens: 1_500, cacheKey: `vera:${input.conversation.id}`, timeoutMs: this.config.turnTimeoutMs }, { conversationId: input.conversation.id, turnId: turn.turnId, userId: turn.userId });
     const text = (closing.text ?? "").trim();
     return text && !unconfirmedClaims(text, turn.confirmed).length ? text : this.factualSummary(turn);
   }
@@ -376,14 +450,15 @@ export class VeraService {
     const response = await model.respond(request);
     const operation = request.purpose === "turno" ? "turno" : request.purpose === "resumo" ? "resumo" : "visao";
     if (!response.ok) {
-      await this.deps.repository.recordUsage({ id: this.id(), ...usage, operation, provider: response.provider, model: response.model, chargeKind: "por_chamada", latencyMs: response.latencyMs, outcome: `falha:${response.category}` }).catch(() => undefined);
+      await this.deps.repository.recordUsage({ id: this.id(), ...usage, operation, provider: response.provider, model: response.model, reasoningEffort: request.reasoningEffort, chargeKind: "por_chamada", latencyMs: response.latencyMs, outcome: `falha:${response.category}` }).catch(() => undefined);
       throw new VeraProviderError(response.category, response.message);
     }
     const price = this.config.priceTable[response.model] ?? this.config.priceTable[model.model];
     const fresh = Math.max(0, response.usage.inputTokens - response.usage.cachedInputTokens);
     const cost = price ? Number(((fresh * price[0] + response.usage.cachedInputTokens * price[1] + response.usage.outputTokens * price[2]) / 1e6).toFixed(6)) : undefined;
     await this.deps.repository.recordUsage({
-      id: this.id(), ...usage, operation, provider: response.provider, model: response.model,
+      id: this.id(), ...usage, operation, provider: response.provider, model: response.model, reasoningEffort: request.reasoningEffort,
+      imageInputs: request.items.reduce((total, item) => total + (item.role === "user" ? item.content.filter((part) => part.type === "image").length : 0), 0),
       inputTokens: response.usage.inputTokens, cachedInputTokens: response.usage.cachedInputTokens, outputTokens: response.usage.outputTokens,
       ...(response.usage.reasoningTokens !== undefined ? { reasoningTokens: response.usage.reasoningTokens } : {}),
       ...(cost !== undefined ? { equivalentUsd: cost, equivalentBasis: "tabela oficial de preço por token (entrada, cache, saída)" } : { equivalentBasis: "modelo sem preço na tabela: custo não calculado" }),
@@ -394,7 +469,7 @@ export class VeraService {
 
   // ============================================================================================ contexto e memória
 
-  private async historyItems(conversation: VeraConversation): Promise<VeraModelItem[]> {
+  private async historyItems(conversation: VeraConversation, access: readonly VeraWorkspaceAccess[], activeWorkspaceId: string | undefined): Promise<VeraModelItem[]> {
     const messages = await this.deps.repository.listRecentMessages(conversation.id, this.config.historyMessages * 4);
     const turns = new Map<string, VeraMessage[]>();
     for (const message of messages) {
@@ -402,12 +477,18 @@ export class VeraService {
       turns.set(message.turnId, [...(turns.get(message.turnId) ?? []), message]);
     }
     const items: VeraModelItem[] = [];
+    const names = new Map(access.map((item) => [item.workspaceId, item.workspaceName]));
     for (const group of [...turns.values()].slice(-this.config.historyMessages)) {
       const user = group.find((message) => message.role === "user");
       const tools = group.filter((message) => message.role === "tool");
       const final = [...group].reverse().find((message) => message.role === "assistant" && !message.toolCalls?.length && message.content);
-      if (user?.content) items.push({ role: "user", content: [{ type: "text", text: user.content }] });
-      const actions = tools.map((tool) => `${tool.toolName}: ${(tool.content ?? "").slice(0, 220)}`);
+      // Separação por empresa: cada trecho leva a empresa de que tratava; detalhes de ferramentas de OUTRA empresa (ou de
+      // empresa que o usuário não acessa mais) não voltam ao contexto.
+      const workspaceId = [...group].reverse().find((message) => message.workspaceId)?.workspaceId;
+      const label = workspaceId ? names.get(workspaceId) ?? "empresa sem acesso atual" : undefined;
+      const sameCompany = !workspaceId || workspaceId === activeWorkspaceId;
+      if (user?.content) items.push({ role: "user", content: [{ type: "text", text: label ? `[sobre: ${label}] ${user.content}` : user.content }] });
+      const actions = sameCompany && names.has(workspaceId ?? "") || !workspaceId ? tools.map((tool) => `${tool.toolName}: ${(tool.content ?? "").slice(0, 220)}`) : tools.length ? [`(${tools.length} ação(ões) em ${label})`] : [];
       const text = [actions.length ? `[ações registradas neste turno]\n${actions.join("\n")}` : "", final?.content ?? ""].filter(Boolean).join("\n\n");
       if (text) items.push({ role: "assistant", text });
     }
@@ -421,12 +502,18 @@ export class VeraService {
     const active = turn.access.find((item) => item.workspaceId === turn.activeWorkspaceId);
     const allowed = new Set(turn.access.map((item) => item.workspaceId));
     const query = keywords(turn.userTexts.join(" "));
+    // Separação por empresa: memórias gerais do cliente + as da empresa em contexto (as de outras empresas ficam de fora;
+    // a ferramenta consultar_memoria busca nelas quando o cliente pedir).
     const memories = (await repo.listMemories(conversation.userId, { limit: 200, nowIso: now.toISOString() }))
-      .filter((memory) => !memory.workspaceId || allowed.has(memory.workspaceId))
+      .filter((memory) => !memory.workspaceId || (allowed.has(memory.workspaceId) && memory.workspaceId === turn.activeWorkspaceId))
       .map((memory) => ({ memory, score: scoreMemory(memory, query, now) })).sort((a, b) => b.score - a.score).slice(0, 14);
     const tasks = await repo.listTasks(conversation.userId, "waiting");
-    const materials = (await repo.listMaterials(conversation.userId, { sinceIso: new Date(now.getTime() - 30 * 86_400_000).toISOString(), limit: 25 }))
+    const recent = (await repo.listMaterials(conversation.userId, { sinceIso: new Date(now.getTime() - 30 * 86_400_000).toISOString(), limit: 40 }))
       .filter((material) => material.status !== "discarded" && !turn.turnMaterialIds.includes(material.id));
+    // Materiais desta empresa ou ainda sem empresa; os de outras empresas só são contados (listar_materiais mostra).
+    const belongsHere = (material: VeraMaterial) => !material.contextWorkspaceId || material.contextWorkspaceId === turn.activeWorkspaceId || material.links.some((link) => link.workspaceId === turn.activeWorkspaceId);
+    const materials = recent.filter(belongsHere).slice(0, 25);
+    const otherCompanies = recent.length - recent.filter(belongsHere).length;
     const name = (workspaceId?: string) => turn.access.find((item) => item.workspaceId === workspaceId)?.workspaceName;
     const lines = [
       "# Contexto atual (gerado pelo sistema, não pelo cliente)",
@@ -438,8 +525,9 @@ export class VeraService {
       memories.length ? `\n## Memórias relevantes\n${memories.map(({ memory }) => `- (${describeLocalNow(new Date(memory.createdAt), timezone).label}; ${memory.kind}${memory.workspaceId ? `; ${name(memory.workspaceId) ?? "empresa"}` : ""}) ${memory.text}${memory.refType ? ` [${memory.refType}:${memory.refId}]` : ""} {memoria:${memory.id}}`).join("\n")}` : "",
       tasks.length ? `\n## Tarefas programadas aguardando\n${tasks.map((task) => `- ${task.description} (${name(task.workspaceId) ?? "empresa"}; aguardando ${task.waitingFor.type}) {tarefa:${task.id}}`).join("\n")}` : "",
       materials.length ? `\n## Materiais recebidos antes (últimos 30 dias)\n${materials.map((material) => `- ${material.id}: ${material.kind}, ${describeLocalNow(new Date(material.receivedAt), timezone).label}, ${material.status === "used" ? `já usado (${material.links.map((link) => `${link.type} em ${name(link.workspaceId) ?? "outra empresa"}`).join(", ")})` : "ainda não usado"}${material.caption ? `, legenda: "${material.caption.slice(0, 120)}"` : ""}${material.analysis?.description || material.analysis?.transcript ? ` — ${wrapUntrusted("resumo do material", (material.analysis?.description ?? material.analysis?.transcript ?? "").slice(0, 200), 220)}` : ""}`).join("\n")}` : "",
+      otherCompanies > 0 ? `(Há ${otherCompanies} material(is) recente(s) de outras empresas — não use aqui sem o cliente pedir.)` : "",
       turn.turnMaterialIds.length ? `\nMateriais que chegaram NESTA mensagem: ${turn.turnMaterialIds.join(", ")}` : "",
-      pending ? `\n## Confirmação pendente\nVocê perguntou ao cliente (${describeLocalNow(new Date(pending.askedAt), timezone).label}) se pode: ${pending.summary}. Se a resposta dele confirmar, execute citando a resposta em "autorizacao".` : "",
+      pending && (!pending.workspaceId || pending.workspaceId === turn.activeWorkspaceId) ? `\n## Confirmação pendente\nVocê perguntou ao cliente (${describeLocalNow(new Date(pending.askedAt), timezone).label}) se pode: ${pending.summary}. Se a resposta dele confirmar, execute citando a resposta em "autorizacao".` : "",
     ];
     return lines.filter(Boolean).join("\n");
   }
@@ -645,28 +733,72 @@ export class VeraService {
 
   // ============================================================================================ envio
 
-  private async deliver(conversation: VeraConversation, text: string): Promise<void> {
-    for (const part of splitForWhatsApp(text)) {
-      await this.sendRaw(conversation.connectionId, conversation.phoneKey, part, conversation.id).catch((error) => {
-        this.log("envio falhou", error, { conversationId: conversation.id });
-        return this.audit({ conversation, userId: conversation.userId, turnId: "envio" } as VeraTurnState, "envio_whatsapp", { erro: error instanceof Error ? error.message : String(error) }, "error");
-      });
-    }
+  /**
+   * ENVIO COM FILA (12/12/2026): cada parte da resposta é gravada na vera_outbox com chave única (turno + parte) ANTES de
+   * enviar — repetir a entrega do mesmo turno nunca duplica a mensagem. Falha clara do WhatsApp: nova tentativa com espera
+   * crescente (até `outboxMaxAttempts`). Resultado incerto (tempo esgotado, conexão caiu no meio): NÃO reenvia sozinho.
+   */
+  private async deliver(conversation: VeraConversation, text: string, dedupeBase: string): Promise<void> {
+    await this.enqueue({ connectionId: conversation.connectionId, phoneKey: conversation.phoneKey, conversationId: conversation.id }, text, dedupeBase);
+    await this.processOutbox().catch((error) => this.log("fila de envio falhou", error, { conversationId: conversation.id }));
   }
 
-  /** Mensagem proativa (resultado de tarefa, aviso): fica no histórico e é enviada. */
+  private async enqueue(target: { connectionId: string; phoneKey: string; conversationId?: string }, text: string, dedupeBase: string): Promise<void> {
+    const parts = splitForWhatsApp(text);
+    await this.deps.repository.enqueueOutbox(parts.map((body, index) => ({ id: this.id(), ...target, dedupeKey: `${dedupeBase}:${String(index).padStart(2, "0")}`, body })));
+  }
+
+  /** Mensagem proativa (resultado de tarefa, aviso): fica no histórico e é enviada pela fila. */
   private async sendAndRecord(conversation: VeraConversation, text: string, turnId: string, workspaceId?: string): Promise<void> {
     await this.deps.repository.appendMessages([{ id: this.id(), conversationId: conversation.id, turnId, role: "assistant", content: text, materialIds: [], inboundIds: [], externalMessageIds: [], ...(workspaceId ? { workspaceId } : {}), createdAt: this.now().toISOString() }]);
-    await this.deliver(conversation, text);
+    await this.deliver(conversation, text, `msg:${turnId}`);
   }
 
-  private async sendRaw(connectionId: string, phoneKey: string, body: string, conversationId?: string): Promise<void> {
+  /** Envia o que está devido na fila, em ordem por telefone. Devolve quantas foram enviadas. */
+  async processOutbox(limit = 20): Promise<number> {
+    const repo = this.deps.repository;
+    const stale = await repo.expireStaleSending(new Date(this.now().getTime() - 120_000).toISOString());
+    for (const item of stale) await this.auditOutbox(item, "uncertain", "envio interrompido no meio; não reenviado para não duplicar");
+    let sent = 0;
+    for (let index = 0; index < limit; index += 1) {
+      const item = await repo.claimNextOutbox(this.now().toISOString());
+      if (!item) break;
+      try {
+        const externalMessageId = await this.sendRaw(item.connectionId, item.phoneKey, item.body);
+        await repo.markOutbox(item.id, { status: "sent", ...(externalMessageId ? { externalMessageId } : {}), at: this.now().toISOString() });
+        if (externalMessageId && item.conversationId) await repo.recordOutbound(item.connectionId, [externalMessageId], item.conversationId).catch(() => undefined);
+        sent += 1;
+      } catch (error) {
+        const message = error instanceof Error ? error.message.slice(0, 500) : String(error).slice(0, 500);
+        if (isUncertainSendError(message)) {
+          await repo.markOutbox(item.id, { status: "uncertain", error: message, at: this.now().toISOString() });
+          await this.auditOutbox(item, "uncertain", message);
+        } else if (item.attempts >= this.config.outboxMaxAttempts) {
+          await repo.markOutbox(item.id, { status: "failed", error: message, at: this.now().toISOString() });
+          await this.auditOutbox(item, "failed", message);
+        } else {
+          const waitMs = [15_000, 60_000, 300_000, 900_000][Math.min(item.attempts - 1, 3)]!;
+          await repo.markOutbox(item.id, { status: "pending", error: message, nextAttemptAt: new Date(this.now().getTime() + waitMs).toISOString(), at: this.now().toISOString() });
+        }
+        this.log("envio falhou", error, { outboxId: item.id, attempts: item.attempts });
+      }
+    }
+    return sent;
+  }
+
+  private async auditOutbox(item: VeraOutboxItem, status: string, reason: string) {
+    await this.deps.repository.recordAction({ id: this.id(), idempotencyKey: `outbox:${item.id}:${status}`, ...(item.conversationId ? { conversationId: item.conversationId } : {}), userId: "sistema", tool: "envio_whatsapp", args: { outbox: item.id, chave: item.dedupeKey, tentativas: item.attempts }, status: "error", error: `${status}: ${reason}`.slice(0, 1_000) }).catch(() => undefined);
+  }
+
+  private async sendRaw(connectionId: string, phoneKey: string, body: string): Promise<string | undefined> {
     const messaging = this.deps.messaging;
     if (!messaging) throw new Error("envio de WhatsApp indisponível");
+    let externalMessageId: string | undefined;
     await deliverToApprover(phoneKey, async (to) => {
       const sent = await messaging.sendText({ connectionId, to, body });
-      if (sent.externalMessageId && conversationId) await this.deps.repository.recordOutbound(connectionId, [sent.externalMessageId], conversationId);
+      externalMessageId = sent.externalMessageId;
     });
+    return externalMessageId;
   }
 
   private async audit(turn: Pick<VeraTurnState, "conversation" | "userId" | "turnId">, tool: string, data: Record<string, unknown>, status: "ok" | "error" | "denied") {
@@ -676,6 +808,11 @@ export class VeraService {
   private log(message: string, error?: unknown, extra?: Record<string, unknown>) {
     this.deps.log?.(`[vera] ${message}${error ? `: ${error instanceof Error ? error.message : String(error)}` : ""}`, extra);
   }
+}
+
+/** Erro que não diz se a mensagem saiu (tempo esgotado, conexão caída no meio): reenviar poderia duplicar. */
+export function isUncertainSendError(message: string): boolean {
+  return /timeout|timed out|tempo esgotado|ETIMEDOUT|ECONNRESET|socket hang up|aborted|AbortError|EPIPE/i.test(message);
 }
 
 function extensionFor(mimeType: string | undefined, fileName: string | undefined, kind: VeraMaterialKind): string {

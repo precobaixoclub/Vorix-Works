@@ -75,8 +75,8 @@ export class PostgresAssetLibraryRepository implements AssetLibraryRepositoryPor
     const id = this.idGenerator("asset");
     try {
       const result = await this.pool.query<AssetRow>(
-        `insert into assets (id, library_id, kind, name, status, created_at, updated_at, tags, storage_ref, material_type, ai_instructions, usage_rule, usage_priority)
-         values ($1, $2, $3, $4, 'active', now(), now(), $5, $6::jsonb, $7, $8, $9, $10)
+        `insert into assets (id, library_id, kind, name, status, created_at, updated_at, tags, storage_ref, material_type, ai_instructions, usage_rule, usage_priority, archived_at)
+         values ($1, $2, $3, $4, coalesce($11::text, 'active'), now(), now(), $5, $6::jsonb, $7, $8, $9, $10, case when $11::text = 'archived' then now() end)
          returning *`,
         [
           id,
@@ -89,6 +89,7 @@ export class PostgresAssetLibraryRepository implements AssetLibraryRepositoryPor
           input.aiInstructions ?? null,
           input.usageRule ?? null,
           input.usagePriority ?? null,
+          input.status ?? null,
         ],
       );
       return this.toAssetDomain(result.rows[0]);

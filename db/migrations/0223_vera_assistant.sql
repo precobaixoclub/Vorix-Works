@@ -12,6 +12,10 @@
 --   • vera_actions: auditoria + idempotência de cada ferramenta executada.
 --   • vera_usage: consumo por chamada de IA (tokens, custo equivalente, custo cobrado quando mensurável).
 --   • production_requests: fila de pedidos de produção sob demanda para o piloto (Diretor Criativo).
+--   • vera_outbox: mensagens a enviar (retentativa controlada, sem duplicar: chave única por turno e parte; envio de
+--     resultado incerto NUNCA é repetido automaticamente).
+--   • vera_phone_links.lid_key: identificador interno do WhatsApp (LID) associado ao telefone VERIFICADO — gravado só
+--     quando o próprio WhatsApp entrega telefone e LID na MESMA mensagem de um telefone já verificado.
 -- Reversão: drop table das tabelas abaixo (nenhuma outra depende delas).
 
 create table if not exists vera_phone_links (
@@ -25,12 +29,14 @@ create table if not exists vera_phone_links (
   attempts integer not null default 0,
   verified_at timestamptz,
   revoked_at timestamptz,
+  lid_key text,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
 -- Um telefone verificado pertence a um único usuário.
 create unique index if not exists vera_phone_links_verified_phone_idx on vera_phone_links (phone_key) where status = 'verified';
 create index if not exists vera_phone_links_user_idx on vera_phone_links (user_id, status);
+create unique index if not exists vera_phone_links_verified_lid_idx on vera_phone_links (lid_key) where status = 'verified' and lid_key is not null;
 
 create table if not exists vera_conversations (
   id text primary key,
@@ -100,6 +106,26 @@ create table if not exists vera_outbound (
   created_at timestamptz not null default now(),
   primary key (connection_id, external_message_id)
 );
+
+create table if not exists vera_outbox (
+  id text primary key,
+  conversation_id text,
+  connection_id text not null,
+  phone_key text not null,
+  -- turno + parte (ou aviso + id): repetir o mesmo envio não cria outra mensagem.
+  dedupe_key text not null unique,
+  body text not null,
+  -- pending → sending → sent | failed (desistiu depois das tentativas) | uncertain (caiu no meio: não repete sozinho)
+  status text not null default 'pending' check (status in ('pending', 'sending', 'sent', 'failed', 'uncertain')),
+  attempts integer not null default 0,
+  next_attempt_at timestamptz not null default now(),
+  claimed_at timestamptz,
+  last_error text,
+  external_message_id text,
+  created_at timestamptz not null default now(),
+  sent_at timestamptz
+);
+create index if not exists vera_outbox_pending_idx on vera_outbox (status, next_attempt_at);
 
 create table if not exists vera_materials (
   id text primary key,
@@ -194,6 +220,8 @@ create table if not exists vera_usage (
   operation text not null,
   provider text not null,
   model text,
+  reasoning_effort text,
+  image_inputs integer,
   input_tokens bigint,
   cached_input_tokens bigint,
   output_tokens bigint,

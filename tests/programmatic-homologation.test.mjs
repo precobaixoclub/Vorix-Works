@@ -315,7 +315,7 @@ test("refação da voz: render antigo só é reaproveitado se a última palavra 
 test("julgamento 'não publicável' com estúdio: o defeito volta para o estúdio (que vê os quadros), não para correção às cegas", async () => {
   const { studioPrompt } = await import("../scripts/editorial/programmatic-studio.mjs");
   const p = studioPrompt({ brief: { brand: { name: "X" }, idea: {}, facts: [], seconds: 15 }, measured: ["medido: texto sobre a estampa"] });
-  assert.match(p, /cara de documento \(ficha, formulário/); assert.match(p, /NÃO repita o mesmo material em mais de 2 cenas/); assert.match(p, /medido: texto sobre a estampa/);
+  assert.match(p, /cara de documento \(ficha, formulário/); assert.match(p, /repetição e foto parada com texto por cima só quando forem intenção do conceito/); assert.match(p, /medido: texto sobre a estampa/);
   const { readFile } = await import("node:fs/promises");
   const src = await readFile(new URL("../src/application/video-editing/programmatic/programmatic-production.ts", import.meta.url), "utf8");
   assert.match(src, /const viaStudio = options\.assessCorrection === false && Boolean\(ports\.studio\)/);

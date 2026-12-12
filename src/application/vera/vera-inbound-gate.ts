@@ -13,7 +13,7 @@ export type VeraInboundEvent = {
 };
 
 export type VeraGateDeps = {
-  repository: Pick<VeraRepositoryPort, "isOutbound" | "findVerifiedLink" | "findVerifiedLinkByLid" | "attachLid" | "findPendingLinks" | "getOrCreateConversation" | "insertInbound">;
+  repository: Pick<VeraRepositoryPort, "isOutbound" | "findVerifiedLink" | "findVerifiedLinkByLid" | "attachLid" | "findPendingLinks" | "getOrCreateConversation" | "insertInbound"> & Partial<Pick<VeraRepositoryPort, "enqueueOutbox">>;
   connectionIds: readonly string[];
   /** Homologação: só estes telefones (dígitos com DDI) falam com a Vera. Vazio = todos os vinculados. */
   allowedPhones?: readonly string[];
@@ -67,11 +67,33 @@ export async function routeInboundToVera(deps: VeraGateDeps, event: VeraInboundE
     return { handled: true, reason: "linked" };
   }
   // Vínculo novo só com telefone CONFIRMADO pelo WhatsApp na própria mensagem (nunca por LID).
-  if (identity.source === "phone" && extractLinkCode(event.body) && (await deps.repository.findPendingLinks(phoneKey)).length) {
+  const linkCode = extractLinkCode(event.body);
+  if (identity.source === "phone" && linkCode && (await deps.repository.findPendingLinks(phoneKey)).length) {
     await deps.repository.insertInbound({ ...base, kind: "link_attempt" });
     return { handled: true, reason: "link_attempt" };
   }
+  // Telefone LIBERADO para a Vera, mas ainda sem vínculo: em vez de silêncio, orienta como vincular (sem IA, sem dar
+  // acesso a nada). Só para telefones da lista explícita — qualquer outro contato do número central segue intocado.
+  // A mensagem continua no fluxo normal (Conversas); a orientação sai no máximo uma vez a cada 6 h por telefone.
+  if (identity.source === "phone" && deps.allowedPhones?.length && deps.repository.enqueueOutbox) {
+    await deps.repository.enqueueOutbox([linkGuidance({ connectionId: event.connectionId, phoneKey, externalMessageId: event.externalMessageId, invalidCode: Boolean(linkCode), at: now() })])
+      .catch(() => undefined);
+    return { handled: false, reason: "not_linked_guided" };
+  }
   return { handled: false, reason: "not_linked" };
+}
+
+const GUIDANCE_WINDOW_MS = 6 * 60 * 60 * 1000;
+
+/** Orientação de vínculo (texto fixo, sem IA). Código inválido/expirado responde a cada tentativa; o resto, 1 vez por janela. */
+export function linkGuidance(input: { connectionId: string; phoneKey: string; externalMessageId: string; invalidCode: boolean; at: Date }) {
+  const body = input.invalidCode
+    ? "Não encontrei esse código de vínculo ativo — ele pode ter expirado ou já ter sido usado. No painel, abra *Meu perfil → WhatsApp com a Vera*, gere um código novo e me envie aqui (ele vale por pouco tempo)."
+    : "Oi! Aqui é a Vera. 👋 Para eu responder você por aqui, preciso confirmar que este número é seu: no painel, abra *Meu perfil → WhatsApp com a Vera*, toque em *Gerar código* e me envie o código aqui (ele começa com VERA-). Depois disso já sigo com você.";
+  const dedupeKey = input.invalidCode
+    ? `vera-vinculo-codigo:${input.connectionId}:${input.externalMessageId}`
+    : `vera-vinculo-orientacao:${input.connectionId}:${input.phoneKey}:${Math.floor(input.at.getTime() / GUIDANCE_WINDOW_MS)}`;
+  return { id: `vera-${randomUUID()}`, connectionId: input.connectionId, phoneKey: input.phoneKey, dedupeKey, body };
 }
 
 /**

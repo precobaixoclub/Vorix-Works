@@ -327,6 +327,33 @@ describe("entrada pelo WhatsApp e vínculo do telefone", () => {
     assert.equal((await env.say("ainda tá aí?")).handled, false, "vínculo revogado deixa de ser atendido");
   });
 
+  test("telefone liberado ainda sem vínculo recebe orientação (sem silêncio, sem acesso, sem duplicar)", async () => {
+    const env = await makeEnv("guide", { link: false });
+    env.service = env.makeService(env.model, { allowedPhones: [env.phone] });
+    const outbox = async () => (await db.pool.query("select dedupe_key, body, status from vera_outbox where phone_key=$1 order by created_at", [env.phone])).rows;
+    assert.deepEqual(await env.say("Opa"), { handled: false, reason: "not_linked_guided" }, "a mensagem segue para as Conversas");
+    assert.deepEqual(await env.say("tá aí?"), { handled: false, reason: "not_linked_guided" });
+    let rows = await outbox();
+    assert.equal(rows.length, 1, "uma orientação por janela, não uma por mensagem");
+    assert.match(rows[0].body, /Meu perfil → WhatsApp com a Vera/);
+    assert.equal(await env.service.processOutbox(), 1);
+    assert.match(env.lastReply(), /preciso confirmar que este número é seu/);
+    assert.equal((await env.say("VERA-ZZZZZZ")).reason, "not_linked_guided", "código sem vínculo pendente não vira tentativa");
+    rows = await outbox();
+    assert.equal(rows.length, 2);
+    assert.match(rows[1].body, /Não encontrei esse código/);
+    assert.equal((await db.pool.query("select count(*)::int as n from vera_inbound where phone_key=$1", [env.phone])).rows[0].n, 0, "nada entra na fila da Vera");
+    // Fora da lista explícita: silêncio de sempre (é um contato comum do número central).
+    const strangerEnv = await makeEnv("guide-other", { link: false });
+    strangerEnv.service = strangerEnv.makeService(strangerEnv.model, { allowedPhones: [env.phone] });
+    assert.deepEqual(await strangerEnv.say("oi"), { handled: false, reason: "not_allowed" });
+    // Depois de vincular, segue como sempre.
+    const { code } = await env.service.createPhoneLink({ userId: env.user.id, phone: `+${env.phone}` });
+    assert.deepEqual(await env.say(code), { handled: true, reason: "link_attempt" });
+    await env.service.processLinkAttempts();
+    assert.deepEqual(await env.say("e agora?"), { handled: true, reason: "linked" });
+  });
+
   test("conexão errada, grupo, duplicata e eco da própria Vera", async () => {
     const env = await makeEnv("gate");
     assert.equal((await env.inbound({ connectionId: "outra-conexao", body: "oi" })).reason, "connection");

@@ -18,6 +18,8 @@ import type { ObjectStoragePort } from "../../ports/object-storage.port.js";
 import { zonedTimeToUtc } from "../../scheduling/timezone.js";
 import type { SocialPostService, SocialPostView } from "../../social/social-post-service.js";
 import type { VeraRepositoryPort } from "../vera-ports.js";
+import { commercialDataGap, offerFact, priceBR, type CommercialProduct, type VeraCommercialDataPort } from "../commercial-data.js";
+import { explainProductionFailure } from "../production-failure.js";
 import { resolveCompany, VeraToolError, type VeraToolDefinition, type VeraToolScope, type VeraTurnState } from "../vera-tools.js";
 
 /**
@@ -36,6 +38,8 @@ export type VeraMarketingDeps = {
     addPermanent(input: { tenantId: string; workspaceId: string; area: "produtos_servicos" | "diferenciais" | "publico" | "posicionamento" | "geral"; text: string; actorUserId: string }): Promise<void>;
   };
   products?: { list(input: { tenantId: string; workspaceId: string; search?: string }): Promise<Array<{ id: string; name: string; code?: string; category?: string; priceCents?: number; active: boolean }>> };
+  /** Fontes comerciais reais além do catálogo (site da empresa, marketplaces) — só leitura. */
+  commercial?: VeraCommercialDataPort;
   posts?: Pick<SocialPostService, "composerOptions" | "create" | "get" | "calendar" | "publishNow" | "reschedule" | "cancel">;
   /** Marcação gravada na origem da publicação (ex.: "somente aprovação", ideia do Bolsão). */
   publicationOrigin?: (input: { tenantId: string; workspaceId: string; postId: string }) => Promise<{ approvalOnly: boolean; ideaId?: string } | undefined>;
@@ -722,6 +726,56 @@ const listProducts: Tool = {
   },
 };
 
+
+const commercialData: Tool = {
+  name: "consultar_dados_comerciais", scope: "workspace", permission: "product:read", mutates: false,
+  description: [
+    "Consulta dados comerciais REAIS da empresa para uma pauta: catálogo da Vorix, fontes públicas do site da própria empresa (ex.: comparador de preços) e marketplaces conectados.",
+    "Use ANTES de pedir peça que cite preço, oferta, desconto, comparação ou característica comercial. Devolve, por produto, o fato pronto (com fonte e hora) para atualizar_ideia.fatosInformadosAdicionais.",
+    "somenteComparacoesReais: só produtos que a fonte comparou de verdade entre lojas. Nunca complete com preço que não veio daqui.",
+  ].join(" "),
+  schema: z.object({ consulta: z.string().min(2).max(120), somenteComparacoesReais: z.boolean().optional(), limite: z.number().int().min(1).max(8).optional() }),
+  async run({ turn, deps, args, scope: maybe }) {
+    const scope = requireScope(maybe);
+    const query = String(args.consulta).trim();
+    const limit = Number(args.limite ?? 5);
+    const onlyComparisons = args.somenteComparacoesReais === true;
+    const tz = tzOf(scope, deps);
+    const consultedLabel = localLabel(turn.now.toISOString(), tz) ?? turn.now.toISOString().slice(0, 16).replace("T", " ");
+    const catalog = deps.products && !onlyComparisons
+      ? (await deps.products.list({ tenantId: scope.tenantId, workspaceId: scope.workspaceId, search: query }).catch(() => []))
+        .filter((product) => product.active && typeof product.priceCents === "number").slice(0, limit)
+      : [];
+    const sources = deps.commercial ? await deps.commercial.search({ tenantId: scope.tenantId, workspaceId: scope.workspaceId }, { query, limit, onlyComparisons, now: turn.now }).catch(() => []) : [];
+    const catalogProducts = catalog.map((product) => {
+      const price = (product.priceCents ?? 0) / 100;
+      const item: CommercialProduct = { name: product.name, offers: [{ store: "o catálogo", price }], realComparison: false, trusted: true };
+      return { produto: product.name, ofertas: [{ loja: "catálogo", preco: priceBR(price) }], fatoParaPauta: offerFact(item, "catálogo da empresa na Vorix", consultedLabel) };
+    });
+    const catalogSource = catalogProducts.length ? [{ fonte: "catálogo da Vorix", situacao: "ok", produtos: catalogProducts }] : [];
+    const fontes = [
+      ...catalogSource,
+      ...sources.map((source) => ({
+        fonte: source.source, situacao: source.status, ...(source.note ? { observacao: source.note } : {}),
+        produtos: source.products.slice(0, limit).map((product) => ({
+          produto: product.name, ...(product.category ? { categoria: product.category } : {}),
+          ofertas: product.offers.map((offer) => ({ loja: offer.store, preco: priceBR(offer.price) })),
+          comparacaoReal: product.realComparison, precoConfiavel: product.trusted,
+          fatoParaPauta: offerFact(product, source.source, localLabel(source.consultedAt, tz) ?? consultedLabel),
+        })),
+      })),
+    ];
+    const found = fontes.some((fonte) => fonte.produtos.length > 0);
+    return { ok: true, data: {
+      consulta: query, consultadoEm: consultedLabel, encontrou: found, fontes,
+      ...(!deps.products && !sources.length ? { semFontes: "Esta empresa não tem catálogo nem fonte comercial configurada na Vorix." } : {}),
+      orientacao: found
+        ? "Use só estes valores, como estão. Para a peça citar, registre o fatoParaPauta escolhido em atualizar_ideia.fatosInformadosAdicionais (com a fonte e a hora) e diga na legenda que os preços podem mudar."
+        : "Nada encontrado: não invente valores. Explique ao cliente e proponha uma alternativa sem números (benefício, dica de compra, convite para conferir no site/link).",
+    } };
+  },
+};
+
 // ------------------------------------------------------------------------------------------------ produção
 
 /** Encerra a tarefa de "só avisar" que acompanha o mesmo pedido/peça (substituída por um encadeamento novo). */
@@ -760,6 +814,10 @@ const requestProduction: Tool = {
     if (format !== idea.format) throw new VeraToolError("format_mismatch", `A ideia está como ${idea.format}. Para produzir em ${format}, atualize o formato da ideia primeiro (e as telas, se for carrossel).`);
     if (idea.status !== "available") throw new VeraToolError("idea_not_available", `A ideia está "${EDITORIAL_IDEA_STATUS_LABEL[idea.status]}": só ideias disponíveis entram em produção${idea.status === "in_production" || idea.status === "produced" ? " (ela já está em produção ou aguardando aprovação; veja o andamento ou as aprovações pendentes)" : ""}.`);
     if (format === "carousel" && !idea.carouselScript?.length) throw new VeraToolError("carousel_without_slides", "Para carrossel, a ideia precisa das telas (atualize a ideia com as telas primeiro).");
+    // Pauta que depende de preço/oferta/comparação sem nenhum valor real registrado: o motor barraria o número inventado
+    // (ou a peça sairia sem o que promete). Para ANTES de gastar com a produção e devolve o caminho certo.
+    const gap = commercialDataGap(idea);
+    if (gap) return { ok: false, code: "commercial_data_missing", message: `A pauta depende de dado comercial ("${gap}"), mas não tem nenhum preço ou oferta real registrado. Antes de pedir: consulte consultar_dados_comerciais e, com o cliente de acordo, registre os dados encontrados (com fonte e hora) em atualizar_ideia.fatosInformadosAdicionais — ou ajuste a pauta para não depender de números. Explique isso ao cliente em linguagem simples; não peça a produção ainda.` };
     const tz = tzOf(scope, deps);
     let targetLocal: string | undefined;
     if (args.publicarEm) {
@@ -799,7 +857,7 @@ const productionStatus: Tool = {
     const rows = [];
     for (const request of requests) {
       const idea = await deps.ideas.get(scope.workspaceId, request.ideaId);
-      rows.push({ id: request.id, status: request.status, formato: request.format, pedidoEm: localLabel(request.createdAt, tz), ...(request.detail ? { andamento: request.detail } : {}), ...(request.plannedSlot ? { horarioReservado: request.plannedSlot } : {}), ...(request.targetLocal ? { publicarSeAprovadaEm: request.targetLocal } : {}), ...(request.completedAt ? { concluidoEm: localLabel(request.completedAt, tz) } : {}), ...(request.error ? { erro: request.error } : {}), publicacoes: request.publicationIds, ideia: idea ? { codigo: idea.externalId, titulo: idea.title, status: EDITORIAL_IDEA_STATUS_LABEL[idea.status] } : null });
+      rows.push({ id: request.id, status: request.status, formato: request.format, pedidoEm: localLabel(request.createdAt, tz), ...(request.detail ? { andamento: request.detail } : {}), ...(request.plannedSlot ? { horarioReservado: request.plannedSlot } : {}), ...(request.targetLocal ? { publicarSeAprovadaEm: request.targetLocal } : {}), ...(request.completedAt ? { concluidoEm: localLabel(request.completedAt, tz) } : {}), ...(request.status === "failed" || request.status === "cancelled" ? (() => { const failure = explainProductionFailure(request.error); return { motivo: failure.explanation, comoResolver: failure.suggestion, tipoDeFalha: failure.category }; })() : {}), publicacoes: request.publicationIds, ideia: idea ? { codigo: idea.externalId, titulo: idea.title, status: EDITORIAL_IDEA_STATUS_LABEL[idea.status] } : null });
     }
     return { ok: true, data: { pedidos: rows } };
   },
@@ -1141,7 +1199,7 @@ export const MARKETING_TOOLS: readonly Tool[] = [
   listMaterials, discardMaterials,
   createIdea, searchIdeas, getIdea, updateIdea, attachMaterials, archiveIdea, deleteIdea,
   saveToLibrary, searchLibrary, updateLibraryAsset,
-  companyProfile, addCompanyKnowledge, listProducts,
+  companyProfile, addCompanyKnowledge, listProducts, commercialData,
   requestProduction, productionStatus,
   listApprovals, decideApproval,
   listPublications, getPublication, createPublication, reschedulePublication, cancelPublication, publishNow,

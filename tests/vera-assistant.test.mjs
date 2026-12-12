@@ -21,6 +21,9 @@ import { isExplicitApprovalReply, isReplyToVera, veraOwnsAmbiguousReply } from "
 import { isUncertainSendError, veraCallCost } from "../dist/application/vera/vera-service.js";
 import { checkGlobalOpenAiBudget } from "../dist/infrastructure/vera/build-vera.js";
 import { resolveCompany } from "../dist/application/vera/vera-tools.js";
+import { explainProductionFailure, withoutInternalCodes } from "../dist/application/vera/production-failure.js";
+import { commercialDataGap, offerFact, priceBR } from "../dist/application/vera/commercial-data.js";
+import { VeraCommercialSources, comparatorProduct, commercialSourcesFromEnv, VERA_COMMERCIAL_SOURCES_DEFAULT } from "../dist/infrastructure/vera/commercial-sources.js";
 import { loadVeraConfig, isVeraActive } from "../dist/interfaces/api/config/vera-config.js";
 import {
   chooseReasoningEffort, detectActionClaims, extractLinkCode, generateLinkCode, splitForWhatsApp, unconfirmedClaims, verifyAuthorizationQuote, wrapUntrusted,
@@ -175,6 +178,7 @@ async function makeEnv(name, options = {}) {
       ideas, assets, approvals, posts,
       brand: { async get() { return { posicionamento: "Cafeteria de bairro" }; }, async addPermanent(input) { brandNotes.push(input); } },
       products: { async list() { return [{ id: "p1", name: "Cappuccino", priceCents: 1290, active: true }]; } },
+      ...(options.commercial ? { commercial: options.commercial } : {}),
       publicationOrigin: async ({ postId }) => origins.get(postId),
       production: { workspaces: options.productionWorkspaces ?? "all", maxPerDay: 6, video: options.productionVideo ?? false },
     },
@@ -739,7 +743,12 @@ describe("cenários obrigatórios (estruturais, motor roteirizado)", () => {
     await env.turn();
     await db.pool.query("update production_requests set status='failed', error='a ideia passou da validade', completed_at=now() where idea_id=$1", [other.id]);
     assert.equal(await env.service.runTasks(), 1);
-    assert.match(env.lastReply(), /não foi concluída \(a ideia passou da validade\)/);
+    // Falha explicada em linguagem natural; o motivo técnico fica só no pedido e no resultado da tarefa (auditoria).
+    assert.match(env.lastReply(), /não foi concluída\. A data da pauta já passou/);
+    assert.match(env.lastReply(), /nenhuma nova produção é pedida sem o seu OK/);
+    const { rows: [failedTask] } = await db.pool.query("select result from vera_tasks where status='failed' order by completed_at desc limit 1");
+    assert.equal(failedTask.result.motivoTecnico, "a ideia passou da validade");
+    assert.equal(failedTask.result.categoria, "pauta_vencida");
 
     // Ideia indisponível, horário fora da janela: recusados antes de enfileirar.
     await db.pool.query("update editorial_ideas set status='produced' where id=$1", [other.id]);
@@ -1045,7 +1054,7 @@ describe("garantias adicionais", () => {
   test("todas as ferramentas expõem JSON Schema válido, com empresa e autorização onde cabem", async () => {
     const env = await makeEnv("specs");
     const specs = env.service.tools();
-    assert.equal(specs.length, 33);
+    assert.equal(specs.length, 34);
     for (const spec of specs) assert.equal(spec.parameters.type, "object", spec.name);
     const byName = Object.fromEntries(specs.map((spec) => [spec.name, spec]));
     assert.ok(byName.cadastrar_ideia.parameters.properties.empresa);
@@ -1650,5 +1659,129 @@ describe("painel de consumo da Vera", () => {
     principal.current = { ...principal.current, isPlatformAdmin: false };
     assert.equal((await app.inject({ method: "GET", url: "/admin/vera/usage" })).statusCode, 403, "só administrador da plataforma");
     await app.close();
+  });
+});
+
+// ================================================================================================ dados comerciais e falhas
+
+// Motivos REAIS devolvidos pelo motor em 12/12/2026 (PBC-010), como ficaram gravados em production_requests.error.
+const REAL_PREFLIGHT = 'PREFLIGHT: INTEGRIDADE_CONCEITO — elemento essencial do conceito aprovado foi alterado antes da produção ("KaBuM! R$ 429,99" — informação não comprovada; etapa: texto da peça (conferência do copy); "KaBuM! R$ 429,99": número/preço/prazo "r$ 429,99" não está na pauta nem nos fatos | "Mercado Livre R$';
+const REAL_QUALITY_GATE = 'QUALITY_GATE: tela 1 reprovada pelo Quality Gate — QUALIDADE_MINIMA: comercial (pauta 9, comunicação 7 (mín. 7), persuasão 6 (mín. 6); problema comercial: Chamada «Pesquise no link da bio.» — A instrução é legível, mas tem pouco destaque e não deixa claro o que o consumidor encontrará ao clicar.) — ';
+const INTERNAL = /[A-Z]{3,}_[A-Z]{3,}|PREFLIGHT|QUALITY_GATE|\bm[ií]n\.|r\$ 429|conferência do copy/;
+
+describe("falhas de produção explicadas ao cliente", () => {
+  test("os dois motivos reais viram explicação natural, sem código, com o caminho para resolver", () => {
+    const preflight = explainProductionFailure(REAL_PREFLIGHT);
+    assert.equal(preflight.category, "dado_nao_comprovado");
+    assert.match(preflight.explanation, /preço \("KaBuM! R\$ 429,99"\).*antes de produzir a arte/);
+    assert.match(preflight.suggestion, /consultar as ofertas reais/);
+    const gate = explainProductionFailure(REAL_QUALITY_GATE);
+    assert.equal(gate.category, "qualidade_comercial");
+    assert.match(gate.explanation, /não deixa claro o que o consumidor encontrará ao clicar/);
+    assert.match(gate.suggestion, /chamada mais concreta que "Pesquise no link da bio\."/);
+    for (const item of [preflight, gate]) assert.doesNotMatch(`${item.explanation} ${item.suggestion}`, INTERNAL, "nada técnico para o cliente");
+  });
+
+  test("cada tipo de falha conhecido tem categoria própria; o desconhecido não vaza o texto técnico", () => {
+    const cases = [
+      ["a aprovação pelo WhatsApp não está ligada nesta empresa — nada é produzido sem ela", "aprovacao_desligada"],
+      ["vídeo sob demanda pausado durante a investigação do motor de vídeo", "video_pausado"],
+      ["a ideia não está mais disponível (estado: used)", "ideia_indisponivel"],
+      ["não há horário editorial livre nos próximos 7 dias para esta peça", "sem_horario"],
+      ["a produção foi interrompida antes de terminar", "interrompida"],
+      ["MATERIAL_PENDENTE: falta a captura da lista de gravações", "material_pendente"],
+      ["PAUTA_VENCIDA: 2026-12-01", "pauta_vencida"],
+      ["a ideia passou da validade", "pauta_vencida"],
+      ["promessa (frete grátis) não está na pauta nem nos fatos verificados", "promessa_nao_comprovada"],
+      ["QUALITY_GATE: tela 1 — problema visual: o produto ficou ilegível sobre o fundo) — ", "qualidade_visual"],
+      ["teto mensal global (US$ 50.00): motores + Vera", "limite_de_uso"],
+      ["Error: ECONNRESET socket hang up at TLSSocket", "tecnica"],
+    ];
+    for (const [error, category] of cases) {
+      const result = explainProductionFailure(error);
+      assert.equal(result.category, category, error);
+      assert.doesNotMatch(`${result.explanation} ${result.suggestion}`, /ECONNRESET|TLSSocket|MATERIAL_PENDENTE|PAUTA_VENCIDA|QUALITY_GATE/, error);
+    }
+    assert.equal(withoutInternalCodes("QUALIDADE_MINIMA: comercial (mín. 7) ok"), "comercial ok");
+  });
+});
+
+describe("dados comerciais reais nas pautas", () => {
+  test("pauta que pede preço sem nenhum valor registrado é detectada; com o dado, ou sem números, passa", () => {
+    const v1 = { title: "Mesmo produto, dois preços", concept: "Comparativo direto de duas ofertas reais do mesmo produto e variante, sem enquete.", visualDirection: "Imagem única 4:5. Mostrar produto, lojas e preços lado a lado, com destaque para a diferença em R$." };
+    assert.ok(commercialDataGap(v1), "a PBC-010 de 13:32 pedia preços sem nenhum preço");
+    assert.equal(commercialDataGap({ ...v1, brief: { mandatoryInfo: ["Suporte X: R$ 129,90 em Mercado Livre e R$ 429,99 em KaBuM!"] } }), undefined);
+    const v2 = { title: "Teclado mecânico: compare o mesmo modelo", concept: "Dica prática com um teclado mecânico ilustrativo, sem apresentar ofertas: para comparar, confira se modelo, layout e tipo de switch são iguais." };
+    assert.equal(commercialDataGap(v2), undefined, "dica sem números não é barrada");
+    assert.equal(commercialDataGap({ title: "Bolo de cenoura da casa", concept: "Mostrar o bolo saindo do forno." }), undefined, "outras empresas e pautas sem preço não são afetadas");
+  });
+
+  test("leitor do comparador público: comparação real, preço por loja e fato pronto com fonte e hora", () => {
+    const product = comparatorProduct({ name: "Suporte Monitor Articulado", category: "Suportes", marketplace: "mercado_livre", price: 129.9, has_real_comparison: true, price_confidence: "trusted",
+      comparison_preview: [{ marketplace: "mercado_livre", price: 129.9 }, { marketplace: "kabum", price: 429.99 }] });
+    assert.deepEqual(product.offers, [{ store: "Mercado Livre", price: 129.9 }, { store: "KaBuM!", price: 429.99 }]);
+    assert.equal(product.realComparison, true);
+    const fact = offerFact(product, "Preço Baixo Club", "12/12/2026 15:30");
+    assert.equal(fact, "Suporte Monitor Articulado: R$ 129,90 em Mercado Livre e R$ 429,99 em KaBuM! — preços vistos em Preço Baixo Club em 12/12/2026 15:30; podem mudar.");
+    assert.equal(priceBR(1299.9), "R$ 1.299,90");
+    assert.equal(comparatorProduct({ name: "Sem preço", marketplace: "shopee" }), undefined, "item sem preço é descartado, nunca vira zero");
+    assert.equal(comparatorProduct({ name: "Só uma loja", marketplace: "shopee", price: 10, has_real_comparison: true, comparison_preview: [] }).realComparison, false, "comparação exige duas lojas de verdade");
+  });
+
+  test("fontes por empresa: só a empresa dona consulta; fonte fora do ar não inventa; marketplace conectado é sinalizado", async () => {
+    const calls = [];
+    const fetch = async (url) => { calls.push(url); return { ok: true, status: 200, json: async () => ({ pages: 1, items: [
+      { name: "Avulso", marketplace: "shopee", price: 50 },
+      { name: "Comparado", marketplace: "kabum", price: 100, has_real_comparison: true, comparison_preview: [{ marketplace: "kabum", price: 100 }, { marketplace: "amazon", price: 120 }] },
+    ] }) }; };
+    const sources = [{ workspaceId: "ws-a", label: "Site A", kind: "comparador_publico_json", url: "https://a.test/api" }];
+    const query = async () => ({ rows: [{ provider: "MERCADO_LIVRE" }] });
+    const port = new VeraCommercialSources({ sources, fetch, query });
+    const now = new Date("2026-12-12T18:30:00Z");
+    const own = await port.search({ tenantId: "t", workspaceId: "ws-a" }, { query: "suporte monitor", limit: 5, onlyComparisons: true, now });
+    assert.equal(own[0].status, "ok");
+    assert.deepEqual(own[0].products.map((item) => item.name), ["Comparado"]);
+    assert.equal(calls[0], "https://a.test/api?q=suporte%20monitor");
+    assert.equal(own[1].kind, "marketplace");
+    assert.equal(own[1].status, "indisponivel");
+    const other = await new VeraCommercialSources({ sources, fetch }).search({ tenantId: "t", workspaceId: "ws-b" }, { query: "x", limit: 5, onlyComparisons: false, now });
+    assert.deepEqual(other, [], "empresa sem fonte configurada não consulta a de outra");
+    const down = await new VeraCommercialSources({ sources, fetch: async () => { throw new Error("timeout"); } }).search({ tenantId: "t", workspaceId: "ws-a" }, { query: "x", limit: 5, onlyComparisons: false, now });
+    assert.equal(down[0].status, "indisponivel");
+    assert.deepEqual(down[0].products, []);
+    assert.equal(commercialSourcesFromEnv(undefined), VERA_COMMERCIAL_SOURCES_DEFAULT);
+    assert.deepEqual(commercialSourcesFromEnv('[{"workspaceId":"w","label":"L","kind":"comparador_publico_json","url":"http://inseguro.test"}]'), [], "só https");
+    assert.equal(commercialSourcesFromEnv("não é json"), VERA_COMMERCIAL_SOURCES_DEFAULT);
+  });
+
+  test("cenário: pedido com preço sem dado é barrado antes da fila; a Vera consulta, registra com fonte e o pedido passa", async () => {
+    const commercial = { async search(scope, input) {
+      return [{ source: "Site da empresa", kind: "site_da_empresa", status: "ok", consultedAt: input.now.toISOString(),
+        products: [{ name: "Suporte Monitor Articulado", offers: [{ store: "Mercado Livre", price: 129.9 }, { store: "KaBuM!", price: 429.99 }], realComparison: true, trusted: true }] }];
+    } };
+    const env = await makeEnv("comercial", { commercial });
+    const idea = await seedIdea(env, { title: "Mesmo produto, dois preços", format: "single_image", concept: "Comparativo direto de duas ofertas reais.", visualDirection: "Mostrar produto, lojas e preços lado a lado, com destaque para a diferença em R$." });
+    let refused; let consulted;
+    await env.say("produz a do mesmo produto dois preços");
+    env.script(
+      { tools: [{ name: "pedir_producao", arguments: { empresa: "Café Aurora", ideia: idea.externalId } }] },
+      (request) => { refused = request.items.filter((item) => item.role === "tool").at(-1).output; return { tools: [{ name: "consultar_dados_comerciais", arguments: { empresa: "Café Aurora", consulta: "suporte monitor" } }] }; },
+      (request) => { consulted = JSON.parse(request.items.filter((item) => item.role === "tool").at(-1).output); return { text: "Achei uma comparação real. Posso colocar na pauta?" }; },
+    );
+    await env.turn();
+    assert.match(refused, /commercial_data_missing/);
+    assert.equal((await db.pool.query("select count(*)::int as n from production_requests where idea_id=$1", [idea.id])).rows[0].n, 0, "nada entrou na fila");
+    const fact = consulted.data.fontes[1].produtos[0].fatoParaPauta;
+    assert.match(fact, /R\$ 129,90 em Mercado Livre e R\$ 429,99 em KaBuM! — preços vistos em Site da empresa em .+; podem mudar\./);
+    assert.equal(consulted.data.fontes[0].fonte, "catálogo da Vorix", "o catálogo também é consultado");
+
+    await env.say("pode colocar e produzir");
+    env.script({ tools: [
+      { name: "atualizar_ideia", arguments: { empresa: "Café Aurora", ideia: idea.externalId, fatosInformadosAdicionais: [fact], legenda: "Preços vistos hoje; podem mudar." } },
+    ] }, { tools: [{ name: "pedir_producao", arguments: { empresa: "Café Aurora", ideia: idea.externalId } }] }, { text: "Pedido feito." });
+    await env.turn();
+    const updated = (await env.ideasOf()).find((item) => item.id === idea.id);
+    assert.deepEqual(updated.brief.mandatoryInfo, [fact], "o dado real vai para a pauta, que libera o texto a citá-lo");
+    assert.equal((await db.pool.query("select count(*)::int as n from production_requests where idea_id=$1", [idea.id])).rows[0].n, 1);
   });
 });

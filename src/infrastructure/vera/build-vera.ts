@@ -10,6 +10,7 @@ import type { UserRepositoryPort } from "../../application/ports/user-repository
 import type { WorkspaceRepositoryPort } from "../../application/ports/workspace-repository.port.js";
 import type { SocialPostService } from "../../application/social/social-post-service.js";
 import type { VeraMarketingDeps } from "../../application/vera/tools/marketing-tools.js";
+import { commercialSourcesFromEnv, VeraCommercialSources } from "./commercial-sources.js";
 import { buildVeraIdentity } from "../../application/vera/vera-identity.js";
 import type { VeraMessagingPort, VeraModelPort } from "../../application/vera/vera-ports.js";
 import { VeraService } from "../../application/vera/vera-service.js";
@@ -77,6 +78,8 @@ export function buildVeraService(input: {
       ...(input.assets ? { assets: input.assets } : {}),
       ...(input.brand ? { brand: input.brand } : {}),
       ...(input.products ? { products: input.products } : {}),
+      // Fontes comerciais reais por empresa (site da empresa, marketplaces conectados): só leitura.
+      commercial: new VeraCommercialSources({ sources: commercialSourcesFromEnv(process.env.VERA_COMMERCIAL_SOURCES), query: (sql, values) => pool.query(sql, values), ...(input.log ? { log: input.log } : {}) }),
       ...(input.posts ? { posts: input.posts } : {}),
       ...(input.approvals ? { approvals: input.approvals } : {}),
       publicationOrigin: async ({ tenantId, workspaceId, postId }) => {

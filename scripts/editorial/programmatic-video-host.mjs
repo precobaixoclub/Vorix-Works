@@ -170,7 +170,7 @@ async function whisperVolume() {
  * materials: [{ id, path (arquivo local), kind: image|product|logo|screen_recording, label, width?, height?, capture? }]
  * ask(stage, prompt, imagePaths) → { output, usage } (Codex do piloto, schema programmaticSchema).
  */
-async function setupJob({ jobDir, brief, materials, ask, askEdit, askPlan, familySheet, judge, assess, voice = "pf_dora", voiceProfile, log = () => undefined, referenceImages = [] }) {
+export async function setupJob({ jobDir, brief, materials, ask, askEdit, askPlan, familySheet, judge, assess, voice = "pf_dora", voiceProfile, log = () => undefined, referenceImages = [] }) {
   await rm(jobDir, { recursive: true, force: true });
   const dirs = { in: join(jobDir, "in"), prep: join(jobDir, "prep"), kit: join(jobDir, "kit"), out: join(jobDir, "out"), speak: join(jobDir, "speak"), boards: join(jobDir, "storyboards") };
   for (const d of Object.values(dirs)) await mkdir(d, { recursive: true, mode: 0o755 });

@@ -24,10 +24,12 @@ test("indicadores criativos: mesma foto dominando o filme é grave; variedade co
   assert.equal(varied.severe, false);
   assert.equal(varied.findings.length, 0, varied.findings.join(" | "));
 
-  // Simplicidade INTENCIONAL declarada no conceito relaxa a regra (sem mínimo universal de animação).
-  const simple = creativeIndicators({ files: [shotFile([["M1.png"], ["M1.png"], ["M1.png"], ["M1.png"], ["M2.png"]])], sceneTimes: times(5), materials: mats(8), concept: { name: "Um só plano", idea: "plano único e contemplativo da peça" } });
+  // 12/12/2026 (avaliação da CMKV 001): a PALAVRA no conceito não desliga indicador — a intenção só acompanha o achado.
+  const simple = creativeIndicators({ files: [shotFile([["M1.png"], ["M1.png"], ["M1.png"], ["M1.png"], ["M2.png"]])], sceneTimes: times(5), materials: mats(8), concept: { name: "Um só plano", idea: "publicidade minimalista, plano único e contemplativo da peça" } });
   assert.equal(simple.intent.simple, true);
-  assert.equal(simple.severe, false);
+  assert.equal(simple.severe, repetitive.severe);
+  assert.deepEqual(simple.findings.map((f) => f.replace(/ — o conceito declara simplicidade intencional$/, "")), repetitive.findings);
+  assert.ok(simple.findings.some((f) => /declara simplicidade intencional/.test(f)), simple.findings.join(" | "));
 });
 
 test("fatos × pauta: o que a pauta proíbe não chega ao Diretor, e a limitação fica registrada", async () => {

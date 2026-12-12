@@ -1222,6 +1222,25 @@ async function videoAction(workspace, brandConfig) {
     };
   }
 
+  if (mode === "video_catalog_inventory") {
+    // ARQUITETURA CRIATIVA UNIFICADA (experimental, 12/12/2026) — SÓ LEITURA: o catálogo ELEGÍVEL inteiro (autorização
+    // comercial da empresa: creative.products − blockedProducts), uma linha por foto de cor, com a chave no storage DESTA
+    // empresa e o preço público (mesma regra da loja). O agente criativo navega por miniaturas e busca o original sob demanda.
+    const photos = creative.businessKind === "physical_products" ? await catalogPhotos() : [];
+    const eligible = new Set((creative.products ?? []).filter((code) => !creative.blockedProducts?.includes(code)).map(String));
+    const facts = await productFactsFor([...eligible]);
+    const items = [];
+    const seen = new Set();
+    for (const photo of photos) {
+      const code = String(photo.code), color = variantName(photo.color), key = ownedKey(photo.url);
+      if (!eligible.has(code) || !key || seen.has(`${code}|${color}`)) continue;
+      seen.add(`${code}|${color}`);
+      const price = facts[code]?.prices?.[color] ?? facts[code]?.prices?.["*"];
+      items.push({ code, color, key, name: facts[code]?.name ?? "", ...(price ? { priceCents: price.priceCents, priceFrom: price.priceFrom } : {}) });
+    }
+    return { products: eligible.size, blocked: (creative.blockedProducts ?? []).length, items, scope: "orgânico: Instagram e Facebook (autorização comercial registrada)" };
+  }
+
   if (mode === "video_idea") {
     // Consulta leve (refação): situação atual da pauta.
     const idea = await c.editorialIdeaRepository.get(workspaceId, String(request.ideaId));

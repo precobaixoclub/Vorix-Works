@@ -6,6 +6,15 @@
 export type CompositionFile = { path: string; content: string };
 
 const ALLOWED_IMPORT = [/^react$/, /^remotion$/, /^\.\.?\//];
+/**
+ * ARQUITETURA CRIATIVA UNIFICADA (experimental, 12/12/2026): pacotes OFICIAIS do Remotion na mesma versão do núcleo,
+ * three.js/react-three-fiber (3D) — instalados SÓ na imagem experimental. A barreira real continua sendo o contêiner
+ * (sem rede, raiz só leitura); a lista é fechada: nada além destes nomes exatos.
+ */
+export const EXPERIMENTAL_IMPORTS: readonly RegExp[] = [
+  /^@remotion\/(transitions|motion-blur|three|paths|shapes|noise|media-utils)(\/[a-z0-9-]+)*$/, /^three$/, /^@react-three\/fiber$/,
+];
+export type CompositionCheckOptions = { /** Importações liberadas além da lista padrão (caminho experimental). */ extraImports?: readonly RegExp[]; /** Máx. de arquivos (padrão 8). */ maxFiles?: number };
 const BANNED: [RegExp, string][] = [
   [/\bfetch\s*\(/, "rede (fetch)"], [/XMLHttpRequest|WebSocket|EventSource|navigator\.sendBeacon|RTCPeerConnection/, "rede"],
   [/\beval\s*\(|new\s+Function\s*\(|\bFunction\s*\(/, "execução dinâmica"], [/\bimport\s*\(/, "import dinâmico"], [/\brequire\s*\(/, "require"],
@@ -25,18 +34,20 @@ export function compositionPath(path: string): string | null {
   return /^(Video\.tsx|parts\/[A-Za-z0-9_-]+\.tsx?)$/.test(rel) ? rel : null;
 }
 
-export function checkComposition(files: readonly CompositionFile[]): { ok: boolean; issues: string[]; bytes: number } {
+export function checkComposition(files: readonly CompositionFile[], options: CompositionCheckOptions = {}): { ok: boolean; issues: string[]; bytes: number } {
   const issues: string[] = [];
+  const allowed = [...ALLOWED_IMPORT, ...(options.extraImports ?? [])];
+  const maxFiles = options.maxFiles ?? 8;
   let bytes = 0;
   if (!files.some((f) => compositionPath(f.path) === "Video.tsx")) issues.push("falta src/video/Video.tsx");
-  if (files.length > 8) issues.push("arquivos demais (máx. 8)");
+  if (files.length > maxFiles) issues.push(`arquivos demais (máx. ${maxFiles})`);
   for (const f of files) {
     const rel = compositionPath(f.path);
     if (!rel) { issues.push(`${f.path}: caminho não permitido`); continue; }
     bytes += Buffer.byteLength(f.content, "utf8");
     for (const m of f.content.matchAll(/(?:import|export)\s[^'"]*?from\s*['"]([^'"]+)['"]|import\s*['"]([^'"]+)['"]/g)) {
       const spec = (m[1] ?? m[2])!;
-      if (!ALLOWED_IMPORT.some((re) => re.test(spec))) issues.push(`${rel}: import não permitido "${spec}"`);
+      if (!allowed.some((re) => re.test(spec))) issues.push(`${rel}: import não permitido "${spec}"`);
       const depth = rel.split("/").length - 1; // Video.tsx → 0; parts/x.tsx → 1
       if (spec.startsWith(".") && (spec.match(/\.\.\//g)?.length ?? 0) > depth + 1) issues.push(`${rel}: caminho relativo fora do kit "${spec}"`);
     }

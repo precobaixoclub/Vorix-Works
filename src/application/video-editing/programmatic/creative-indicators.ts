@@ -8,9 +8,11 @@
  *  - variedade visual (materiais distintos por plano);
  *  - uso de imagem gerada por IA (fração do tempo);
  *  - dinamismo/continuidade (planos sem nenhum movimento declarado).
- * Os limites CONSIDERAM O CONCEITO: simplicidade intencional (plano único, minimalismo, still) relaxa variedade e
- * movimento; ritmo de cortes declarado relaxa os cortes secos; um único material disponível não vira defeito de execução.
- * Não exige quantidade de efeitos, 3D ou transições: aponta execução pobre ou repetitiva.
+ * FATOS, NÃO DISPENSAS (12/12/2026, avaliação da CMKV 001): o texto do conceito NÃO desliga indicador. Antes,
+ * "minimalista", "plano único" ou "contemplativo" no conceito silenciavam repetição, exposição, planos parados e
+ * variedade — e a peça estática passou sem nenhum alerta. Agora a intenção declarada é só REGISTRADA (intent) e vai junto
+ * do achado ("o conceito declara simplicidade"), para a pessoa julgar. Um único material disponível continua sendo
+ * falta de material (não defeito de execução). Não exige quantidade de efeitos, 3D ou transições.
  */
 
 export type IndicatorMaterial = { file: string; kind?: string; role?: string; generated?: boolean };
@@ -125,18 +127,19 @@ export function creativeIndicators(input: IndicatorInput): CreativeIndicators {
   const findings: string[] = [];
   let severe = false;
   const scarce = names.length <= 1;
-  if (shots.length >= 4 && exposure && exposure.share >= 0.6 && !intent.simple) {
-    findings.push(`indicador criativo: o mesmo material (${exposure.file}) ocupa ${Math.round(exposure.share * 100)}% do tempo${scarce ? " — só há 1 material visual: falta material, não é defeito de execução" : ` com ${names.length} materiais disponíveis`}`);
+  // A intenção declarada acompanha o achado (contexto para a pessoa), mas nunca o apaga.
+  const said = intent.simple ? " — o conceito declara simplicidade intencional" : "";
+  if (shots.length >= 4 && exposure && exposure.share >= 0.6) {
+    findings.push(`indicador criativo: o mesmo material (${exposure.file}) ocupa ${Math.round(exposure.share * 100)}% do tempo${scarce ? " — só há 1 material visual: falta material, não é defeito de execução" : ` com ${names.length} materiais disponíveis`}${said}`);
     if (!scarce) severe = true;
   }
-  if (repetition && shots.length >= 4 && repetition.shots >= Math.max(3, Math.ceil(n * 0.6)) && !intent.simple && !scarce) findings.push(`indicador criativo: ${repetition.file} aparece em ${repetition.shots} de ${shots.length} planos (repetição)`);
-  if (cuts + motion >= 4 && hardCuts.share >= 0.75 && !intent.cutRhythm) {
-    findings.push(`indicador criativo: ${cuts} cortes secos × ${motion} transições por movimento (${Math.round(hardCuts.share * 100)}% secos) sem ritmo de cortes no conceito`);
-    // Simplicidade INTENCIONAL do conceito: o achado fica registrado, mas não é grave (sem mínimo universal de animação).
-    if (staticShots.share >= 0.5 && !intent.simple) severe = true;
+  if (repetition && shots.length >= 4 && repetition.shots >= Math.max(3, Math.ceil(n * 0.6)) && !scarce) findings.push(`indicador criativo: ${repetition.file} aparece em ${repetition.shots} de ${shots.length} planos (repetição)${said}`);
+  if (cuts + motion >= 4 && hardCuts.share >= 0.75) {
+    findings.push(`indicador criativo: ${cuts} cortes secos × ${motion} transições por movimento (${Math.round(hardCuts.share * 100)}% secos)${intent.cutRhythm ? " — o conceito declara ritmo de cortes" : ""}`);
+    if (staticShots.share >= 0.5) severe = true;
   }
-  if (shots.length >= 4 && staticShots.share >= 0.5 && !intent.simple) findings.push(`indicador criativo: ${staticShots.count} de ${shots.length} planos sem nenhum movimento declarado (dinamismo/continuidade)`);
+  if (shots.length >= 4 && staticShots.share >= 0.5) findings.push(`indicador criativo: ${staticShots.count} de ${shots.length} planos sem nenhum movimento declarado (dinamismo/continuidade)${said}`);
   if (generated.share >= 0.25) findings.push(`indicador criativo: imagens geradas por IA ocupam ${Math.round(generated.share * 100)}% do tempo (${generated.files.join(", ")})`);
-  if (shots.length >= 5 && distinct <= 1 && names.length >= 3 && !intent.simple) { findings.push(`indicador criativo: só 1 material visual em ${shots.length} planos com ${names.length} disponíveis (variedade)`); severe = true; }
+  if (shots.length >= 5 && distinct <= 1 && names.length >= 3) { findings.push(`indicador criativo: só 1 material visual em ${shots.length} planos com ${names.length} disponíveis (variedade)${said}`); severe = true; }
   return { shots: shots.length, seconds: +seconds.toFixed(2), repetition, exposure, hardCuts, variety, generated, staticShots, intent, findings, severe };
 }

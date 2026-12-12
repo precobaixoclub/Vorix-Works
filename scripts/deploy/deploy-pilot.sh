@@ -50,7 +50,8 @@ echo "PILOT $MODE sha=$SHA stamp=$STAMP src=$SRC $(date -u +%FT%TZ)"
 fail() { echo "PILOT_FAILED: $1"; echo "PILOT_DEPLOY_FAILED"; exit 1; }
 
 # Pontos de entrada do piloto: units do systemd, scripts levados ao contêiner da API, bateria e verificador.
-ENTRIES="codex-social-schedule.mjs codex-social-backend.mjs codex-social-redo.mjs codex-social-render.mjs codex-social-video.mjs refresh-site-captures.mjs regression-run.mjs check-pilot-compat.mjs regression/casos.json regression/perfil-peca-completa-v1.json credentials-check.mjs"
+# vera-production.mjs (12/12/2026): consumidor da fila de produção pedida pela Vera (timer vera-production.timer).
+ENTRIES="codex-social-schedule.mjs codex-social-backend.mjs codex-social-redo.mjs codex-social-render.mjs codex-social-video.mjs refresh-site-captures.mjs regression-run.mjs check-pilot-compat.mjs regression/casos.json regression/perfil-peca-completa-v1.json credentials-check.mjs vera-production.mjs"
 
 # Arquivos versionados que o deploy instala (caminhos relativos à pasta de scripts): os que os pontos de entrada usam
 # (fechamento das referências "./x.mjs"/"x.json" entre os próprios arquivos) e os que já existem no piloto. Ferramentas de

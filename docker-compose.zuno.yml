@@ -61,6 +61,20 @@ services:
       SOCIAL_GATEWAY_TOKEN: "${SOCIAL_GATEWAY_TOKEN:-}"
       AUTH_MODE: jwt
       JWT_SECRET: "${ZUNO_JWT_SECRET}"
+      # Vera (assistente do WhatsApp central). Desligada por padrão; homologação exige lista de telefones.
+      # Vazio = padrão do código (ver src/interfaces/api/config/vera-config.ts). Chave: cofre editorial:openai-api.
+      VERA_ENABLED: "${VERA_ENABLED:-false}"
+      VERA_MODE: "${VERA_MODE:-homologation}"
+      VERA_CONNECTION_IDS: "${VERA_CONNECTION_IDS:-}"
+      VERA_ALLOWED_PHONES: "${VERA_ALLOWED_PHONES:-}"
+      VERA_ALLOWED_USERS: "${VERA_ALLOWED_USERS:-}"
+      VERA_MODEL: "${VERA_MODEL:-}"
+      VERA_TRANSCRIPTION_MODEL: "${VERA_TRANSCRIPTION_MODEL:-}"
+      VERA_DAILY_USD_PER_USER: "${VERA_DAILY_USD_PER_USER:-}"
+      VERA_DAILY_USD_PER_WORKSPACE: "${VERA_DAILY_USD_PER_WORKSPACE:-}"
+      VERA_DAILY_USD_PLATFORM: "${VERA_DAILY_USD_PLATFORM:-}"
+      VERA_TOTAL_USD: "${VERA_TOTAL_USD:-}"
+      VERA_MAX_TURNS_PER_HOUR: "${VERA_MAX_TURNS_PER_HOUR:-}"
       # Vorix Meetings: gravação real por bot (contas Google conectadas pelo cliente). "false" desliga.
       MEETINGS_REAL_RECORDING_ENABLED: "${MEETINGS_REAL_RECORDING_ENABLED:-true}"
       # Google Calendar por pessoa (Meetings → Integrações). Sem wiring aqui o .env.zuno nunca chega
@@ -316,6 +330,12 @@ services:
       INBOX_WUZAPI_BASE_URL: "${INBOX_WUZAPI_BASE_URL:-http://wuzapi:8080}"
       INBOX_WUZAPI_ADMIN_TOKEN: "${WUZAPI_ADMIN_TOKEN:-}"
       INBOX_RABBITMQ_URL: "${INBOX_RABBITMQ_URL:-}"
+      # Vera: o worker só filtra e grava a mensagem (quem responde é a API); mesma lista da API.
+      VERA_ENABLED: "${VERA_ENABLED:-false}"
+      VERA_MODE: "${VERA_MODE:-homologation}"
+      VERA_CONNECTION_IDS: "${VERA_CONNECTION_IDS:-}"
+      VERA_ALLOWED_PHONES: "${VERA_ALLOWED_PHONES:-}"
+      VERA_ALLOWED_USERS: "${VERA_ALLOWED_USERS:-}"
       # IA de Atendimento (Fase 5) — config estática própria do worker, independente do AI Gateway
       # da API; "false" por padrão, Inbox funciona 100% normalmente sem isto.
       AI_INBOX_AUTO_REPLY_ENABLED: "${AI_INBOX_AUTO_REPLY_ENABLED:-false}"

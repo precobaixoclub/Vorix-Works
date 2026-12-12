@@ -14,7 +14,8 @@ export type EditorialIdeaRepositoryPort = {
   get(workspaceId: string, id: string): Promise<EditorialIdea | undefined>;
   /** Insere as pautas novas; um `externalId` que já existe no workspace é ignorado (nunca
    * sobrescreve o trabalho editorial já feito nem duplica). */
-  importMany(input: { tenantId: string; workspaceId: string; ideas: readonly EditorialIdeaContent[] }): Promise<{ created: number; skipped: number }>;
+  /** `status`: estado inicial (padrão "available"); "archived" nasce fora do Bolsão ativo (homologação da Vera). */
+  importMany(input: { tenantId: string; workspaceId: string; ideas: readonly EditorialIdeaContent[]; status?: EditorialIdeaStatus }): Promise<{ created: number; skipped: number }>;
   update(workspaceId: string, id: string, patch: { status?: EditorialIdeaStatus; scheduledDate?: string | null; executionRunId?: string | null; creativePrompt?: string | null }): Promise<EditorialIdea | undefined>;
   /** Regrava o conteúdo da pauta (edição pela tela). Estado, código e calendário não mudam. */
   replaceContent(workspaceId: string, id: string, content: EditorialIdeaContentPatch): Promise<EditorialIdea | undefined>;

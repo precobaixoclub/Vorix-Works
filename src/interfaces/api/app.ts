@@ -22,6 +22,7 @@ import { registerMetaAdsSyncScheduler } from "./scheduler/meta-ads-sync-schedule
 import { registerTrialExpirationScheduler } from "./scheduler/trial-expiration-scheduler.js";
 import { registerDealArchiveScheduler } from "./scheduler/deal-archive-scheduler.js";
 import { registerWhatsappApprovalScheduler } from "./scheduler/whatsapp-approval-scheduler.js";
+import { registerVeraScheduler } from "./scheduler/vera-scheduler.js";
 import { registerProposalFollowUpScheduler } from "./scheduler/proposal-follow-up-scheduler.js";
 import { registerContactDirectoryScheduler } from "./scheduler/contact-directory-scheduler.js";
 import { registerCapacityChangeScheduler } from "./scheduler/capacity-change-scheduler.js";
@@ -218,6 +219,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   registerDealArchiveScheduler(app, container);
   // Aprovação de publicações pelo WhatsApp (envio dos pedidos, aplicação das respostas e prazo).
   registerWhatsappApprovalScheduler(app, container);
+  registerVeraScheduler(app, container, config.vera?.tickIntervalMs);
   registerProposalFollowUpScheduler(app, container, { enabled: process.env.ZUNO_PROPOSAL_FOLLOW_UPS !== "false", intervalMs: 15 * 60 * 1000 });
   registerContactDirectoryScheduler(app, container, { intervalMs: 5 * 60 * 1000 });
   // Pricing/Capacity Etapa B — aplica reduções de capacidade agendadas pro fim do ciclo. Mesma

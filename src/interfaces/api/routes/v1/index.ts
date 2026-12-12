@@ -40,6 +40,7 @@ import { registerAssetsRoutes } from "./assets.route.js";
 import { registerProductionSettingsRoutes } from "./production-settings.route.js";
 import { registerEditorialIdeasRoutes } from "./editorial-ideas.route.js";
 import { registerWhatsappApprovalsRoutes } from "./whatsapp-approvals.route.js";
+import { registerVeraRoutes } from "./vera.route.js";
 import { loadEditorialCreativeContext } from "../../../../infrastructure/storage/postgres/editorial-creative-context.js";
 import { registerMeetingPlanRoutes } from "./meeting-plans.route.js";
 import { registerBrandProfileRoutes } from "./brand-profile.route.js";
@@ -901,6 +902,7 @@ export async function registerV1Routes(app: FastifyInstance): Promise<void> {
     removeImageBackground: app.zunoContainer.removeImageBackground,
   });
   await registerWhatsappApprovalsRoutes(app, { service: app.zunoContainer.whatsappApprovals });
+  await registerVeraRoutes(app, { service: app.zunoContainer.vera, pool: app.zunoContainer.pool });
   await registerVideoProjectsRoutes(app, {
     service: buildVideoProjectsService({ pool: app.zunoContainer.pool, objectStorage: app.zunoContainer.objectStorage, videoEngine: app.zunoConfig.videoEngine }),
     workspaceRepository: app.zunoContainer.workspaceRepository,

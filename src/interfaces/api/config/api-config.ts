@@ -1,3 +1,4 @@
+import { loadVeraConfig, type VeraRuntimeConfig } from "./vera-config.js";
 import { DEFAULT_GPT_IMAGE_FAST_MODEL, DEFAULT_GPT_IMAGE_MODEL, DEFAULT_GPT_IMAGE_QUALITY, isGptImageComplexity, isGptImageQuality, type GptImageComplexity, type GptImageQuality } from "../../../shared/utils/gpt-image-models.js";
 import type { PersistenceDriver } from "../../../infrastructure/storage/build-platform-repositories.js";
 import type { AuthPrincipal } from "../../../domain/identity/identity.model.js";
@@ -298,6 +299,8 @@ export type ApiConfig = {
   /** Marketing › Criar vídeo com IA — ativação gradual por workspace (VIDEO_ENGINE_WORKSPACES = ids
    * separados por vírgula, ou "*"). Vazio = desligado em todo lugar (rollback = apagar a variável). */
   videoEngine: { enabledWorkspaces: readonly string[]; allWorkspaces: boolean; musicLibraryAvailable: boolean };
+  /** Vera — assistente operacional pelo WhatsApp central (desligada por padrão; ver vera-config.ts). */
+  vera?: VeraRuntimeConfig;
   /** Movimento por IA (motor híbrido). Desligado e com limite US$ 0 por padrão: nenhuma chamada paga sem configuração explícita. */
   videoMotion: { enabled: boolean; workspaces: readonly string[]; monthlyUsdPerWorkspace: number; maxUsdPerGeneration: number; provider: string; model: string; googleApiKey?: string; runwayApiKey?: string };
   /** Upload de mídia (foto/vídeo) para posts — hospeda num bucket S3-compatível (AWS S3, Cloudflare
@@ -756,6 +759,7 @@ export function loadApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
       ...(env.VIDEO_MOTION_GOOGLE_API_KEY?.trim() ? { googleApiKey: env.VIDEO_MOTION_GOOGLE_API_KEY.trim() } : {}),
       ...(env.VIDEO_MOTION_RUNWAY_API_KEY?.trim() ? { runwayApiKey: env.VIDEO_MOTION_RUNWAY_API_KEY.trim() } : {}),
     },
+    vera: loadVeraConfig(env),
     videoEngine: {
       enabledWorkspaces: (env.VIDEO_ENGINE_WORKSPACES ?? "").split(",").map((id) => id.trim()).filter((id) => id && id !== "*"),
       allWorkspaces: (env.VIDEO_ENGINE_WORKSPACES ?? "").split(",").map((id) => id.trim()).includes("*"),

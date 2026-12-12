@@ -1,4 +1,4 @@
-import type { AssetKind, AssetLibrary, AssetMaterialType, AssetRecord, AssetStorageRef, AssetUsagePriority } from "../../domain/asset-library/asset-library.model.js";
+import type { AssetKind, AssetLibrary, AssetMaterialType, AssetRecord, AssetStatus, AssetStorageRef, AssetUsagePriority } from "../../domain/asset-library/asset-library.model.js";
 
 export type CreateAssetLibraryInput = {
   workspaceId: string;
@@ -21,6 +21,8 @@ export type RegisterAssetInput = AssetSemanticFields & {
   /** Presente quando o material foi de fato enviado (`ObjectStoragePort` real) — ver
    * `assets.route.ts`. Continua opcional: um registro de metadados sem arquivo é válido. */
   storageRef?: AssetStorageRef;
+  /** Estado inicial (padrão "active"). "archived" já nasce fora da seleção automática dos motores (homologação da Vera). */
+  status?: AssetStatus;
 };
 
 export type AssetMetadataPatch = AssetSemanticFields & { name?: string; kind?: AssetKind; tags?: string[] };

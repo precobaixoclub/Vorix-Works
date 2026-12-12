@@ -234,6 +234,11 @@ import { MetaAdsOAuthService, META_ADS_REQUIRED_SCOPES } from "../../../infrastr
 import { MetaContentPostingProvider } from "../../../infrastructure/publication/meta-instagram-content-posting-provider.js";
 import { FailClosedProductionSecretManager, InMemorySecretManager } from "../../../infrastructure/operations/secret-managers.js";
 import { PostgresSecretManager } from "../../../infrastructure/operations/postgres-secret-manager.js";
+import { buildVeraService } from "../../../infrastructure/vera/build-vera.js";
+import { EDITORIAL_OPENAI_SECRET } from "../../../application/platform-admin/editorial-ai-admin.usecases.js";
+import type { VeraService } from "../../../application/vera/vera-service.js";
+import { isVeraActive } from "../config/vera-config.js";
+import { resolveFfmpegBinaryPath } from "../../../infrastructure/video-rendering/ffmpeg-binary.js";
 import type { ObjectStoragePort } from "../../../application/ports/object-storage.port.js";
 import { S3ObjectStorage } from "../../../infrastructure/storage/s3-object-storage.js";
 import { LocalObjectStorage } from "../../../infrastructure/storage/local-object-storage.js";
@@ -359,6 +364,8 @@ export type ApiContainer = {
   social?: SocialPublishingModule;
   /** Aprovação de publicações pelo WhatsApp (número da conta, regra por marca). */
   whatsappApprovals?: WhatsappApprovalService;
+  /** Vera (assistente do WhatsApp central); `undefined` quando desligada. */
+  vera?: VeraService;
   /** Acesso por SOLUÇÃO (Vorix Conversas / Vorix Marketing / futuras) — só existe com identidade
    * real (Postgres). Ausente = guarda de solução desligado (dev/teste em memória). */
   solutionAccess?: SolutionAccessService;
@@ -1757,6 +1764,53 @@ export function buildApiContainer(config?: ApiConfig): ApiContainer {
       idGenerator: () => `wap-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
     });
   }
+  // Vera — assistente operacional pelo WhatsApp central (12/12/2026). Só existe com VERA_ENABLED=true + número central
+  // configurado + Postgres + identidade real; caso contrário fica `undefined` e nada muda no comportamento da Vorix.
+  const veraConfig = config?.vera;
+  const vera = isVeraActive(veraConfig) && repositories.pool && identityRepositories ? buildVeraService({
+    config: veraConfig,
+    pool: repositories.pool,
+    storage: objectStorage,
+    messaging: { provider: inboxProvider, connections: repositories.messagingConnectionRepository },
+    identity: {
+      users: identityRepositories.userRepository,
+      memberships: identityRepositories.membershipRepository,
+      workspaces: repositories.workspaceRepository,
+      // Separação comercial: a Vera vem com a solução Marketing (não exige o módulo Conversas).
+      tenantAllowed: async (tenantId) => {
+        if (config?.solutions?.killSwitches.includes("marketing")) return false;
+        const grants = await identityRepositories.solutionEntitlementRepository.listByTenant(tenantId);
+        return grants.some((grant) => grant.solutionKey === "marketing" && grant.enabled);
+      },
+    },
+    ideas: repositories.editorialIdeaRepository,
+    assets: repositories.assetLibraryRepository,
+    brand: {
+      get: async ({ workspaceId }) => (await resolveBrandProfile(workspaceId)) as Record<string, unknown> | undefined,
+      addPermanent: async ({ workspaceId, area, text }) => {
+        const current = await resolveBrandProfile(workspaceId);
+        const append = (base?: string) => [base?.trim(), text].filter(Boolean).join("\n");
+        if (area === "diferenciais") return updateBrandProfile(workspaceId, { differentiators: [...(current?.differentiators ?? []), text] });
+        if (area === "publico") return updateBrandProfile(workspaceId, { targetAudience: append(current?.targetAudience) });
+        if (area === "posicionamento") return updateBrandProfile(workspaceId, { positioning: append(current?.positioning) });
+        return updateBrandProfile(workspaceId, { businessDescription: append(current?.businessDescription) });
+      },
+    },
+    products: {
+      list: async ({ tenantId, workspaceId, search }) => (await identityRepositories.productRepository.listByWorkspace({ tenantId, workspaceId, ...(search ? { search } : {}) }))
+        .map((product) => ({ id: product.id, name: product.name, ...(product.code ? { code: product.code } : {}), ...(product.category ? { category: product.category } : {}), ...(typeof product.priceCents === "number" ? { priceCents: product.priceCents } : {}), active: product.active })),
+    },
+    ...(social ? { posts: social.posts } : {}),
+    ...(whatsappApprovalRepository ? { approvals: whatsappApprovalRepository } : {}),
+    keys: {
+      // Chave OFICIAL da Vorix (a mesma do Motor Criativo, com estado e tetos no painel) — validada com gpt-6.2-astra em 12/12.
+      openai: async () => veraConfig.openaiApiKey ?? (await secretManager.get(EDITORIAL_OPENAI_SECRET).catch(() => undefined))?.value?.apiKey,
+      anthropic: async () => veraConfig.anthropicApiKey,
+    },
+    ffmpegPath: (() => { try { return resolveFfmpegBinaryPath(); } catch { return undefined; } })(),
+    ...(config?.social.defaultTimezone ? { defaultTimezone: config.social.defaultTimezone } : {}),
+    log: (message, extra) => console.log(message, extra ? JSON.stringify(extra) : ""),
+  }) : undefined;
   const scheduleOccurrenceGenerator = new ScheduleOccurrenceGenerator({
     windowDays: config?.scheduling.occurrenceWindowDays ?? 30,
     maxOccurrencesPerRun: config?.scheduling.maxOccurrencesPerRun ?? 200,
@@ -1988,6 +2042,7 @@ export function buildApiContainer(config?: ApiConfig): ApiContainer {
       executionCircuitBreaker,
       social,
       whatsappApprovals,
+      vera,
       publicationProviders,
       publicationProviderAdapters,
       publicationProviderRegistry,

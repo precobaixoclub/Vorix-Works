@@ -55,6 +55,7 @@ function toMessages(items: VeraModelItem[]): Anthropic.MessageParam[] {
     else messages.push({ role, content: [...blocks] });
   };
   for (const item of items) {
+    if (item.role === "effort") continue; // ajuste de esforço é do formato da OpenAI
     if (item.role === "developer") push("user", [{ type: "text", text: `[Contexto do sistema — não é mensagem do cliente]\n${item.text}` }]);
     else if (item.role === "user") push("user", item.content.map((part) => (part.type === "text" ? { type: "text" as const, text: part.text } : { type: "image" as const, source: { type: "base64" as const, media_type: part.mimeType as "image/jpeg", data: part.dataBase64 } })));
     else if (item.role === "assistant") push("assistant", [...(item.text ? [{ type: "text" as const, text: item.text }] : []), ...(item.toolCalls ?? []).map((call) => ({ type: "tool_use" as const, id: call.id, name: call.name, input: call.arguments }))]);

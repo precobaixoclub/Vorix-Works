@@ -40,9 +40,12 @@ export function redoText(redo) {
 /** Competências selecionadas (texto do pacote) → arquivos do kit, um por competência (o estúdio lê só a que usar). */
 export function skillFiles(text) {
   const out = [];
+  // Cabeçalho de competência = id com hífen (motion-art-direction, vorix-receitas); subtítulos internos ("### 1") seguem
+  // dentro da competência anterior.
   for (const sec of String(text ?? "").split(/\n(?=### )/)) {
-    const m = /^### (?:SKILL )?([\w-]+)(?: — (.*))?/.exec(sec.trim());
+    const m = /^### (?:SKILL )?([a-z][a-z0-9]*(?:-[a-z0-9]+)+)(?: — (.*))?/.exec(sec.trim());
     if (m) out.push({ id: m[1], why: (m[2] ?? "").split("\n")[0].slice(0, 120), body: sec.trim() });
+    else if (out.length && /^### /.test(sec.trim())) out[out.length - 1].body += `\n${sec.trim()}`;
   }
   return out;
 }
@@ -148,6 +151,7 @@ export async function studioSession({ jobDir, kitDir, brief, measured, words, se
   await rm(dir, { recursive: true, force: true });
   await cp(kitDir, kit, { recursive: true });
   // Competências do conceito como arquivos do kit (contexto compacto: o prompt lista, o estúdio abre a que usar).
+  const editor = Boolean(redo && context !== undefined);
   const skills = editor ? [] : skillFiles(brief?.skills?.text);
   if (skills.length) { await mkdir(join(kit, "competencias"), { recursive: true }); for (const k of skills) await writeFile(join(kit, "competencias", `${k.id}.md`), k.body); }
   if (redo && String(redo).length > REDO_TEXT_LIMIT) await writeFile(join(kit, "pedido.txt"), String(redo));
@@ -155,7 +159,6 @@ export async function studioSession({ jobDir, kitDir, brief, measured, words, se
   await run("chown", ["-R", `${STUDIO.uid}:${STUDIO.uid}`, dir], { timeoutMs: 60_000 });
   const id = `vorix-sbx-estudio-${Date.now()}`;
   const t0 = Date.now();
-  const editor = Boolean(redo && context !== undefined);
   const minutes = editor ? STUDIO.redoMinutes : STUDIO.minutes;
   const prompt = editor ? studioRedoPrompt({ brief, context, measured, words, seconds, redo, scenes, technical }) : studioPrompt({ brief, measured, words, seconds, redo, skills });
   const r = await run("timeout", [String(minutes * 60), "docker", ...studioDockerArgs({ id, kit, out, home, image, cpus, model: process.env.VORIX_CLAUDE_MODEL, redo: editor })],

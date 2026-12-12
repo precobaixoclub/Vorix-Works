@@ -60,6 +60,13 @@ test("estúdio alinhado ao Diretor: sem 'use todos os materiais', sem ilustraç�
   // Competências → um arquivo por competência.
   const files = studio.skillFiles("### SKILL promo-video — anúncio\ntexto A\n### kinetic-typography — tipografia\ntexto B");
   assert.deepEqual(files.map((f) => f.id), ["promo-video", "kinetic-typography"]);
+  // Subtítulos internos de uma competência ("### 1") ficam dentro dela — não viram competência falsa.
+  const nested = studio.skillFiles("### kinetic-typography — tipografia\nintro\n### 1\npasso um\n### 2\npasso dois\n### vorix-receitas\nreceitas");
+  assert.deepEqual(nested.map((f) => f.id), ["kinetic-typography", "vorix-receitas"]);
+  assert.match(nested[0].body, /passo dois/);
+  // Ordem das declarações na sessão do estúdio (12/12/2026: "editor" usado antes de declarado derrubou a produção).
+  const session = src.slice(src.indexOf("export async function studioSession"));
+  assert.ok(session.indexOf("const editor =") < session.indexOf("editor ? [] : skillFiles"), "editor declarado antes do uso");
   // Pedido longo: integral em arquivo, aviso explícito no prompt.
   const long = "a".repeat(studio.REDO_TEXT_LIMIT + 50);
   assert.match(studio.redoText(long), /PEDIDO CONTINUA: 50 caracteres/);

@@ -36,6 +36,8 @@ type Programmatic = AudioPart & {
   sceneTimes?: readonly { start: number; end: number }[];
   evaluation?: PublishVerdict;
   finish?: { sourceSha?: string; finalSha?: string; audioReview?: { failed: readonly string[]; manual: readonly string[] } } | null;
+  /** Mudança de conceito declarada pelo estúdio: só segue com revalidação humana. */
+  conceptChange?: string;
 };
 const wantsAudio = (p: Programmatic) => { const a = p.audio as { narration?: boolean; music?: { mode?: string } } | undefined; return Boolean(a?.narration) || (a?.music?.mode !== undefined && a.music.mode !== "none"); };
 
@@ -69,6 +71,8 @@ export function publishBlock(programmatic: Programmatic | undefined | null, ctx:
   if (wantsAudio(programmatic) && !fin.audioReview) return "avaliação objetiva do áudio final não executada: NÃO publicável";
   if (fin.audioReview?.failed.length) return `áudio final reprovado na medição (${fin.audioReview.failed.join(", ")}): NÃO publicável`;
   if (ctx.finalSha !== undefined && ctx.finalSha !== fin.finalSha) return "o MP4 final mudou depois do fechamento: NÃO publicável";
+  // O estúdio declarou que descaracterizou o conceito aprovado: sem revalidação humana, nada é publicado sozinho.
+  if (programmatic.conceptChange) return `mudança de conceito declarada pelo estúdio aguarda revalidação: ${String(programmatic.conceptChange).slice(0, 200)}`;
   return null;
 }
 

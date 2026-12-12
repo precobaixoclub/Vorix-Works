@@ -11,7 +11,11 @@ test("Skills: seleção pelo contexto (produto × software), extração só do q
   const { selectSkills, extractSkill, buildSkillPack, SKILL_LIMIT } = await import(`${P}/skill-pack.js`);
   const product = { segment: "moda/produto", materialKinds: ["photo", "print_cutout", "detail", "logo"], idea: "quiz de estampa", narration: true, seconds: 13, hasLogo: true };
   const ids = selectSkills(product).map((s) => s.id);
-  assert.ok(ids.length <= SKILL_LIMIT && ids.includes("photo-slideshow") && ids.includes("motion-art-direction") && !ids.includes("product-demo-video"));
+  // Produto físico (12/12/2026): não cai automaticamente em slideshow de fotos — recebe as competências de anúncio.
+  assert.ok(ids.length <= SKILL_LIMIT && ids.includes("motion-art-direction") && !ids.includes("product-demo-video") && !ids.includes("photo-slideshow"), ids.join(","));
+  for (const id of ["promo-video", "kinetic-typography", "color-motion"]) assert.ok(ids.includes(id), `produto recebe ${id}: ${ids.join(",")}`);
+  const withSite = selectSkills({ ...product, materialKinds: [...product.materialKinds, "screen_recording"] }).map((s) => s.id);
+  assert.ok(withSite.includes("product-demo-video") && !withSite.includes("photo-slideshow"), "loja com gravação do site: demonstração, não slideshow");
   const software = selectSkills({ segment: "software", materialKinds: ["ui_element", "screen_recording"], narration: true, seconds: 15, hasLogo: false }).map((s) => s.id);
   assert.ok(software.includes("product-demo-video") && !software.includes("photo-slideshow"));
   const md = `---\nname: x\n---\n# Título\nintro\n## When to use\nnão vai\n## Técnica de revelação\nfaça assim: máscara 12 quadros\n\`\`\`bash\nnpx remotion render\n\`\`\`\n## Deliver & verify\nnão vai\n## Reference files\nnão vai`;
@@ -58,9 +62,11 @@ test("briefing operacional: consumidor × interno, uma variação por estampa, a
     { objectKey: "logo", role: "logo", label: "logo oficial", consumerLabel: "logo oficial de CMKV Wears" },
   ];
   const org = b.organizeProductMaterials(materials);
-  assert.deepEqual(org.chosen.filter((m) => m.role === "product_photo").map((m) => m.objectKey), ["k2", "k4"], "mesma cor nas duas (marinho, coerente com a marca escura)");
+  // Sem regra de uma cor por estampa (12/12/2026): todas as cores ficam disponíveis — o Diretor escolhe as que servem.
+  assert.deepEqual(org.chosen.filter((m) => m.role === "product_photo").map((m) => m.objectKey), ["k1", "k2", "k3", "k4"], "todas as cores e estampas disponíveis");
   assert.ok(org.chosen.every((m) => !/0\d{5}/.test(m.consumerLabel)), "rótulos para a IA sem código");
-  assert.deepEqual(org.variations, ["estampa A também em azul-claro", "estampa B também em azul-claro"]);
+  assert.deepEqual(org.variations, []);
+  assert.ok(org.chosen.some((m) => /azul-claro — estampa A/.test(m.consumerLabel)) && org.chosen.some((m) => /azul-marinho — estampa A/.test(m.consumerLabel)));
   const selection = { brand: "CMKV Wears", businessKind: "physical_products", logo: { objectKey: "logo", backgrounds: ["LIGHT"] }, references: [{ name: "vídeo \"Ref\"", guidance: "ritmo" }] };
   const idea = { title: "De qual camiseta é esse traço?", keyMessage: "Olha o recorte. A era o modelo 000037. B era o 000043.", caption: "Você reconheceu? CMKV 000037", cta: "Conta se você foi de A ou de B.", visualDirection: "fotos oficiais dos modelos 000037 e 000043" };
   const profile = { identity: { notes: "streetwear premium", style: { primary: "PREMIUM", traits: ["EDITORIAL"] }, typography: { family: "SANS", construction: "GEOMETRIC", weight: "BOLD" }, forbiddenPatterns: ["NO_ROUNDED_CARDS"], colors: [{ hex: "#0A0A0A", role: "PRIMARY" }, { hex: "#C9A227", role: "ACCENT" }, { hex: "#F5F2EB", role: "SECONDARY" }] } };
@@ -383,7 +389,9 @@ test("rascunho do vídeo: veredito ligado ao render julgado e ao áudio declarad
   }
   // Correção pela revisão editorial: o piloto zera o veredito antes de enfileirar.
   const pilot = readFileSync("scripts/editorial/codex-social-video.mjs", "utf8");
-  assert.match(pilot, /const next = \{ \.\.\.current, evaluation: undefined, video: r\.video,/);
+  // Correção: o veredito só segue HERDADO de forma explícita (hashes do novo código/render + indicadores medidos de novo).
+  assert.match(pilot, /const next = \{ \.\.\.current, video: r\.video,/);
+  assert.match(pilot, /next\.evaluation = await host\.inheritEvaluation\(current, next, result\.indicatorsFor, origin\)/);
   assert.match(pilot, /programmaticDraft\(r, .*sourceSha: uploaded\.sha256/);
   const host = readFileSync("scripts/editorial/programmatic-video-host.mjs", "utf8");
   assert.match(host, /result\.evaluation = \{ \.\.\.result\.evaluation, renderSha: await fileSha\(result\.video\) \}/);

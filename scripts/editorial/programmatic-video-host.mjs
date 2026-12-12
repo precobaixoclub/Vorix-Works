@@ -529,6 +529,27 @@ export async function packageForQueue(jobDir, result) {
   return join(out, "programatico.mp4");
 }
 
+/**
+ * JULGAMENTO HERDADO NA CORREÇÃO (12/12/2026). A correção pelo controle técnico/revisão é OUTRO código: o veredito
+ * anterior não pode ser reaproveitado às cegas (a trava compara o hash do código). Aqui o veredito é herdado de forma
+ * EXPLÍCITA — base "julgamento herdado" — com os hashes do NOVO código e render e os indicadores criativos medidos de
+ * novo (sem IA): indicador grave na versão corrigida = não publicável. Sem veredito anterior, nada é herdado.
+ */
+export async function inheritEvaluation(prev, next, indicatorsFor, origin = "correção") {
+  const ev = prev?.evaluation;
+  if (!ev || !next?.code?.length || !next.video) return undefined;
+  const { codeSha } = await lib("publication-guard.js");
+  const ind = typeof indicatorsFor === "function" ? indicatorsFor(next.code) : undefined;
+  const severe = Boolean(ind?.severe);
+  return {
+    publishable: ev.publishable === true && !severe, minLayer: severe ? Math.min(ev.minLayer ?? 2, 2) : ev.minLayer,
+    reasons: [...(ev.reasons ?? []), ...(severe ? ind.findings : [])],
+    basis: `julgamento herdado (${origin})${ev.basis ? ` · ${ev.basis}` : ""}`,
+    codeSha: codeSha(next.code, next.sceneTimes ?? []), renderSha: await fileSha(next.video),
+    ...(ind ? { indicators: ind } : {}),
+  };
+}
+
 /** Veredito com a cadeia de hashes: código julgado, render julgado, fonte enviada (só se empacotada DO render julgado)
  * e o áudio declarado desta versão. Elo faltando = a trava bloqueia (nunca libera por omissão). */
 export function verdictFor(result, audioPart, sourceSha) {
@@ -536,6 +557,7 @@ export function verdictFor(result, audioPart, sourceSha) {
   const fromJudged = Boolean(ev.renderSha) && result.packagedRenderSha === ev.renderSha;
   return {
     publishable: ev.publishable, minLayer: ev.minLayer, reasons: (ev.reasons ?? []).slice(0, 4).map((x) => String(x).slice(0, 240)),
+    ...(ev.basis ? { basis: String(ev.basis).slice(0, 160) } : {}),
     ...(ev.codeSha ? { codeSha: ev.codeSha } : {}), ...(ev.renderSha ? { renderSha: ev.renderSha } : {}),
     ...(fromJudged && typeof sourceSha === "string" ? { sourceSha } : {}),
     audioSha: audioShaOf(audioPart),
@@ -565,6 +587,9 @@ export function programmaticDraft(result, { audio, voice, redo, extra, sourceSha
       ...(result.layoutFit ? { layoutFit: result.layoutFit } : {}),
       // Veredito ABSOLUTO (com o hash do código julgado): sem ele — ou com outro código — nada é agendado sozinho.
       ...(result.evaluation ? { evaluation: verdictFor(result, { audio: { narration: Boolean(result.narration), voice, music: audio.music, ...(audio.musicGainDb !== undefined ? { musicGainDb: audio.musicGainDb } : {}), ...(audio.sfx?.length ? { sfx: audio.sfx } : {}) }, narration: result.narration ? { script: result.narration.script, voice, engine: result.narration.engine ?? NARRATION_ENGINE.engine, model: result.narration.model ?? NARRATION_ENGINE.model } : null }, sourceSha) } : {}),
+      // Indicadores criativos medidos (sem IA) e a MUDANÇA DE CONCEITO declarada pelo estúdio (revalidação humana).
+      ...(result.indicators ? { indicators: { shots: result.indicators.shots, seconds: result.indicators.seconds, findings: result.indicators.findings, severe: result.indicators.severe } } : {}),
+      ...(result.conceptChange ? { conceptChange: String(result.conceptChange).slice(0, 600) } : {}),
       ...(redo ? { brief: redo.brief, sources: redo.sources } : {}),
       // EVIDÊNCIA da execução: direção plano a plano, componentes importados × executados, competências entregues e
       // declaradas, conceito do Diretor Criativo, música (quem decidiu), correções e o dossiê no storage da empresa.
@@ -598,6 +623,17 @@ export function applyMusicChange(prevAudio, change) {
  * Rascunho da NOVA versão na refação: parte do pacote anterior (histórico preservado na fila: a versão anterior fica)
  * e troca só o que a refação mudou. Puro (testado).
  */
+// MOTIVO DA REFAÇÃO SEM CORTE SILENCIOSO (12/12/2026). O motivo integral fica no registro da refação
+// (publication_redo_requests), no rascunho (draft.programmatic.redo.reason, até 12.000 caracteres) e vai inteiro ao
+// editor. Só o RÓTULO da versão de vídeo tem limite técnico do serviço (1.500 caracteres): acima dele, o rótulo diz
+// explicitamente que foi encurtado e onde está o texto inteiro.
+export function versionReason(reason, limit = 1500) {
+  const full = `Refação pedida pelo cliente: ${String(reason ?? "")}`;
+  if (full.length <= limit) return full;
+  const note = ` [motivo encurtado no rótulo da versão: ${String(reason).length} caracteres no original — íntegro no registro da refação]`;
+  return `${full.slice(0, limit - note.length)}${note}`;
+}
+
 export function redoDraft(previousDraft, redo, reason) {
   const prev = previousDraft.programmatic;
   let audio = applyMusicChange(prev.audio, redo.music);
@@ -622,7 +658,7 @@ export function redoDraft(previousDraft, redo, reason) {
       copy: { hook: redo.copy.hook, cta: redo.copy.cta, scenes: redo.copy.scenes },
       ...(redo.kind === "rerender" ? { transitions: { dips: redo.transitions?.dips ?? [], measured: redo.transitions?.measured ?? false }, ...(redo.review ? { review: redo.review } : {}), ...(redo.copyCheck ? { copyCheck: redo.copyCheck } : {}) } : {}),
       usage: redo.usage, notes: redo.notes,
-      redo: { reason: String(reason).slice(0, 600), kind: redo.kind, targets: redo.classification.targets, scenes: redo.classification.scenes, steps: redo.steps, reused: redo.plan.reuse,
+      redo: { reason: String(reason).slice(0, 12000), reasonChars: String(reason).length, kind: redo.kind, targets: redo.classification.targets, scenes: redo.classification.scenes, steps: redo.steps, reused: redo.plan.reuse,
         // Pedidos anteriores (contexto indispensável da próxima refação) e o REGISTRO DA EDIÇÃO: modo, editor, justificativa,
         // arquivos/linhas alterados, trechos (diff), contexto enviado, renders e motivo de encerramento.
         history: [...(prev.redo?.history ?? []), ...(prev.redo?.reason ? [prev.redo.reason] : [])].filter((h, i, all) => all.indexOf(h) === i).slice(-4),

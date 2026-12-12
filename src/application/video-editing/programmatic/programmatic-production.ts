@@ -16,6 +16,7 @@ import {
 import { checkComposition, type CompositionFile } from "./composition-check.js";
 import { familyPlanPrompt, normalizePlan, planToOutput, type FamilyOptions, type FamilyPlan } from "./family-plan.js";
 import { codeSha } from "./publication-guard.js";
+import { creativeIndicators, type CreativeIndicators } from "./creative-indicators.js";
 import { syncToMusic, type MusicSync, type TrackAnalysis } from "./music-sync.js";
 import { findContentDips, longestStill, type ContentDip } from "./transition-check.js";
 import { fitPass, type LayoutFit } from "./layout-fit.js";
@@ -69,7 +70,10 @@ export type StudioInput = { measured: readonly string[]; words: readonly { word:
   times?: readonly { start: number; end: number }[]; baseline?: number };
 export type StudioResult = { ok: boolean; files?: CompositionFile[]; summary?: string; reason?: string; renders?: number; usage?: StudioUsage;
   /** Só na refação: o pedido ficou resolvido? falas novas (cena 1-based), escopo/justificativa, diagnóstico e motivo de encerramento. */
-  resolved?: boolean; copy?: { scene: number; headline: string; voice: string }[]; scope?: "local" | "amplo"; justification?: string; diagnosis?: string; stop?: string };
+  resolved?: boolean; copy?: { scene: number; headline: string; voice: string }[]; scope?: "local" | "amplo"; justification?: string; diagnosis?: string; stop?: string;
+  /** Produção (12/12/2026): veredito do próprio estúdio sobre a última prévia (julgamento obrigatório no modo estúdio,
+   * sem chamada extra) e mudança de conceito declarada (vai para a revalidação). */
+  publishable?: boolean; issues?: string[]; conceptChange?: string };
 /** Sessões do estúdio entram no consumo registrado da versão (04/12/2026: não eram contadas — o maior gasto não aparecia). */
 export const studioCall = (stage: string, usage: StudioUsage | undefined, ms: number): CallUsage | undefined =>
   usage ? { stage, ms: usage.ms ?? ms, inputTokens: usage.inputTokens, cachedInputTokens: usage.cachedInputTokens, outputTokens: usage.outputTokens } : undefined;
@@ -104,7 +108,7 @@ export function componentsUsed(files: readonly CompositionFile[]): { imports: st
 }
 
 export type ProgrammaticResult =
-  | { ok: true; video: string; narration?: Narration; copy: ProgrammaticOutput["copy"]; code: CompositionFile[]; rationale: string; direction?: ProgrammaticOutput["direction"]; components?: string[]; skillsApplied?: ProgrammaticOutput["skillsApplied"]; music?: ProgrammaticOutput["music"]; critique?: string; executed: ReturnType<typeof componentsUsed>; previews: string[]; storyboards: string[]; seconds: number; sceneTimes?: SceneTime[]; transitions: { dips: ContentDip[]; ok: boolean; measured: boolean; longestStill?: { at: number; seconds: number } }; review?: RenderReview; copyCheck: ReturnType<typeof copyNumbersCheck>; evaluation?: { assessment?: AssessOutput; publishable: boolean; minLayer: number; reasons: string[]; codeSha?: string }; musicSync?: MusicSync; sfx?: { at: number; kind: string }[]; sfxCues?: ProgrammaticOutput["sfx"]; fits?: LayoutFit[]; layoutFit?: { fixed: string[]; unresolved: string[]; renders: number }; corrections: { round: number; origin: string; problems: string[]; before: number; after: number; kept: boolean }[]; usage: ReturnType<typeof usageSummary>; calls: CallUsage[]; notes: string[] }
+  | { ok: true; video: string; narration?: Narration; copy: ProgrammaticOutput["copy"]; code: CompositionFile[]; rationale: string; direction?: ProgrammaticOutput["direction"]; components?: string[]; skillsApplied?: ProgrammaticOutput["skillsApplied"]; music?: ProgrammaticOutput["music"]; critique?: string; executed: ReturnType<typeof componentsUsed>; previews: string[]; storyboards: string[]; seconds: number; sceneTimes?: SceneTime[]; transitions: { dips: ContentDip[]; ok: boolean; measured: boolean; longestStill?: { at: number; seconds: number } }; review?: RenderReview; copyCheck: ReturnType<typeof copyNumbersCheck>; evaluation?: { assessment?: AssessOutput; publishable: boolean; minLayer: number; reasons: string[]; codeSha?: string; basis?: string }; indicators?: CreativeIndicators; indicatorsFor?: (files: readonly CompositionFile[]) => CreativeIndicators; conceptChange?: string; musicSync?: MusicSync; sfx?: { at: number; kind: string }[]; sfxCues?: ProgrammaticOutput["sfx"]; fits?: LayoutFit[]; layoutFit?: { fixed: string[]; unresolved: string[]; renders: number }; corrections: { round: number; origin: string; problems: string[]; before: number; after: number; kept: boolean }[]; usage: ReturnType<typeof usageSummary>; calls: CallUsage[]; notes: string[] }
   | { ok: false; blocked: { stage: string; reason: string }; usage: ReturnType<typeof usageSummary>; calls: CallUsage[]; notes: string[]; storyboards: string[]; previews: string[] };
 
 export const SCENES_RE = /export const SCENES\s*=\s*(\d+)/;
@@ -303,7 +307,11 @@ export async function produceProgrammaticVideo(input: ProgrammaticBrief, ports: 
     const studioOut = studio?.ok && studio.files?.length && checkComposition(studio.files).ok ? { ...current, files: studio.files } : undefined;
     if (studio) notes.push(studioOut ? `estúdio do Claude: ${studio.renders ?? "?"} prévia(s) — ${String(studio.summary ?? "").slice(0, 200)}` : `estúdio do Claude sem resultado aproveitável (${String(studio.reason ?? "composição inválida").slice(0, 160)}); segue a crítica`);
     const skipCritique = Boolean(studioOut) || (Boolean(fam) && measuredPreview.length === 0);
-    if (skipCritique) notes.push("crítica dispensada: prévia sem defeito medido (o julgamento absoluto continua valendo)");
+    // Mensagem fiel ao motivo (12/12/2026: dizia "prévia sem defeito medido" mesmo com defeitos medidos entregues ao estúdio).
+    if (skipCritique) notes.push(studioOut ? `crítica dispensada: o estúdio já iterou olhando as próprias prévias${measuredPreview.length ? ` (recebeu ${measuredPreview.length} defeito(s) medido(s) na prévia)` : ""}` : "crítica dispensada: prévia sem defeito medido (o julgamento absoluto continua valendo)");
+    const studioVerdict = studioOut && typeof studio?.publishable === "boolean" ? { publishable: studio.publishable, issues: (studio.issues ?? []).map(String).slice(0, 8), files: studioOut.files } : undefined;
+    const conceptChange = studioOut ? String(studio?.conceptChange ?? "").trim().slice(0, 600) : "";
+    if (conceptChange) notes.push(`MUDANÇA DE CONCEITO declarada pelo estúdio (revalidar): ${conceptChange}`.slice(0, 400));
     const out2 = studioOut ?? (skipCritique ? current : await ask("critica", p2, fam ? [prev.result.sheet] : images(prev.result.sheet), "creative", { problems: measuredPreview, times: frames.map((f) => `${(f / 30).toFixed(2)}${inTransition.has(f) ? "(transição)" : ""}`).join(", ") }));
     const keepVoice = (raw: ProgrammaticOutput): ProgrammaticOutput => { const o = lockMusic(raw); return ({ ...o, copy: { ...o.copy, scenes: current.copy.scenes.map((s, i) => ({ headline: o.copy.scenes[i]?.headline ?? s.headline, voice: s.voice })) } }); };
     // 4b) JUIZ: a versão criticada só substitui a da direção se não for PIOR visualmente (mesmos quadros).
@@ -379,9 +387,15 @@ export async function produceProgrammaticVideo(input: ProgrammaticBrief, ports: 
       else notes.push(`correção ${round} não reduziu os problemas medidos (${problems.length} → ${after}); mantida a melhor versão`);
       adopt(best.out);
     }
+    // 6b) INDICADORES CRIATIVOS (sem IA): repetição, exposição, cortes secos, variedade, IA e dinamismo — considerando o conceito.
+    const indicatorsOf = (files: readonly CompositionFile[]) => creativeIndicators({ files, sceneTimes, concept: brief.concept ?? null,
+      materials: brief.materials.map((m) => ({ file: m.file, kind: m.kind, generated: /\(IA\)|gerad[ao] por IA/i.test(m.label) })) });
+    let indicators: CreativeIndicators = indicatorsOf(best.out.files);
+    for (const f of indicators.findings) notes.push(f);
+    await record("indicadores-criativos", indicators);
     // 7) JULGAMENTO ABSOLUTO (5 camadas) sobre o vídeo final; reprovado com orçamento → 1 correção e novo julgamento.
     const blocking = (rv: typeof best.rv) => (rv.review?.problems ?? []).filter((p) => /OPACA|logo sobreposto|logo oficial CORTADO|cortado|incompleta|código interno|cobre \d+% da estampa|sobre a estampa|sai do quadro|queda de conteúdo|sobreposto a|marca ausente|contraste/.test(p));
-    let evaluation: { assessment?: AssessOutput; publishable: boolean; minLayer: number; reasons: string[]; codeSha?: string } | undefined;
+    let evaluation: { assessment?: AssessOutput; publishable: boolean; minLayer: number; reasons: string[]; codeSha?: string; basis?: string } | undefined;
     let lastAssessSheets: string[] = [];
     const assessNow = async (files: readonly CompositionFile[], tag: string, rendered?: FinalRender) => {
       if (!ports.assess) return undefined;
@@ -448,6 +462,39 @@ export async function produceProgrammaticVideo(input: ProgrammaticBrief, ports: 
       }
       notes.push(`publicabilidade: ${evaluation.publishable ? "PUBLICÁVEL" : "NÃO publicável"} (menor camada ${evaluation.minLayer})${evaluation.reasons.length ? ` — ${evaluation.reasons.slice(0, 3).join("; ")}` : ""}`);
     }
+    else if (studioVerdict && codeSha(studioVerdict.files) === codeSha(best.out.files)) {
+      // MODO ESTÚDIO (12/12/2026): o julgamento obrigatório é o veredito do estúdio — que já assiste às próprias prévias —
+      // somado aos defeitos MEDIDOS e aos indicadores criativos (nenhuma chamada nova). Não publicável com orçamento →
+      // 1 sessão de correção no estúdio com os motivos (condicional: só quando há defeito).
+      const verdictOf = (v: { publishable: boolean; issues: string[] }, rv: typeof best.rv, ind: CreativeIndicators) => {
+        const reasons = [...blocking(rv).map((x) => `medido: ${x}`), ...(ind.severe ? ind.findings : []), ...(v.publishable ? [] : v.issues.map((x) => `estúdio: ${x}`))];
+        if (!v.publishable && !v.issues.length) reasons.push("estúdio: não publicável (sem motivo detalhado)");
+        return { publishable: v.publishable && reasons.length === 0, minLayer: reasons.length ? 2 : 4, reasons, basis: "estúdio + medição + indicadores" };
+      };
+      evaluation = verdictOf(studioVerdict, best.rv, indicators);
+      if (!evaluation.publishable && ports.studio && corrections.length < PROGRAMMATIC_BUDGET.corrections) {
+        const issues = evaluation.reasons.slice(0, 12);
+        const tSt = now();
+        const st = await ports.studio({ measured: issues, words: narration?.words ?? [], seconds: brief.seconds });
+        const scj = studioCall("estudio-julgamento", st?.usage, now() - tSt);
+        if (scj) calls.push(scj);
+        if (st?.ok && st.files?.length && checkComposition(st.files).ok) {
+          withFits([]);
+          const again = await ports.renderFinal(st.files, finalPlan());
+          if (again.ok) {
+            const rv2 = reviewRender(again, ctx);
+            const ind2 = indicatorsOf(st.files);
+            const e2 = verdictOf({ publishable: st.publishable === true, issues: (st.issues ?? []).map(String) }, rv2, ind2);
+            const better = (e2.publishable && !evaluation.publishable) || e2.reasons.length < evaluation.reasons.length;
+            corrections.push({ round: corrections.length + 1, origin: "julgamento do estúdio", problems: issues, before: evaluation.reasons.length, after: e2.reasons.length, kept: better });
+            if (better) { best = { out: { ...best.out, files: st.files }, result: again, rv: rv2 }; evaluation = e2; indicators = ind2; bestFits = []; notes.push(`estúdio corrigiu o julgamento: ${String(st.summary ?? "").slice(0, 160)}`); }
+            else notes.push("correção do estúdio não melhorou o julgamento; mantida a anterior");
+          }
+          withFits(bestFits);
+        } else notes.push(`estúdio não corrigiu o julgamento (${String(st?.reason ?? "sem resultado").slice(0, 120)})`);
+      }
+      notes.push(`publicabilidade (estúdio + medição): ${evaluation.publishable ? "PUBLICÁVEL" : "NÃO publicável"}${evaluation.reasons.length ? ` — ${evaluation.reasons.slice(0, 3).join("; ")}` : ""}`.slice(0, 400));
+    } else if (ports.studio) notes.push("julgamento obrigatório ausente: o estúdio não devolveu veredito sobre a versão final");
     for (const x of best.rv.review?.problems ?? []) notes.push(`medido: ${x}`);
     const still = best.result.luma?.motion ? longestStill(best.result.luma.motion, best.result.luma.fps) : undefined;
     const out = best.out;
@@ -456,7 +503,7 @@ export async function produceProgrammaticVideo(input: ProgrammaticBrief, ports: 
     const executed = componentsUsed(out.files);
     const sfx = fam && plan ? plan.scenes.flatMap((sc, i) => (sc.sfx && sceneTimes[i] ? [{ at: +Math.max(0, sceneTimes[i]!.start - (sc.sfx === "riser" ? 0.9 : sc.sfx.startsWith("whoosh") ? 0.15 : 0)).toFixed(3), kind: sc.sfx }] : [])).slice(0, 6) : [];
     await record("final", { code: out.files, direction: out.direction, components: out.components, executed, skillsApplied: out.skillsApplied, music: out.music, review: best.rv.review, corrections, notes });
-    return { ok: true, video: best.result.video, narration, copy: out.copy, code: out.files, rationale: out.rationale, direction: out.direction ?? out1.direction, components: out.components, skillsApplied: out.skillsApplied, music: out.music ?? out1.music, critique: out.critique, executed, previews, storyboards: previews, seconds: brief.seconds, sceneTimes, transitions: { dips: best.rv.dips, ok: best.rv.measured && best.rv.dips.length === 0, measured: best.rv.measured, ...(still ? { longestStill: still } : {}) }, ...(best.rv.review ? { review: best.rv.review } : {}), copyCheck, corrections, ...(evaluation ? { evaluation } : {}), ...(musicSync ? { musicSync } : {}), ...(sfx.length ? { sfx } : {}), ...((out.sfx ?? out1.sfx)?.length ? { sfxCues: out.sfx ?? out1.sfx } : {}), fits: bestFits, ...(layoutFit ? { layoutFit } : {}), usage: usageSummary(calls, brief), calls, notes };
+    return { ok: true, video: best.result.video, narration, copy: out.copy, code: out.files, rationale: out.rationale, direction: out.direction ?? out1.direction, components: out.components, skillsApplied: out.skillsApplied, music: out.music ?? out1.music, critique: out.critique, executed, previews, storyboards: previews, seconds: brief.seconds, sceneTimes, transitions: { dips: best.rv.dips, ok: best.rv.measured && best.rv.dips.length === 0, measured: best.rv.measured, ...(still ? { longestStill: still } : {}) }, ...(best.rv.review ? { review: best.rv.review } : {}), copyCheck, corrections, ...(evaluation ? { evaluation } : {}), indicators: indicatorsOf(out.files), indicatorsFor: indicatorsOf, ...(conceptChange ? { conceptChange } : {}), ...(musicSync ? { musicSync } : {}), ...(sfx.length ? { sfx } : {}), ...((out.sfx ?? out1.sfx)?.length ? { sfxCues: out.sfx ?? out1.sfx } : {}), fits: bestFits, ...(layoutFit ? { layoutFit } : {}), usage: usageSummary(calls, brief), calls, notes };
   } catch (e) {
     if (e instanceof Blocked) return { ok: false, blocked: { stage: e.stage, reason: e.message }, usage: usageSummary(calls, brief), calls, notes, storyboards: previews, previews };
     throw e;

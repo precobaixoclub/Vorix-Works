@@ -116,6 +116,7 @@ import type { SessionRepositoryPort } from "../../../application/ports/session-r
 import type { TenantMembershipRepositoryPort } from "../../../application/ports/tenant-membership-repository.port.js";
 import { createSocialPublishingModule, type SocialPublishingModule } from "../../../infrastructure/social/social-publishing-module.js";
 import { MAX_REDO_ATTEMPTS, WhatsappApprovalService } from "../../../application/approvals/whatsapp-approval-service.js";
+import { boundedReason } from "../../../application/approvals/whatsapp-approval.js";
 import { PostgresWhatsappApprovalRepository } from "../../../infrastructure/storage/postgres/postgres-whatsapp-approval-repository.js";
 import { SocialGatewayClient } from "../../../infrastructure/social/gateway/client.js";
 import { PostgresSocialRepository } from "../../../infrastructure/storage/postgres/postgres-social-repository.js";
@@ -1736,7 +1737,7 @@ export function buildApiContainer(config?: ApiConfig): ApiContainer {
         const slot = String(plan.idempotency_key ?? "").match(/\d{4}-\d{2}-\d{2}T(?:12|19|20):00/)?.[0] ?? null;
         await pool.query(`insert into publication_redo_requests (id, tenant_id, workspace_id, publication_id, idea_id, reason, attempt, slot)
           values ($1,$2,$3,$4,$5,$6,$7,$8) on conflict (publication_id) do nothing`,
-        [`redo-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, tenantId, workspaceId, publicationId, plan.idea_id, reason.slice(0, 1000), attempt, slot]);
+        [`redo-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, tenantId, workspaceId, publicationId, plan.idea_id, boundedReason(reason), attempt, slot]);
         // A pauta fica disponível para o piloto refazer (o rodízio normal não a escolhe enquanto a refação estiver aberta).
         await pool.query(`update editorial_ideas set status='available', status_changed_at=now(), updated_at=now()
           where id=$1 and tenant_id=$2 and workspace_id=$3 and status in ('approved','produced')`, [plan.idea_id, tenantId, workspaceId]);

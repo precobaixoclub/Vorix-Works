@@ -80,6 +80,7 @@ RECEITAS (import { … } from "../lib/vorix/recipes"):
 - LogoLockup {logo (material logo), cta, at, top, logoWidth, plate, ctaColor}: logo oficial sem alteração + filete + chamada; plate=true põe placa clara quando o logo só funciona em fundo claro.
 - Backdrop {color, glow, glowAt, grain}: fundo da marca com luz suave, grão e vinheta. FlashCut (corte com flash). Constantes: EASE, SAFE (área segura em px), COLORS {ink,paper,accent}, FONT, material(file) (tamanho e caixa da estampa).
 - CLOSE/recorte: o close (material detail) e o recorte (print_cutout) têm resolução limitada — use-os em painel ou até ~70% da largura; para ir ao detalhe em tela cheia, use DetailZoom sobre a FOTO inteira. Painéis com foto vertical: aponte a câmera para a estampa (material(src).print), nunca para o centro da foto.
+FAMÍLIAS E EXTRAS (import de "../lib/vorix/families/moda" | "../lib/vorix/families/camadas" | "../lib/vorix/families/campanha" | "../lib/vorix/device"; leia o arquivo para as propriedades): moda = Stage, PhotoBokeh, LightSweep, EditorialType, ModaHero, ModaDetalhe, ModaComparar, ModaEstampa, ModaColecao, ModaFechamento (editorial de moda com foto inteira); camadas = PecaCamadas, ArteVirandoPeca, ArtesEmRitmo, DrawOn (arte/estampa ganhando a peça em camadas); campanha = CampImpacto, CampRevelacao, CampRitmo, CampManifesto, CampAssinatura (cenas de campanha na batida, com useBeats/beatPulse); device = DeviceScreen (tela ou gravação real dentro de aparelho com perspectiva). Repertório, não molde: combine, adapte ou escreva o seu.
 Materiais SÓ por nome de arquivo (src="M1.png" etc.); <Img src={staticFile(...)}/> se precisar cru. Não use <Audio> (trilha e voz são mixadas depois). Sem console, document, window, fetch.`;
 
 /**
@@ -87,10 +88,10 @@ Materiais SÓ por nome de arquivo (src="M1.png" etc.); <Img src={staticFile(...)
  * humanas das provas e do que o sistema MEDE nos quadros reais (ritmo, fecho, progressão, área segura, texto visível).
  */
 export const QUALITY_RULES = `QUALIDADE (anúncio pago profissional, vertical 1080×1920):
-- É UM VÍDEO, NÃO SLIDES: cada plano tem câmera ou elemento em movimento com propósito do começo ao fim (entra, desenvolve, pousa) e passa ao próximo por movimento. Proibido: foto parada com título em cima trocando por corte seco.
+- É UM VÍDEO, NÃO SLIDES: cada plano tem um motivo e um desenvolvimento (entra, desenvolve, pousa); a passagem entre planos tem continuidade. Execução pobre ou repetitiva (a mesma foto com título trocando por corte seco) reprova; simplicidade INTENCIONAL do conceito é válida — não há quantidade mínima de efeitos, transições ou 3D.
 - GANCHO (0–1,5 s): o resultado concreto para o público, já com o material real em cena e movimento; nunca abrir com logo ou frase genérica.
 - Quadro ocupado com intenção: elemento dominante ocupa 50–80% da tela; varie escala e enquadramento entre planos (geral → detalhe → geral).
-- PRODUTO: câmera do todo para o DETALHE (estampa, textura, acabamento) e de volta; ao menos um close real por produto; a estampa recortada é o momento de assinatura do desenho. Uma variação de cor por estampa, salvo se a ideia for sobre cores.
+- PRODUTO: o detalhe real (estampa, textura, acabamento) costuma vender — câmera do todo ao detalhe e de volta quando servir; cores, estampas e modelos diferentes do catálogo quando o conceito pedir; nunca redesenhar o produto.
 - SOFTWARE: o sistema FUNCIONANDO — elementos reais isolados em alta resolução (≥ 60% da largura), câmera até a área da ação, cursor/toque e destaque; máximo 1 cartão só de texto (fora o fecho).
 - DADOS/PROVA: o número é protagonista, cresce até o valor real; o cartão nunca fica pequeno.
 - CONTINUIDADE: o próximo elemento entra antes do anterior sair (6–10 quadros), por movimento; nunca dissolver tela inteira por mais de 6 quadros nem deixar quadro vazio/escuro entre planos.

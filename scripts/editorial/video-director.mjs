@@ -1,3 +1,4 @@
+import { COMMERCIAL_LANGUAGE_RULE, PRODUCT_PHOTO_RULE, REFERENCES_RULE } from "./creative-common.mjs";
 // Diretor criativo de vídeo do piloto (Codex): schemas de saída, prompts e normalização. Módulo puro (sem
 // rede, sem arquivo), usado pelo orquestrador `codex-social-video.mjs` e testado localmente.
 //
@@ -429,11 +430,33 @@ export function siteProbeSummary(probe) {
 }
 
 /**
+ * FATOS × RESTRIÇÕES DA PAUTA (12/12/2026, perícia CMKV): a pesquisa trouxe preços por quantidade que a pauta proibia
+ * ("sem prometer faixas ou mínimos") e o Diretor ficou sem prova utilizável. Fatos que a pauta proíbe saem ANTES do
+ * Diretor, com o motivo registrado (puro; padrões universais de proibição em português).
+ */
+const PAUTA_BANS = [
+  { ban: /\b(sem|n[ãa]o)\s+(prometer|citar|mostrar|mencionar|usar|cite|mostre|prometa|mencione|use)?\s*(faixas?|m[ií]nimos?|quantidades?\s+m[ií]nimas?|pedido\s+m[ií]nimo)/i, fact: /\bfaixas?\b|m[ií]nim[oa]|a partir de \d+|por quantidade|\d+\s*(pe[çc]as|unidades|un\.)|atacado|\d+\s*\+\s*(pe[çc]as|unid)/i, reason: "a pauta proíbe faixas/mínimos de quantidade" },
+  { ban: /\b(sem|n[ãa]o)\s+(prometer|citar|mostrar|mencionar|usar|cite|mostre|prometa|mencione|use|falar\s+de)?\s*(pre[çc]os?|valores?)\b/i, fact: /R\$\s*\d|\bpre[çc]o\b|\bvalor(es)?\b/i, reason: "a pauta proíbe citar preço" },
+  { ban: /\b(sem|n[ãa]o)\s+(prometer|citar|mostrar|mencionar|usar|cite|mostre|prometa|mencione|use)?\s*(descontos?|promo[çc](ão|ões)|ofertas?)\b/i, fact: /desconto|\boff\b|\d+\s*%|promo[çc]/i, reason: "a pauta proíbe desconto/promoção" },
+];
+export function factsAllowedByIdea(facts, idea) {
+  const rules = `${idea?.objective ?? ""} ${idea?.commercialObjective ?? ""} ${idea?.keyMessage ?? ""} ${idea?.restrictions ?? ""} ${idea?.visualDirection ?? ""} ${idea?.creativePrompt ?? ""}`;
+  const active = PAUTA_BANS.filter((b) => b.ban.test(rules));
+  const kept = [], omitted = [];
+  for (const f of facts ?? []) {
+    const text = typeof f === "string" ? f : String(f?.fact ?? "");
+    const hit = active.find((b) => b.fact.test(text));
+    if (hit) omitted.push({ fact: text.slice(0, 160), reason: hit.reason }); else kept.push(f);
+  }
+  return { kept, omitted };
+}
+
+/**
  * RECURSOS DO DIRETOR ANTES DO CONCEITO (12/12/2026, diagnóstico PBC × CMKV): a gravação do site ao vivo existia, mas só
  * era decidida DEPOIS do conceito, e o pedido de conceito de produto físico prescrevia "cartão de foto + zoom" — a CMKV
  * saía como apresentação de slides. Agora todo Diretor sabe, ao conceber, o que a Vorix executa. Nada é obrigatório.
  */
-export function conceptResourceLines({ site, probe, productPhotos = false, processWithoutFootage = false } = {}) {
+export function conceptResourceLines({ site, probe, productPhotos = false, processWithoutFootage = false, omittedFacts = [] } = {}) {
   const lines = ["RECURSOS QUE A VORIX EXECUTA PARA O SEU ROTEIRO (use os que o conceito pedir — nenhum é obrigatório):"];
   if (site) {
     lines.push(`- GRAVAÇÃO REAL DO SITE AO VIVO (${site}), feita agora por um gravador automático num celular (1080×2340, ~10–25 s): abrir páginas, rolar, digitar na busca, abrir categoria e produto, tocar em cor/tamanho/opção, demonstrar uma funcionalidade; os elementos-chave saem medidos para destaque e recorte. É captura da interface real — NÃO conta como filmagem (usesRealisticFootage = false).`);
@@ -441,8 +464,12 @@ export function conceptResourceLines({ site, probe, productPhotos = false, proce
     if (seen) lines.push(`  O que o site tem agora: ${seen}.`);
   }
   lines.push("- Fotos e gravações reais listadas nos materiais; close de detalhe; câmera simulada (zoom, pan, macro → inteiro, paralaxe); celular com a tela, toque e cursor; foco e destaque de região; revelação, comparação, números animados; tipografia cinética; transições por movimento ligadas ao conteúdo; storytelling com começo, virada e chamada.");
-  if (productPhotos) lines.push("FOTOS DE PRODUTO = as fotos oficiais do catálogo EXATAMENTE como estão (em geral um modelo vestindo a peça, com o fundo da foto): o sistema não recorta a peça, não a pendura, não a faz flutuar nem dobrar e não troca o fundo — conceito que dependa disso é inviável. Dentro disso o repertório é livre: a loja real navegada no celular, a página do produto e a troca de cor no site, o detalhe da estampa em close, a variedade de modelos e cores, câmera, ritmo e storytelling. Evite a sequência de fotos com texto entrando e saindo (cara de apresentação de slides).");
+  if (productPhotos) lines.push(PRODUCT_PHOTO_RULE);
+  lines.push(COMMERCIAL_LANGUAGE_RULE);
   if (processWithoutFootage) lines.push("PROCESSO FÍSICO (fábrica, máquinas, pessoas, instalações): não existe gravação real do cliente para isso — não construa o conceito sobre cenas de processo e não invente bastidor. Mostre a vantagem com o que é real: a loja, os produtos, os detalhes e os fatos.");
+  if (omittedFacts.length) lines.push(`FATOS QUE A PAUTA NÃO PERMITE USAR (fora do vídeo): ${omittedFacts.map((f) => `${f.fact} — ${f.reason}`).join(" | ")}. Se isso impedir o caminho comercialmente mais forte, registre a limitação na justificativa do conceito e escolha uma abordagem viável.`);
+  lines.push("AVALIE CADA CONCEITO pelo potencial narrativo, comercial e visual: existe um elemento REAL que pode ser animado (produto, gesto, tela, objeto, gravação) e uma EVIDÊNCIA real que sustenta a promessa (navegação no site, produto real, fato verificado)? Conceito sem nada para animar e sem prova tende a virar sequência de fotos — prefira o que tem os dois.");
+  lines.push(REFERENCES_RULE);
   return lines;
 }
 

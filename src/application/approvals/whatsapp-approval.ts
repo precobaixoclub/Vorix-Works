@@ -31,10 +31,20 @@ export function approvalCode(random: () => number = Math.random): string {
  * motivo). O código do pedido pode vir em qualquer posição ("1 K7QZ", "K7QZ 2 cor errada"). Qualquer outra
  * mensagem NÃO é resposta de aprovação — segue para o atendimento normal.
  */
+/**
+ * MOTIVO DA REPROVAÇÃO SEM CORTE SILENCIOSO (12/12/2026). Antes, resposta com mais de 500 caracteres nem era lida como
+ * decisão, e o motivo era cortado em 1.000. Agora a resposta é lida até 12.000 caracteres e o motivo segue integral; só
+ * acima disso o texto é encurtado — com aviso explícito do tamanho original.
+ */
+export const APPROVAL_REPLY_LIMIT = 12000;
+export function boundedReason(reason: string, limit = APPROVAL_REPLY_LIMIT): string {
+  return reason.length <= limit ? reason : `${reason.slice(0, limit)} [MOTIVO ENCURTADO PELO LIMITE TÉCNICO: ${reason.length} caracteres no original]`;
+}
+
 export function parseApprovalReply(text: string | undefined): ParsedApprovalReply | undefined {
   if (!text) return undefined;
   const clean = text.trim().replace(/\s+/g, " ");
-  if (!clean || clean.length > 500) return undefined;
+  if (!clean || clean.length > APPROVAL_REPLY_LIMIT) return undefined;
   const words = clean.split(" ");
   const codeIndex = words.findIndex((word) => /^[A-HJ-NP-Z2-9]{4}$/.test(word.toUpperCase()) && /[A-Za-z]/.test(word) && /\d/.test(word));
   const code = codeIndex >= 0 ? words[codeIndex].toUpperCase() : undefined;
@@ -52,7 +62,7 @@ export function parseApprovalReply(text: string | undefined): ParsedApprovalRepl
     if (decision === "approve" && lowered.slice(size).some((word) => !APPROVE_FILLER.test(word))) {
       return { decision, ...(code ? { code } : {}), unclear: true };
     }
-    return { decision, ...(code ? { code } : {}), ...(decision === "reject" && reason ? { reason: reason.slice(0, 1000) } : {}) };
+    return { decision, ...(code ? { code } : {}), ...(decision === "reject" && reason ? { reason: boundedReason(reason) } : {}) };
   }
   return undefined;
 }

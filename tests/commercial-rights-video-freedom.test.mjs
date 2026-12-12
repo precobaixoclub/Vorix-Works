@@ -100,7 +100,7 @@ test("Diretor: recursos do site ao vivo ANTES do conceito, sem obrigar o site e 
   assert.match(lines, /NÃO conta como filmagem \(usesRealisticFootage = false\)/);
   assert.match(lines, /tocar em cor\/tamanho\/opção/);
   assert.match(lines, /O que o site tem agora: .*Buscar camisetas/);
-  assert.match(lines, /cara de apresentação de slides/);
+  assert.match(lines, /de apresentação de slides/);
   assert.doesNotMatch(lines, /quadro\/cartão de foto/);
   // Empresa sem site: os demais recursos continuam (universal).
   const noSite = conceptResourceLines({}).join("\n");

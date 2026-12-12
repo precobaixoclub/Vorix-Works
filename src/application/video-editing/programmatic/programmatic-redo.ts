@@ -19,7 +19,7 @@ import { checkComposition, type CompositionFile } from "./composition-check.js";
 import { reviewRender, studioCall, type FinalRender, type Narration, type ProgrammaticPorts, type RenderFailure, type RenderReview, type SceneTime } from "./programmatic-production.js";
 import type { ContentDip } from "./transition-check.js";
 import { fitPass, gridFrames, layoutDefects, layoutDiagnostics, type FitOptions, type LayoutFit } from "./layout-fit.js";
-import { applyCopyChanges, applyPatch, diffFiles, joinSections, readPatch, redoContextSections, sectionSizes, LOCAL_EDIT_SHARE, MIN_JUSTIFICATION, type DiffStats } from "./programmatic-edit.js";
+import { applyCopyChanges, applyPatch, diffFiles, joinSections, readPatch, redoContextSections, sectionSizes, LOCAL_EDIT_SHARE, MIN_JUSTIFICATION, redoReasonText, type DiffStats } from "./programmatic-edit.js";
 
 export const REDO_BUDGET = { creativeCalls: 1, compileFixes: 1, inputTokens: 120_000 } as const;
 /** Diferença máxima entre os tempos de cena antigos e os novos para manter o render (s). */
@@ -118,7 +118,7 @@ const maxShift = (a: readonly SceneTime[] | undefined, b: readonly SceneTime[]) 
 export function redoPrompt(b: ProgrammaticBrief, prev: { files: readonly CompositionFile[]; copy: ProgrammaticOutput["copy"]; sceneTimes?: readonly SceneTime[] }, reason: string, c: RedoClassification): string {
   const code = prev.files.map((f) => `--- ${f.path}\n${f.content}`).join("\n");
   return `${animationPrompt(b, code, "", prev.sceneTimes ? [...prev.sceneTimes] : undefined).split("STORYBOARD APROVADO:")[0]}
-REFAÇÃO PEDIDA PELO CLIENTE: "${reason.slice(0, 600)}"
+REFAÇÃO PEDIDA PELO CLIENTE: "${redoReasonText(reason)}"
 Interpretação: ${c.targets.join(", ")}${c.scenes.length ? `; cena(s) ${c.scenes.join(", ")}` : ""}.
 Mude SÓ o que o pedido exige${c.scenes.length ? ` (nas cenas ${c.scenes.join(", ")})` : ""}; mantenha IDÊNTICO todo o resto: mesma copy das outras cenas, mesmos materiais, mesma estrutura, mesmas transições e o mesmo SCENE_TIMES. Se a fala de uma cena precisar mudar, mude só a frase dela em "copy.scenes" (o sistema grava a locução de novo e reajusta os tempos). Devolva TODOS os arquivos e a copy completa.
 

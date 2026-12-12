@@ -24,6 +24,18 @@ export const LOCAL_EDIT_SHARE = 0.4;
 /** Justificativa mínima (caracteres) para alteração ampla. */
 export const MIN_JUSTIFICATION = 20;
 
+/**
+ * LIMITE TÉCNICO EXPLÍCITO DO MOTIVO DA REFAÇÃO (12/12/2026). O pedido do cliente era cortado em 600 caracteres sem
+ * aviso — a instrução chegava ao editor pela metade. Agora o motivo segue INTEGRAL até 12.000 caracteres (muito acima de
+ * qualquer mensagem real de WhatsApp); só acima disso o texto é encurtado, com um aviso visível do tamanho original,
+ * para o editor saber que há mais e o registro guardar o motivo inteiro.
+ */
+export const REDO_REASON_LIMIT = 12000;
+export function redoReasonText(reason: string, limit = REDO_REASON_LIMIT): string {
+  const text = String(reason ?? "");
+  return text.length <= limit ? text : `${text.slice(0, limit)} [PEDIDO ENCURTADO PELO LIMITE TÉCNICO: ${text.length} caracteres no original, ${limit} enviados]`;
+}
+
 const str = { type: "string" } as const;
 /** Schema da edição parcial (estrito: todo campo presente; listas vazias quando não se aplica). */
 export const partialEditSchema = {
@@ -271,7 +283,7 @@ export function redoContextSections(o: {
     ...sec("decisoes", `DECISÕES CRIATIVAS APROVADAS (mantenha): ${o.direction ? `conceito de direção: ${o.direction.slice(0, 400)}. ` : ""}${o.copy.scenes.map((s, i) => `cena ${i + 1}: título "${s.headline}" / fala "${s.voice}"`).join(" | ")}${o.copy.cta ? ` | chamada final: "${o.copy.cta}"` : ""}.${b.materials?.length ? `\nMATERIAIS (public/): ${b.materials.map((m) => `${m.file} [${m.kind}]${m.label ? ` ${m.label.slice(0, 60)}` : ""}`).join(" | ")}` : ""}`),
     ...sec("estado", `ESTADO ATUAL: ${o.files.map((f) => `${f.path} (${f.content.split("\n").length} linhas)`).join(", ")}.${map ? ` Mapa das cenas: ${map.map((c, i) => `cena ${i + 1} = ${c}${o.sceneTimes?.[i] ? ` (${o.sceneTimes[i]!.start.toFixed(1)}–${o.sceneTimes[i]!.end.toFixed(1)} s)` : ""}`).join(", ")}.` : ""}${o.measured?.length ? `\nMEDIDO NA VERSÃO ATUAL (sem IA): ${o.measured.slice(0, 12).join(" | ")}` : ""}`),
     ...sec("codigo", `CÓDIGO ${excerpt.full ? "COMPLETO" : "RELEVANTE (cenas fora do pedido omitidas)"}:\n${excerpt.text}`),
-    ...sec("motivo", `REFAÇÃO PEDIDA PELO CLIENTE: "${o.reason.slice(0, 600)}"\nInterpretação: ${o.interpretation}${o.scenes.length ? `; cena(s) ${o.scenes.join(", ")}` : ""}.`),
+    ...sec("motivo", `REFAÇÃO PEDIDA PELO CLIENTE: "${redoReasonText(o.reason)}"\nInterpretação: ${o.interpretation}${o.scenes.length ? `; cena(s) ${o.scenes.join(", ")}` : ""}.`),
     ...sec("historico", o.history?.length ? `PEDIDOS ANTERIORES (já atendidos; não desfaça): ${o.history.slice(-3).map((h) => `"${h.slice(0, 160)}"`).join(" | ")}` : false),
   ];
   return { sections, excerpt };

@@ -9,7 +9,7 @@ import { loadBrandVoice } from "./brand-voice.mjs";
 import { photoStores, researchFacts as researchFactsShared } from "./editorial-research.mjs";
 import { STUDIO_CALLS } from "./programmatic-studio.mjs";
 import { runKindOf, usageRows, videoUsageFrom } from "./usage-registry.mjs";
-import { conceptResourceLines, hasProcessFootage, siteProbeSummary, wantsProcessScenes, categoryReviewOutcome, categoryReviewPrompt, conceptImagePrompt, conceptImageSchema, directorPrompt, directorSchema, avoidRepeatedTemplates, directorSchemaWith, dropInventedFigures, ensureClosingCta, tameScreenRegions, fidelityReviewOutcome, fidelityReviewPrompt, fidelityReviewSchema, redoPrompt, redoSchema, redoSchemaFor, reviewCategory, reviewSchemaFor, scopedReason, targetSecondsFor, toDraft } from "./video-director.mjs";
+import { conceptResourceLines, factsAllowedByIdea, hasProcessFootage, siteProbeSummary, wantsProcessScenes, categoryReviewOutcome, categoryReviewPrompt, conceptImagePrompt, conceptImageSchema, directorPrompt, directorSchema, avoidRepeatedTemplates, directorSchemaWith, dropInventedFigures, ensureClosingCta, tameScreenRegions, fidelityReviewOutcome, fidelityReviewPrompt, fidelityReviewSchema, redoPrompt, redoSchema, redoSchemaFor, reviewCategory, reviewSchemaFor, scopedReason, targetSecondsFor, toDraft } from "./video-director.mjs";
 
 /**
  * Piloto automático — RAMO DE VÍDEO (Reels) a partir das pautas "video" do Bolsão. Não é um segundo piloto:
@@ -468,7 +468,10 @@ async function runProgrammatic({ jobDir, workspaceId, selection, idea, materials
   // traz a fonte; só esses fatos (e os da pauta) podem virar número no vídeo — a trava de números continua valendo.
   // Pesquisa e decisão de captura são tarefas de levantamento (sem criação): modelo leve, como na imagem (04/12/2026:
   // "tá gastando muito token… mantendo a qualidade"). A criação (conceito, direção, estúdio) segue no modelo principal.
-  const research = ENGINE === "claude" ? await researchFactsShared(selection, idea, operations, { medium: "vídeo", model: LIGHT_MODEL, ask: async (args) => { const r = await claudeAsk(args); AI_CALLS.push({ step: "pesquisa", engine: "claude", usage: r?.usage, detail: r?.detail, ms: r?.ms }); return r; } }) : [];
+  const researchAll = ENGINE === "claude" ? await researchFactsShared(selection, idea, operations, { medium: "vídeo", model: LIGHT_MODEL, ask: async (args) => { const r = await claudeAsk(args); AI_CALLS.push({ step: "pesquisa", engine: "claude", usage: r?.usage, detail: r?.detail, ms: r?.ms }); return r; } }) : [];
+  // Fatos que a pauta proíbe (preço, faixa, desconto…) saem ANTES do Diretor, com o motivo registrado (12/12/2026).
+  const { kept: research, omitted: omittedFacts } = factsAllowedByIdea(researchAll, { ...(selection.ideaFull ?? {}), ...idea });
+  if (omittedFacts.length) operations.push({ step: "fatos × pauta", outcome: `${omittedFacts.length} fora`, detail: omittedFacts.map((f) => `${f.fact} — ${f.reason}`).join(" | ").slice(0, 400) });
   // SITE AO VIVO ANTES DO CONCEITO (12/12/2026): a sondagem (sem IA) vai para o Diretor junto com a capacidade de gravar a
   // navegação real — antes ela só acontecia depois do conceito e o Diretor nunca concebia com a loja/site em mente.
   let siteProbe;
@@ -485,7 +488,7 @@ async function runProgrammatic({ jobDir, workspaceId, selection, idea, materials
   if (conceptFile) { try { ({ concept, conceptRecord } = JSON.parse(await readFile(conceptFile, "utf8"))); operations.push({ step: "programático: conceito (reaproveitado da comparação)", outcome: concept?.name }); } catch { /* ainda não existe: gera e grava */ } }
   if (!concept && selection.creativeBrief?.prompt && selection.creativeBrief?.schema) {
     try {
-      const { output, ms, usage } = await ai(jobDir, { prompt: `${selection.creativeBrief.prompt}\nO vídeo será composto por código (Remotion) com fotos, telas e gravações reais da empresa, câmera, tipografia cinética, enquadramentos e transições por movimento — sem filmagem nova.\n${conceptResourceLines({ site: selection.site, probe: siteProbe, productPhotos: materials.some((m) => m.role === "product_photo"), processWithoutFootage: selection.processWithoutFootage === true }).join("\n")}${research.length ? `\nFATOS REAIS PESQUISADOS AGORA (com fonte; use os que fortalecem a ideia — dado real surpreende mais que adjetivo): ${research.map((f) => `${f.fact} [${f.source}]`).join(" | ")}` : ""}${referenceImages.length ? `\nREFERÊNCIAS VISUAIS ANEXAS (abra e olhe cada uma; inspiram a linguagem, não copie): ${referenceImages.map((r) => r.label).join(" | ")}` : ""}`, schema: selection.creativeBrief.schema, images: referenceImages.map((r) => r.path), timeout: 600000, step: "conceito (Diretor Criativo)" });
+      const { output, ms, usage } = await ai(jobDir, { prompt: `${selection.creativeBrief.prompt}\nO vídeo será composto por código (Remotion) com fotos, telas e gravações reais da empresa, câmera, tipografia cinética, enquadramentos e transições por movimento — sem filmagem nova.\n${conceptResourceLines({ site: selection.site, probe: siteProbe, productPhotos: materials.some((m) => m.role === "product_photo"), processWithoutFootage: selection.processWithoutFootage === true, omittedFacts }).join("\n")}${research.length ? `\nFATOS REAIS PESQUISADOS AGORA (com fonte; use os que fortalecem a ideia — dado real surpreende mais que adjetivo): ${research.map((f) => `${f.fact} [${f.source}]`).join(" | ")}` : ""}${referenceImages.length ? `\nREFERÊNCIAS VISUAIS ANEXAS (abra e olhe cada uma; inspiram a linguagem, não copie): ${referenceImages.map((r) => r.label).join(" | ")}` : ""}`, schema: selection.creativeBrief.schema, images: referenceImages.map((r) => r.path), timeout: 600000, step: "conceito (Diretor Criativo)" });
       operations.push({ step: "programático: conceito (Diretor Criativo)", engine: ENGINE, durationMs: ms, tokens: usage ? { input: usage.inputTokens, cached: usage.cachedInputTokens, output: usage.outputTokens } : undefined });
       const checked = await callContainer({ workspaceId, action: "creative_direction", raw: output, footage: false, recentConcepts: selection.creativeBrief.recentConcepts, requestedLanguages: selection.creativeBrief.requestedLanguages }).catch(() => undefined);
       if (checked?.direction) {
@@ -586,8 +589,11 @@ async function runProgrammatic({ jobDir, workspaceId, selection, idea, materials
     const origin = findings.every((f) => /^controle técnico:/.test(f)) ? "controle técnico" : "revisão editorial";
     const r = await result.correct({ findings, round, origin, files: current.code, copy: current.copy, sceneTimes: current.sceneTimes, narration: current.narration });
     if (!r.ok) { operations.push({ step: `programático: correção ${round}`, outcome: "failed", detail: String(r.reason).slice(0, 200) }); return null; }
-    // A correção é OUTRO vídeo: nunca leva o veredito da versão julgada (evaluation fora).
-    const next = { ...current, evaluation: undefined, video: r.video, code: r.code, rationale: r.out.rationale, direction: r.out.direction ?? current.direction, components: r.out.components ?? current.components, skillsApplied: r.out.skillsApplied ?? current.skillsApplied, sfxCues: r.out.sfx ?? current.sfxCues, critique: r.out.critique, review: r.review ?? current.review, transitions: { ...current.transitions, dips: r.dips, measured: r.measured }, usage: { ...current.usage, calls: current.usage.calls + r.usage.calls, inputTokens: current.usage.inputTokens + r.usage.inputTokens, cachedInputTokens: current.usage.cachedInputTokens + r.usage.cachedInputTokens, outputTokens: current.usage.outputTokens + r.usage.outputTokens, aiMs: current.usage.aiMs + r.usage.aiMs }, corrections: [...(current.corrections ?? []), { round, origin: "revisão editorial", problems: findings, before: findings.length, after: r.review?.problems.length ?? 0, kept: true }], notes: [...(current.notes ?? []), `correção ${round} pela revisão editorial`] };
+    // A correção é OUTRO vídeo: o veredito da versão julgada só segue HERDADO de forma explícita (hashes do novo código e
+    // render + indicadores criativos medidos de novo); sem veredito anterior, fica sem julgamento.
+    const next = { ...current, video: r.video, code: r.code, rationale: r.out.rationale, direction: r.out.direction ?? current.direction, components: r.out.components ?? current.components, skillsApplied: r.out.skillsApplied ?? current.skillsApplied, sfxCues: r.out.sfx ?? current.sfxCues, critique: r.out.critique, review: r.review ?? current.review, transitions: { ...current.transitions, dips: r.dips, measured: r.measured }, usage: { ...current.usage, calls: current.usage.calls + r.usage.calls, inputTokens: current.usage.inputTokens + r.usage.inputTokens, cachedInputTokens: current.usage.cachedInputTokens + r.usage.cachedInputTokens, outputTokens: current.usage.outputTokens + r.usage.outputTokens, aiMs: current.usage.aiMs + r.usage.aiMs }, corrections: [...(current.corrections ?? []), { round, origin: "revisão editorial", problems: findings, before: findings.length, after: r.review?.problems.length ?? 0, kept: true }], notes: [...(current.notes ?? []), `correção ${round} pela revisão editorial`] };
+    next.evaluation = await host.inheritEvaluation(current, next, result.indicatorsFor, origin);
+    if (next.evaluation?.indicators) { next.indicators = next.evaluation.indicators; delete next.evaluation.indicators; }
     current = next;
     return queueVersion(next, { parent: (await lastStatus()).versionId, reason: `Correção automática ${round} pel${origin === "controle técnico" ? "o" : "a"} ${origin}: ${findings.slice(0, 2).join("; ")}`.slice(0, 600) });
   };
@@ -767,8 +773,14 @@ async function runWorkspace(workspaceId) {
       // Defeito MEDIDO (texto sobre o produto, fala fora do tempo…) que sobreviveu às correções não vai para a pessoa avaliar
       // (04/12/2026: a CMKV chegou ao WhatsApp com "texto sobre a estampa" medido). Opinião do julgamento segue como nota.
       if (mode === "approval" && /medido:/i.test(String(guard.why ?? ""))) throw new Error(`QUALITY_GATE: defeito medido não corrigido — ${guard.why}`);
+      // JULGAMENTO OBRIGATÓRIO (12/12/2026): sem julgamento, com "não publicável" ou com código diferente do julgado, o vídeo
+      // NÃO vai à pessoa como peça pronta (a CMKV de 11/12 chegou ao WhatsApp com "julgamento absoluto ausente").
+      if (mode === "approval" && /julgamento absoluto ausente|julgamento absoluto: NÃO publicável|mudou depois do julgamento absoluto|sem os metadados de julgamento/i.test(String(guard.why ?? ""))) throw new Error(`QUALITY_GATE: não é peça pronta — ${guard.why}`);
       assistedNote = [assistedNote, guard.why].filter(Boolean).join(" · ").slice(0, 380);
     }
+    // Mudança de conceito declarada pelo estúdio: a PESSOA revalida (vai explícita na mensagem de aprovação).
+    const conceptChange = status?.draft?.programmatic?.conceptChange;
+    if (mode === "approval" && conceptChange && !String(assistedNote ?? "").includes("mudança de conceito")) assistedNote = [`mudança de conceito (revalide): ${String(conceptChange).slice(0, 200)}`, assistedNote].filter(Boolean).join(" · ").slice(0, 380);
     const result = await callContainer({ workspaceId, action: mode === "validate" ? "video_validate" : "video_schedule", ideaId: idea.id, updatedAt: idea.updatedAt, versionId: status.versionId, sha256: status.output.sha256, slot,
       ...(mode === "approval" ? { approvalOnly: true, concept: [direction ? `${direction.record.name} — ${direction.record.idea}` : programmatic?.concept ? `${programmatic.concept.name} — ${programmatic.concept.idea}` : "", assistedNote ?? ""].filter(Boolean).join(" · ").slice(0, 400) } : {}),
       review: { verdict: review.verdict, findings: review.findings, ...(review.originalityScore !== undefined ? { originalityScore: review.originalityScore } : {}) }, ...(direction ? { direction: direction.record } : {}), trace: { operations, totalMs: Date.now() - started } });
@@ -853,7 +865,7 @@ async function redoProgrammatic({ job, jobDir, workspaceId, previous, operations
   const uploaded = await callContainer({ workspaceId, action: "video_upload_media", ideaId: job.idea.id, data: (await readFile(packaged)).toString("base64") });
   const draft = host.redoDraft(previous.draft, result, job.reason);
   draft.programmatic.sourceKey = uploaded.objectKey;
-  const revised = await callContainer({ workspaceId, action: "video_revise", versionId: previous.versionId, reason: `Refação pedida pelo cliente: ${String(job.reason)}`.slice(0, 600), draft });
+  const revised = await callContainer({ workspaceId, action: "video_revise", versionId: previous.versionId, reason: host.versionReason(job.reason), draft });
   const status = await waitVersion(workspaceId, revised.versionId);
   operations.push({ step: `nova versão v${status.number}`, outcome: status.status, detail: String(status.error ?? (status.gate?.failures ?? []).join("; ")).slice(0, 300) });
   if (status.status !== "ready_for_review") throw new Error(status.error ?? `a nova versão ficou ${status.status}: ${(status.gate?.failures ?? []).join("; ")}`);

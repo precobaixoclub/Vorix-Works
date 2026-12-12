@@ -14,22 +14,25 @@ const screens = (c: SkillContext) => c.materialKinds.some((k) => /screen|ui_elem
 const products = (c: SkillContext) => c.materialKinds.some((k) => /photo|product|print/.test(k));
 
 /** Catálogo (licenças em assets/video-skills/NOTICE.md). Sem regra por empresa: decide o contexto da ideia. */
+// Seleção por RELEVÂNCIA (12/12/2026): produto físico não cai mais automaticamente no photo-slideshow (a CMKV recebeu
+// "Ken Burns e troca de fotos" e saiu assim); as competências de anúncio entram quando servem ao conceito. Mais
+// competências com menos texto cada (orçamento total próximo do anterior, no prefixo com cache).
 export const SKILL_CATALOG: readonly Entry[] = [
   { id: "motion-art-direction", why: "linguagem de movimento coerente: o que animar, o que deixar parado, assinatura de movimento", weight: 10, when: () => true },
   { id: "shot-composition", why: "grade, ponto focal, espaço negativo, camadas e escala no vertical", weight: 9, when: () => true },
-  { id: "animation-principles", why: "tempo, antecipação, overshoot, follow-through e pose final firme", weight: 8, when: () => true },
+  { id: "product-demo-video", why: "demonstração de site/app: cursor, toque, zoom até a região, transições entre telas, gravação em aparelho", weight: 9, when: (c) => screens(c) || has(c, /software|saas|app|sistema|plataforma|demonstra|site|loja virtual|navega/) },
   { id: "ad-creative-video", why: "anatomia do anúncio (gancho → benefício → prova → chamada) e taxonomia de ganchos", weight: 8, when: () => true },
-  { id: "product-demo-video", why: "demonstração de software: cursor, toque, zoom até a região, transições entre telas", weight: 9, when: (c) => screens(c) || has(c, /software|saas|app|sistema|plataforma|demonstra/) },
-  { id: "photo-slideshow", why: "fotos de produto SEM cara de slideshow: câmera, profundidade, cortes com motivo", weight: 8, when: (c) => products(c) && !screens(c) },
-  { id: "promo-video", why: "anúncio de produto/oferta: estrutura e ritmo comercial", weight: 6, when: (c) => products(c) || has(c, /oferta|promo|pre[çc]o|loja|e-?commerce|cole[çc][ãa]o/) },
-  { id: "kinetic-typography", why: "tipografia cinética: granularidade, técnicas de revelação, tempos", weight: 7, when: (c) => !c.narration || has(c, /tipogr|frase|texto|quiz|pergunta/) },
-  { id: "short-form-video", why: "Reels/TikTok: retenção nos 3 s, ritmo de cortes, legibilidade no celular", weight: 6, when: (c) => c.seconds <= 35 },
-  { id: "launch-video", why: "estrutura de lançamento/novidade", weight: 5, when: (c) => has(c, /lan[çc]amento|novidade|nova cole|chegou|launch/) },
+  { id: "promo-video", why: "anúncio de produto/oferta: estrutura e ritmo comercial", weight: 8, when: (c) => products(c) || has(c, /oferta|promo|pre[çc]o|loja|e-?commerce|cole[çc][ãa]o/) },
+  { id: "animation-principles", why: "tempo, antecipação, overshoot, follow-through e pose final firme", weight: 7, when: () => true },
+  { id: "kinetic-typography", why: "tipografia cinética: granularidade, técnicas de revelação, tempos", weight: 6, when: () => true },
+  { id: "short-form-video", why: "Reels/TikTok: retenção nos 3 s, ritmo, legibilidade no celular", weight: 6, when: (c) => c.seconds <= 35 },
+  { id: "launch-video", why: "estrutura de lançamento/novidade", weight: 6, when: (c) => has(c, /lan[çc]amento|novidade|nova cole|chegou|launch|estreia/) },
+  { id: "color-motion", why: "cor e luz em movimento (moda, variedade de cores, premium)", weight: 5, when: (c) => products(c) || has(c, /moda|vestu|fashion|streetwear|premium|eleg|cores?/) },
   { id: "logo-animation", why: "assinatura: logo com respeito à marca, encaixe e tempo", weight: 4, when: (c) => c.hasLogo },
-  { id: "color-motion", why: "cor e luz em movimento (moda, premium, elegância)", weight: 4, when: (c) => has(c, /moda|vestu|fashion|streetwear|premium|eleg/) },
+  { id: "photo-slideshow", why: "quando o filme é feito só de fotos: câmera, profundidade e cortes com motivo (sem cara de slideshow)", weight: 3, when: (c) => products(c) && !screens(c) && !c.materialKinds.some((k) => /recording|video/.test(k)) },
 ];
-export const SKILL_LIMIT = 5;
-export const SKILL_CHARS = 3200;
+export const SKILL_LIMIT = 8;
+export const SKILL_CHARS = 2400;
 
 export function selectSkills(c: SkillContext): { id: string; why: string }[] {
   return SKILL_CATALOG.filter((s) => s.when(c)).sort((a, b) => b.weight - a.weight).slice(0, SKILL_LIMIT).map(({ id, why }) => ({ id, why }));
@@ -61,7 +64,7 @@ export function extractSkill(markdown: string, maxChars = SKILL_CHARS): string {
 
 /** Competências que não existiam como Skill instalada: escritas pela Vorix (declaradas como tal no registro). */
 export const VORIX_CARDS = {
-  "vorix-ecommerce": `PRODUTO/E-COMMERCE (cartão Vorix): o produto é o herói e precisa ser DESEJADO e RECONHECIDO. Ordem que vende: 1) gancho com o produto em movimento (detalhe que intriga: textura, estampa, caimento) já nos 0–1,5 s; 2) peça inteira com câmera (DetailZoom/CameraMove: do todo ao detalhe ou do detalhe ao todo); 3) diferencial PROVADO pela foto (close da estampa, acabamento) — nunca inventado; 4) variações/escolha (Compare) quando fizer parte da ideia; 5) chamada com destino ("na loja", "no site") + logo. Use a ESTAMPA RECORTADA (PrintReveal) para momentos de assinatura do desenho; use o CLOSE (material detail) para textura. Uma variação de cor por estampa, salvo se a ideia for sobre as cores. Código de produto, SKU e número de modelo nunca na tela.`,
+  "vorix-ecommerce": `PRODUTO/E-COMMERCE (cartão Vorix): o produto é o herói e precisa ser DESEJADO e RECONHECIDO. Repertório que costuma vender (adapte ao conceito — não é roteiro fixo): 1) gancho com o produto em movimento (detalhe que intriga: textura, estampa, caimento) já nos 0–1,5 s; 2) peça inteira com câmera (DetailZoom/CameraMove: do todo ao detalhe ou do detalhe ao todo); 3) diferencial PROVADO pela foto (close da estampa, acabamento) — nunca inventado; 4) variações/escolha (Compare) quando fizer parte da ideia; 5) a loja real navegada (busca, página do produto, cor/tamanho) quando houver gravação do site; 6) chamada com destino ("na loja", "no site") + logo. Quando listados, a ESTAMPA RECORTADA (PrintReveal) e o CLOSE (detail) servem a momentos de assinatura e textura; famílias moda/camadas do kit ajudam em editorial de moda. Cores, estampas e modelos diferentes do catálogo entram quando servirem ao conceito. Código de produto, SKU e número de modelo nunca na tela.`,
   "vorix-sincronia-musical": `SINCRONIA COM TRILHA E LOCUÇÃO (cartão Vorix): cortes e entradas fortes caem na fala (a palavra-chave entra quando é dita); entre frases, use a respiração para um movimento de câmera ou revelação; impacto visual (crash zoom, FlashCut, revelação) no início da frase do benefício; o fecho (logo + chamada) entra junto da última frase e pousa. A trilha é mixada depois: escolha a faixa pelo clima e pela energia do roteiro (não pelo título) e evite mais de 1 efeito de impacto a cada 2 s.`,
   "vorix-receitas": `RECEITAS DE PLANO (Shotcraft) → componentes do kit: crash-zoom-punch = CameraMove com zoom 1→1.8 em 0,4–0,6 s + Shot exit "zoom-through"; depth-layer-moves = duas CameraMove sobrepostas em velocidades diferentes (fundo desfocado, frente nítida); text-as-mask = TextWindow; spotlight-hero-card = Spot + CameraMove push-in; lead-word-zoom-assemble = Title mode "lead-zoom"; marker-underline = Title mode "highlight"; blur-slide/type-entrance = Title "blur"/"mask"/"stagger"; cursor-flyover = CameraMove por chaves + CursorTap; scan/annotate = FocusRing em sequência; logo-shrink-lockup = LogoLockup; transições = Shot enter/exit ("push-up", "push-left", "mask-up", "mask-left", "zoom-through", "slide-over", "flash"), sobreposição 6–10 quadros, nunca dissolve longo.`,
   /**

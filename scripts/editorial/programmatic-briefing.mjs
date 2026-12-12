@@ -27,8 +27,9 @@ export function consumerText(text, names) {
 export const ideaIsAboutCode = (idea) => /\b(c[oó]digo|sku|refer[eê]ncia)\b/i.test(`${idea.title ?? ""}`);
 
 /**
- * Fotos de produto: uma VARIAÇÃO de cor por estampa (a mesma cor em todas quando possível, para comparação justa),
- * o resto fica registrado como variação disponível. Cada estampa ganha um nome para o consumidor (estampa A, B…).
+ * Fotos de produto (12/12/2026): TODAS as cores e estampas elegíveis que chegaram ficam como material — o Diretor decide
+ * quais usar conforme o conceito (antes só UMA cor por estampa passava e as outras viravam "fato": a CMKV saiu só com a
+ * camiseta azul, contra a lição da própria marca). Cada estampa ganha um nome para o consumidor (estampa A, B…).
  */
 export function organizeProductMaterials(materials) {
   const products = materials.filter((m) => m.role === "product_photo" && m.productCode);
@@ -36,17 +37,9 @@ export function organizeProductMaterials(materials) {
   const codes = [...new Set(products.map((m) => m.productCode))];
   // Cor da variação no rótulo do catálogo ("camiseta azul-claro — estampa 000037"): cores podem ter hífen.
   const colorOf = (m) => String(m.label ?? "").split(/\s+[—–]\s+|\s+\(/)[0].replace(/^(camiseta|camisa|produto)\s+/i, "").trim().toLowerCase();
-  const byCode = new Map(codes.map((c) => [c, products.filter((m) => m.productCode === c)]));
-  const common = codes.length > 1 ? [...new Set(products.map(colorOf))].filter((color) => codes.every((c) => byCode.get(c).some((m) => colorOf(m) === color))) : [];
-  const pick = common.find((c) => /preto|marinho|grafite|escur/.test(c)) ?? common[0];
   const names = Object.fromEntries(codes.map((c, i) => [c, codes.length > 1 ? `estampa ${LETTER[i] ?? i + 1}` : "a estampa"]));
-  const chosen = [], variations = [];
-  for (const code of codes) {
-    const list = byCode.get(code);
-    const main = (pick && list.find((m) => colorOf(m) === pick)) ?? list[0];
-    chosen.push({ ...main, group: names[code].replace(/\s+/g, "-"), consumerLabel: `camiseta ${colorOf(main)} — ${names[code]} (foto oficial do catálogo)` });
-    for (const m of list) if (m !== main) variations.push(`${names[code]} também em ${colorOf(m)}`);
-  }
+  const chosen = products.map((m) => ({ ...m, group: names[m.productCode].replace(/\s+/g, "-"), consumerLabel: `camiseta ${colorOf(m)} — ${names[m.productCode]} (foto oficial do catálogo)` }));
+  const variations = [];
   return { chosen: [...chosen, ...others.map((m) => ({ ...m, consumerLabel: consumerText(m.label, names) }))], codes, names, variations };
 }
 

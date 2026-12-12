@@ -5,10 +5,11 @@
  * do Vorix, sem banco, sem o servidor. Só a cópia da pasta do job é gravável. Ligado por VORIX_VIDEO_STUDIO=on.
  */
 import { spawn } from "node:child_process";
-import { cp, mkdir, readdir, readFile, rm } from "node:fs/promises";
+import { cp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { CLAUDE } from "./claude-ask.mjs";
+import { COMMERCIAL_LANGUAGE_RULE, CONCEPT_CHANGE_RULE, KIT_FAMILIES_LINE, PRODUCT_PHOTO_RULE, REFERENCES_RULE } from "./creative-common.mjs";
 
 /** Sessões do estúdio desta execução (medição; lida pelo piloto de vídeo no fim da peça). */
 export const STUDIO_CALLS = [];
@@ -23,7 +24,28 @@ const envNum = (name, min, max, fallback) => { const n = Number(process.env[name
 export const STUDIO = { network: "vorix-estudio", proxy: "http://vorix-estudio-proxy:3128", tools: "/opt/vorix-claude/tools", minutes: 30, uid: 1000,
   maxTurns: envNum("VORIX_STUDIO_MAX_TURNS", 4, 80, 50), budgetUsd: envNum("VORIX_STUDIO_BUDGET_USD", 0.05, 20, null),
   redoMaxTurns: envNum("VORIX_STUDIO_REDO_MAX_TURNS", 4, 40, 16), redoBudgetUsd: envNum("VORIX_STUDIO_REDO_BUDGET_USD", 0.05, 10, 0.9), redoMinutes: envNum("VORIX_STUDIO_REDO_MINUTES", 5, 30, 20) };
-const SCHEMA = { type: "object", additionalProperties: false, required: ["summary", "renders", "done"], properties: { summary: { type: "string" }, renders: { type: "integer" }, done: { type: "boolean" } } };
+// Produção (12/12/2026): o estúdio devolve também o VEREDITO sobre a última prévia (julgamento obrigatório do modo estúdio,
+// sem chamada extra) e a mudança de conceito, se houve (vai para a revalidação).
+const SCHEMA = { type: "object", additionalProperties: false, required: ["summary", "renders", "done", "publishable", "issues", "conceptChange"],
+  properties: { summary: { type: "string" }, renders: { type: "integer" }, done: { type: "boolean" }, publishable: { type: "boolean" }, issues: { type: "array", maxItems: 8, items: { type: "string" } }, conceptChange: { type: "string" } } };
+
+/** Pedido do cliente INTEIRO nas instruções (12/12/2026: era cortado em 600 caracteres e a IA perdia itens). Acima do
+ * limite técnico o excedente não some em silêncio: o texto integral vai para um arquivo do kit e o prompt avisa. */
+export const REDO_TEXT_LIMIT = 12000;
+export function redoText(redo) {
+  const text = String(redo ?? "");
+  return text.length <= REDO_TEXT_LIMIT ? text : `${text.slice(0, REDO_TEXT_LIMIT)} [PEDIDO CONTINUA: ${text.length - REDO_TEXT_LIMIT} caracteres a mais — leia o texto integral em /kit/pedido.txt]`;
+}
+
+/** Competências selecionadas (texto do pacote) → arquivos do kit, um por competência (o estúdio lê só a que usar). */
+export function skillFiles(text) {
+  const out = [];
+  for (const sec of String(text ?? "").split(/\n(?=### )/)) {
+    const m = /^### (?:SKILL )?([\w-]+)(?: — (.*))?/.exec(sec.trim());
+    if (m) out.push({ id: m[1], why: (m[2] ?? "").split("\n")[0].slice(0, 120), body: sec.trim() });
+  }
+  return out;
+}
 /** Saída do estúdio na REFAÇÃO: pedido resolvido?, falas novas (cena 1-based), escopo/justificativa e diagnóstico. */
 export const REDO_SCHEMA = { type: "object", additionalProperties: false, required: ["summary", "renders", "done", "resolved", "diagnosis", "scope", "justification", "copy"],
   properties: { summary: { type: "string" }, renders: { type: "integer" }, done: { type: "boolean" }, resolved: { type: "boolean" }, diagnosis: { type: "string" },
@@ -58,7 +80,7 @@ function run(cmd, args, { timeoutMs, input, env } = {}) {
   });
 }
 
-export function studioPrompt({ brief, measured = [], words = [], seconds, redo }) {
+export function studioPrompt({ brief, measured = [], words = [], seconds, redo, skills = [] }) {
   return [
     `Você é o diretor de motion e editor deste Reels (${seconds ?? brief.seconds}s, 1080x1920, 30 fps) da marca ${brief.brand?.name}. Trabalhe como num estúdio: edite, renderize, OLHE e corrija até ficar com nível de agência — o vídeo que faz a pessoa parar o scroll.`,
     `PAUTA: ${JSON.stringify(brief.idea)}`, brief.concept ? `CONCEITO ESCOLHIDO: ${JSON.stringify(brief.concept)}` : "",
@@ -66,19 +88,19 @@ export function studioPrompt({ brief, measured = [], words = [], seconds, redo }
     `MARCA: ${JSON.stringify({ palette: brief.brand?.palette, design: brief.brand?.design, tone: brief.brand?.tone })}`,
     `ONDE ESTÁ TUDO: composição atual em /kit/src/video (Video.tsx e parts/*.tsx — SÓ aí você edita). Biblioteca e receitas em /kit/src/lib/vorix (leia antes de reinventar). Materiais reais em /kit/public e a lista em /kit/src/lib/vorix/materials.ts. Tempos das cenas em /kit/src/lib/vorix/timing.ts (presos à locução já gravada: NÃO altere).`,
     words.length ? `LOCUÇÃO GRAVADA (palavra início–fim em s): ${words.map((w) => `${w.word} ${Number(w.start).toFixed(2)}–${Number(w.end).toFixed(2)}`).join(", ")}` : "",
-    redo ? `REFAÇÃO PEDIDA PELO CLIENTE (prioridade máxima): "${String(redo).slice(0, 600)}". A composição em /kit/src/video já traz uma primeira edição para isso. Renderize, confira nas prévias que o pedido ficou resolvido de verdade e corrija o que faltar; NÃO mude o que o cliente não pediu (copy das outras cenas, materiais, estrutura).` : "",
+    redo ? `REFAÇÃO PEDIDA PELO CLIENTE (prioridade máxima): "${redoText(redo)}". A composição em /kit/src/video já traz uma primeira edição para isso. Renderize, confira nas prévias que o pedido ficou resolvido de verdade e corrija o que faltar; NÃO mude o que o cliente não pediu (copy das outras cenas, materiais, estrutura).` : "",
     measured.length ? `PROBLEMAS MEDIDOS NA PRÉVIA ATUAL (resolva todos): ${measured.join(" | ")}` : "",
     `RENDERIZAR: node /kit/render.mjs preview 0,15,30,45,60,... (quadros a 30 fps; até 12 por vez) → /out/sheet.jpg (prancha) e /out/q-<quadro>.jpg. Olhe a PRANCHA com Read e de verdade: legibilidade, hierarquia, ritmo, movimento entre quadros, uso das fotos reais (sem distorcer, sem cobrir a estampa/produto), cores da marca, logo no fecho, chamada legível. Quadro individual (q-<quadro>.jpg) só para conferir um detalhe que a prancha não mostra.`,
-    `REGRAS: fotos reais nunca são redesenhadas nem esticadas; texto na tela curto e alinhado à fala; nada de número fora dos FATOS; mantenha a ordem e o sentido das cenas (a voz já está gravada).`,
-    // 04/12/2026, CMKV reprovada ("engessado"): ficha/formulário parado, a mesma foto em ~10 quadros e carimbos sobre a estampa.
-    `PADRÃO DE COMERCIAL (o cliente reprovou vídeos com cara de molde): nada de ficha, formulário, tabela ou cartão de campos — isso é documento, não comercial; NÃO repita o mesmo material em mais de 2 cenas quando houver outros (use TODOS os materiais da lista, inclusive as ilustrações do processo geradas por IA, que existem para dar vida ao vídeo); cada cena muda de imagem, enquadramento ou movimento; ritmo de anúncio (cortes de 1,5–3 s, movimento de câmera, revelações); texto, selo ou carimbo NUNCA em cima da estampa/produto da foto. Se a prévia parecer um slide parado, refaça a cena.`,
-    // 04/12/2026: "tá pegando só a estampa, a foto do catálogo e fazendo como se fosse slide" — o estúdio é o diretor de motion
-    // do terminal: cria animação própria com os materiais reais, não monta apresentação de fotos.
-    `LIBERDADE CRIATIVA (você é o motion designer, não um montador de slides): crie animação PRÓPRIA em código com os materiais reais — recorte a ESTAMPA da foto do produto (crop/máscara em CSS/SVG) e anime-a: entrando na peça, girando, se desmontando em traços, aparecendo em sequência, em tela dividida com outra estampa, em contagem; use as ilustrações do processo (máquina, estamparia, lote) como cenas próprias com movimento de câmera; crie tipografia cinética, formas, partículas e transições desenhadas em código. Foto de catálogo parada com texto em cima é PROIBIDO como cena principal. O vídeo tem que parecer um comercial feito por uma agência, não uma apresentação.`,
+    `REGRAS: fotos reais nunca são redesenhadas nem esticadas; texto na tela curto e alinhado à fala; nada de número fora dos FATOS; mantenha a ordem e o sentido das cenas (a voz já está gravada); texto, selo ou carimbo nunca em cima da estampa/produto da foto.`,
+    // MESMAS capacidades e restrições do Diretor Criativo (creative-common.mjs) — sem instrução oposta entre os dois.
+    PRODUCT_PHOTO_RULE, COMMERCIAL_LANGUAGE_RULE, CONCEPT_CHANGE_RULE, REFERENCES_RULE, KIT_FAMILIES_LINE,
+    skills.length ? `COMPETÊNCIAS SELECIONADAS PARA ESTE CONCEITO (texto integral em /kit/competencias/<id>.md — abra só a que for aplicar): ${skills.map((k) => `${k.id}${k.why ? ` (${k.why})` : ""}`).join("; ")}.` : "",
+    // Liberdade técnica (12/12/2026): sem obrigação de usar todos os materiais nem ilustrações; a proposta é a do conceito.
+    `LIBERDADE TÉCNICA (você é o motion designer, não um montador de slides): componentes do kit, composições próprias em código, câmera, profundidade, tipografia cinética, partículas e transições desenhadas — o que servir ao conceito. Cada plano precisa de um motivo para existir; repetição e foto parada com texto por cima só quando forem intenção do conceito.`,
     // 04/12/2026: "tá gastando muito token… fazendo via terminal gasta bem menos" — cada passo reenvia a sessão inteira;
     // o estúdio trabalha como no terminal: lê só o que usa, muda em poucas edições, olha a prancha e para quando está bom.
     `COMO NO TERMINAL (cada passo seu reenvia a sessão inteira — seja econômico sem baixar o nível): leia Video.tsx e só a parte da biblioteca que for usar; planeje tudo o que vai mudar e faça em POUCAS edições (de preferência uma reescrita de cada arquivo por rodada), não em dezenas de edições pequenas; não releia arquivo que não mudou; não renderize de novo sem ter mudado algo. Rodada = editar → renderizar a prancha → olhar → anotar o que está errado. Normalmente 2 rodadas bastam; nunca passe de 4. Pare assim que a prancha estiver com nível de agência. Deixe o código final renderizando sem erro.`,
-    `No fim devolva: summary (o que melhorou, 2 frases), renders (quantas prévias renderizou), done (true se a última prévia renderizou sem erro).`,
+    `No fim devolva: summary (o que melhorou, 2 frases), renders (quantas prévias renderizou), done (true se a última prévia renderizou sem erro), publishable (o SEU julgamento da última prévia: está pronto para ir ao cliente como anúncio profissional? seja honesto — false se houver defeito visível, execução pobre/repetitiva ou proposta descaracterizada), issues (motivos objetivos quando publishable=false; [] quando true) e conceptChange ("" se o conceito foi executado como proposto).`,
   ].filter(Boolean).join("\n");
 }
 
@@ -92,7 +114,7 @@ export function studioRedoPrompt({ brief, context = "", measured = [], words = [
   const focus = scenes.length ? ` Foco: cena(s) ${scenes.join(", ")} (mapa das cenas no ESTADO ATUAL).` : "";
   return [
     `Você é o editor de motion responsável por UMA REFAÇÃO pedida pelo cliente num Reels JÁ APROVADO (${seconds ?? brief.seconds}s, 1080x1920, 30 fps) da marca ${brief.brand?.name}. Você é o ÚNICO editor desta refação: ninguém editou o código antes de você e ninguém vai editar depois.`,
-    `PEDIDO (prioridade máxima): "${String(redo).slice(0, 600)}".${focus}`,
+    `PEDIDO (prioridade máxima): "${redoText(redo)}".${focus}`,
     context,
     technical.length ? `PARTE TÉCNICA (${technical.join(", ")}): o sistema corrige sozinho, sem IA, depois da sua edição — não gaste turnos nela.` : "",
     measured.length ? `MEDIDO NA VERSÃO ATUAL (sem IA — use, não procure de novo): ${measured.slice(0, 16).join(" | ")}` : "",
@@ -125,13 +147,17 @@ export async function studioSession({ jobDir, kitDir, brief, measured, words, se
   const dir = join(jobDir, "estudio"), kit = join(dir, "kit"), out = join(dir, "out"), home = join(dir, "home");
   await rm(dir, { recursive: true, force: true });
   await cp(kitDir, kit, { recursive: true });
+  // Competências do conceito como arquivos do kit (contexto compacto: o prompt lista, o estúdio abre a que usar).
+  const skills = editor ? [] : skillFiles(brief?.skills?.text);
+  if (skills.length) { await mkdir(join(kit, "competencias"), { recursive: true }); for (const k of skills) await writeFile(join(kit, "competencias", `${k.id}.md`), k.body); }
+  if (redo && String(redo).length > REDO_TEXT_LIMIT) await writeFile(join(kit, "pedido.txt"), String(redo));
   for (const d of [out, home]) await mkdir(d, { recursive: true });
   await run("chown", ["-R", `${STUDIO.uid}:${STUDIO.uid}`, dir], { timeoutMs: 60_000 });
   const id = `vorix-sbx-estudio-${Date.now()}`;
   const t0 = Date.now();
   const editor = Boolean(redo && context !== undefined);
   const minutes = editor ? STUDIO.redoMinutes : STUDIO.minutes;
-  const prompt = editor ? studioRedoPrompt({ brief, context, measured, words, seconds, redo, scenes, technical }) : studioPrompt({ brief, measured, words, seconds, redo });
+  const prompt = editor ? studioRedoPrompt({ brief, context, measured, words, seconds, redo, scenes, technical }) : studioPrompt({ brief, measured, words, seconds, redo, skills });
   const r = await run("timeout", [String(minutes * 60), "docker", ...studioDockerArgs({ id, kit, out, home, image, cpus, model: process.env.VORIX_CLAUDE_MODEL, redo: editor })],
     { timeoutMs: minutes * 60_000 + 60_000, input: prompt, env: { PATH: process.env.PATH ?? "/usr/bin:/bin", CLAUDE_CODE_OAUTH_TOKEN: token } });
   await run("docker", ["rm", "-f", id], { timeoutMs: 30_000 });
@@ -155,5 +181,6 @@ export async function studioSession({ jobDir, kitDir, brief, measured, words, se
   ops.push({ step: redo ? "estúdio do Claude (refação)" : "estúdio do Claude", ms: Date.now() - t0, ok, renders: output?.renders, turns: res?.num_turns, stop, checks: checks.length, ...(usage ? { tokens: { input: usage.inputTokens, cached: usage.cachedInputTokens, output: usage.outputTokens } } : {}), detail });
   const sheet = existsSync(join(out, "sheet.jpg")) ? join(out, "sheet.jpg") : undefined;
   const redoFields = editor && output ? { resolved: output.resolved !== false, copy: Array.isArray(output.copy) ? output.copy : [], scope: output.scope === "amplo" ? "amplo" : "local", justification: String(output.justification ?? ""), diagnosis: String(output.diagnosis ?? "").slice(0, 600) } : {};
-  return ok ? { ok, files, summary: output.summary, renders: output.renders, stop, ...redoFields, ...(sheet ? { sheet } : {}), ...(usage ? { usage } : {}) } : { ok: false, reason: detail, stop, ...redoFields, ...(usage ? { usage } : {}) };
+  const verdictFields = !editor && output && typeof output.publishable === "boolean" ? { publishable: output.publishable, issues: Array.isArray(output.issues) ? output.issues.map(String).slice(0, 8) : [], conceptChange: String(output.conceptChange ?? "").slice(0, 600) } : {};
+  return ok ? { ok, files, summary: output.summary, renders: output.renders, stop, ...redoFields, ...verdictFields, ...(sheet ? { sheet } : {}), ...(usage ? { usage } : {}) } : { ok: false, reason: detail, stop, ...redoFields, ...(usage ? { usage } : {}) };
 }

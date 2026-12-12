@@ -1941,7 +1941,7 @@ async function run() {
     const slotOf = String(plan.idempotency_key ?? "").match(/\d{4}-\d{2}-\d{2}T(?:12|19):00/)?.[0] ?? null;
     const id = `redo-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
     await db.query(`insert into publication_redo_requests (id, tenant_id, workspace_id, publication_id, idea_id, reason, attempt, slot)
-      values ($1,$2,$3,$4,$5,$6,$7,$8) on conflict (publication_id) do nothing`, [id, tenantId, workspaceId, plan.id, plan.idea_id, reason.slice(0, 1000), (count?.total ?? 0) + 1, slotOf]);
+      values ($1,$2,$3,$4,$5,$6,$7,$8) on conflict (publication_id) do nothing`, [id, tenantId, workspaceId, plan.id, plan.idea_id, reason.length <= 12000 ? reason : `${reason.slice(0, 12000)} [MOTIVO ENCURTADO PELO LIMITE TÉCNICO: ${reason.length} caracteres no original]`, (count?.total ?? 0) + 1, slotOf]);
     await db.query(`update editorial_ideas set status='available', status_changed_at=now(), updated_at=now()
       where id=$1 and tenant_id=$2 and workspace_id=$3 and status in ('approved','produced')`, [plan.idea_id, tenantId, workspaceId]);
     return { cancelled: plan.id, redoId: id, ...(request.claim === true ? await claimRedo(id) : {}) };

@@ -790,8 +790,35 @@ function withTextOverride(idea) {
   return { ...idea, keyMessage: body ? `${headline}\n\n${body}` : headline, creativePrompt: `TEXTO EXATO DA ARTE: "${headline}"${prompt ? `\n${prompt}` : ""}` };
 }
 
+/**
+ * PAUSA DA REFAÇÃO AUTOMÁTICA DE VÍDEO (12/12/2026, video-redo-pause.mjs no piloto). Só no caminho automático (sem id):
+ * pedido pendente de VÍDEO — com a pausa ligada, ou de vídeo experimental (sempre) — fica RETIDO: status continua
+ * 'pending', o motivo (reason) não é tocado e o detalhe ganha o prefixo VIDEO_RETIDO, que o claim automático nunca pega
+ * (nem depois que a pausa for desligada). Pedido pelo id (refação manual, reprovação pelo operador) não é retido.
+ * Imagem e carrossel: nenhum efeito (só publicações com videoVersionId no payload).
+ */
+async function retainVideoRedos(videoPause) {
+  const { rows } = await db.query(`update publication_redo_requests r set updated_at=now(), detail=left($4 || case
+      when v.draft #>> '{programmatic,concept,experimental}' is not null or p.source_artifacts->0->'payload'->>'experimental' = 'true'
+        then 'vídeo experimental — nunca refaz sozinho' else 'refação automática de vídeo pausada' end
+      || '; refação só manual (codex-social-redo.mjs <marca> --pedido=' || r.id || ')'
+      || case when coalesce(r.detail, '') <> '' then ' || antes: ' || r.detail else '' end, 600)
+    from publication_plans p left join video_versions v on v.id = p.source_artifacts->0->'payload'->>'videoVersionId'
+    where p.id=r.publication_id and r.tenant_id=$1 and r.workspace_id=$2 and r.status='pending'
+      and coalesce(r.detail, '') not like ($4 || '%') and p.source_artifacts->0->'payload' ? 'videoVersionId'
+      and ($3::boolean or v.draft #>> '{programmatic,concept,experimental}' is not null or p.source_artifacts->0->'payload'->>'experimental' = 'true')
+    returning r.id, r.detail`, [tenantId, workspaceId, videoPause === true, "VIDEO_RETIDO: "]);
+  return rows;
+}
+
+async function claimRedo(onlyId, holdIds = [], { videoPause = false } = {}) {
+  const retained = onlyId ? [] : await retainVideoRedos(videoPause);
+  const result = await claimRedoNow(onlyId, holdIds);
+  return retained.length ? { ...result, retained } : result;
+}
+
 /** Pega a próxima refação pendente desta marca (com o contexto que o Codex precisa para refazer). */
-async function claimRedo(onlyId, holdIds = []) {
+async function claimRedoNow(onlyId, holdIds = []) {
   await db.query(`update publication_redo_requests set status='failed', detail='A refação foi interrompida.', updated_at=now()
     where workspace_id=$1 and status='running' and updated_at < now() - interval '40 minutes'`, [workspaceId]);
   // Duas reprovações seguidas da mesma ideia: vale a mais recente (o último motivo do cliente); a anterior sai sem
@@ -804,6 +831,8 @@ async function claimRedo(onlyId, holdIds = []) {
       select id, detail as prev_detail, updated_at as prev_updated from publication_redo_requests where tenant_id=$1 and workspace_id=$2 and status='pending' and ($3::text is null or id=$3)
         -- ESPERA MANUAL (08/12/2026): refação que o responsável mandou segurar (redo-hold.json no host) não é pega.
         and not (id = any($4::text[]))
+        -- VÍDEO RETIDO (12/12/2026): pausa da refação automática de vídeo / vídeo experimental — só pelo id (manual).
+        and ($3::text is not null or coalesce(detail, '') not like 'VIDEO_RETIDO:%')
         and not ((coalesce(detail, '') like 'COTA_CODEX%' or coalesce(detail, '') like 'COTA_CLAUDE%' or coalesce(detail, '') like 'VALIDACAO_PENDENTE%') and updated_at > now() - interval '30 minutes')
         -- AGUARDANDO MATERIAL (07/12/2026): só volta quando a Biblioteca da marca recebe material novo depois do pedido.
         and not (coalesce(detail, '') like 'MATERIAL_PENDENTE%' and not exists (select 1 from assets a join asset_libraries l on l.id=a.library_id
@@ -1920,7 +1949,11 @@ async function run() {
     await reconcile();
     return { brand: workspace.name, reconciled: true };
   }
-  if (mode === "claim_redo") return claimRedo(undefined, Array.isArray(request.holdIds) ? request.holdIds.map(String).slice(0, 50) : []);
+  if (mode === "claim_redo") {
+    // Refação manual de UM pedido (--pedido=<redo-id> no executor): pega só ele, mesmo retido pela pausa de vídeo.
+    const manual = typeof request.redoId === "string" && /^redo-[a-z0-9-]{4,60}$/.test(request.redoId) ? request.redoId : undefined;
+    return claimRedo(manual, Array.isArray(request.holdIds) ? request.holdIds.map(String).slice(0, 50) : [], { videoPause: request.videoPause === true });
+  }
   // AUTORIZAÇÃO ARTÍSTICA EXCEPCIONAL (10/12/2026, migração 0219): o piloto só REGISTRA o pedido (peça retida SÓ pela nota
   // artística) e CONSOME a autorização que uma pessoa deu no painel — nunca decide. Tudo preso à imagem exata (sha256).
   if (mode === "art_exception_request") {

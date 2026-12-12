@@ -7,6 +7,7 @@ import { existsSync } from "node:fs";
 import { gateRequeue, materialGate, relevanceSchema } from "./redo-feasibility.mjs";
 import { appendAuxUsage, auxUsageEntry } from "./run-ledger.mjs";
 import { withCommercialRights } from "./commercial-rights.mjs";
+import { VIDEO_REDO_PAUSE_FILE, redoArgs, videoRedoPaused } from "./video-redo-pause.mjs";
 
 /**
  * Refação depois da reprovação no WhatsApp (timer a cada 2 min, mesma trava do piloto).
@@ -112,7 +113,13 @@ function plan(job, today = localTime().slice(0, 10), minutes = minutesUntil) {
 // Provedor (07/12/2026): com VORIX_AI_PROVIDER=claude (Claude do servidor, execução avulsa) a cota do Codex não vale e o
 // executor pode ser restrito a uma marca (argumento). O timer não define nada disso: comportamento de produção igual.
 const serverClaude = process.env.VORIX_AI_PROVIDER === "claude";
-const onlyWorkspace = process.argv[2];
+const args = redoArgs(process.argv.slice(2));
+if (args.error) { console.error(args.error); process.exit(2); }
+const onlyWorkspace = args.workspace;
+// PAUSA DA REFAÇÃO AUTOMÁTICA DE VÍDEO (12/12/2026, video-redo-pause.mjs): lida a cada execução; o backend retém o pedido de
+// vídeo (pendente, motivo intacto) em vez de executá-lo. Pedido manual (--pedido=<redo-id>) roda mesmo retido.
+const videoPause = videoRedoPaused(await readFile(join(agentHome, VIDEO_REDO_PAUSE_FILE), "utf8").catch(() => undefined));
+const manualRedo = args.redoId;
 
 // Validação pendente guardada há mais de 3 dias (refação substituída ou cancelada): descartada.
 try {
@@ -124,17 +131,20 @@ try {
 } catch { /* sem pasta de validação pendente */ }
 
 for (const workspaceId of onlyWorkspace ? workspaces.filter((item) => item === onlyWorkspace) : workspaces) {
-  for (let round = 0; round < 3; round += 1) {
+  for (let round = 0; round < (manualRedo ? 1 : 3); round += 1) {
     let job;
     let requeued;
+    let retained;
     try {
-      ({ job, requeued } = await callContainer({ workspaceId, action: "claim_redo", holdIds: await heldRedos() }));
+      ({ job, requeued, retained } = await callContainer({ workspaceId, action: "claim_redo", holdIds: await heldRedos(), videoPause, ...(manualRedo ? { redoId: manualRedo } : {}) }));
     } catch (error) {
       console.error(JSON.stringify({ workspace: workspaceId, error: `refação: ${error.message}`.slice(0, 400) }));
       break;
     }
     // Material "novo" sem mudança real de conteúdo (ex.: captura atualizada só pelo relógio): a refação voltou a esperar
     // no próprio backend, sem abrir o piloto — segue para a próxima refação desta marca.
+    if (Array.isArray(retained)) for (const item of retained) console.log(JSON.stringify({ time: new Date().toISOString(), workspace: workspaceId, redo: item.id, retida: item.detail }));
+    if (!job && manualRedo) console.error(JSON.stringify({ workspace: workspaceId, redo: manualRedo, error: "pedido manual não encontrado, não pendente ou em espera (redo-hold.json)" }));
     if (!job && requeued) { console.log(JSON.stringify({ time: new Date().toISOString(), workspace: workspaceId, redo: requeued.id, retomada: "aguardar", motivo: requeued.reason, materiais: requeued.unchanged })); continue; }
     if (!job) break;
     // Cota do Codex sabidamente esgotada (estado gravado, codex-quota.mjs): a refação de imagem volta para a fila SEM abrir

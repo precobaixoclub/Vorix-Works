@@ -62,7 +62,7 @@ export function VeraPhoneCard() {
           <p className="text-sm font-semibold text-foreground">WhatsApp com a Vera</p>
           <p className="mt-1 text-xs text-muted-foreground">
             Converse com a Vera, a assistente da Vorix, pelo seu WhatsApp: ideias, materiais, Biblioteca e informações das suas empresas.
-            {availability.data?.mode === "homologation" ? " Em homologação: algumas capacidades ainda não estão liberadas." : ""}
+            {availability.data?.mode && availability.data.mode !== "operation" ? " Em validação: produção, aprovações e publicações ainda não estão liberadas por aqui." : ""}
           </p>
         </div>
       </CardHeader>

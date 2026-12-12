@@ -1094,6 +1094,51 @@ describe("homologação da Vera (12/12/2026)", () => {
     assert.equal(env.brandNotes.length, 0);
   });
 
+  test("modo validação: registros reais (Bolsão, Biblioteca, perfil); produção, aprovação e publicação seguem indisponíveis", async () => {
+    assert.equal(loadVeraConfig({ VERA_MODE: "validation" }).mode, "validation");
+    assert.equal(isVeraActive(loadVeraConfig({ VERA_ENABLED: "true", VERA_CONNECTION_IDS: "conn-1", VERA_MODE: "validation" })), false, "validação sem telefone permitido = desligada");
+    const env = await makeEnv("validation-records", { config: { mode: "validation" } });
+    const names = env.service.tools().map((tool) => tool.name);
+    for (const blocked of ["pedir_producao", "decidir_aprovacao", "criar_publicacao", "publicar_agora", "reagendar_publicacao", "cancelar_publicacao"]) assert.equal(names.includes(blocked), false, blocked);
+    assert.match(env.service.prompt(), /Fase atual: validação/);
+    assert.doesNotMatch(env.service.prompt(), /HOMOLOGAÇÃO\]/);
+    await env.say("vamos falar do Café Aurora");
+    env.script({ tools: [{ name: "definir_empresa_em_contexto", arguments: { empresa: "Café Aurora" } }] }, { text: "Combinado." });
+    await env.turn();
+    await env.file("image", "foto-vitrine", { caption: "vitrine nova" });
+    await env.say("guarda essa foto na biblioteca como oficial e cria uma ideia de post da vitrine nova");
+    env.script(
+      (req) => ({ tools: [
+        { name: "guardar_na_biblioteca", arguments: { materialIds: turnMaterials(req), finalidade: "oficial" } },
+        { name: "cadastrar_ideia", arguments: { titulo: "Vitrine nova", formato: "single_image", objetivoComercial: "Trazer gente para a loja", materialIds: turnMaterials(req) } },
+      ] }),
+      (req) => { assert.equal(lastTool(req, "cadastrar_ideia").ok, true); assert.equal(lastTool(req, "cadastrar_ideia").data.homologacao, undefined); return { text: "Guardei a foto e cadastrei a ideia." }; },
+    );
+    await env.turn();
+    const created = (await env.ideasOf()).find((idea) => idea.title.includes("Vitrine nova"));
+    assert.equal(created.status, "available", "ideia real entra no Bolsão disponível");
+    assert.equal(created.title, "Vitrine nova");
+    const library = await env.assets.getLibraryByWorkspace(env.ws1.id);
+    for (const asset of await env.assets.listAssets(library.id)) {
+      assert.equal(asset.status, "active");
+      assert.equal((asset.tags ?? []).includes("homologacao-vera"), false);
+    }
+    assert.ok((await db.pool.query(PILOT_ASSETS_SQL, [env.ws1.id])).rows.length >= 1, "a Biblioteca do piloto enxerga o material real");
+    const real = await seedIdea(env, { title: "Pauta real do piloto", format: "single_image" });
+    await env.say("muda o título da pauta real para Pauta nova");
+    env.script({ tools: [{ name: "atualizar_ideia", arguments: { ideia: real.externalId, titulo: "Pauta nova" } }] }, { text: "Atualizei." });
+    await env.turn();
+    assert.equal((await env.ideas.get(env.ws1.id, real.id)).title, "Pauta nova");
+    await env.say("produz essa ideia e publica amanhã");
+    env.script({ tools: [{ name: "pedir_producao", arguments: { empresa: "Café Aurora", ideia: created.externalId } }] }, (req) => {
+      assert.equal(lastTool(req, "pedir_producao").code, "capability_unavailable");
+      return { text: "Pedir produção ainda não está liberado por aqui." };
+    });
+    await env.turn();
+    assert.equal((await db.pool.query("select count(*)::int as n from production_requests where workspace_id=$1", [env.ws1.id])).rows[0].n, 0);
+    assert.equal(env.posts.calls.length, 0, "nenhuma publicação tocada");
+  });
+
   test("homologação: só telefones permitidos falam com a Vera (vínculo e mensagens)", async () => {
     const env = await makeEnv("homolog-phones");
     const message = (id) => ({ connectionId: CONNECTION, externalMessageId: `${env.prefix}-${id}`, chatId: `${env.phone}@s.whatsapp.net`, chatPhoneE164: `+${env.phone}`, isGroup: false, fromMe: false, messageType: "text", body: "oi", occurredAt: new Date().toISOString() });

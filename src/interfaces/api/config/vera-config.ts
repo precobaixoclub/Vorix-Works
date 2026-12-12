@@ -13,7 +13,7 @@
  *   VERA_MAX_PRODUCTION_PER_DAY=6, VERA_MAX_TURNS_PER_HOUR=40, VERA_MATERIAL_RETENTION_DAYS=90
  *
  * HOMOLOGAÇÃO (12/12/2026):
- *   VERA_MODE=homologation|operation         (padrão homologation: sem produção, publicação, agenda, aprovação nem perfil
+ *   VERA_MODE=homologation|validation|operation (validation = registros reais, ainda sem produção/aprovação/publicação/agenda; padrão homologation: sem produção, publicação, agenda, aprovação nem perfil
  *                                             da marca; ideias e materiais criados nascem fora da seleção dos motores)
  *   VERA_ALLOWED_PHONES=5511999999999[,...]  (só esses telefones falam com a Vera; OBRIGATÓRIO em homologação)
  *   VERA_ALLOWED_USERS=<userId>[,...]        (opcional: só esses usuários veem o vínculo no painel e podem vincular)
@@ -33,7 +33,7 @@ export type VeraRuntimeConfig = {
   openaiBaseUrl?: string;
   productionWorkspaces: "all" | string[];
   maxProductionPerDay: number;
-  mode: "homologation" | "operation";
+  mode: "homologation" | "validation" | "operation";
   /** Telefones (só dígitos, com DDI) atendidos. Vazio = qualquer telefone vinculado (só fora da homologação). */
   allowedPhones: string[];
   /** Usuários liberados (ids). Vazio = qualquer usuário (respeitando a lista de telefones). */
@@ -72,7 +72,7 @@ export function loadVeraConfig(env: NodeJS.ProcessEnv = process.env): VeraRuntim
     ...(env.OPENAI_API_BASE_URL?.trim() ? { openaiBaseUrl: env.OPENAI_API_BASE_URL.trim() } : {}),
     productionWorkspaces: production.includes("*") ? "all" : production,
     maxProductionPerDay: positive(env.VERA_MAX_PRODUCTION_PER_DAY, 6),
-    mode: env.VERA_MODE?.trim() === "operation" ? "operation" : "homologation",
+    mode: env.VERA_MODE?.trim() === "operation" ? "operation" : env.VERA_MODE?.trim() === "validation" ? "validation" : "homologation",
     allowedPhones: list(env.VERA_ALLOWED_PHONES).map((phone) => phone.replace(/\D/g, "")).filter((phone) => phone.length >= 10),
     allowedUsers: list(env.VERA_ALLOWED_USERS),
     dailyUsdPerUser: positive(env.VERA_DAILY_USD_PER_USER, 5),

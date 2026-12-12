@@ -85,7 +85,7 @@ export function buildVeraService(input: {
         const payload = (row.payload ?? {}) as Record<string, unknown>;
         return { approvalOnly: payload.approvalOnly === true, ...(typeof payload.editorialIdeaId === "string" ? { ideaId: payload.editorialIdeaId } : {}) };
       },
-      production: { workspaces: input.config.productionWorkspaces, maxPerDay: input.config.maxProductionPerDay },
+      production: { workspaces: input.config.productionWorkspaces, maxPerDay: input.config.maxProductionPerDay, video: input.config.productionVideo },
     },
     config: {
       connectionIds: input.config.connectionIds,

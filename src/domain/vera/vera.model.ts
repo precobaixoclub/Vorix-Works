@@ -96,6 +96,11 @@ export type VeraProductionRequest = {
   quantity: number; notes?: string; requestedBy: string; source: string; approvalOnly: boolean;
   status: "pending" | "claimed" | "done" | "failed" | "cancelled"; publicationIds: string[]; error?: string;
   createdAt: string; claimedAt?: string; completedAt?: string;
+  /** Quando o cliente quer publicar se aprovar (local da empresa, AAAA-MM-DDTHH:mm). */
+  targetLocal?: string;
+  /** Horário editorial (AAAA-MM-DDTHH:mm, 12h/19h) reservado pelo consumidor da fila. */
+  plannedSlot?: string;
+  detail?: string;
 };
 
 // ------------------------------------------------------------------------------------------------ texto normalizado

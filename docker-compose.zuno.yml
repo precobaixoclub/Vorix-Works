@@ -75,6 +75,9 @@ services:
       VERA_DAILY_USD_PLATFORM: "${VERA_DAILY_USD_PLATFORM:-}"
       VERA_TOTAL_USD: "${VERA_TOTAL_USD:-}"
       VERA_MAX_TURNS_PER_HOUR: "${VERA_MAX_TURNS_PER_HOUR:-}"
+      VERA_PRODUCTION_WORKSPACES: "${VERA_PRODUCTION_WORKSPACES:-}"
+      VERA_MAX_PRODUCTION_PER_DAY: "${VERA_MAX_PRODUCTION_PER_DAY:-}"
+      VERA_PRODUCTION_VIDEO: "${VERA_PRODUCTION_VIDEO:-false}"
       # Vorix Meetings: gravação real por bot (contas Google conectadas pelo cliente). "false" desliga.
       MEETINGS_REAL_RECORDING_ENABLED: "${MEETINGS_REAL_RECORDING_ENABLED:-true}"
       # Google Calendar por pessoa (Meetings → Integrações). Sem wiring aqui o .env.zuno nunca chega

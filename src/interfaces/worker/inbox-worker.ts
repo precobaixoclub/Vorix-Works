@@ -97,6 +97,9 @@ import { PostgresPipelineRepository, PostgresPipelineStageRepository } from "../
 import { PostgresProductRepository } from "../../infrastructure/storage/postgres/postgres-product-repository.js";
 import { PostgresWhatsappApprovalRepository } from "../../infrastructure/storage/postgres/postgres-whatsapp-approval-repository.js";
 import { canonicalApprovalPhone, captureApprovalReply, deliverToApprover, isApprovalEcho } from "../../application/approvals/whatsapp-approval-service.js";
+import { isReplyToVera, routeInboundToVera, type VeraInboundEvent } from "../../application/vera/vera-inbound-gate.js";
+import { PostgresVeraRepository } from "../../infrastructure/vera/postgres-vera-repository.js";
+import { isVeraActive, loadVeraConfig } from "../api/config/vera-config.js";
 import { PostgresSalesCatalogRepository, PostgresDealItemRepository, PostgresSalesConfigRepository, PostgresCommercialApprovalRepository } from "../../infrastructure/storage/postgres/postgres-sales-engine-repositories.js";
 
 /**
@@ -502,6 +505,25 @@ async function main(): Promise<void> {
 
   const repositories = buildPlatformRepositories({ driver: config.persistenceDriver, databaseUrl: config.databaseUrl });
   const approvalRepository = repositories.pool ? new PostgresWhatsappApprovalRepository(repositories.pool) : undefined;
+  // Vera (assistente do WhatsApp central): só com VERA_ENABLED=true + VERA_CONNECTION_IDS. O worker apenas grava a
+  // mensagem (rápido, sem IA); a API processa. Desligada, nada muda neste fluxo.
+  const veraConfig = loadVeraConfig(process.env);
+  const veraRepository = isVeraActive(veraConfig) && repositories.pool ? new PostgresVeraRepository(repositories.pool) : undefined;
+  const veraEvent = (event: Extract<NormalizedInboxEvent, { type: "message.inbound" }>): VeraInboundEvent => ({
+    connectionId: event.connectionId, externalMessageId: event.externalMessageId, chatId: event.chatId, isGroup: event.isGroup, fromMe: event.fromMe, messageType: event.messageType,
+    ...(event.chatPhoneE164 ? { chatPhoneE164: event.chatPhoneE164 } : {}), ...(event.chatPn ? { chatPn: event.chatPn } : {}),
+    ...(event.body ? { body: event.body } : {}), ...(event.caption ? { caption: event.caption } : {}), ...(event.fileName ? { fileName: event.fileName } : {}),
+    ...(event.mimeType ? { mimeType: event.mimeType } : {}), ...(event.mediaUrl ? { mediaUrl: event.mediaUrl } : {}), ...(event.mediaDirectPath ? { mediaDirectPath: event.mediaDirectPath } : {}),
+    ...(event.mediaKey ? { mediaKey: event.mediaKey } : {}), ...(event.fileSha256 ? { fileSha256: event.fileSha256 } : {}), ...(event.fileEncSha256 ? { fileEncSha256: event.fileEncSha256 } : {}),
+    ...(event.fileSizeBytes ? { fileSizeBytes: event.fileSizeBytes } : {}), ...(event.quotedExternalMessageId ? { quotedExternalMessageId: event.quotedExternalMessageId } : {}),
+    ...(event.occurredAt ? { occurredAt: event.occurredAt } : {}),
+  });
+  const routeToVera = async (event: Extract<NormalizedInboxEvent, { type: "message.inbound" }>): Promise<boolean> => {
+    if (!veraRepository) return false;
+    const routed = await routeInboundToVera({ repository: veraRepository, connectionIds: veraConfig.connectionIds }, veraEvent(event))
+      .catch((error) => { console.error("[inbox-worker] falha ao entregar mensagem à Vera:", error instanceof Error ? error.message : error); return { handled: false, reason: "error" }; });
+    return routed.handled;
+  };
   const provider: MessagingProvider = config.inbox.wuzApiBaseUrl && config.inbox.wuzApiAdminToken
     ? new WuzApiMessagingProvider(new WuzApiClient({ baseUrl: config.inbox.wuzApiBaseUrl, adminToken: config.inbox.wuzApiAdminToken }))
     : new FakeMessagingProvider();
@@ -851,6 +873,8 @@ async function main(): Promise<void> {
     // Aprovação de publicação pelo WhatsApp: resposta do aprovador ("1", "2 motivo") é capturada aqui e NÃO
     // vira conversa de atendimento; qualquer outra mensagem segue o fluxo normal. A API aplica a decisão.
     // Eco das mensagens que o próprio sistema mandou ao aprovador (pedido, imagens, confirmações): também fica fora.
+    // Resposta citando uma mensagem da Vera é da Vera (um "sim" a ela nunca vira aprovação de outra peça).
+    if (veraRepository && await isReplyToVera(veraRepository, veraEvent(event)).catch(() => false) && await routeToVera(event)) return;
     if (approvalRepository && event.fromMe && !event.isGroup) {
       const echo = await isApprovalEcho(approvalRepository, { connectionId: event.connectionId, externalMessageId: event.externalMessageId, chatPhone: event.chatPhoneE164 ?? event.chatPn ?? event.chatId, fromMe: event.fromMe, isGroup: event.isGroup })
         .catch((error) => { console.error("[inbox-worker] falha ao checar eco de aprovação:", error instanceof Error ? error.message : error); return false; });
@@ -876,6 +900,9 @@ async function main(): Promise<void> {
         return;
       }
     }
+    // Vera: usuário com WhatsApp vinculado (ou enviando o código de vínculo) ao número central, e eco das mensagens
+    // dela. Depois da captura de aprovação (que continua idêntica) e antes das Conversas.
+    if (await routeToVera(event)) return;
     const { contact, conversation, message, wasCreated } = await registerInboundMessage(deps, {
       tenantId: event.tenantId,
       workspaceId: event.workspaceId,
